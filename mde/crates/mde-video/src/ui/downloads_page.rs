@@ -92,6 +92,7 @@ pub fn download_button(app: &Rc<App>, it: &Item) -> gtk::Button {
             });
         }
         app2.toast(&format!("Downloading {}…", it2.display_title()));
+        let title = it2.display_title();
         let (b2, busy2, app3, weak) = (b.clone(), busy.clone(), app2.clone(), b.downgrade());
         glib::timeout_add_local(std::time::Duration::from_millis(500), move || {
             if weak.upgrade().is_none() {
@@ -108,6 +109,7 @@ pub fn download_button(app: &Rc<App>, it: &Item) -> gtk::Button {
                     match res {
                         Ok(Fetch::Done { .. }) => {
                             b2.set_label("✓  Downloaded");
+                            nv::notify::send("Download finished", &title);
                             app3.toast("Download finished. It will play without the server");
                         }
                         Ok(Fetch::Cancelled { .. }) => {

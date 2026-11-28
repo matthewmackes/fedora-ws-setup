@@ -18,6 +18,7 @@ pub mod time_sync;
 pub mod tuned;
 pub mod updates;
 pub mod users;
+pub mod video;
 pub mod virt;
 
 use crate::model::{ActionItem, ResultsView, TreeNode};
@@ -168,6 +169,12 @@ pub fn all_meta() -> Vec<SnapMeta> {
             icon: "battery",
             description: "tuned profiles",
         },
+        SnapMeta {
+            key: "video",
+            name: "Neighbourhood Video",
+            icon: "video-display",
+            description: "Playback, cache, downloads, yt-dlp",
+        },
     ]
 }
 
@@ -193,6 +200,7 @@ pub fn get(key: &str) -> Option<Box<dyn SnapIn>> {
         "logging" => Box::new(logging::Logging),
         "kernel" => Box::new(kernel::Kernel),
         "tuned" => Box::new(tuned::Tuned),
+        "video" => Box::new(video::Video),
         "subscriptions" => Box::new(Placeholder {
             key: "subscriptions",
         }),

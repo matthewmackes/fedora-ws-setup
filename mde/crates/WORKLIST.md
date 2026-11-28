@@ -3333,7 +3333,7 @@ Opened **2026-11-28** from the request to build a "Video Neighbourhood Applicati
 #### W788 — Shell wiring (v1-full)
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | verify — 2026-11-28, partial. Desktop entry + installer put the app in Start; now-playing reaches the taskbar through MPRIS; "Download finished" desktop notification added (`org.freedesktop.Notifications`, ignored when no daemon). **Not done:** a Start pin in the default pins config, a Quick Settings tile, "new episode" polling, "Casting to…" notification — the shell has no extension point for apps like these (Music has none either), so each would be new shell code |
 | **Depends** | W761, W703 |
 | **Do** | Start pin (add to the default pins config alongside Music); taskbar now-playing comes via MPRIS (W761, already consumed by the shell); a Quick Settings tile "Video" (play/pause, night mode toggle, opens the app), following how Music's QS integration is wired in `mde-shell`; notifications through `org.freedesktop.Notifications` for "Download complete", "New episode of <show>" (polled every 6 h from Next Up/Latest), and "Casting to <device>". |
 | **Accept** | All four surfaces work on VT1. |
@@ -3349,7 +3349,7 @@ Opened **2026-11-28** from the request to build a "Video Neighbourhood Applicati
 #### W790 — Console (`mde-mmc`) visibility (v1-full)
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | verify — 2026-11-28, partial. `mde-mmc` snap-in "Neighbourhood Video" (registered, 3 tests): running state and current playback from the app's local control API (`/status`), cache and downloads sizes, yt-dlp version (updated copy or system), actions Refresh and Clear cache (only ever its own cache folder). **Not seen in the running Console**; connected-server list and last errors are not shown (the app keeps no log file), and there is no Restart action |
 | **Depends** | W762 |
 | **Do** | An `mde-mmc` snap-in node "Neighbourhood Video": running state, current playback (via `GET 127.0.0.1:3848/status`), connected servers and reachability, cache and download usage, yt-dlp version/health (W774), last errors (from the app log at `~/.local/state/neighbourhood-video/log`). Actions: Clear cache, Restart app. |
 | **Accept** | The MMC node shows live status while a video plays. |

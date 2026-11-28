@@ -5,6 +5,7 @@ pub mod castctl;
 pub mod dlna;
 pub mod downloads;
 pub mod model;
+pub mod notify;
 pub mod offline;
 pub mod places;
 pub mod profiles;
