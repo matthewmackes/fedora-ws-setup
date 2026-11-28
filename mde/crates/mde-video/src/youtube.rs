@@ -23,6 +23,54 @@ pub fn thumbnail_url(video_id: &str) -> String {
     format!("https://i.ytimg.com/vi/{video_id}/hqdefault.jpg")
 }
 
+/// "1.1K watching" style label for a live viewer count.
+pub fn watching_label(n: u64) -> String {
+    match n {
+        0 => "live now".into(),
+        1..=999 => format!("{n} watching"),
+        1000..=999_999 => format!("{:.1}K watching", n as f64 / 1000.0).replace(".0K", "K"),
+        _ => format!("{:.1}M watching", n as f64 / 1_000_000.0).replace(".0M", "M"),
+    }
+}
+
+/// Parse a flat listing, keeping only streams that are live right now.
+pub fn parse_live(json: &str) -> Vec<Item> {
+    let v: Value = serde_json::from_str(json).unwrap_or(Value::Null);
+    v["entries"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter(|e| e["live_status"].as_str() == Some("is_live"))
+                .filter_map(|e| {
+                    let id = e["id"].as_str().filter(|i| !i.is_empty())?;
+                    let channel = e["channel"].as_str().or_else(|| e["uploader"].as_str()).unwrap_or("");
+                    let watching = watching_label(e["concurrent_view_count"].as_u64().unwrap_or(0));
+                    Some(Item {
+                        id: item_id(id),
+                        backend_id: BACKEND_ID.into(),
+                        kind: ItemKind::YouTube,
+                        title: e["title"].as_str().unwrap_or("Untitled").to_string(),
+                        overview: format!("{channel} · {watching}"),
+                        series_name: (!channel.is_empty()).then(|| channel.to_string()),
+                        runtime_secs: None,
+                        has_primary: true,
+                        live: true,
+                        ..Default::default()
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Streams that are live right now for `query` (YouTube's "Live" filter).
+pub fn live_now(query: &str, limit: usize) -> std::result::Result<Vec<Item>, Failure> {
+    let url = format!("https://www.youtube.com/results?search_query={}&sp=EgJAAQ%253D%253D", urlencoding::encode(query));
+    let end = limit.clamp(1, 30).to_string();
+    let out = run(&["--flat-playlist", "-J", "--no-warnings", "--playlist-end", &end, "--", &url])?;
+    Ok(parse_live(&out))
+}
+
 /// Parse `yt-dlp ytsearchN:q --flat-playlist -J`.
 pub fn parse_search(json: &str) -> Vec<Item> {
     let v: Value = serde_json::from_str(json).unwrap_or(Value::Null);
@@ -262,6 +310,8 @@ pub struct Fmt {
     pub abr: f32,
     pub tbr: f32,
     pub protocol: String,
+    /// HLS master playlist that lists every rendition (live streams).
+    pub manifest_url: Option<String>,
 }
 
 impl Fmt {
@@ -313,6 +363,7 @@ pub fn parse_formats(info: &Value) -> Vec<Fmt> {
                         abr: f["abr"].as_f64().unwrap_or(0.0) as f32,
                         tbr: f["tbr"].as_f64().unwrap_or(0.0) as f32,
                         protocol: f["protocol"].as_str().unwrap_or("").to_string(),
+                        manifest_url: f["manifest_url"].as_str().filter(|u| u.starts_with("http")).map(str::to_string),
                     })
                 })
                 .collect()
@@ -399,12 +450,18 @@ pub fn choose(formats: &[Fmt], policy: &HwPolicy, live: bool) -> std::result::Re
     if live {
         // Live streams arrive as muxed HLS: the tallest one the policy allows.
         let ceil = policy.allow.iter().map(|(f, c)| policy.ceiling(f).unwrap_or(*c)).max().unwrap_or(1080).min(1080);
-        let pick = formats
-            .iter()
-            .filter(|f| f.has_video() && f.has_audio() && f.protocol.starts_with("m3u8") && f.is_sdr())
-            .filter(|f| f.height <= ceil)
-            .max_by_key(|f| (f.height, f.tbr as i64));
-        return pick.map(|f| Choice { streams: Streams { video: f.url.clone(), audio: None }, video_id: f.id.clone(), audio_id: None, height: f.height, family: f.family().unwrap_or("h264").into() }).ok_or(Skip::NoPlayableVideo);
+        let hls = |f: &&Fmt| f.protocol.starts_with("m3u8") && f.is_sdr() && f.height <= ceil;
+        // A muxed rendition if there is one...
+        if let Some(f) = formats.iter().filter(|f| f.has_video() && f.has_audio()).filter(hls).max_by_key(|f| (f.height, f.tbr as i64)) {
+            return Ok(Choice { streams: Streams { video: f.url.clone(), audio: None }, video_id: f.id.clone(), audio_id: None, height: f.height, family: f.family().unwrap_or("h264").into() });
+        }
+        // ...otherwise YouTube serves video and audio renditions apart. Two live sources would drift, so hand
+        // the player the master manifest: one URL, and the HLS demuxer pairs the renditions and adapts.
+        let best = formats.iter().filter(|f| f.has_video()).filter(hls).filter(|f| f.family() == Some("h264")).max_by_key(|f| (f.height, f.tbr as i64));
+        return match (best, formats.iter().find_map(|f| f.manifest_url.clone())) {
+            (Some(b), Some(m)) => Ok(Choice { streams: Streams { video: m, audio: None }, video_id: b.id.clone(), audio_id: None, height: b.height, family: "h264".into() }),
+            _ => Err(Skip::NoPlayableVideo),
+        };
     }
 
     let videos: Vec<&Fmt> = formats.iter().filter(|f| f.has_video() && !f.has_audio() && f.protocol.starts_with("http")).collect();
@@ -546,6 +603,31 @@ mod tests {
     }
 
     #[test]
+    fn live_listing_keeps_only_streams_that_are_live_now() {
+        let j = r#"{"entries":[
+          {"id":"L1","title":"LIVE: News","live_status":"is_live","channel":"NBC News","concurrent_view_count":1098},
+          {"id":"U1","title":"Upcoming premiere","live_status":"is_upcoming","channel":"X"},
+          {"id":"V1","title":"An old recording","live_status":"not_live","channel":"X","duration":60},
+          {"id":"L2","title":"Quiet stream","live_status":"is_live","uploader":"Someone"},
+          {"title":"no id","live_status":"is_live"}]}"#;
+        let v = parse_live(j);
+        assert_eq!(v.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), vec!["yt:L1", "yt:L2"]);
+        assert!(v.iter().all(|i| i.live && i.kind == ItemKind::YouTube && i.runtime_secs.is_none()));
+        assert_eq!(v[0].overview, "NBC News · 1.1K watching");
+        assert_eq!(v[1].overview, "Someone · live now", "no viewer count reported");
+        assert!(parse_live("junk").is_empty() && parse_live("{}").is_empty());
+    }
+
+    #[test]
+    fn viewer_counts_read_naturally() {
+        assert_eq!(watching_label(0), "live now");
+        assert_eq!(watching_label(14), "14 watching");
+        assert_eq!(watching_label(1098), "1.1K watching");
+        assert_eq!(watching_label(2000), "2K watching");
+        assert_eq!(watching_label(1_250_000), "1.2M watching");
+    }
+
+    #[test]
     fn ids_round_trip_and_never_collide_with_server_ids() {
         assert_eq!(video_id(&item_id("abc")), Some("abc"));
         assert_eq!(video_id("fb16385248ad140d89c0853fcd73385b"), None);
@@ -561,7 +643,7 @@ mod tests {
     }
 
     fn fmt(id: &str, v: Option<&str>, a: Option<&str>, h: u32, dr: Option<&str>, abr: f32) -> Fmt {
-        Fmt { id: id.into(), url: format!("https://gv.example/{id}?expire=9000000000"), vcodec: v.map(str::to_string), acodec: a.map(str::to_string), height: h, fps: 30.0, dynamic_range: dr.map(str::to_string), abr, tbr: h as f32, protocol: "https".into() }
+        Fmt { id: id.into(), url: format!("https://gv.example/{id}?expire=9000000000"), vcodec: v.map(str::to_string), acodec: a.map(str::to_string), height: h, fps: 30.0, dynamic_range: dr.map(str::to_string), abr, tbr: h as f32, protocol: "https".into(), manifest_url: None }
     }
 
     /// A table shaped like a real YouTube video: separate streams, H.264 to 1080p, VP9 to 4K, an HDR 4K, audio.
@@ -649,6 +731,19 @@ mod tests {
         let ch = choose(&t, &HwPolicy::from_caps(&c, 0), true).unwrap();
         assert_eq!((ch.video_id.as_str(), ch.height, ch.streams.audio), ("96", 1080, None), "live is capped at 1080p");
         assert_eq!(choose(&table(), &HwPolicy::from_caps(&c, 0), true), Err(Skip::NoPlayableVideo), "no HLS in a normal video's table");
+    }
+
+    #[test]
+    fn live_with_separate_video_and_audio_renditions_uses_the_master_manifest() {
+        let c = caps(&["vah264dec"]);
+        // The shape YouTube really serves for a live stream: video-only and audio-only HLS renditions.
+        let m = |id: &str, v: Option<&str>, a: Option<&str>, h: u32| Fmt { protocol: "m3u8_native".into(), manifest_url: Some("https://m.example/master.m3u8".into()), ..fmt(id, v, a, h, if v.is_some() { Some("SDR") } else { None }, 0.0) };
+        let t = vec![m("233", None, Some("mp4a.40.2"), 0), m("269", Some("avc1.42c00b"), None, 144), m("311", Some("avc1.4d401f"), None, 720), m("312", Some("avc1.640028"), None, 1080), m("401", Some("av01.0.12M.08"), None, 2160)];
+        let ch = choose(&t, &HwPolicy::from_caps(&c, 0), true).unwrap();
+        assert_eq!((ch.streams.video.as_str(), ch.streams.audio.as_deref(), ch.height, ch.family.as_str()), ("https://m.example/master.m3u8", None, 1080, "h264"), "one manifest URL; H.264 up to the live ceiling");
+        // A manifest-less table cannot be played as live.
+        let no_manifest: Vec<Fmt> = t.iter().cloned().map(|mut f| { f.manifest_url = None; f }).collect();
+        assert_eq!(choose(&no_manifest, &HwPolicy::from_caps(&c, 0), true), Err(Skip::NoPlayableVideo));
     }
 
     #[test]

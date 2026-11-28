@@ -125,6 +125,8 @@ pub struct Item {
     /// Added to the library (unix seconds), 0 = unknown.
     pub added: i64,
     pub child_count: Option<u32>,
+    /// A live stream (YouTube Live): plays in live mode.
+    pub live: bool,
 }
 
 impl Item {

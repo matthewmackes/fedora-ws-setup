@@ -95,6 +95,15 @@ pub fn card(app: &Rc<App>, it: &Item) -> gtk::Button {
     let overlay = gtk::Overlay::new();
     overlay.set_child(Some(&spacer));
     overlay.add_overlay(&art);
+    if it.live {
+        let badge = chip("● LIVE");
+        badge.add_css_class("nv-live-badge");
+        badge.set_halign(gtk::Align::Start);
+        badge.set_valign(gtk::Align::Start);
+        badge.set_margin_start(6);
+        badge.set_margin_top(6);
+        overlay.add_overlay(&badge);
+    }
     if let Some(p) = it.progress() {
         let bar = gtk::ProgressBar::new();
         bar.set_fraction(p as f64);

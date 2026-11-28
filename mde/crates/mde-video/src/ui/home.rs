@@ -80,6 +80,16 @@ pub fn push_home(app: &Rc<App>) {
             }
         });
     }
+    // Developer hook (debug builds only): NV_DEV_YT_LIVE_PLAY="query" plays the first live stream found.
+    #[cfg(debug_assertions)]
+    if let Ok(q) = std::env::var("NV_DEV_YT_LIVE_PLAY") {
+        let app2 = app.clone();
+        super::bg(move || nv::youtube::live_now(&q, 3).ok().and_then(|v| v.into_iter().next()), move |it| {
+            if let Some(it) = it {
+                super::player_page::start_youtube(&app2, &it);
+            }
+        });
+    }
     // Developer hook (debug builds only): open on the Live tab.
     #[cfg(debug_assertions)]
     if std::env::var("NV_DEV_LIVE").is_ok() {

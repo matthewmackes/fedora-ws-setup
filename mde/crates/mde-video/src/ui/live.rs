@@ -76,6 +76,8 @@ pub struct LivePage {
     app: Rc<App>,
     grid: gtk::FlowBox,
     status: gtk::Box,
+    /// "YouTube Live" row above the Pluto grid.
+    yt_row: gtk::Box,
     query: RefCell<String>,
     category: RefCell<Option<String>>,
     cat_ids: RefCell<Vec<Option<String>>>,
@@ -107,6 +109,8 @@ pub fn build(app: &Rc<App>) -> Rc<LivePage> {
     note.set_wrap(true);
     col.append(&note);
 
+    let yt_row = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    col.append(&yt_row);
     let status = gtk::Box::new(gtk::Orientation::Vertical, 0);
     col.append(&status);
 
@@ -126,7 +130,7 @@ pub fn build(app: &Rc<App>) -> Rc<LivePage> {
     col.append(&scroller);
 
     let page = Rc::new(LivePage {
-        widget: col, loaded: Cell::new(false), app: app.clone(), grid: grid.clone(), status, query: RefCell::new(String::new()),
+        widget: col, loaded: Cell::new(false), app: app.clone(), grid: grid.clone(), status, yt_row, query: RefCell::new(String::new()),
         category: RefCell::new(None), cat_ids: RefCell::new(vec![None]), category_drop: drop.clone(),
     });
 
@@ -190,6 +194,15 @@ impl LivePage {
     pub fn ensure_loaded(self: &Rc<Self>) {
         if self.loaded.replace(true) {
             return;
+        }
+        // YouTube Live arrives on its own, so a slow or failing source never blocks the others.
+        if self.app.settings.borrow().youtube_enabled {
+            let this = self.clone();
+            bg(|| nv::youtube::live_now("live", 14).unwrap_or_default(), move |items| {
+                if let Some(shelf) = widgets::shelf(&this.app, "YouTube Live", &items) {
+                    this.yt_row.append(&shelf);
+                }
+            });
         }
         if !self.app.settings.borrow().pluto_enabled {
             self.show_status(Some(&widgets::state_view("network-wireless-symbolic", "Pluto TV is off", "Turn on \"Pluto TV channels\" in Settings to browse free live channels.", None)));

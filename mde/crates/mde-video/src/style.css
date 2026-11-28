@@ -32,3 +32,5 @@ window.nv-window, .nv-bg { background: #0b0d10; color: #f3f5f7; }
 .nv-tv .nv-card-title { font-size: 1.2rem; }
 .nv-tv .nv-title-2 { font-size: 1.6rem; }
 .nv-tv *:focus-visible { outline: 4px solid #e5484d; outline-offset: 3px; }
+
+.nv-live-badge { background: #e5484d; color: white; font-weight: 700; }

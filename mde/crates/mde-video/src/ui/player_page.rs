@@ -842,7 +842,7 @@ fn reports_to_server(app: &Rc<App>, item: &Item) -> bool {
 }
 
 fn is_live(item: &Item) -> bool {
-    item.kind == ItemKind::Channel
+    item.kind == ItemKind::Channel || item.live
 }
 
 fn report(app: &Rc<App>, v: &Rc<PlayerView>, kind: ReportKind, pos: u64, paused: bool) {

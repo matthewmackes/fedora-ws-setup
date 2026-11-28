@@ -143,6 +143,7 @@ pub fn item_from_json(v: &Value, backend_id: &str) -> Item {
             .unwrap_or_default(),
         added: parse_added(v),
         child_count: number("ChildCount"),
+        live: false,
     }
 }
 
