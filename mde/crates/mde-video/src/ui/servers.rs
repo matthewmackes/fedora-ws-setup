@@ -1,0 +1,180 @@
+//! Server picker (Network Neighbourhood + manual) and sign-in.
+
+use super::{bg, widgets, Active, App};
+use adw::prelude::*;
+use gtk4 as gtk;
+use libadwaita as adw;
+use nv::auth::{self, Connect};
+use nv::places::{self, Candidate, Origin};
+use std::rc::Rc;
+use std::sync::Arc;
+
+pub fn push_servers(app: &Rc<App>) {
+    let list = gtk::ListBox::new();
+    list.add_css_class("boxed-list");
+    list.set_selection_mode(gtk::SelectionMode::None);
+    list.set_margin_start(24);
+    list.set_margin_end(24);
+
+    let status = adw::StatusPage::new();
+    status.set_icon_name(Some("video-display-symbolic"));
+    status.set_title("Neighbourhood Video");
+    status.set_description(Some("Pick a media server on your network."));
+    let content = gtk::Box::new(gtk::Orientation::Vertical, 12);
+    content.append(&status);
+    content.append(&list);
+    let clamp = adw::Clamp::new();
+    clamp.set_maximum_size(640);
+    clamp.set_child(Some(&content));
+    let scroller = gtk::ScrolledWindow::new();
+    scroller.set_child(Some(&clamp));
+
+    let header = adw::HeaderBar::new();
+    let add = gtk::Button::from_icon_name("list-add-symbolic");
+    add.set_tooltip_text(Some("Add a server"));
+    header.pack_start(&add);
+    let refresh = gtk::Button::from_icon_name("view-refresh-symbolic");
+    refresh.set_tooltip_text(Some("Look again"));
+    header.pack_end(&refresh);
+    let tv = adw::ToolbarView::new();
+    tv.add_top_bar(&header);
+    tv.set_content(Some(&scroller));
+    let page = adw::NavigationPage::new(&tv, "Servers");
+    page.set_tag(Some("servers"));
+    app.nav.push(&page);
+
+    let reload: Rc<dyn Fn()> = {
+        let (app, list) = (app.clone(), list.clone());
+        Rc::new(move || fill(&app, &list))
+    };
+    reload();
+    let r = reload.clone();
+    refresh.connect_clicked(move |_| r());
+    let (app2, r2) = (app.clone(), reload.clone());
+    add.connect_clicked(move |_| add_dialog(&app2, r2.clone()));
+}
+
+fn fill(app: &Rc<App>, list: &gtk::ListBox) {
+    while let Some(c) = list.first_child() {
+        list.remove(&c);
+    }
+    list.append(&widgets::spinner_page("Looking for servers…"));
+    let (app, list) = (app.clone(), list.clone());
+    // Network Neighbourhood does the scanning; this only asks it (W712).
+    bg(places::discover, move |found| {
+        while let Some(c) = list.first_child() {
+            list.remove(&c);
+        }
+        if found.is_empty() {
+            list.append(&widgets::state_view("network-server-symbolic", "No servers found", "Add one with the + button, or let Network Neighbourhood scan your network.", None));
+        }
+        // Developer hook (debug builds only): sign in to the first saved server with a password from a file.
+        #[cfg(debug_assertions)]
+        if let (Ok(f), Some(first)) = (std::env::var("NV_DEV_PASSWORD_FILE"), found.iter().find(|c| c.origin == Origin::Saved)) {
+            if let Ok(pw) = std::fs::read_to_string(f) {
+                try_connect(&app, first.clone(), Some(pw.trim_end_matches(['\n', '\r']).to_string()), list.clone().upcast());
+            }
+        }
+        for c in found {
+            list.append(&row(&app, c));
+        }
+    });
+}
+
+fn row(app: &Rc<App>, c: Candidate) -> adw::ActionRow {
+    let r = adw::ActionRow::new();
+    r.set_title(&c.name);
+    let origin = match c.origin {
+        Origin::Saved => "Saved in Network Neighbourhood",
+        Origin::Discovered => "Found on your network",
+        Origin::Manual => "Added here",
+    };
+    r.set_subtitle(&format!("{} · {}", c.kind.label(), origin));
+    r.set_activatable(true);
+    r.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
+    let app = app.clone();
+    r.connect_activated(move |row| try_connect(&app, c.clone(), None, row.upcast_ref::<gtk::Widget>().clone()));
+    r
+}
+
+fn try_connect(app: &Rc<App>, c: Candidate, password: Option<String>, anchor: gtk::Widget) {
+    let store_dir = app.store_clone();
+    let cand = c.clone();
+    let pw = password.clone();
+    app.toast(&format!("Connecting to {}…", c.name));
+    let app2 = app.clone();
+    bg(move || auth::connect(&cand, pw.as_deref(), &store_dir), move |res| match res {
+        Ok(Connect::Ready(be)) => {
+            *app2.active.borrow_mut() = Some(Active { cand: c.clone(), be: Arc::new(be) });
+            app2.settings.borrow_mut().last_server = Some(c.id.clone());
+            app2.save_settings();
+            super::home::push_home(&app2);
+        }
+        Ok(Connect::NeedPassword) => password_dialog(&app2, c, anchor),
+        Err(e) => {
+            let wrong = matches!(e.downcast_ref::<mde_media_core::jellyfin::Error>(), Some(mde_media_core::jellyfin::Error::Unauthorized));
+            if wrong && password.is_some() {
+                app2.toast("Wrong user name or password");
+                password_dialog(&app2, c, anchor);
+            } else {
+                app2.toast(&format!("Could not connect: {e:#}"));
+            }
+        }
+    });
+}
+
+fn password_dialog(app: &Rc<App>, c: Candidate, anchor: gtk::Widget) {
+    let d = adw::AlertDialog::new(Some(&format!("Sign in to {}", c.name)), Some(&c.base_url));
+    let user = gtk::Entry::builder().placeholder_text("User name").text(&c.username).build();
+    let pass = gtk::PasswordEntry::builder().placeholder_text("Password").show_peek_icon(true).build();
+    let col = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    col.append(&user);
+    col.append(&pass);
+    d.set_extra_child(Some(&col));
+    d.add_responses(&[("cancel", "Cancel"), ("ok", "Sign in")]);
+    d.set_response_appearance("ok", adw::ResponseAppearance::Suggested);
+    d.set_default_response(Some("ok"));
+    let app2 = app.clone();
+    let (u, p) = (user.clone(), pass.clone());
+    d.connect_response(None, move |_, id| {
+        if id == "ok" {
+            let mut c2 = c.clone();
+            c2.username = u.text().to_string();
+            try_connect(&app2, c2, Some(p.text().to_string()), anchor.clone());
+        }
+    });
+    d.present(Some(&app.window));
+}
+
+fn add_dialog(app: &Rc<App>, reload: Rc<dyn Fn()>) {
+    let d = adw::AlertDialog::new(Some("Add a server"), Some("Jellyfin address, for example 192.168.1.20:8096"));
+    let url = gtk::Entry::builder().placeholder_text("Address").build();
+    let name = gtk::Entry::builder().placeholder_text("Name (optional)").build();
+    let col = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    col.append(&url);
+    col.append(&name);
+    d.set_extra_child(Some(&col));
+    d.add_responses(&[("cancel", "Cancel"), ("ok", "Add")]);
+    d.set_response_appearance("ok", adw::ResponseAppearance::Suggested);
+    d.connect_response(None, move |_, id| {
+        if id != "ok" || url.text().trim().is_empty() {
+            return;
+        }
+        let base = mde_media_core::jellyfin::normalize_http_url(url.text().as_str());
+        let mut list = places::load_manual();
+        list.push(Candidate {
+            id: format!("manual:{base}"),
+            name: if name.text().is_empty() { base.clone() } else { name.text().to_string() },
+            kind: mde_media_core::model::BackendKind::Jellyfin,
+            base_url: base,
+            username: String::new(),
+            origin: Origin::Manual,
+            credential_file: String::new(),
+            credential_scope: String::new(),
+            reachable: None,
+        });
+        let _ = places::save_manual(&list);
+        reload();
+    });
+    d.present(Some(&app.window));
+}

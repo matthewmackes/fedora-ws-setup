@@ -1,0 +1,216 @@
+//! Home: hero billboard + shelves (W720).
+
+use super::{bg, widgets, App};
+use adw::prelude::*;
+use gtk::glib;
+use gtk4 as gtk;
+use libadwaita as adw;
+use nv::backend::VideoBackend;
+use nv::model::*;
+use std::rc::Rc;
+use std::time::Duration;
+
+struct HomeData {
+    resume: Vec<Item>,
+    next_up: Vec<Item>,
+    latest: Vec<(String, Vec<Item>)>,
+    favourites: Vec<Item>,
+    error: Option<String>,
+}
+
+fn fetch(be: std::sync::Arc<nv::backend::JellyfinVideo>) -> HomeData {
+    let mut d = HomeData { resume: vec![], next_up: vec![], latest: vec![], favourites: vec![], error: None };
+    let libs = match be.libraries() {
+        Ok(l) => l,
+        Err(e) => {
+            d.error = Some(format!("{e:#}"));
+            return d;
+        }
+    };
+    d.resume = be.resume(16).unwrap_or_default();
+    d.next_up = be.next_up(16).unwrap_or_default();
+    for l in &libs {
+        if let Ok(items) = be.latest(&l.id, 20) {
+            d.latest.push((format!("Recently added to {}", l.name), items));
+        }
+    }
+    d.favourites = be
+        .items(&ItemQuery { favourites_only: true, kinds: vec![ItemKind::Movie, ItemKind::Series], limit: 20, ..Default::default() })
+        .map(|p| p.items)
+        .unwrap_or_default();
+    d
+}
+
+pub fn push_home(app: &Rc<App>) {
+    let active = app.backend().expect("signed in");
+    let body = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    body.append(&widgets::spinner_page("Loading your library…"));
+    let scroller = gtk::ScrolledWindow::new();
+    scroller.set_child(Some(&body));
+    scroller.set_vexpand(true);
+
+    let header = adw::HeaderBar::new();
+    header.set_show_back_button(true);
+    let search = gtk::Button::from_icon_name("system-search-symbolic");
+    search.set_tooltip_text(Some("Search"));
+    header.pack_end(&search);
+    let menu = gtk::Button::from_icon_name("emblem-system-symbolic");
+    menu.set_tooltip_text(Some("Settings"));
+    header.pack_end(&menu);
+    let tv = adw::ToolbarView::new();
+    tv.add_top_bar(&header);
+    tv.set_content(Some(&scroller));
+    let page = adw::NavigationPage::new(&tv, &active.cand.name);
+    page.set_tag(Some("home"));
+    app.nav.push(&page);
+
+    let a = app.clone();
+    search.connect_clicked(move |_| super::detail::push_search(&a));
+    let a = app.clone();
+    menu.connect_clicked(move |_| super::player_page::settings_dialog(&a));
+
+    load(app, &body);
+}
+
+fn load(app: &Rc<App>, body: &gtk::Box) {
+    let be = app.backend().unwrap().be;
+    let (app, body) = (app.clone(), body.clone());
+    bg(move || fetch(be), move |d| {
+        while let Some(c) = body.first_child() {
+            body.remove(&c);
+        }
+        if let Some(err) = d.error {
+            let (a2, b2) = (app.clone(), body.clone());
+            body.append(&widgets::state_view("network-error-symbolic", "Can't reach the server", &err, Some(("Try again", Box::new(move || {
+                while let Some(c) = b2.first_child() { b2.remove(&c); }
+                b2.append(&widgets::spinner_page("Loading your library…"));
+                load(&a2, &b2);
+            })))));
+            return;
+        }
+        // Hero: first resume item, else newest of the first shelf, preferring one with a backdrop.
+        let hero_pool: Vec<&Item> = d.resume.iter().chain(d.latest.iter().flat_map(|(_, v)| v.iter())).filter(|i| i.backdrop_count > 0 || i.series_id.is_some()).take(5).collect();
+        if !hero_pool.is_empty() {
+            body.append(&hero(&app, hero_pool.into_iter().cloned().collect()));
+        }
+        let col = gtk::Box::new(gtk::Orientation::Vertical, 24);
+        col.set_margin_top(12);
+        col.set_margin_bottom(36);
+        let shelves: Vec<(String, &Vec<Item>)> = vec![
+            ("Continue Watching".into(), &d.resume),
+            ("Next Up".into(), &d.next_up),
+            ("My List".into(), &d.favourites),
+        ];
+        for (t, items) in shelves {
+            if let Some(s) = widgets::shelf(&app, &t, items) {
+                col.append(&s);
+            }
+        }
+        for (t, items) in &d.latest {
+            if let Some(s) = widgets::shelf(&app, t, items) {
+                col.append(&s);
+            }
+        }
+        if col.first_child().is_none() {
+            col.append(&widgets::state_view("folder-videos-symbolic", "Nothing here yet", "This server has no video libraries for your user.", None));
+        }
+        body.append(&col);
+
+        // Developer hook (debug builds only): auto-play the first movie to exercise the player.
+        #[cfg(debug_assertions)]
+        if std::env::var("NV_DEV_PLAY").is_ok() {
+            if let Some(m) = d.latest.iter().flat_map(|(_, v)| v.iter()).find(|i| i.kind == ItemKind::Movie) {
+                super::detail::play_item(&app, m, Some(0));
+            }
+        }
+    });
+}
+
+/// Rotating billboard: backdrop, title, meta, Play / More info. Pauses on hover.
+fn hero(app: &Rc<App>, items: Vec<Item>) -> gtk::Overlay {
+    let overlay = gtk::Overlay::new();
+    overlay.add_css_class("nv-hero");
+    let backdrop = widgets::art_picture(-1, 420);
+    backdrop.set_hexpand(true);
+    overlay.set_child(Some(&backdrop));
+    let scrim = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    scrim.add_css_class("nv-hero-scrim");
+    overlay.add_overlay(&scrim);
+
+    let info = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    info.set_valign(gtk::Align::End);
+    info.set_halign(gtk::Align::Start);
+    info.set_margin_start(48);
+    info.set_margin_bottom(36);
+    info.set_width_request(560);
+    let title = widgets::label("", &["nv-title-1"]);
+    title.set_wrap(true);
+    let meta = widgets::label("", &["nv-dim"]);
+    let over = widgets::label("", &[]);
+    over.set_wrap(true);
+    over.set_lines(3);
+    over.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+    let play = gtk::Button::with_label("▶  Play");
+    play.add_css_class("nv-play");
+    let more = gtk::Button::with_label("More info");
+    more.add_css_class("nv-secondary");
+    buttons.append(&play);
+    buttons.append(&more);
+    info.append(&title);
+    info.append(&meta);
+    info.append(&over);
+    info.append(&buttons);
+    overlay.add_overlay(&info);
+
+    let current: Rc<std::cell::Cell<usize>> = Rc::new(std::cell::Cell::new(0));
+    let items = Rc::new(items);
+    let show = {
+        let (app, items, backdrop, title, meta, over, play) = (app.clone(), items.clone(), backdrop.clone(), title.clone(), meta.clone(), over.clone(), play.clone());
+        Rc::new(move |i: usize| {
+            let it = &items[i % items.len()];
+            title.set_text(&it.display_title());
+            meta.set_text(&widgets::meta_line(it));
+            over.set_text(&it.overview);
+            play.set_label(if it.resume_secs > 0 { "▶  Resume" } else { "▶  Play" });
+            if let Some(a) = app.backend() {
+                widgets::load_art(a.be.image_url_for(it, "Backdrop", 720).or_else(|| a.be.image_url_for(it, "Primary", 720)), &backdrop);
+            }
+        })
+    };
+    show(0);
+    let (a, it, sh) = (app.clone(), items.clone(), current.clone());
+    play.connect_clicked(move |_| {
+        let i = sh.get() % it.len();
+        super::detail::play_item(&a, &it[i], None);
+    });
+    let (a, it, sh) = (app.clone(), items.clone(), current.clone());
+    more.connect_clicked(move |_| {
+        let i = sh.get() % it.len();
+        super::detail::push_detail(&a, &it[i]);
+    });
+
+    // Rotate every 12 s unless the pointer is over the hero or motion is reduced.
+    let hovering = Rc::new(std::cell::Cell::new(false));
+    let motion = gtk::EventControllerMotion::new();
+    let h = hovering.clone();
+    motion.connect_enter(move |_, _, _| h.set(true));
+    let h = hovering.clone();
+    motion.connect_leave(move |_| h.set(false));
+    overlay.add_controller(motion);
+    if items.len() > 1 && !app.settings.borrow().reduced_motion {
+        let (cur, show, hovering) = (current.clone(), show.clone(), hovering.clone());
+        let weak = overlay.downgrade();
+        glib::timeout_add_local(Duration::from_secs(12), move || {
+            if weak.upgrade().is_none() {
+                return glib::ControlFlow::Break;
+            }
+            if !hovering.get() {
+                cur.set(cur.get() + 1);
+                show(cur.get());
+            }
+            glib::ControlFlow::Continue
+        });
+    }
+    overlay
+}

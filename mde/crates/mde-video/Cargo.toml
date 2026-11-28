@@ -1,0 +1,44 @@
+[package]
+name = "mde-video"
+version.workspace = true
+edition.workspace = true
+license = "AGPL-3.0-or-later"
+description = "Neighbourhood Video — Netflix-style LAN video client for Jellyfin and DLNA"
+authors.workspace = true
+
+[lib]
+name = "nv"
+path = "src/lib.rs"
+
+[[bin]]
+name = "neighbourhood-video"
+path = "src/main.rs"
+
+[dependencies]
+mde-media-core = { path = "../mde-media-core", features = ["gst", "mpris"] }
+anyhow = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+dirs = { workspace = true }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
+ureq = { version = "2", features = ["json"] }
+url = "2"
+urlencoding = "2"
+rusqlite = { version = "0.32", features = ["bundled"] }
+parking_lot = "0.12"
+zbus = "5"
+hostname = "0.4"
+sha2 = "0.10"
+hex = "0.4"
+gtk4 = { version = "0.9", features = ["v4_14"] }
+libadwaita = { version = "0.7", features = ["v1_5"] }
+glib = "0.20"
+gio = "0.20"
+gstreamer = "0.23"
+gstreamer-video = "0.23"
+gst-plugin-gtk4 = "0.13"
+
+[dev-dependencies]
+tempfile = "3"

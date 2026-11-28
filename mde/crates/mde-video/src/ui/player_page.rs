@@ -1,0 +1,917 @@
+//! The player: overlay controls, tracks, skip intro, progress reporting, PiP, settings.
+
+use super::remote::Command;
+use super::{bg, widgets, App};
+use adw::prelude::*;
+use gtk::{gdk, glib};
+use gtk4 as gtk;
+use libadwaita as adw;
+use mde_media_core::model::TranscodeMode;
+use nv::backend::{PlayOpts, PlaySession, VideoBackend};
+use nv::model::*;
+use nv::player::{PlayState, PlayerEvent};
+use nv::session::{self, is_watched, should_report, PendingReport, ReportKind};
+use nv::settings::{SubtitleMode, QUALITY_PRESETS};
+use nv::subs;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::time::Duration;
+
+/// Per-playback state.
+struct Playback {
+    item: Item,
+    plan: PlaybackPlan,
+    session: PlaySession,
+    start_secs: u64,
+    prerolled: bool,
+    started: bool,
+    last_report: Option<u64>,
+    segments: Vec<Segment>,
+    retried_transcode: bool,
+    ended: bool,
+}
+
+pub struct PlayerView {
+    page: adw::NavigationPage,
+    root: gtk::Overlay,
+    title: gtk::Label,
+    play_btn: gtk::Button,
+    scrub: gtk::Scale,
+    elapsed: gtk::Label,
+    remaining: gtk::Label,
+    volume: gtk::Scale,
+    tracks_btn: gtk::MenuButton,
+    controls: gtk::Box,
+    topbar: gtk::Box,
+    skip: gtk::Button,
+    spinner: gtk::Spinner,
+    stats: gtk::Label,
+    pb: RefCell<Option<Playback>>,
+    last_motion: Cell<i64>,
+    /// Bumped per playback so old timers stop themselves.
+    generation: Cell<u64>,
+    pip: RefCell<Option<gtk::Window>>,
+    dragging: Cell<bool>,
+}
+
+fn now_ms() -> i64 {
+    glib::monotonic_time() / 1000
+}
+
+fn icon_btn(name: &str, tip: &str) -> gtk::Button {
+    let b = gtk::Button::from_icon_name(name);
+    b.add_css_class("nv-osd-btn");
+    b.add_css_class("flat");
+    b.set_tooltip_text(Some(tip));
+    b
+}
+
+impl PlayerView {
+    fn build(app: &Rc<App>) -> Rc<Self> {
+        let picture = gtk::Picture::new();
+        picture.set_paintable(Some(&app.paintable));
+        picture.set_content_fit(gtk::ContentFit::Contain);
+        picture.set_hexpand(true);
+        picture.set_vexpand(true);
+        picture.add_css_class("nv-bg");
+        let root = gtk::Overlay::new();
+        root.set_child(Some(&picture));
+        root.add_css_class("nv-bg");
+
+        // top bar
+        let topbar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        topbar.add_css_class("nv-topbar");
+        topbar.set_valign(gtk::Align::Start);
+        let back = icon_btn("go-previous-symbolic", "Back");
+        let title = widgets::label("", &["nv-title-2"]);
+        title.set_hexpand(true);
+        title.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        topbar.append(&back);
+        topbar.append(&title);
+        let tracks_btn = gtk::MenuButton::new();
+        tracks_btn.set_icon_name("media-view-subtitles-symbolic");
+        tracks_btn.add_css_class("nv-osd-btn");
+        tracks_btn.set_tooltip_text(Some("Audio and subtitles"));
+        topbar.append(&tracks_btn);
+        let pip_btn = icon_btn("view-restore-symbolic", "Picture-in-picture (P)");
+        topbar.append(&pip_btn);
+        root.add_overlay(&topbar);
+
+        // bottom controls
+        let controls = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        controls.add_css_class("nv-controls");
+        controls.set_valign(gtk::Align::End);
+        let scrub = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 1.0, 0.001);
+        scrub.set_draw_value(false);
+        scrub.add_css_class("nv-scrub");
+        scrub.set_hexpand(true);
+        controls.append(&scrub);
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        let play_btn = icon_btn("media-playback-start-symbolic", "Play / pause (Space)");
+        let back10 = icon_btn("media-seek-backward-symbolic", "Back 10 s (←)");
+        let fwd30 = icon_btn("media-seek-forward-symbolic", "Forward 30 s (→)");
+        let next = icon_btn("media-skip-forward-symbolic", "Next episode (N)");
+        let elapsed = widgets::label("0:00", &["nv-dim"]);
+        let remaining = widgets::label("-0:00", &["nv-dim"]);
+        remaining.set_hexpand(true);
+        remaining.set_halign(gtk::Align::End);
+        let mute = icon_btn("audio-volume-high-symbolic", "Mute (M)");
+        let volume = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 1.0, 0.02);
+        volume.set_draw_value(false);
+        volume.set_width_request(110);
+        volume.set_value(app.player.volume().min(1.0));
+        let fs = icon_btn("view-fullscreen-symbolic", "Fullscreen (F)");
+        for w in [play_btn.upcast_ref::<gtk::Widget>(), back10.upcast_ref(), fwd30.upcast_ref(), next.upcast_ref(), elapsed.upcast_ref(), remaining.upcast_ref(), mute.upcast_ref(), volume.upcast_ref(), fs.upcast_ref()] {
+            row.append(w);
+        }
+        controls.append(&row);
+        root.add_overlay(&controls);
+
+        let skip = gtk::Button::with_label("Skip Intro");
+        skip.add_css_class("nv-skip");
+        skip.set_halign(gtk::Align::End);
+        skip.set_valign(gtk::Align::End);
+        skip.set_margin_end(32);
+        skip.set_margin_bottom(120);
+        skip.set_visible(false);
+        root.add_overlay(&skip);
+
+        let spinner = gtk::Spinner::new();
+        spinner.set_halign(gtk::Align::Center);
+        spinner.set_valign(gtk::Align::Center);
+        spinner.set_size_request(56, 56);
+        root.add_overlay(&spinner);
+
+        let stats = gtk::Label::new(None);
+        stats.add_css_class("nv-stats");
+        stats.set_halign(gtk::Align::Start);
+        stats.set_valign(gtk::Align::Start);
+        stats.set_margin_start(24);
+        stats.set_margin_top(84);
+        stats.set_visible(false);
+        root.add_overlay(&stats);
+
+        let page = adw::NavigationPage::new(&root, "Player");
+        page.set_tag(Some("player"));
+
+        let v = Rc::new(PlayerView {
+            page, root: root.clone(), title, play_btn: play_btn.clone(), scrub: scrub.clone(), elapsed, remaining, volume: volume.clone(), tracks_btn,
+            controls, topbar, skip: skip.clone(), spinner, stats,
+            pb: RefCell::new(None), last_motion: Cell::new(now_ms()), generation: Cell::new(0), pip: RefCell::new(None), dragging: Cell::new(false),
+        });
+
+        // --- wiring ---
+        let (a, vv) = (app.clone(), v.clone());
+        back.connect_clicked(move |_| leave(&a, &vv));
+        let a = app.clone();
+        play_btn.connect_clicked(move |_| toggle_play(&a));
+        let a = app.clone();
+        back10.connect_clicked(move |_| seek_by(&a, -10.0));
+        let a = app.clone();
+        fwd30.connect_clicked(move |_| seek_by(&a, 30.0));
+        let a = app.clone();
+        next.connect_clicked(move |_| play_adjacent(&a, 1));
+        let a = app.clone();
+        mute.connect_clicked(move |b| {
+            let m = !a.player.is_muted();
+            a.player.set_mute(m);
+            b.set_icon_name(if m { "audio-volume-muted-symbolic" } else { "audio-volume-high-symbolic" });
+        });
+        let a = app.clone();
+        volume.connect_value_changed(move |s| a.player.set_volume(s.value()));
+        let a = app.clone();
+        fs.connect_clicked(move |_| toggle_fullscreen(&a));
+        let a = app.clone();
+        pip_btn.connect_clicked(move |_| open_pip(&a));
+
+        // scrubbing (user-driven only: change-value is not emitted by set_value)
+        let (a, vv) = (app.clone(), v.clone());
+        scrub.connect_change_value(move |_, _, val| {
+            let dur = a.player.duration_secs().unwrap_or(0.0);
+            let _ = a.player.seek_secs((val.clamp(0.0, 1.0)) * dur);
+            vv.dragging.set(false);
+            glib::Propagation::Proceed
+        });
+
+        // skip intro / credits
+        let (a, vv) = (app.clone(), v.clone());
+        skip.connect_clicked(move |_| {
+            let seg = vv.pb.borrow().as_ref().and_then(|p| current_segment(p, a.player.position_secs()));
+            if let Some(s) = seg {
+                let _ = a.player.seek_secs(s.end_secs);
+            }
+        });
+
+        // reveal controls on motion
+        let motion = gtk::EventControllerMotion::new();
+        let vv = v.clone();
+        motion.connect_motion(move |_, _, _| {
+            vv.last_motion.set(now_ms());
+            vv.set_controls_visible(true);
+        });
+        root.add_controller(motion);
+
+        // double-click fullscreen, single click play/pause
+        let g = gtk::GestureClick::new();
+        let (a, last) = (app.clone(), Rc::new(Cell::new(0i64)));
+        g.connect_released(move |_, n, _, _| {
+            if n >= 2 {
+                last.set(0);
+                toggle_fullscreen(&a);
+            } else {
+                let stamp = now_ms();
+                last.set(stamp);
+                let (a2, last2) = (a.clone(), last.clone());
+                glib::timeout_add_local_once(Duration::from_millis(280), move || {
+                    if last2.get() == stamp {
+                        toggle_play(&a2);
+                    }
+                });
+            }
+        });
+        picture.add_controller(g);
+
+        // keyboard
+        let key = gtk::EventControllerKey::new();
+        let (a, vv) = (app.clone(), v.clone());
+        key.connect_key_pressed(move |_, k, _, mods| {
+            if a.nav.visible_page().as_ref() != Some(&vv.page) {
+                return glib::Propagation::Proceed;
+            }
+            let shift = mods.contains(gdk::ModifierType::SHIFT_MASK);
+            match k {
+                gdk::Key::space | gdk::Key::k => toggle_play(&a),
+                gdk::Key::Left | gdk::Key::j => seek_by(&a, if shift { -60.0 } else { -10.0 }),
+                gdk::Key::Right | gdk::Key::l => seek_by(&a, if shift { 60.0 } else { 10.0 }),
+                gdk::Key::Up => a.player.set_volume(a.player.volume() + 0.05),
+                gdk::Key::Down => a.player.set_volume(a.player.volume() - 0.05),
+                gdk::Key::m => a.player.set_mute(!a.player.is_muted()),
+                gdk::Key::f => toggle_fullscreen(&a),
+                gdk::Key::n => play_adjacent(&a, 1),
+                gdk::Key::p => open_pip(&a),
+                gdk::Key::i => vv.stats.set_visible(!vv.stats.is_visible()),
+                gdk::Key::c => cycle_subtitles(&a, &vv),
+                gdk::Key::Escape => {
+                    if a.window.is_fullscreen() {
+                        a.window.set_fullscreened(false);
+                    } else {
+                        leave(&a, &vv);
+                    }
+                }
+                _ => return glib::Propagation::Proceed,
+            }
+            glib::Propagation::Stop
+        });
+        app.window.add_controller(key);
+        v
+    }
+
+    fn set_controls_visible(&self, on: bool) {
+        self.controls.set_visible(on);
+        self.topbar.set_visible(on);
+        self.root.set_cursor_from_name(if on { None } else { Some("none") });
+    }
+}
+
+fn current_segment(p: &Playback, pos: f64) -> Option<Segment> {
+    p.segments.iter().copied().find(|s| matches!(s.kind, SegmentKind::Intro | SegmentKind::Outro | SegmentKind::Recap) && pos >= s.start_secs && pos < s.end_secs - 1.0)
+}
+
+fn toggle_play(app: &Rc<App>) {
+    let _ = if app.player.state() == PlayState::Playing { app.player.pause() } else { app.player.play() };
+}
+
+fn seek_by(app: &Rc<App>, delta: f64) {
+    let dur = app.player.duration_secs().unwrap_or(f64::MAX);
+    let _ = app.player.seek_secs((app.player.position_secs() + delta).clamp(0.0, dur - 0.5));
+}
+
+fn toggle_fullscreen(app: &Rc<App>) {
+    app.window.set_fullscreened(!app.window.is_fullscreen());
+}
+
+/// Entry point: ask the server how to play, then show the player.
+pub fn start(app: &Rc<App>, item: &Item, start_secs: u64) {
+    start_inner(app, item, start_secs, false);
+}
+
+fn start_inner(app: &Rc<App>, item: &Item, start_secs: u64, force_transcode: bool) {
+    let Some(a) = app.backend() else { return };
+    let st = app.settings.borrow().clone();
+    let opts = PlayOpts {
+        mode: if force_transcode { TranscodeMode::Transcode } else { st.mode },
+        max_bitrate: st.max_bitrate(),
+        start_secs: 0,
+        audio_index: None,
+        subtitle_index: None,
+    };
+    let (be, profile, id) = (a.be.clone(), app.profile.clone(), item.id.clone());
+    app.toast(&format!("Starting {}…", item.display_title()));
+    let (app2, item2) = (app.clone(), item.clone());
+    bg(move || {
+        let plan = be.playback_info(&id, &profile, &opts).map_err(|e| format!("{e:#}"))?;
+        let segs = be.segments(&id).unwrap_or_default();
+        Ok::<_, String>((plan, segs))
+    }, move |res| match res {
+        Ok((plan, segs)) => begin(&app2, item2, plan, segs, start_secs, force_transcode),
+        Err(e) => app2.toast(&format!("Can't play this: {e}")),
+    });
+}
+
+fn begin(app: &Rc<App>, item: Item, plan: PlaybackPlan, segments: Vec<Segment>, start_secs: u64, retried: bool) {
+    let a = app.backend().unwrap();
+    // A previous playback (e.g. autoplay) must be reported before this one replaces it.
+    finish_playback(app, false);
+
+    let view = {
+        let mut slot = app.player_view.borrow_mut();
+        slot.get_or_insert_with(|| PlayerView::build(app)).clone()
+    };
+    if app.nav.visible_page().as_ref() != Some(&view.page) {
+        app.nav.push(&view.page);
+    }
+    view.title.set_text(&item.display_title());
+    view.spinner.set_spinning(true);
+    view.generation.set(view.generation.get() + 1);
+    let gen = view.generation.get();
+    view.set_controls_visible(true);
+
+    // Subtitle / audio defaults from preferences.
+    let st = app.settings.borrow().clone();
+    let audio_pick = subs::pick_audio(&plan.audio, &st.audio_lang, st.prefer_audio_description);
+    let audio_lang = plan.audio.iter().find(|t| Some(t.index) == audio_pick).and_then(|t| t.language.clone());
+    let sub_pick = subs::pick_subtitle(&plan.subtitles, st.subtitle_mode, &st.subtitle_lang, audio_lang.as_deref());
+    let sub = sub_pick.and_then(|i| plan.subtitles.iter().find(|s| s.index == i)).cloned();
+
+    app.player.set_uri(&plan.url);
+    if let Some(url) = sub.as_ref().and_then(|s| s.external_url.clone()) {
+        app.player.set_suburi(&url);
+    }
+    app.player.set_night_mode(st.night_mode);
+    let _ = app.player.pause();
+
+    let session = PlaySession { item_id: item.id.clone(), media_source_id: plan.media_source_id.clone(), play_session_id: plan.play_session_id.clone(), method: plan.method };
+    {
+        let mut n = app.now.lock();
+        n.title = item.display_title();
+        n.subtitle = item.series_name.clone().unwrap_or_default();
+        n.item_id = item.id.clone();
+        n.duration_secs = plan.runtime_secs.map(|d| d as f64);
+        n.art_file = None;
+    }
+    build_tracks_menu(app, &view, &plan, audio_pick, sub.as_ref().map(|s| s.index));
+    view.scrub.set_value(0.0);
+    *view.pb.borrow_mut() = Some(Playback {
+        item, plan, session, start_secs, prerolled: false, started: false, last_report: None, segments,
+        retried_transcode: retried, ended: false,
+    });
+    let _ = a;
+
+    // The heartbeat: events, UI, progress reports. Stops when a newer playback starts.
+    let (app2, view2) = (app.clone(), view.clone());
+    glib::timeout_add_local(Duration::from_millis(250), move || {
+        if view2.generation.get() != gen {
+            return glib::ControlFlow::Break;
+        }
+        tick(&app2, &view2);
+        glib::ControlFlow::Continue
+    });
+}
+
+fn tick(app: &Rc<App>, v: &Rc<PlayerView>) {
+    for ev in app.player.poll_events() {
+        match ev {
+            PlayerEvent::State(PlayState::Paused) => on_paused(app, v),
+            PlayerEvent::State(PlayState::Playing) => on_playing(app, v),
+            PlayerEvent::Buffering(p) => v.spinner.set_spinning(p < 100),
+            PlayerEvent::Error(e) => {
+                on_error(app, v, &e);
+                return;
+            }
+            PlayerEvent::Eos => {
+                on_eos(app, v);
+                return;
+            }
+            _ => {}
+        }
+    }
+    let pos = app.player.position_secs();
+    let dur = app.player.duration_secs().or_else(|| v.pb.borrow().as_ref().and_then(|p| p.plan.runtime_secs.map(|d| d as f64))).unwrap_or(0.0);
+    if dur > 0.0 && !v.dragging.get() {
+        v.scrub.set_value((pos / dur).clamp(0.0, 1.0));
+    }
+    v.elapsed.set_text(&session::format_clock(pos as u64));
+    v.remaining.set_text(&format!("-{}", session::format_clock((dur - pos).max(0.0) as u64)));
+    v.play_btn.set_icon_name(if app.player.state() == PlayState::Playing { "media-playback-pause-symbolic" } else { "media-playback-start-symbolic" });
+    app.now.lock().duration_secs = Some(dur);
+
+    // auto-hide controls
+    if app.player.state() == PlayState::Playing && now_ms() - v.last_motion.get() > 3000 {
+        v.set_controls_visible(false);
+    }
+
+    // skip intro / credits
+    let (seg, autoskip) = {
+        let pb = v.pb.borrow();
+        (pb.as_ref().and_then(|p| current_segment(p, pos)), app.settings.borrow().auto_skip_intro)
+    };
+    match seg {
+        Some(s) => {
+            v.skip.set_label(match s.kind { SegmentKind::Intro => "Skip Intro", SegmentKind::Recap => "Skip Recap", _ => "Skip Credits" });
+            v.skip.set_visible(true);
+            if autoskip && s.kind == SegmentKind::Intro {
+                let _ = app.player.seek_secs(s.end_secs);
+            }
+        }
+        None => v.skip.set_visible(false),
+    }
+
+    // progress report every 10 s while playing
+    let due = {
+        let pb = v.pb.borrow();
+        pb.as_ref().map(|p| p.started && should_report(p.last_report, pos as u64, false)).unwrap_or(false)
+    };
+    if due && app.player.state() == PlayState::Playing {
+        report(app, v, ReportKind::Progress, pos as u64, false);
+    }
+
+    if v.stats.is_visible() {
+        v.stats.set_text(&stats_text(app, v, pos, dur));
+    }
+}
+
+fn stats_text(app: &Rc<App>, v: &Rc<PlayerView>, pos: f64, dur: f64) -> String {
+    let pb = v.pb.borrow();
+    let Some(p) = pb.as_ref() else { return String::new() };
+    let m = &p.item.media;
+    format!(
+        "Method   {:?}{}\nContainer {}\nVideo    {} {}\nAudio    {} {}ch\nDecode   {}\nBuffer   {}\nTime     {:.1} / {:.1} s",
+        p.plan.method,
+        if p.plan.transcode_reasons.is_empty() { String::new() } else { format!(" ({})", p.plan.transcode_reasons.join(", ")) },
+        p.plan.container.clone().unwrap_or_default(),
+        m.video_codec.clone().unwrap_or_default(),
+        m.resolution_label().unwrap_or(""),
+        m.audio_codec.clone().unwrap_or_default(),
+        m.channels.unwrap_or(0),
+        if app.player.hw_decode() { "hardware (VA-API)" } else { "software" },
+        if app.player.is_buffering() { "buffering" } else { "ok" },
+        pos,
+        dur,
+    )
+}
+
+fn on_paused(app: &Rc<App>, v: &Rc<PlayerView>) {
+    // Preroll done: jump to the resume point, then play.
+    let start = {
+        let mut pb = v.pb.borrow_mut();
+        let Some(p) = pb.as_mut() else { return };
+        if p.prerolled {
+            return;
+        }
+        p.prerolled = true;
+        p.start_secs
+    };
+    if start > 0 {
+        let _ = app.player.seek_secs(start as f64);
+    }
+    let _ = app.player.play();
+}
+
+fn on_playing(app: &Rc<App>, v: &Rc<PlayerView>) {
+    v.spinner.set_spinning(false);
+    let first = {
+        let mut pb = v.pb.borrow_mut();
+        match pb.as_mut() {
+            Some(p) if !p.started => {
+                p.started = true;
+                true
+            }
+            _ => false,
+        }
+    };
+    if first {
+        report(app, v, ReportKind::Start, app.player.position_secs() as u64, false);
+        // Select defaults now that streams exist.
+        apply_default_tracks(app, v);
+    }
+}
+
+fn apply_default_tracks(app: &Rc<App>, v: &Rc<PlayerView>) {
+    let st = app.settings.borrow().clone();
+    let pb = v.pb.borrow();
+    let Some(p) = pb.as_ref() else { return };
+    if let Some(i) = subs::pick_audio(&p.plan.audio, &st.audio_lang, st.prefer_audio_description) {
+        if let Some(pos) = p.plan.audio.iter().position(|t| t.index == i) {
+            if (pos as i32) < app.player.n_audio() {
+                app.player.select_audio(pos as i32);
+            }
+        }
+    }
+    let audio_lang = subs::pick_audio(&p.plan.audio, &st.audio_lang, false).and_then(|i| p.plan.audio.iter().find(|t| t.index == i)).and_then(|t| t.language.clone());
+    match subs::pick_subtitle(&p.plan.subtitles, st.subtitle_mode, &st.subtitle_lang, audio_lang.as_deref()) {
+        Some(i) => select_subtitle(app, &p.plan, Some(i)),
+        None => app.player.select_text(None),
+    }
+}
+
+/// Switch to a subtitle track by Jellyfin stream index (or off).
+fn select_subtitle(app: &Rc<App>, plan: &PlaybackPlan, idx: Option<i32>) {
+    let Some(i) = idx else {
+        app.player.select_text(None);
+        return;
+    };
+    let Some(t) = plan.subtitles.iter().find(|s| s.index == i) else { return };
+    // Embedded tracks come first in playbin's list, in container order; the sidecar comes last.
+    let pos = if t.external_url.is_some() {
+        app.player.n_text() - 1
+    } else {
+        plan.subtitles.iter().filter(|s| s.external_url.is_none()).position(|s| s.index == i).unwrap_or(0) as i32
+    };
+    if pos >= 0 && pos < app.player.n_text().max(1) {
+        app.player.select_text(Some(pos));
+    }
+}
+
+fn cycle_subtitles(app: &Rc<App>, v: &Rc<PlayerView>) {
+    let pb = v.pb.borrow();
+    let Some(p) = pb.as_ref() else { return };
+    if p.plan.subtitles.is_empty() {
+        app.toast("No subtitles for this video");
+        return;
+    }
+    let n = app.player.n_text();
+    let cur_idx = app.player.current_text_index();
+    let next = if cur_idx.map(|c| c + 1).unwrap_or(0) < n { cur_idx.map(|c| c + 1).or(Some(0)) } else { None };
+    match next {
+        Some(i) => {
+            app.player.select_text(Some(i));
+            app.toast(&format!("Subtitles: track {}", i + 1));
+        }
+        None => {
+            app.player.select_text(None);
+            app.toast("Subtitles off");
+        }
+    }
+}
+
+fn build_tracks_menu(app: &Rc<App>, v: &Rc<PlayerView>, plan: &PlaybackPlan, audio_pick: Option<i32>, sub_pick: Option<i32>) {
+    let pop = gtk::Popover::new();
+    let col = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    col.set_margin_start(12);
+    col.set_margin_end(12);
+    col.set_margin_top(12);
+    col.set_margin_bottom(12);
+    col.set_width_request(260);
+
+    col.append(&widgets::label("Audio", &["nv-title-2"]));
+    let mut group: Option<gtk::CheckButton> = None;
+    for (pos, t) in plan.audio.iter().enumerate() {
+        let name = if t.title.is_empty() { t.language.clone().unwrap_or_else(|| format!("Track {}", pos + 1)) } else { t.title.clone() };
+        let b = gtk::CheckButton::with_label(&name);
+        b.set_group(group.as_ref());
+        b.set_active(Some(t.index) == audio_pick);
+        let a = app.clone();
+        b.connect_toggled(move |c| {
+            if c.is_active() {
+                a.player.select_audio(pos as i32);
+            }
+        });
+        group.get_or_insert_with(|| b.clone());
+        col.append(&b);
+    }
+    if plan.audio.is_empty() {
+        col.append(&widgets::label("Default", &["nv-dim"]));
+    }
+
+    col.append(&widgets::label("Subtitles", &["nv-title-2"]));
+    let off = gtk::CheckButton::with_label("Off");
+    off.set_active(sub_pick.is_none());
+    let (a, plan2) = (app.clone(), plan.clone());
+    off.connect_toggled(move |c| {
+        if c.is_active() {
+            select_subtitle(&a, &plan2, None);
+        }
+    });
+    col.append(&off);
+    for t in &plan.subtitles {
+        let name = if t.title.is_empty() { t.language.clone().unwrap_or_else(|| "Subtitle".into()) } else { t.title.clone() };
+        let b = gtk::CheckButton::with_label(&format!("{}{}", name, if t.forced { " (forced)" } else { "" }));
+        b.set_group(Some(&off));
+        b.set_active(Some(t.index) == sub_pick);
+        let (a, plan2, idx) = (app.clone(), plan.clone(), t.index);
+        b.connect_toggled(move |c| {
+            if c.is_active() {
+                select_subtitle(&a, &plan2, Some(idx));
+            }
+        });
+        col.append(&b);
+    }
+    pop.set_child(Some(&col));
+    v.tracks_btn.set_popover(Some(&pop));
+}
+
+// ------------------------------------------------------------- reporting ---
+
+/// Debug builds only: `NV_DEV_NO_REPORT=1` keeps test runs from touching the server's watch state.
+fn dev_no_report() -> bool {
+    cfg!(debug_assertions) && std::env::var("NV_DEV_NO_REPORT").is_ok()
+}
+
+fn report(app: &Rc<App>, v: &Rc<PlayerView>, kind: ReportKind, pos: u64, paused: bool) {
+    if dev_no_report() {
+        return;
+    }
+    let (be, sess, server) = {
+        let mut pb = v.pb.borrow_mut();
+        let Some(p) = pb.as_mut() else { return };
+        p.last_report = Some(pos);
+        (app.backend().map(|a| a.be), p.session.clone(), app.backend().map(|a| a.cand.id).unwrap_or_default())
+    };
+    let Some(be) = be else { return };
+    let queue = app.queue.clone();
+    std::thread::spawn(move || {
+        // Replay anything that piled up while the server was unreachable, oldest first.
+        let _ = queue.lock().replay(&server, |r| send_pending(&*be, r));
+        let res = match kind {
+            ReportKind::Start => be.report_start(&sess, pos),
+            ReportKind::Progress => be.report_progress(&sess, pos, paused),
+            ReportKind::Stop => be.report_stop(&sess, pos),
+        };
+        if res.is_err() {
+            let _ = queue.lock().push(&PendingReport {
+                id: 0, server, item_id: sess.item_id.clone(), media_source_id: sess.media_source_id.clone(),
+                play_session_id: sess.play_session_id.clone(), method: sess.method, kind, position_secs: pos, paused,
+                at: chrono::Utc::now().timestamp(),
+            });
+        }
+    });
+}
+
+fn send_pending(be: &nv::backend::JellyfinVideo, r: &PendingReport) -> anyhow::Result<()> {
+    let s = PlaySession { item_id: r.item_id.clone(), media_source_id: r.media_source_id.clone(), play_session_id: r.play_session_id.clone(), method: r.method };
+    match r.kind {
+        ReportKind::Start => be.report_start(&s, r.position_secs),
+        ReportKind::Progress => be.report_progress(&s, r.position_secs, r.paused),
+        ReportKind::Stop => be.report_stop(&s, r.position_secs),
+    }
+}
+
+/// Report stop + watched state for the current playback and clear it. `halt` also stops the pipeline.
+fn finish_playback(app: &Rc<App>, halt: bool) {
+    let Some(v) = app.player_view.borrow().clone() else { return };
+    let (pos, dur, started, item_id, credits) = {
+        let pb = v.pb.borrow();
+        let Some(p) = pb.as_ref() else { return };
+        let pos = app.player.position_secs();
+        let dur = app.player.duration_secs().or(p.plan.runtime_secs.map(|d| d as f64)).unwrap_or(0.0);
+        (pos, dur, p.started, p.item.id.clone(), p.segments.iter().find(|s| s.kind == SegmentKind::Outro).map(|s| s.start_secs))
+    };
+    if started {
+        report(app, &v, ReportKind::Stop, pos as u64, false);
+        if is_watched(pos, dur, credits) && !dev_no_report() {
+            if let Some(a) = app.backend() {
+                let be = a.be.clone();
+                bg(move || be.set_watched(&item_id, true).is_ok(), |_| {});
+            }
+        }
+    }
+    v.pb.borrow_mut().take();
+    v.generation.set(v.generation.get() + 1);
+    if halt {
+        app.player.stop();
+        app.now.lock().item_id.clear();
+    }
+}
+
+fn leave(app: &Rc<App>, v: &Rc<PlayerView>) {
+    if v.pip.borrow().is_some() {
+        // Keep playing in the PiP window while the user browses.
+        app.window.set_fullscreened(false);
+        app.nav.pop();
+        return;
+    }
+    finish_playback(app, true);
+    app.window.set_fullscreened(false);
+    v.root.set_cursor_from_name(None);
+    app.nav.pop();
+}
+
+fn on_error(app: &Rc<App>, v: &Rc<PlayerView>, err: &str) {
+    tracing::warn!("playback error: {err}");
+    let retry = {
+        let pb = v.pb.borrow();
+        pb.as_ref().filter(|p| p.plan.method == PlayMethod::DirectPlay && !p.retried_transcode && app.settings.borrow().mode != TranscodeMode::Direct).map(|p| (p.item.clone(), app.player.position_secs().max(p.start_secs as f64) as u64))
+    };
+    match retry {
+        Some((item, pos)) => {
+            // Direct play failed (unsupported codec/container): fall back to a server transcode, same position.
+            app.toast("Direct play failed; switching to transcode");
+            finish_playback(app, true);
+            start_inner(app, &item, pos, true);
+        }
+        None => {
+            app.toast(&format!("Playback failed: {}", err.split(" (").next().unwrap_or(err)));
+            leave(app, v);
+        }
+    }
+}
+
+fn on_eos(app: &Rc<App>, v: &Rc<PlayerView>) {
+    let (item, next_ok) = {
+        let pb = v.pb.borrow();
+        let Some(p) = pb.as_ref() else { return };
+        (p.item.clone(), p.item.kind == ItemKind::Episode && app.settings.borrow().autoplay_next)
+    };
+    if next_ok {
+        play_adjacent_from(app, &item, 1, true);
+    } else {
+        leave(app, v);
+    }
+}
+
+fn play_adjacent(app: &Rc<App>, delta: i32) {
+    let item = app.player_view.borrow().as_ref().and_then(|v| v.pb.borrow().as_ref().map(|p| p.item.clone()));
+    if let Some(it) = item {
+        play_adjacent_from(app, &it, delta, false);
+    }
+}
+
+fn play_adjacent_from(app: &Rc<App>, it: &Item, delta: i32, leave_if_none: bool) {
+    let (Some(a), Some(series)) = (app.backend(), it.series_id.clone()) else {
+        if leave_if_none {
+            if let Some(v) = app.player_view.borrow().clone() { leave(app, &v) }
+        }
+        return;
+    };
+    let (be, cur, app2) = (a.be.clone(), it.id.clone(), app.clone());
+    bg(move || {
+        let eps = be.episodes(&series, None).unwrap_or_default();
+        let i = eps.iter().position(|e| e.id == cur)?;
+        eps.get((i as i32 + delta) as usize).cloned()
+    }, move |next| match next {
+        Some(n) => start(&app2, &n, 0),
+        None => {
+            if leave_if_none {
+                if let Some(v) = app2.player_view.borrow().clone() { leave(&app2, &v) }
+            } else {
+                app2.toast(if delta > 0 { "That was the last episode" } else { "This is the first episode" });
+            }
+        }
+    });
+}
+
+pub fn handle_command(app: &Rc<App>, c: Command) {
+    match c {
+        Command::Next => play_adjacent(app, 1),
+        Command::Previous => play_adjacent(app, -1),
+        Command::Raise => app.window.present(),
+        Command::Quit => app.window.close(),
+        Command::Stop => {
+            if let Some(v) = app.player_view.borrow().clone() {
+                leave(app, &v);
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------------- PiP ---
+
+fn open_pip(app: &Rc<App>) {
+    let Some(v) = app.player_view.borrow().clone() else { return };
+    if let Some(w) = v.pip.borrow().as_ref() {
+        w.present();
+        return;
+    }
+    let pic = gtk::Picture::new();
+    pic.set_paintable(Some(&app.paintable));
+    pic.set_content_fit(gtk::ContentFit::Contain);
+    let ov = gtk::Overlay::new();
+    ov.set_child(Some(&pic));
+    let bar = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    bar.set_halign(gtk::Align::End);
+    bar.set_valign(gtk::Align::Start);
+    bar.set_margin_top(6);
+    bar.set_margin_end(6);
+    let play = icon_btn("media-playback-start-symbolic", "Play / pause");
+    let full = icon_btn("view-fullscreen-symbolic", "Back to full view");
+    let close = icon_btn("window-close-symbolic", "Close");
+    for b in [&play, &full, &close] {
+        bar.append(b);
+    }
+    ov.add_overlay(&bar);
+    let win = gtk::Window::builder().title("Neighbourhood Video — PiP").default_width(420).default_height(236).decorated(false).child(&ov).build();
+    win.add_css_class("nv-window");
+    *v.pip.borrow_mut() = Some(win.clone());
+
+    let a = app.clone();
+    play.connect_clicked(move |_| toggle_play(&a));
+    let (a, vv, w2) = (app.clone(), v.clone(), win.clone());
+    full.connect_clicked(move |_| {
+        *vv.pip.borrow_mut() = None;
+        w2.close();
+        if a.nav.visible_page().as_ref() != Some(&vv.page) {
+            a.nav.push(&vv.page);
+        }
+    });
+    let (a, vv, w2) = (app.clone(), v.clone(), win.clone());
+    close.connect_clicked(move |_| {
+        *vv.pip.borrow_mut() = None;
+        w2.close();
+        finish_playback(&a, true);
+    });
+    win.present();
+    // The main window goes back to browsing while the PiP keeps playing.
+    app.nav.pop();
+}
+
+// -------------------------------------------------------------- settings ---
+
+pub fn settings_dialog(app: &Rc<App>) {
+    let d = adw::PreferencesDialog::new();
+    d.set_title("Settings");
+    let page = adw::PreferencesPage::new();
+
+    let play = adw::PreferencesGroup::new();
+    play.set_title("Playback");
+    let mode = adw::ComboRow::new();
+    mode.set_title("Play method");
+    mode.set_subtitle("Auto direct-plays when this machine can decode it");
+    mode.set_model(Some(&gtk::StringList::new(&["Direct", "Auto", "Transcode"])));
+    mode.set_selected(match app.settings.borrow().mode { TranscodeMode::Direct => 0, TranscodeMode::Auto => 1, TranscodeMode::Transcode => 2 });
+    let a = app.clone();
+    mode.connect_selected_notify(move |r| {
+        a.settings.borrow_mut().mode = match r.selected() { 0 => TranscodeMode::Direct, 2 => TranscodeMode::Transcode, _ => TranscodeMode::Auto };
+        a.save_settings();
+    });
+    play.add(&mode);
+    let q = adw::ComboRow::new();
+    q.set_title("Maximum quality");
+    let names: Vec<&str> = QUALITY_PRESETS.iter().map(|p| p.0).collect();
+    q.set_model(Some(&gtk::StringList::new(&names)));
+    q.set_selected(app.settings.borrow().quality as u32);
+    let a = app.clone();
+    q.connect_selected_notify(move |r| {
+        a.settings.borrow_mut().quality = r.selected() as usize;
+        a.save_settings();
+        a.toast("Quality applies to the next video you start");
+    });
+    play.add(&q);
+    let sw = |title: &str, sub: &str, on: bool, f: Box<dyn Fn(&Rc<App>, bool)>| {
+        let r = adw::SwitchRow::new();
+        r.set_title(title);
+        r.set_subtitle(sub);
+        r.set_active(on);
+        let a = app.clone();
+        r.connect_active_notify(move |r| {
+            f(&a, r.is_active());
+            a.save_settings();
+        });
+        r
+    };
+    play.add(&sw("Autoplay next episode", "Continue with the next episode when one ends", app.settings.borrow().autoplay_next, Box::new(|a, v| a.settings.borrow_mut().autoplay_next = v)));
+    play.add(&sw("Skip intros automatically", "Uses the server's detected intro markers", app.settings.borrow().auto_skip_intro, Box::new(|a, v| a.settings.borrow_mut().auto_skip_intro = v)));
+    page.add(&play);
+
+    let subs_g = adw::PreferencesGroup::new();
+    subs_g.set_title("Subtitles and audio");
+    let sm = adw::ComboRow::new();
+    sm.set_title("Subtitles");
+    sm.set_model(Some(&gtk::StringList::new(&["Off", "Only forced", "Always"])));
+    sm.set_selected(match app.settings.borrow().subtitle_mode { SubtitleMode::Off => 0, SubtitleMode::Forced => 1, SubtitleMode::Always => 2 });
+    let a = app.clone();
+    sm.connect_selected_notify(move |r| {
+        a.settings.borrow_mut().subtitle_mode = match r.selected() { 0 => SubtitleMode::Off, 2 => SubtitleMode::Always, _ => SubtitleMode::Forced };
+        a.save_settings();
+    });
+    subs_g.add(&sm);
+    let lang = adw::EntryRow::new();
+    lang.set_title("Preferred language (e.g. eng, fra)");
+    lang.set_text(&app.settings.borrow().subtitle_lang);
+    let a = app.clone();
+    lang.connect_changed(move |e| {
+        let t = e.text().to_string();
+        let mut s = a.settings.borrow_mut();
+        s.subtitle_lang = t.clone();
+        s.audio_lang = t;
+        drop(s);
+        a.save_settings();
+    });
+    subs_g.add(&lang);
+    subs_g.add(&sw("Prefer audio description", "Choose descriptive audio tracks when available", app.settings.borrow().prefer_audio_description, Box::new(|a, v| a.settings.borrow_mut().prefer_audio_description = v)));
+    subs_g.add(&sw("Night mode", "Compress loud scenes so dialogue stays audible", app.settings.borrow().night_mode, Box::new(|a, v| {
+        a.settings.borrow_mut().night_mode = v;
+        a.player.set_night_mode(v);
+    })));
+    page.add(&subs_g);
+
+    let disp = adw::PreferencesGroup::new();
+    disp.set_title("Display");
+    disp.add(&sw("TV mode", "Larger text and focus rings for couch use", app.settings.borrow().tv_mode, Box::new(|a, v| {
+        a.settings.borrow_mut().tv_mode = v;
+        if v { a.window.add_css_class("nv-tv") } else { a.window.remove_css_class("nv-tv") }
+    })));
+    disp.add(&sw("Reduce motion", "Stops the home banner rotating", app.settings.borrow().reduced_motion, Box::new(|a, v| a.settings.borrow_mut().reduced_motion = v)));
+    page.add(&disp);
+    d.add(&page);
+    d.present(Some(&app.window));
+}

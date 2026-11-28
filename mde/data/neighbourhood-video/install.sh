@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Install Neighbourhood Video (binary + desktop entry). Mirrors Neighbourhood Music's installer.
+# The stylesheet is compiled into the binary, so there is no data file to copy.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/../../.." && pwd)"
+DATA="$(cd "$(dirname "$0")" && pwd)"
+PREFIX="${PREFIX:-/usr}"
+BIN=neighbourhood-video
+
+TARGET_DIR="$ROOT/mde/crates/target"
+if [[ ! -d "$TARGET_DIR/release" ]] || [[ ! -w "$TARGET_DIR/release" ]]; then
+  TARGET_DIR="$ROOT/mde/crates/target-user"
+fi
+if [[ -x "$ROOT/mde/crates/target-user/release/$BIN" ]]; then
+  TARGET_DIR="$ROOT/mde/crates/target-user"
+elif [[ -x "$ROOT/mde/crates/target/release/$BIN" ]]; then
+  TARGET_DIR="$ROOT/mde/crates/target"
+fi
+
+echo "Building Neighbourhood Video…"
+( cd "$ROOT/mde/crates" && CARGO_TARGET_DIR="$TARGET_DIR" cargo build --release -p mde-video )
+
+install_prefix() {
+  local prefix="$1" bin_dir="$1/bin"
+  if [[ ! -d "$bin_dir" ]] && ! mkdir -p "$bin_dir" 2>/dev/null; then
+    echo "Skipping $prefix (not writable)"; return 0
+  fi
+  if [[ ! -w "$bin_dir" ]]; then
+    echo "Skipping $prefix (not writable)"; return 0
+  fi
+  install -D -m 0755 "$TARGET_DIR/release/$BIN" "$bin_dir/$BIN"
+  local tmp; tmp="$(mktemp)"
+  sed -e "s|^Exec=.*|Exec=$bin_dir/$BIN|" -e "s|^TryExec=.*|TryExec=$bin_dir/$BIN|" \
+      "$DATA/neighbourhood-video.desktop" >"$tmp"
+  install -D -m 0644 "$tmp" "$prefix/share/applications/neighbourhood-video.desktop"
+  rm -f "$tmp"
+  command -v update-desktop-database >/dev/null 2>&1 && update-desktop-database "$prefix/share/applications" 2>/dev/null || true
+  echo "Installed $BIN → $bin_dir/$BIN"
+}
+
+# ~/.local/bin is ahead of /usr/bin on PATH, so keep both copies identical.
+install_prefix "$PREFIX"
+if [[ "$PREFIX" == /usr && -n "${SUDO_USER:-}" ]]; then
+  user_home="$(getent passwd "$SUDO_USER" | cut -d: -f6)"
+  [[ -n "$user_home" ]] && install_prefix "$user_home/.local"
+elif [[ "$PREFIX" != /usr ]]; then
+  install_prefix /usr
+fi
+echo "Release artifact: $TARGET_DIR/release/$BIN"

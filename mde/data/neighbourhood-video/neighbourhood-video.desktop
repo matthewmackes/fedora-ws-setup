@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Name=Neighbourhood Video
+GenericName=Video Player
+Comment=Netflix-style video client for Jellyfin on your network
+Exec=/usr/bin/neighbourhood-video
+TryExec=/usr/bin/neighbourhood-video
+Icon=video-display
+Terminal=false
+Categories=AudioVideo;Video;Player;TV;GTK;
+Keywords=video;movies;tv;shows;jellyfin;stream;
+StartupNotify=true
+StartupWMClass=neighbourhood-video

@@ -1,0 +1,9 @@
+gtk4
+libadwaita
+gstreamer1
+gstreamer1-plugins-base
+gstreamer1-plugins-good
+gstreamer1-plugins-bad-free
+gstreamer1-plugin-libav
+# Optional, for hardware H.264/HEVC decode on Intel GPUs (Fedora's own driver omits them):
+#   intel-media-driver   (RPM Fusion nonfree)

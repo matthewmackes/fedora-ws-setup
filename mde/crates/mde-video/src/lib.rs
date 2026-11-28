@@ -1,0 +1,13 @@
+//! Neighbourhood Video: UI-free logic (testable without a display).
+pub mod auth;
+pub mod backend;
+pub mod downloads;
+pub mod model;
+pub mod places;
+pub mod player;
+pub mod profile;
+pub mod session;
+pub mod settings;
+pub mod subs;
+pub mod taste;
+pub mod unify;

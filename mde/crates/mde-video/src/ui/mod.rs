@@ -1,0 +1,164 @@
+//! Application shell: window, navigation, shared state and async helpers.
+
+mod detail;
+mod home;
+mod player_page;
+mod remote;
+mod servers;
+mod widgets;
+
+use gtk4 as gtk;
+use libadwaita as adw;
+use adw::prelude::*;
+use gtk::{gdk, glib};
+use nv::auth::SessionStore;
+use nv::backend::JellyfinVideo;
+use nv::places::Candidate;
+use nv::player::Player;
+use nv::session::OfflineQueue;
+use nv::settings::Settings;
+use parking_lot::Mutex;
+use serde_json::Value;
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::Arc;
+
+pub const APP_ID: &str = "org.mde.NeighbourhoodVideo";
+
+/// What is playing, shared with MPRIS and the control API (other threads).
+#[derive(Debug, Clone, Default)]
+pub struct Now {
+    pub title: String,
+    pub subtitle: String,
+    pub item_id: String,
+    pub art_file: Option<String>,
+    pub duration_secs: Option<f64>,
+}
+
+/// An active, signed-in server.
+#[derive(Clone)]
+pub struct Active {
+    pub cand: Candidate,
+    pub be: Arc<JellyfinVideo>,
+}
+
+pub struct App {
+    pub window: adw::ApplicationWindow,
+    pub nav: adw::NavigationView,
+    pub toasts: adw::ToastOverlay,
+    pub settings: RefCell<Settings>,
+    pub store: SessionStore,
+    pub active: RefCell<Option<Active>>,
+    pub player: Arc<Player>,
+    pub paintable: gdk::Paintable,
+    /// Device profile for PlaybackInfo, built once from what GStreamer can decode.
+    pub profile: Value,
+    pub queue: Arc<Mutex<OfflineQueue>>,
+    pub now: Arc<Mutex<Now>>,
+    pub player_view: RefCell<Option<Rc<player_page::PlayerView>>>,
+    pub cmds: Arc<remote::Commands>,
+}
+
+/// Run blocking work off the UI thread, then hand the result back on it.
+pub fn bg<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static, done: impl FnOnce(T) + 'static) {
+    glib::spawn_future_local(async move {
+        if let Ok(v) = gio::spawn_blocking(work).await {
+            done(v);
+        }
+    });
+}
+
+impl App {
+    pub fn toast(&self, msg: &str) {
+        self.toasts.add_toast(adw::Toast::new(msg));
+    }
+
+    pub fn backend(&self) -> Option<Active> {
+        self.active.borrow().clone()
+    }
+
+    /// Persist current settings (errors are logged, never fatal).
+    pub fn save_settings(&self) {
+        if let Err(e) = self.settings.borrow().save() {
+            tracing::warn!("could not save settings: {e:#}");
+        }
+    }
+}
+
+fn load_css() {
+    let provider = gtk::CssProvider::new();
+    provider.load_from_string(include_str!("../style.css"));
+    if let Some(display) = gdk::Display::default() {
+        gtk::style_context_add_provider_for_display(&display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+    }
+}
+
+fn build(app: &adw::Application) {
+    load_css();
+    adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceDark);
+
+    // The video sink: a GTK4 paintable fed by GStreamer. Registered from the crate so no system plugin is needed.
+    gstreamer::init().expect("initialise GStreamer");
+    gstgtk4::plugin_register_static().expect("register gtk4paintablesink");
+    let sink = gstreamer::ElementFactory::make("gtk4paintablesink").build().expect("gtk4paintablesink");
+    let paintable = sink.property::<gdk::Paintable>("paintable");
+    let player = Arc::new(Player::new(Some(sink), None).expect("create player"));
+    let settings = Settings::load();
+    player.set_night_mode(settings.night_mode);
+
+    let caps = nv::profile::Capabilities::probe();
+    tracing::info!(video = ?caps.video, hw = ?caps.video_hw, "decoder capabilities");
+    let profile = nv::profile::device_profile(&caps, settings.max_bitrate());
+
+    let queue = OfflineQueue::open(&dirs::data_dir().unwrap_or_default().join("neighbourhood-video").join("pending.db"))
+        .or_else(|_| OfflineQueue::in_memory())
+        .expect("queue");
+
+    let nav = adw::NavigationView::new();
+    let toasts = adw::ToastOverlay::new();
+    toasts.set_child(Some(&nav));
+    let window = adw::ApplicationWindow::builder()
+        .application(app)
+        .title("Neighbourhood Video")
+        .default_width(1280)
+        .default_height(760)
+        .content(&toasts)
+        .build();
+    window.add_css_class("nv-window");
+    if settings.tv_mode {
+        window.add_css_class("nv-tv");
+    }
+
+    let state = Rc::new(App {
+        window: window.clone(),
+        nav: nav.clone(),
+        toasts,
+        settings: RefCell::new(settings),
+        store: SessionStore::new(),
+        active: RefCell::new(None),
+        player: player.clone(),
+        paintable,
+        profile,
+        queue: Arc::new(Mutex::new(queue)),
+        now: Arc::new(Mutex::new(Now::default())),
+        player_view: RefCell::new(None),
+        cmds: Arc::new(remote::Commands::default()),
+    });
+
+    remote::start(&state);
+    servers::push_servers(&state);
+    window.present();
+}
+
+pub fn run() -> glib::ExitCode {
+    let app = adw::Application::builder().application_id(APP_ID).build();
+    app.connect_activate(build);
+    app.run()
+}
+
+impl App {
+    /// A fresh handle to the session store (it is just a directory path), usable on worker threads.
+    pub fn store_clone(&self) -> SessionStore {
+        SessionStore::new()
+    }
+}

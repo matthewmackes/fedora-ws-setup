@@ -1,0 +1,202 @@
+//! Live, READ-ONLY checks of the Jellyfin video backend against a real server.
+//!   NV_LIVE_JELLYFIN=http://host:8096  NV_LIVE_USER=name  NV_LIVE_PASS_FILE=/path
+//! Skipped when unset. Never writes watched/favourite/progress state: it only calls
+//! GET endpoints plus PlaybackInfo (which just returns a plan), then logs out.
+
+use mde_media_core::jellyfin::{Client, ClientInfo};
+use nv::backend::*;
+use nv::model::*;
+use nv::profile::{device_profile, Capabilities};
+
+fn signed_in() -> Option<JellyfinVideo> {
+    let base = std::env::var("NV_LIVE_JELLYFIN").ok()?;
+    let user = std::env::var("NV_LIVE_USER").ok()?;
+    let pass = std::fs::read_to_string(std::env::var("NV_LIVE_PASS_FILE").ok()?).ok()?;
+    let mut c = Client::new(&base, ClientInfo::new("NV-LiveTest", "nv-live-test"));
+    c.authenticate_by_name(&user, pass.trim_end_matches(['\n', '\r'])).expect("sign in");
+    Some(JellyfinVideo::new("live", c))
+}
+
+fn done(mut be: JellyfinVideo) {
+    // JellyfinVideo owns the client; sign out via a clone so the token is revoked.
+    let mut c = be.client().clone();
+    c.logout().expect("logout");
+    let _ = &mut be;
+}
+
+#[test]
+fn browse_everything_read_only() {
+    let Some(be) = signed_in() else { return eprintln!("skipped: NV_LIVE_* not set") };
+
+    let libs = be.libraries().unwrap();
+    eprintln!("libraries: {:?}", libs.iter().map(|l| (&l.name, &l.collection_type)).collect::<Vec<_>>());
+    assert!(libs.iter().any(|l| l.collection_type == "movies"), "expected a movies library");
+    assert!(libs.iter().all(|l| l.collection_type != "music"), "music is not a video library");
+
+    let movies = libs.iter().find(|l| l.collection_type == "movies").unwrap();
+    let page = be
+        .items(&ItemQuery { parent_id: Some(movies.id.clone()), kinds: vec![ItemKind::Movie], limit: 25, ..Default::default() })
+        .unwrap();
+    eprintln!("movies: total={} first page={}", page.total, page.items.len());
+    assert!(page.total >= page.items.len() as u64 && !page.items.is_empty());
+    let first = &page.items[0];
+    assert_eq!(first.kind, ItemKind::Movie);
+    assert!(!first.title.is_empty() && !first.id.is_empty());
+
+    let detail = be.item(&first.id).unwrap();
+    eprintln!("detail: {:?} {:?} {:?} {:?}", detail.title, detail.year, detail.media.resolution_label(), detail.media.video_codec);
+    assert_eq!(detail.id, first.id);
+
+    // Sorting + filtering are honoured by the server.
+    let recent = be
+        .items(&ItemQuery { parent_id: Some(movies.id.clone()), kinds: vec![ItemKind::Movie], sort_by: Some("DateCreated".into()), descending: true, limit: 5, ..Default::default() })
+        .unwrap();
+    assert!(recent.items.windows(2).all(|w| w[0].added >= w[1].added), "newest first");
+
+    let hits = be.search(&first.title.chars().take(4).collect::<String>(), 10).unwrap();
+    assert!(!hits.is_empty(), "search finds something for a title prefix");
+
+    // Shelves must not error even when empty.
+    let _ = be.resume(10).unwrap();
+    let _ = be.next_up(10).unwrap();
+    let latest = be.latest(&movies.id, 10).unwrap();
+    assert!(!latest.is_empty());
+    let sim = be.similar(&first.id, 5).unwrap();
+    eprintln!("resume/next/latest/similar ok (similar={})", sim.len());
+
+    // TV: series → seasons → episodes.
+    if let Some(tv) = libs.iter().find(|l| l.collection_type == "tvshows") {
+        let series = be.items(&ItemQuery { parent_id: Some(tv.id.clone()), kinds: vec![ItemKind::Series], limit: 5, ..Default::default() }).unwrap();
+        if let Some(show) = series.items.first() {
+            let seasons = be.seasons(&show.id).unwrap();
+            let eps = be.episodes(&show.id, seasons.first().map(|s| s.id.as_str())).unwrap();
+            eprintln!("series {:?}: {} seasons, first season has {} episodes", show.title, seasons.len(), eps.len());
+            assert!(seasons.iter().all(|s| s.kind == ItemKind::Season));
+            assert!(eps.iter().all(|e| e.kind == ItemKind::Episode));
+            if let Some(e) = eps.first() {
+                assert!(e.episode_number.is_some() && e.series_name.is_some(), "{e:?}");
+            }
+        }
+    }
+    done(be);
+}
+
+#[test]
+fn playback_plan_from_the_real_profile_is_fetchable() {
+    let Some(be) = signed_in() else { return eprintln!("skipped: NV_LIVE_* not set") };
+    let libs = be.libraries().unwrap();
+    let movies = libs.iter().find(|l| l.collection_type == "movies").unwrap();
+    let page = be.items(&ItemQuery { parent_id: Some(movies.id.clone()), kinds: vec![ItemKind::Movie], limit: 3, ..Default::default() }).unwrap();
+    let caps = Capabilities::probe();
+    let profile = device_profile(&caps, 0);
+
+    for it in &page.items {
+        let auto = be.playback_info(&it.id, &profile, &PlayOpts::default()).unwrap();
+        eprintln!("{:?}: auto -> {:?} {:?} reasons={:?} audio={} subs={}", it.title, auto.method, auto.container, auto.transcode_reasons, auto.audio.len(), auto.subtitles.len());
+        assert!(auto.url.starts_with("http") && !auto.play_session_id.is_empty());
+
+        // Forcing transcode must yield an HLS plan with the cap applied.
+        let tr = be
+            .playback_info(&it.id, &profile, &PlayOpts { mode: nv_mode_transcode(), max_bitrate: 4_000_000, ..Default::default() })
+            .unwrap();
+        assert_eq!(tr.method, PlayMethod::Transcode, "forced transcode: {tr:?}");
+        assert!(tr.url.contains("m3u8"), "{}", tr.url);
+    }
+
+    // The direct-play URL really serves bytes (Range request of the first KiB only).
+    let it = &page.items[0];
+    let plan = be.playback_info(&it.id, &profile, &PlayOpts { mode: nv_mode_direct(), ..Default::default() }).unwrap();
+    let resp = ureq::get(&plan.url).set("Range", "bytes=0-1023").call().expect("range fetch");
+    assert!(resp.status() == 206 || resp.status() == 200, "status {}", resp.status());
+    let mut buf = Vec::new();
+    use std::io::Read;
+    resp.into_reader().take(2048).read_to_end(&mut buf).unwrap();
+    assert!(!buf.is_empty() && buf.len() <= 2048);
+    eprintln!("direct play URL served {} bytes", buf.len());
+
+    // Segments API is optional: must not error either way.
+    let _ = be.segments(&it.id).unwrap();
+    done(be);
+}
+
+fn nv_mode_transcode() -> mde_media_core::model::TranscodeMode {
+    mde_media_core::model::TranscodeMode::Transcode
+}
+fn nv_mode_direct() -> mde_media_core::model::TranscodeMode {
+    mde_media_core::model::TranscodeMode::Direct
+}
+
+#[test]
+fn images_are_served() {
+    let Some(be) = signed_in() else { return eprintln!("skipped: NV_LIVE_* not set") };
+    let libs = be.libraries().unwrap();
+    let movies = libs.iter().find(|l| l.collection_type == "movies").unwrap();
+    let page = be.items(&ItemQuery { parent_id: Some(movies.id.clone()), kinds: vec![ItemKind::Movie], limit: 10, ..Default::default() }).unwrap();
+    let with_art = page.items.iter().find(|i| i.has_primary).expect("a movie with a poster");
+    let url = be.image_url(&with_art.id, "Primary", 0, 300).unwrap();
+    let resp = ureq::get(&url).call().expect("poster");
+    assert!(resp.content_type().starts_with("image/"), "{}", resp.content_type());
+    done(be);
+}
+
+#[test]
+fn connect_saves_a_token_then_reuses_it_and_recovers_when_it_is_revoked() {
+    use nv::auth::*;
+    use nv::places::{Candidate, Origin};
+    let (Ok(base), Ok(user), Ok(pf)) = (std::env::var("NV_LIVE_JELLYFIN"), std::env::var("NV_LIVE_USER"), std::env::var("NV_LIVE_PASS_FILE")) else {
+        return eprintln!("skipped: NV_LIVE_* not set");
+    };
+    let pass = std::fs::read_to_string(pf).unwrap();
+    let pass = pass.trim_end_matches(['\n', '\r']);
+    let c = Candidate {
+        id: "live".into(), name: "live".into(), kind: mde_media_core::model::BackendKind::Jellyfin, base_url: base, username: user,
+        origin: Origin::Manual, credential_file: String::new(), credential_scope: String::new(), reachable: None,
+    };
+    let dir = std::env::temp_dir().join(format!("nv-live-sessions-{}", std::process::id()));
+    let store = SessionStore::at(dir.clone());
+
+    // No password anywhere: asks.
+    assert!(matches!(connect(&c, None, &store).unwrap(), Connect::NeedPassword));
+    // With a password: signs in and saves.
+    let Connect::Ready(be1) = connect(&c, Some(pass), &store).unwrap() else { panic!("expected ready") };
+    let saved = store.load(&c.base_url, &c.username).expect("token saved");
+    // Second connect needs no password: reuses the token.
+    let Connect::Ready(be2) = connect(&c, None, &store).unwrap() else { panic!("token reuse failed") };
+    assert_eq!(be2.client().token(), saved.token);
+    // Revoke it server-side; the next connect must notice, forget it, and ask again.
+    sign_out(&be1, &c, &SessionStore::at(std::env::temp_dir().join("nv-unused")));
+    assert!(matches!(connect(&c, None, &store).unwrap(), Connect::NeedPassword));
+    assert!(store.load(&c.base_url, &c.username).is_none(), "revoked token was forgotten");
+    // And a fresh password sign-in works again, then clean up.
+    let Connect::Ready(be3) = connect(&c, Some(pass), &store).unwrap() else { panic!() };
+    sign_out(&be3, &c, &store);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn transcode_playlist_is_actually_fetchable() {
+    let Some(be) = signed_in() else { return eprintln!("skipped: NV_LIVE_* not set") };
+    let libs = be.libraries().unwrap();
+    let movies = libs.iter().find(|l| l.collection_type == "movies").unwrap();
+    let page = be.items(&ItemQuery { parent_id: Some(movies.id.clone()), kinds: vec![ItemKind::Movie], limit: 2, ..Default::default() }).unwrap();
+    let profile = device_profile(&Capabilities::probe(), 0);
+    let it = &page.items[0];
+    let plan = be.playback_info(&it.id, &profile, &PlayOpts { mode: nv_mode_transcode(), max_bitrate: 4_000_000, ..Default::default() }).unwrap();
+    let redacted = plan.url.replace(be.client().token(), "<TOKEN>");
+    eprintln!("transcode url: {redacted}");
+    let r = ureq::get(&plan.url).call();
+    let r = match r {
+        Ok(resp) => {
+            eprintln!("status {} type {}", resp.status(), resp.content_type());
+            Ok(resp)
+        }
+        Err(ureq::Error::Status(c, resp)) => {
+            eprintln!("status {c}: {:?}", resp.into_string().map(|s| s.chars().take(200).collect::<String>()));
+            Err("HTTP error status".to_string())
+        }
+        Err(e) => Err(format!("transport: {e}")),
+    };
+    let body = r.expect("transcode playlist must be fetchable").into_string().unwrap();
+    assert!(body.starts_with("#EXTM3U"), "not an HLS playlist: {}", body.chars().take(80).collect::<String>());
+    done(be);
+}
