@@ -52,6 +52,9 @@ pub struct PlayerView {
     generation: Cell<u64>,
     pip: RefCell<Option<gtk::Window>>,
     dragging: Cell<bool>,
+    /// Watchdog: last observed position and when it last changed.
+    wd_pos: Cell<f64>,
+    wd_changed_ms: Cell<i64>,
 }
 
 fn now_ms() -> i64 {
@@ -157,7 +160,7 @@ impl PlayerView {
         let v = Rc::new(PlayerView {
             page, root: root.clone(), title, play_btn: play_btn.clone(), scrub: scrub.clone(), elapsed, remaining, volume: volume.clone(), tracks_btn,
             controls, topbar, skip: skip.clone(), spinner, stats,
-            pb: RefCell::new(None), last_motion: Cell::new(now_ms()), generation: Cell::new(0), pip: RefCell::new(None), dragging: Cell::new(false),
+            pb: RefCell::new(None), last_motion: Cell::new(now_ms()), generation: Cell::new(0), pip: RefCell::new(None), dragging: Cell::new(false), wd_pos: Cell::new(-1.0), wd_changed_ms: Cell::new(now_ms()),
         });
 
         // --- wiring ---
@@ -336,6 +339,8 @@ fn begin(app: &Rc<App>, item: Item, plan: PlaybackPlan, segments: Vec<Segment>, 
     view.title.set_text(&item.display_title());
     view.spinner.set_spinning(true);
     view.generation.set(view.generation.get() + 1);
+    view.wd_pos.set(-1.0);
+    view.wd_changed_ms.set(now_ms());
     let gen = view.generation.get();
     view.set_controls_visible(true);
 
@@ -404,6 +409,16 @@ fn tick(app: &Rc<App>, v: &Rc<PlayerView>) {
         }
     }
     let pos = app.player.position_secs();
+    // Watchdog: "playing" with a frozen position and no buffering is a silent failure (for example a
+    // decoder whose frames never reach the sink). Do not leave a dead player on screen.
+    if (pos - v.wd_pos.get()).abs() > 0.05 {
+        v.wd_pos.set(pos);
+        v.wd_changed_ms.set(now_ms());
+    } else if session::is_stalled(app.player.state() == PlayState::Playing, app.player.is_buffering(), v.wd_changed_ms.get(), now_ms(), 12_000) {
+        v.wd_changed_ms.set(now_ms());
+        on_error(app, v, "no video frames were produced (stalled)");
+        return;
+    }
     let dur = app.player.duration_secs().or_else(|| v.pb.borrow().as_ref().and_then(|p| p.plan.runtime_secs.map(|d| d as f64))).unwrap_or(0.0);
     if dur > 0.0 && !v.dragging.get() {
         v.scrub.set_value((pos / dur).clamp(0.0, 1.0));

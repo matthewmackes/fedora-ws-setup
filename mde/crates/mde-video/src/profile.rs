@@ -157,7 +157,14 @@ pub fn device_profile(caps: &Capabilities, max_bitrate: u64) -> Value {
         codec_profiles.push(json!({
             "Type": "Video",
             "Codec": codec,
-            "Conditions": [cond("Width", "LessThanEqual", &w.to_string()), cond("Height", "LessThanEqual", &h.to_string())],
+            // SDR only (epic decision Q10): the sink shows 8-bit SDR, so HDR / Dolby Vision sources
+            // must be transcoded (the server tone-maps) instead of direct-played to a washed-out or
+            // blank picture.
+            "Conditions": [
+                cond("Width", "LessThanEqual", &w.to_string()),
+                cond("Height", "LessThanEqual", &h.to_string()),
+                cond("VideoRangeType", "EqualsAny", "SDR"),
+            ],
         }));
     }
 
@@ -249,6 +256,18 @@ mod tests {
         let by = |codec: &str| p["CodecProfiles"].as_array().unwrap().iter().find(|e| e["Codec"] == codec).unwrap().clone();
         assert_eq!(by("h264")["Conditions"][0]["Value"], "1920");
         assert_eq!(by("hevc")["Conditions"][0]["Value"], "3840");
+    }
+
+    #[test]
+    fn hdr_sources_are_never_direct_played() {
+        let c = caps(&["avdec_h264", "vah265dec", "vavp9dec", "dav1d", "faad", "matroskademux"]);
+        let p = device_profile(&c, 0);
+        for codec in ["h264", "hevc", "vp9", "av1"] {
+            let prof = p["CodecProfiles"].as_array().unwrap().iter().find(|e| e["Codec"] == codec).unwrap();
+            let range = prof["Conditions"].as_array().unwrap().iter().find(|x| x["Property"] == "VideoRangeType").unwrap_or_else(|| panic!("{codec}: no range condition"));
+            assert_eq!((range["Condition"].as_str(), range["Value"].as_str()), (Some("EqualsAny"), Some("SDR")), "{codec}");
+            assert_eq!(range["IsRequired"], false, "{codec}: only applies when the source reports a range");
+        }
     }
 
     #[test]

@@ -138,11 +138,21 @@ fn load(app: &Rc<App>, body: &gtk::Box) {
         }
         body.append(&col);
 
-        // Developer hook (debug builds only): auto-play the first movie to exercise the player.
+        // Developer hook (debug builds only): auto-play a movie. NV_DEV_PLAY=1 plays the newest one;
+        // any other value is searched as a title.
         #[cfg(debug_assertions)]
-        if std::env::var("NV_DEV_PLAY").is_ok() {
-            if let Some(m) = d.latest.iter().flat_map(|(_, v)| v.iter()).find(|i| i.kind == ItemKind::Movie) {
-                super::detail::play_item(&app, m, Some(0));
+        if let Ok(want) = std::env::var("NV_DEV_PLAY") {
+            if want == "1" {
+                if let Some(m) = d.latest.iter().flat_map(|(_, v)| v.iter()).find(|i| i.kind == ItemKind::Movie) {
+                    super::detail::play_item(&app, m, Some(0));
+                }
+            } else {
+                let (be, app2) = (app.backend().unwrap().be, app.clone());
+                bg(move || be.search(&want, 5).ok().and_then(|v| v.into_iter().find(|i| i.kind == ItemKind::Movie)), move |m| {
+                    if let Some(m) = m {
+                        super::detail::play_item(&app2, &m, Some(0));
+                    }
+                });
             }
         }
     });

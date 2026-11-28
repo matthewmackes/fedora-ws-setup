@@ -47,6 +47,12 @@ pub fn should_report(last_report_secs: Option<u64>, now_secs: u64, force: bool) 
     force || last_report_secs.map_or(true, |l| now_secs.saturating_sub(l) >= REPORT_INTERVAL_SECS)
 }
 
+/// Silent-stall detector: the pipeline says it is playing but the position has not moved.
+/// `last_progress_ms` is when the position last advanced; `buffering` and `paused` excuse a stall.
+pub fn is_stalled(playing: bool, buffering: bool, last_progress_ms: i64, now_ms: i64, limit_ms: i64) -> bool {
+    playing && !buffering && now_ms - last_progress_ms > limit_ms
+}
+
 /// "1:02:03" / "42:10".
 pub fn format_clock(secs: u64) -> String {
     let (h, m, s) = (secs / 3600, (secs % 3600) / 60, secs % 60);
@@ -231,6 +237,14 @@ mod tests {
         assert!(!should_report(Some(100), 105, false));
         assert!(should_report(Some(100), 110, false));
         assert!(should_report(Some(100), 101, true), "pause/seek force a report");
+    }
+
+    #[test]
+    fn stall_detection_excuses_buffering_and_pause() {
+        assert!(is_stalled(true, false, 0, 11_000, 10_000), "playing, no progress for 11 s");
+        assert!(!is_stalled(true, false, 0, 9_000, 10_000), "not yet");
+        assert!(!is_stalled(true, true, 0, 60_000, 10_000), "buffering is allowed to take time");
+        assert!(!is_stalled(false, false, 0, 60_000, 10_000), "paused is not a stall");
     }
 
     #[test]
