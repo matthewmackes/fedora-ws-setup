@@ -1,5 +1,6 @@
 //! Application shell: window, navigation, shared state and async helpers.
 
+mod bufview;
 mod detail;
 mod dlna_page;
 mod downloads_page;
@@ -311,4 +312,58 @@ impl App {
     pub fn store_clone(&self) -> SessionStore {
         SessionStore::new()
     }
+}
+
+
+/// `--demo-buffering`: show the buffering screen through every step on a timer (for looking at it and for
+/// screenshots). Nothing is played and no server is contacted.
+pub fn demo_buffering() -> glib::ExitCode {
+    use nv::bufscreen::Signals;
+    let app = adw::Application::builder().application_id("org.mde.NeighbourhoodVideoBufDemo").build();
+    app.connect_activate(|app| {
+        let css = gtk::CssProvider::new();
+        css.load_from_string(include_str!("../style.css"));
+        if let Some(d) = gdk::Display::default() {
+            gtk::style_context_add_provider_for_display(&d, &css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+        }
+        let win = adw::ApplicationWindow::builder().application(app).default_width(1280).default_height(720).title("Buffering screen demo").build();
+        let overlay = gtk::Overlay::new();
+        let pic = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        pic.add_css_class("nv-bufscreen");
+        overlay.set_child(Some(&pic));
+        let buf = bufview::BufView::new();
+        overlay.add_overlay(&buf.root);
+        let bar = gtk::Label::new(Some("Pluto TV · Live   ·   Recording buffer 3 s   ·   Wi-Fi Home · 5 GHz · -52 dBm   ·   RTT 9 ms"));
+        bar.add_css_class("nv-cache-badge");
+        bar.add_css_class("nv-cache-good");
+        bar.set_halign(gtk::Align::Fill);
+        bar.set_valign(gtk::Align::Start);
+        bar.set_xalign(0.0);
+        overlay.add_overlay(&bar);
+        win.set_content(Some(&overlay));
+        win.present();
+        *buf.host.borrow_mut() = "boot.pluto.tv".into();
+        *buf.back_to.borrow_mut() = Some("Movies 24/7".into());
+        buf.goal.set(Some(20));
+        let t0 = std::time::Instant::now();
+        let b = buf.clone();
+        pic.add_tick_callback(move |_, _| {
+            let t = t0.elapsed().as_secs_f64();
+            let mut s = Signals::default();
+            match t {
+                t if t < 3.0 => {}
+                t if t < 6.0 => { s.prerolled = true; s.buffered = Some(t * 2.0 - 5.0); }
+                t if t < 8.0 => { s.prerolled = true; s.buffered = Some(8.0); }
+                t if t < 11.0 => { s.prerolled = true; s.started = true; s.stalled = true; s.reconnect = Some((2, 4)); }
+                _ => {}
+            }
+            b.signals.set(s);
+            b.show_info.set(t > 14.0);
+            *b.info_text.borrow_mut() = "Stream cache [####----------------] 0.9s ahead\nWi-Fi Home · 5 GHz · -52 dBm\nRTT 9 ms".into();
+            let waiting = t < 12.0 || (16.0..18.0).contains(&t);
+            b.frame(b.model_now(), waiting);
+            glib::ControlFlow::Continue
+        });
+    });
+    app.run_with_args::<&str>(&[])
 }

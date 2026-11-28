@@ -252,6 +252,8 @@ impl Lb {
     fn feed(self: &Rc<Self>, app: &Rc<App>, source: Source, actions: Vec<Action>) {
         for a in actions {
             match (self.mode.get(), a) {
+                // The buffering cover takes Back / OK / channel keys / Info while it is up (any mode).
+                (_, a) if a != Action::ToggleLeanBack && super::player_page::buf_action(app, a) => {}
                 (_, Action::ToggleLeanBack) => set_mode(app, self.mode.get().toggled()),
                 (Mode::Desktop, Action::Home) => set_mode(app, Mode::LeanBack),
                 (Mode::Desktop, _) => {}

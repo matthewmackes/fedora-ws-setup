@@ -30,6 +30,9 @@ pub struct LiveData {
     pub recorder: Option<nv::timeshift::Recorder>,
     /// Network probe for the player's top bar (interface, Wi-Fi, round-trip time).
     pub net: nv::netinfo::Monitor,
+    /// The channel playing now and the one watched before it (where the buffering screen goes back to).
+    pub cur_channel: Option<String>,
+    pub prev_channel: Option<String>,
 }
 
 fn now() -> i64 {

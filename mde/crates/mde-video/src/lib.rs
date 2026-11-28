@@ -2,6 +2,7 @@
 pub mod airplay;
 pub mod auth;
 pub mod backend;
+pub mod bufscreen;
 pub mod castctl;
 pub mod dlna;
 pub mod downloads;

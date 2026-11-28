@@ -49,6 +49,10 @@ pub struct PlayerView {
     stats: gtk::Label,
     /// Live channels: "Cache 2.1s ahead · 34 Mbps", coloured by health.
     cache_badge: gtk::Label,
+    /// The full-screen buffering cover.
+    buf: Rc<super::bufview::BufView>,
+    /// Set each tick: playback is waiting on the network (drives the cover).
+    buf_waiting: Cell<bool>,
     pb: RefCell<Option<Playback>>,
     last_motion: Cell<i64>,
     /// Bumped per playback so old timers stop themselves.
@@ -170,6 +174,7 @@ impl PlayerView {
         spinner.set_halign(gtk::Align::Center);
         spinner.set_valign(gtk::Align::Center);
         spinner.set_size_request(56, 56);
+        spinner.set_visible(false); // the buffering cover replaces it
         root.add_overlay(&spinner);
 
         let cast_banner = gtk::Label::new(None);
@@ -178,6 +183,9 @@ impl PlayerView {
         cast_banner.set_valign(gtk::Align::Center);
         cast_banner.set_visible(false);
         root.add_overlay(&cast_banner);
+
+        let buf = super::bufview::BufView::new();
+        root.add_overlay(&buf.root);
 
         let stats = gtk::Label::new(None);
         stats.add_css_class("nv-stats");
@@ -205,10 +213,28 @@ impl PlayerView {
         let v = Rc::new(PlayerView {
             picture: picture.clone(),
             page, root: root.clone(), title, play_btn: play_btn.clone(), scrub: scrub.clone(), elapsed, remaining, volume: volume.clone(), tracks_btn,
-            controls, topbar, skip: skip.clone(), spinner, stats, cache_badge,
+            controls, topbar, skip: skip.clone(), spinner, stats, cache_badge, buf, buf_waiting: Cell::new(true),
             pb: RefCell::new(None), last_motion: Cell::new(now_ms()), generation: Cell::new(0), pip: RefCell::new(None), dragging: Cell::new(false), wd_pos: Cell::new(-1.0), wd_changed_ms: Cell::new(now_ms()),
             cast_btn: cast_btn.clone(), trick_sheets: RefCell::new(Default::default()), cast_banner, sb_ignore: RefCell::new(Vec::new()), cast: RefCell::new(None),
         });
+        // One callback per frame drives the buffering cover (fades need frames, not the 150 ms tick).
+        {
+            let (a, vv) = (app.clone(), v.clone());
+            root.add_tick_callback(move |_, clock| {
+                if a.nav.visible_page().as_ref() != Some(&vv.page) {
+                    return glib::ControlFlow::Continue;
+                }
+                let _ = clock;
+                let (_, give_up) = vv.buf.frame(vv.buf.model_now(), vv.buf_waiting.get());
+                if let Some(vol) = vv.buf.audio(a.player.volume()) {
+                    a.player.set_volume(vol);
+                }
+                if give_up {
+                    buf_give_up(&a, &vv, "could not be reached");
+                }
+                glib::ControlFlow::Continue
+            });
+        }
 
         // --- wiring ---
         let (a, vv) = (app.clone(), v.clone());
@@ -332,6 +358,11 @@ impl PlayerView {
             if a.nav.visible_page().as_ref() != Some(&vv.page) || super::LEAN.load(std::sync::atomic::Ordering::Relaxed) {
                 return glib::Propagation::Proceed;
             }
+            if vv.buf.is_active() {
+                if buf_key(&a, &vv, k) {
+                    return glib::Propagation::Stop;
+                }
+            }
             let shift = mods.contains(gdk::ModifierType::SHIFT_MASK);
             match k {
                 gdk::Key::space | gdk::Key::k => toggle_play(&a),
@@ -376,6 +407,22 @@ pub fn handle_remote_key(app: &Rc<App>, key: nv::ir::RemoteKey) {
     use nv::ir::RemoteKey as K;
     if super::LEAN.load(std::sync::atomic::Ordering::Relaxed) {
         return; // Lean Back has its own input path (ui/lb.rs)
+    }
+    {
+        use leanback::Action as A;
+        let act = match key {
+            K::Back | K::Stop => Some(A::Back),
+            K::Select | K::Play | K::PlayPause => Some(A::Ok),
+            K::Next | K::Up => Some(A::ChannelUp),
+            K::Previous | K::Down => Some(A::ChannelDown),
+            K::Menu => Some(A::Info),
+            _ => None,
+        };
+        if let Some(a) = act {
+            if buf_action(app, a) {
+                return; // the buffering cover used it
+            }
+        }
     }
     let view = app.player_view.borrow().clone();
     let in_player = view.as_ref().is_some_and(|v| app.nav.visible_page().as_ref() == Some(&v.page));
@@ -810,6 +857,7 @@ fn tick(app: &Rc<App>, v: &Rc<PlayerView>) {
     }
 
     tick_live_health(app, v, pos);
+    update_buffer_signals(app, v, pos);
     if v.stats.is_visible() {
         v.stats.set_text(&stats_text(app, v, pos, dur));
     }
@@ -885,6 +933,139 @@ fn tick_live_health(app: &Rc<App>, v: &Rc<PlayerView>, pos: f64) {
         }
         if reconnect_pluto(app, &item, "The picture froze") {
             v.wd_changed_ms.set(now_ms());
+        }
+    }
+}
+
+// -------------------------------------------------------- buffering cover ---
+
+/// Work out whether playback is waiting on the network and what step it is on, and feed the cover.
+fn update_buffer_signals(app: &Rc<App>, v: &Rc<PlayerView>, pos: f64) {
+    let (started, prerolled, item) = match v.pb.borrow().as_ref() {
+        Some(p) => (p.started, p.prerolled, p.item.clone()),
+        None => return,
+    };
+    let state = app.player.state();
+    let playing = state == PlayState::Playing;
+    // Position moved within the last 0.7 s.
+    let advancing = playing && (now_ms() - v.wd_changed_ms.get()) < 700;
+    let buffering = app.player.is_buffering();
+    // Paused by the viewer once it has started: not a wait.
+    let user_paused = started && state == PlayState::Paused && !buffering;
+    let waiting = !user_paused && (!advancing || buffering);
+    let l = app.live.borrow();
+    let buffered = l.health.as_ref().and_then(|h| h.buffered_secs);
+    let is_pluto = item.backend_id == nv::pluto::BACKEND_ID;
+    let reconnect = if waiting { v.buf.reconnect.get() } else { None };
+    if !waiting {
+        v.buf.reconnect.set(None);
+    }
+    v.buf.signals.set(nv::bufscreen::Signals { reconnect, prerolled, started, buffered, stalled: started && waiting });
+    v.buf_waiting.set(waiting);
+    if let Some((h, _)) = match is_pluto { true => Some(("boot.pluto.tv".to_string(), 443u16)), false => v.pb.borrow().as_ref().and_then(|p| nv::netinfo::host_port(&p.plan.url)) } {
+        *v.buf.host.borrow_mut() = h;
+    }
+    let goal = if is_pluto && l.recorder.is_some() { Some(app.settings.borrow().pluto_buffer_secs) } else { None };
+    v.buf.goal.set(goal);
+    let back_to = if is_live(&item) { l.prev_channel.as_ref().and_then(|id| l.channels.iter().find(|c| &c.id == id)).map(|c| c.name.clone()) } else { None };
+    *v.buf.back_to.borrow_mut() = back_to;
+    if v.buf.show_info.get() {
+        let net = l.net.snapshot();
+        let mut t = String::new();
+        if let Some(h) = &l.health {
+            t.push_str(&h.lines(now_ms() as u64).join("\n"));
+        }
+        t.push_str(&format!("\n{}\n{}", net.link_text(), net.rtt_text()));
+        *v.buf.info_text.borrow_mut() = t;
+    }
+}
+
+fn buf_active(app: &Rc<App>) -> Option<Rc<PlayerView>> {
+    let v = app.player_view.borrow().clone()?;
+    (app.nav.visible_page().as_ref() == Some(&v.page) && v.buf.is_active()).then_some(v)
+}
+
+/// Lean Back / remote: is the cover up, and if so handle the action. Returns true when it was used.
+pub(super) fn buf_action(app: &Rc<App>, a: leanback::Action) -> bool {
+    use leanback::Action as A;
+    let Some(v) = buf_active(app) else { return false };
+    match a {
+        A::Back | A::Stop => buf_cancel(app, &v),
+        A::Ok | A::Play | A::PlayPause => buf_retry(app, &v),
+        A::ChannelUp | A::PageUp | A::Next | A::Up => buf_switch(app, &v, 1),
+        A::ChannelDown | A::PageDown | A::Previous | A::Down => buf_switch(app, &v, -1),
+        A::Info | A::Menu => v.buf.show_info.set(!v.buf.show_info.get()),
+        _ => {}
+    }
+    true
+}
+
+fn buf_key(app: &Rc<App>, v: &Rc<PlayerView>, k: gdk::Key) -> bool {
+    match k {
+        gdk::Key::Escape | gdk::Key::BackSpace => buf_cancel(app, v),
+        gdk::Key::Return | gdk::Key::KP_Enter => buf_retry(app, v),
+        gdk::Key::Page_Up | gdk::Key::Up => buf_switch(app, v, -1),
+        gdk::Key::Page_Down | gdk::Key::Down | gdk::Key::n => buf_switch(app, v, 1),
+        gdk::Key::i => v.buf.show_info.set(!v.buf.show_info.get()),
+        _ => return false,
+    }
+    true
+}
+
+fn buf_now(v: &Rc<PlayerView>) -> u64 {
+    v.buf.model_now()
+}
+
+/// OK: try again right now with a fresh connection.
+fn buf_retry(app: &Rc<App>, v: &Rc<PlayerView>) {
+    let item = v.pb.borrow().as_ref().map(|p| (p.item.clone(), app.player.position_secs().max(p.start_secs as f64) as u64));
+    let Some((item, pos)) = item else { return };
+    v.buf.model.borrow_mut().retry(buf_now(v));
+    v.buf.reconnect.set(None);
+    if item.backend_id == nv::pluto::BACKEND_ID {
+        if let Some(ch) = nv::pluto::channel_id(&item.id).and_then(|id| super::live::find(app, id)) {
+            start_live_inner(app, &ch, true);
+        }
+    } else {
+        super::detail::play_item(app, &item, Some(pos));
+    }
+}
+
+/// Channel up/down (or next/previous): leave the stuck one for its neighbour.
+fn buf_switch(app: &Rc<App>, v: &Rc<PlayerView>, delta: i32) {
+    v.buf.model.borrow_mut().retry(buf_now(v));
+    v.buf.reconnect.set(None);
+    play_adjacent(app, delta);
+}
+
+/// Back: cancel the wait and go back at once.
+fn buf_cancel(app: &Rc<App>, v: &Rc<PlayerView>) {
+    buf_give_up(app, v, "was cancelled");
+}
+
+/// The countdown ran out (or Back): re-tune the previous channel with a notice, or leave the player.
+fn buf_give_up(app: &Rc<App>, v: &Rc<PlayerView>, why: &str) {
+    let item = v.pb.borrow().as_ref().map(|p| p.item.clone());
+    let Some(item) = item else { return };
+    v.buf.model.borrow_mut().cancel();
+    v.buf.reconnect.set(None);
+    let is_channel = item.backend_id == nv::pluto::BACKEND_ID;
+    let prev = app.live.borrow().prev_channel.clone();
+    let name = item.title.split(" — ").next().unwrap_or(&item.title).to_string();
+    match nv::bufscreen::give_up_action(is_channel, prev.as_deref()) {
+        nv::bufscreen::GiveUp::PreviousChannel(id) => {
+            if let Some(ch) = super::live::find(app, &id) {
+                app.toast(&format!("{name} {why}. Back to {}", ch.name));
+                app.live.borrow_mut().prev_channel = None; // do not bounce between two dead channels
+                start_live(app, &ch);
+                return;
+            }
+            app.toast(&format!("{name} {why}"));
+            leave(app, v);
+        }
+        nv::bufscreen::GiveUp::LeavePlayer => {
+            app.toast(&format!("{name} {why}"));
+            leave(app, v);
         }
     }
 }
@@ -1513,7 +1694,10 @@ fn reconnect_pluto(app: &Rc<App>, item: &Item, why: &str) -> bool {
         h.note_reconnect(now_ms() as u64);
         (n, nv::plutocache::reconnect_delay_ms(n))
     };
-    app.toast(&format!("{why}: reconnecting to {} (try {}/{})…", ch.name, n + 1, nv::plutocache::MAX_RECONNECTS));
+    if let Some(v) = app.player_view.borrow().as_ref() {
+        v.buf.reconnect.set(Some((n + 1, nv::plutocache::MAX_RECONNECTS)));
+    }
+    tracing::info!("{why}: reconnecting to {} (try {}/{})", ch.name, n + 1, nv::plutocache::MAX_RECONNECTS);
     let app2 = app.clone();
     // First retry reuses the session (a network blip); later ones boot a new one (a rejected session).
     let new_session = n >= 1;
@@ -1900,6 +2084,9 @@ pub fn start_live(app: &Rc<App>, ch: &nv::pluto::Channel) {
     {
         // A tune by the user starts a clean health record; the buffer goal learned from stalls carries over.
         let mut l = app.live.borrow_mut();
+        if l.cur_channel.as_deref() != Some(ch.id.as_str()) {
+            l.prev_channel = l.cur_channel.replace(ch.id.clone());
+        }
         let next = l.health.as_ref().map(|h| h.next_channel(now_ms() as u64)).unwrap_or_else(|| nv::plutocache::Health::new(now_ms() as u64));
         app.player.set_live_target_secs(next.target_secs);
         l.health = Some(next);
