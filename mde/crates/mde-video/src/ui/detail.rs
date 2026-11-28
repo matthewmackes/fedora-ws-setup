@@ -21,6 +21,10 @@ fn page_shell(title: &str, content: &impl IsA<gtk::Widget>) -> adw::NavigationPa
 
 /// Play `it`. Series resolve to their next episode. Offers "Resume / Start over" when relevant.
 pub fn play_item(app: &Rc<App>, it: &Item, start: Option<u64>) {
+    if it.kind == ItemKind::YouTube {
+        super::player_page::start_youtube(app, it);
+        return;
+    }
     if it.kind == ItemKind::Series || it.kind == ItemKind::Season {
         let (app2, series_id) = (app.clone(), if it.kind == ItemKind::Series { it.id.clone() } else { it.series_id.clone().unwrap_or_default() });
         let Some(a) = app.backend() else { return };
@@ -293,6 +297,15 @@ pub fn push_search(app: &Rc<App>) {
         if q.trim().len() < 2 { return; }
         results.append(&widgets::spinner_page("Searching…"));
         let (be, app, results, gen) = (be.clone(), app2.clone(), results.clone(), gen.clone());
+        // YouTube is searched alongside the server (when enabled), and arrives as its own shelf.
+        let yt_on = app.settings.borrow().youtube_enabled;
+        let (q_yt, app_yt, results_yt, gen_yt) = (q.clone(), app.clone(), results.clone(), gen.clone());
+        if yt_on {
+            bg(move || nv::youtube::search(&q_yt, 12).unwrap_or_default(), move |vids| {
+                if gen_yt.get() != id || vids.is_empty() { return; }
+                if let Some(s) = widgets::shelf(&app_yt, "YouTube", &vids) { s.set_margin_start(0); results_yt.append(&s); }
+            });
+        }
         bg(move || be.search(&q, 40).unwrap_or_default(), move |items| {
             if gen.get() != id { return; }
             while let Some(c) = results.first_child() { results.remove(&c); }

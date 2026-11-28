@@ -32,6 +32,7 @@ struct Playback {
 }
 
 pub struct PlayerView {
+    picture: gtk::Picture,
     page: adw::NavigationPage,
     root: gtk::Overlay,
     title: gtk::Label,
@@ -63,6 +64,11 @@ pub struct PlayerView {
 
 struct CastLink {
     ctl: Box<dyn nv::castctl::CastControl>,
+}
+
+/// The paintable of the pipeline that is playing (the two-source one for YouTube).
+fn current_paintable(app: &Rc<App>) -> gtk::gdk::Paintable {
+    if app.player.is_split() { app.paintable_split.clone() } else { app.paintable.clone() }
 }
 
 fn now_ms() -> i64 {
@@ -178,6 +184,7 @@ impl PlayerView {
         page.set_tag(Some("player"));
 
         let v = Rc::new(PlayerView {
+            picture: picture.clone(),
             page, root: root.clone(), title, play_btn: play_btn.clone(), scrub: scrub.clone(), elapsed, remaining, volume: volume.clone(), tracks_btn,
             controls, topbar, skip: skip.clone(), spinner, stats,
             pb: RefCell::new(None), last_motion: Cell::new(now_ms()), generation: Cell::new(0), pip: RefCell::new(None), dragging: Cell::new(false), wd_pos: Cell::new(-1.0), wd_changed_ms: Cell::new(now_ms()),
@@ -422,7 +429,17 @@ fn begin(app: &Rc<App>, item: Item, plan: PlaybackPlan, segments: Vec<Segment>, 
     let sub = sub_pick.and_then(|i| plan.subtitles.iter().find(|s| s.index == i)).cloned();
 
     app.player.set_live(is_live(&item));
-    app.player.set_uri(&plan.url);
+    // Services that serve video and audio separately (YouTube) use the two-source pipeline.
+    match &plan.audio_url {
+        Some(audio) => {
+            if let Err(e) = app.player.set_av_uris(&plan.url, audio) {
+                app.toast(&format!("Can't play this: {e}"));
+                return;
+            }
+        }
+        None => app.player.set_uri(&plan.url),
+    }
+    view.picture.set_paintable(Some(&current_paintable(app)));
     if let Some(url) = sub.as_ref().and_then(|s| s.external_url.clone()) {
         app.player.set_suburi(&url);
     }
@@ -1114,6 +1131,20 @@ fn stop_cast(app: &Rc<App>, v: &Rc<PlayerView>, resume_local: bool) {
     }
 }
 
+// --------------------------------------------------------------- youtube ---
+
+/// Play a YouTube video: resolve streams under this machine's decoder policy, then the shared player.
+pub fn start_youtube(app: &Rc<App>, item: &Item) {
+    let policy = nv::youtube::HwPolicy::from_caps(&app.caps, app.settings.borrow().youtube_cap);
+    let (cache, it) = (app.yt_cache.clone(), item.clone());
+    app.toast("Getting the video from YouTube…");
+    let (app2, item2) = (app.clone(), item.clone());
+    bg(move || nv::youtube::plan(&cache, &it, &PlayOpts::default(), &policy).map_err(|e| format!("{e:#}")), move |res| match res {
+        Ok(plan) => begin(&app2, item2, plan, vec![], 0, false),
+        Err(e) => app2.toast(&e),
+    });
+}
+
 // ------------------------------------------------------------------ live ---
 
 /// Strip anything that looks like a credential before an error reaches a log.
@@ -1182,7 +1213,7 @@ fn open_pip(app: &Rc<App>) {
         return;
     }
     let pic = gtk::Picture::new();
-    pic.set_paintable(Some(&app.paintable));
+    pic.set_paintable(Some(&current_paintable(app)));
     pic.set_content_fit(gtk::ContentFit::Contain);
     let ov = gtk::Overlay::new();
     ov.set_child(Some(&pic));

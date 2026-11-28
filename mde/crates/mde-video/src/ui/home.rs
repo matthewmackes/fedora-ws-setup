@@ -54,12 +54,32 @@ pub fn push_home(app: &Rc<App>) {
     stack.add_titled_with_icon(&scroller, Some("home"), "Home", "go-home-symbolic");
     let live = super::live::build(app);
     stack.add_titled_with_icon(&live.widget, Some("live"), "Live", "media-playback-start-symbolic");
-    let l2 = live.clone();
-    stack.connect_visible_child_name_notify(move |st| {
-        if st.visible_child_name().as_deref() == Some("live") {
-            l2.ensure_loaded();
-        }
+    let yt = super::youtube_tab::build(app);
+    if app.settings.borrow().youtube_enabled {
+        stack.add_titled_with_icon(&yt.widget, Some("youtube"), "YouTube", "video-x-generic-symbolic");
+    }
+    let (l2, y2) = (live.clone(), yt.clone());
+    stack.connect_visible_child_name_notify(move |st| match st.visible_child_name().as_deref() {
+        Some("live") => l2.ensure_loaded(),
+        Some("youtube") => y2.ensure_loaded(),
+        _ => {}
     });
+    // Developer hook (debug builds only): NV_DEV_YT="query" opens the YouTube tab and searches.
+    #[cfg(debug_assertions)]
+    if let Ok(q) = std::env::var("NV_DEV_YT") {
+        stack.set_visible_child_name("youtube");
+        yt.dev_search(&q);
+    }
+    // Developer hook (debug builds only): NV_DEV_YT_PLAY="query" plays the first result.
+    #[cfg(debug_assertions)]
+    if let Ok(q) = std::env::var("NV_DEV_YT_PLAY") {
+        let app2 = app.clone();
+        super::bg(move || nv::youtube::search(&q, 3).ok().and_then(|v| v.into_iter().next()), move |it| {
+            if let Some(it) = it {
+                super::player_page::start_youtube(&app2, &it);
+            }
+        });
+    }
     // Developer hook (debug builds only): open on the Live tab.
     #[cfg(debug_assertions)]
     if std::env::var("NV_DEV_LIVE").is_ok() {

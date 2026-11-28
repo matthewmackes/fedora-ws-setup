@@ -8,6 +8,7 @@ mod remote;
 mod servers;
 mod tuning_dialog;
 mod widgets;
+mod youtube_tab;
 
 use gtk4 as gtk;
 use libadwaita as adw;
@@ -53,6 +54,10 @@ pub struct App {
     pub active: RefCell<Option<Active>>,
     pub player: Arc<Player>,
     pub paintable: gdk::Paintable,
+    /// Paintable of the two-source pipeline (video and audio served separately, e.g. YouTube).
+    pub paintable_split: gdk::Paintable,
+    pub caps: nv::profile::Capabilities,
+    pub yt_cache: Arc<nv::youtube::ResolveCache>,
     /// Device profile for PlaybackInfo, built once from what GStreamer can decode.
     pub profile: Value,
     pub queue: Arc<Mutex<OfflineQueue>>,
@@ -117,12 +122,17 @@ fn build(app: &adw::Application) {
     let sink = gstreamer::ElementFactory::make("gtk4paintablesink").build().expect("gtk4paintablesink");
     let paintable = sink.property::<gdk::Paintable>("paintable");
     let player = Arc::new(Player::new(Some(sink), None).expect("create player"));
+    // A second sink for the two-source pipeline (a sink can live in only one pipeline).
+    let sink2 = gstreamer::ElementFactory::make("gtk4paintablesink").build().expect("gtk4paintablesink");
+    let paintable_split = sink2.property::<gdk::Paintable>("paintable");
+    player.enable_split(sink2, None).expect("two-source pipeline");
     let settings = Settings::load();
     player.set_night_mode(settings.night_mode);
 
     let caps = nv::profile::Capabilities::probe();
     tracing::info!(video = ?caps.video, hw = ?caps.video_hw, "decoder capabilities");
     let profile = nv::profile::device_profile(&caps, settings.max_bitrate());
+    let caps_for_state = caps.clone();
 
     let queue = OfflineQueue::open(&dirs::data_dir().unwrap_or_default().join("neighbourhood-video").join("pending.db"))
         .or_else(|_| OfflineQueue::in_memory())
@@ -152,6 +162,9 @@ fn build(app: &adw::Application) {
         active: RefCell::new(None),
         player: player.clone(),
         paintable,
+        paintable_split,
+        caps: caps_for_state,
+        yt_cache: Arc::new(nv::youtube::ResolveCache::default()),
         profile,
         queue: Arc::new(Mutex::new(queue)),
         now: Arc::new(Mutex::new(Now::default())),

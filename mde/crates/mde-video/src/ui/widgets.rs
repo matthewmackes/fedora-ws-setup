@@ -78,13 +78,23 @@ pub fn card(app: &Rc<App>, it: &Item) -> gtk::Button {
     let landscape = it.kind.is_landscape();
     let (w, h) = if landscape { (256, 144) } else { (160, 240) };
     let art = art_picture(w, h);
-    let kind = if landscape && it.kind == ItemKind::Episode { "Primary" } else { "Primary" };
-    if let Some(a) = app.backend() {
+    if it.kind == ItemKind::YouTube {
+        if let Some(id) = nv::youtube::video_id(&it.id) {
+            load_art(Some(nv::youtube::thumbnail_url(id)), &art);
+        }
+    } else if let Some(a) = app.backend() {
         // Episodes of a series without their own still fall back to the series art server-side.
-        load_art(a.be.image_url_for(it, kind, if landscape { 288 } else { 360 }), &art);
+        load_art(a.be.image_url_for(it, "Primary", if landscape { 288 } else { 360 }), &art);
     }
+    // A Picture's natural width is the image's pixel width, which would size every cell of a grid by
+    // the widest image. A fixed spacer sets the card size; the picture sits on top of it.
+    let spacer = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    spacer.set_size_request(w, h);
+    spacer.add_css_class("nv-art");
+    art.set_size_request(1, 1);
     let overlay = gtk::Overlay::new();
-    overlay.set_child(Some(&art));
+    overlay.set_child(Some(&spacer));
+    overlay.add_overlay(&art);
     if let Some(p) = it.progress() {
         let bar = gtk::ProgressBar::new();
         bar.set_fraction(p as f64);
@@ -105,7 +115,14 @@ pub fn card(app: &Rc<App>, it: &Item) -> gtk::Button {
     btn.add_css_class("nv-card");
     btn.set_tooltip_text(Some(&it.display_title()));
     let (app2, it2) = (app.clone(), it.clone());
-    btn.connect_clicked(move |_| super::detail::push_detail(&app2, &it2));
+    btn.connect_clicked(move |_| {
+        // YouTube has no detail page: it plays straight away.
+        if it2.kind == ItemKind::YouTube {
+            super::player_page::start_youtube(&app2, &it2);
+        } else {
+            super::detail::push_detail(&app2, &it2);
+        }
+    });
     btn
 }
 

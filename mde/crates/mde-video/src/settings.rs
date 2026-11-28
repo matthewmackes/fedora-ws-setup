@@ -67,6 +67,10 @@ pub struct Settings {
     pub pluto_enabled: bool,
     /// Offer server improvements at the moment they would help (e.g. tone-mapping on first HDR playback).
     pub tuning_nudge: bool,
+    /// Show the YouTube tab (it contacts YouTube only when opened or searched).
+    pub youtube_enabled: bool,
+    /// Tallest YouTube stream to ask for (0 = whatever this machine decodes in hardware).
+    pub youtube_cap: u32,
 }
 
 impl Default for Settings {
@@ -90,6 +94,8 @@ impl Default for Settings {
             last_server: None,
             pluto_enabled: true,
             tuning_nudge: true,
+            youtube_enabled: true,
+            youtube_cap: 0,
         }
     }
 }
