@@ -65,6 +65,8 @@ pub struct Settings {
     pub last_server: Option<String>,
     /// Show Pluto TV channels in the Live tab (contacts pluto.tv only when that tab is opened).
     pub pluto_enabled: bool,
+    /// Offer server improvements at the moment they would help (e.g. tone-mapping on first HDR playback).
+    pub tuning_nudge: bool,
 }
 
 impl Default for Settings {
@@ -87,6 +89,7 @@ impl Default for Settings {
             control_port: 3848,
             last_server: None,
             pluto_enabled: true,
+            tuning_nudge: true,
         }
     }
 }

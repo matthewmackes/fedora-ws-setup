@@ -19,7 +19,8 @@ and plays through GStreamer into a GTK4 paintable.
 - Skip Intro / Credits from the server's media segments, autoplay next episode
 - **Live tab:** free Pluto TV channels (ads included, see below) with now-playing, search and categories; channel up/down with PageUp/PageDown
 - **Cast to a Chromecast TV** from the player (found by mDNS, hand-off at the current position, TV controls, stop); the server transcodes to a Chromecast-safe stream when needed
-- **Server tuning** (Settings → Server): audits Jellyfin's transcoding settings and proposes tone-mapping, throttling and more, with a backup and Undo. Nothing changes until you confirm
+- **Server tuning on demand** (Settings → Server, and offered the first time it would help, e.g. HDR with tone-mapping off): audits Jellyfin's transcoding settings and proposes tone-mapping, throttling and more, with a backup and Undo. Nothing changes until you confirm
+- **Cast straight from your server:** to Chromecast TVs and to other Jellyfin clients. The device streams from Jellyfin directly; this app is only the remote and refuses to relay media
 - Night mode (compressor), shared `nmeq` EQ in the audio chain, fullscreen, Picture-in-Picture window
 - MPRIS2 (media keys, taskbar now-playing) and an HTTP control API on **127.0.0.1:3848**
 
@@ -45,7 +46,7 @@ Bound to `127.0.0.1` by default. `NV_CONTROL_BIND=0.0.0.0` opens it to the LAN, 
 ## Tests
 
 ```bash
-cargo test -p mde-video                                   # 108 unit tests, no network or display needed
+cargo test -p mde-video                                   # 112 unit tests, no network or display needed
 # Live, read-only checks against a real Jellyfin server (skipped when unset):
 NV_LIVE_JELLYFIN=http://host:8096 NV_LIVE_USER=name NV_LIVE_PASS_FILE=/path/to/file \
   cargo test -p mde-video --test live_backend -- --test-threads=1

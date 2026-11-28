@@ -299,3 +299,120 @@ fn chromecast_profile_plans_are_h264_and_fetchable() {
     assert!(checked >= 2);
     done(be);
 }
+
+/// CHANGES THE SERVER, then restores it. Opt-in: NV_LIVE_TUNING_CYCLE=1.
+/// Applies ONLY the tone-mapping recommendation, verifies it stuck, reverts from the backup, and
+/// asserts the encoding settings are exactly what they were. The revert is guaranteed by a drop guard.
+#[test]
+fn tuning_apply_then_revert_cycle() {
+    if std::env::var("NV_LIVE_TUNING_CYCLE").is_err() {
+        return eprintln!("skipped: NV_LIVE_TUNING_CYCLE not set");
+    }
+    let Some(be) = signed_in() else { return eprintln!("skipped: NV_LIVE_* not set") };
+    use nv::tuning::*;
+    let client = be.client().clone();
+    let before = audit(&client).expect("audit");
+    assert!(before.is_admin);
+    let original = before.encoding.clone();
+    let recs = recommend(&before, ServerGpu::Unknown);
+    let Some(tm) = recs.iter().find(|r| r.id == "tonemapping") else { return eprintln!("tuning: tone-mapping is already on; nothing to cycle") };
+    eprintln!("tuning: applying only {:?}", tm.changes.iter().map(describe).collect::<Vec<_>>());
+
+    // Guard: whatever happens below, put the original settings back.
+    struct Restore<'a>(&'a mde_media_core::jellyfin::Client, serde_json::Value);
+    impl Drop for Restore<'_> {
+        fn drop(&mut self) {
+            let _ = self.0.post_json("/System/Configuration/encoding", self.1.clone());
+        }
+    }
+    let _guard = Restore(&client, original.clone());
+
+    let dir = std::env::temp_dir().join(format!("nv-tuning-cycle-{}", std::process::id()));
+    let done_apply = apply(&client, "live-cycle", &before, &[tm], &dir, chrono::Utc::now().timestamp()).expect("apply");
+    assert!(done_apply.not_applied.is_empty(), "server ignored: {:?}", done_apply.not_applied);
+    let mid = audit(&client).unwrap();
+    assert_eq!(mid.encoding["EnableTonemapping"], serde_json::json!(true), "tone-mapping is on");
+    for (k, v) in original.as_object().unwrap() {
+        if k != "EnableTonemapping" {
+            assert_eq!(&mid.encoding[k.as_str()], v, "apply changed an unselected key: {k}");
+        }
+    }
+    eprintln!("tuning: applied and verified; only EnableTonemapping differs");
+
+    revert(&client, &done_apply.backup).expect("revert");
+    let after = audit(&client).unwrap();
+    assert_eq!(after.encoding, original, "the settings must be exactly as they were");
+    eprintln!("tuning: reverted; settings identical to the original");
+    let _ = std::fs::remove_dir_all(dir);
+    done(be);
+}
+
+/// READ-ONLY: which Jellyfin clients could this app send playback to? Lists, never plays.
+#[test]
+fn jellyfin_sessions_can_be_listed() {
+    let Some(be) = signed_in() else { return eprintln!("skipped: NV_LIVE_* not set") };
+    let remotes = nv::sessions::list(be.client(), "some-other-device").expect("list sessions");
+    eprintln!("sessions: {} controllable client(s)", remotes.len());
+    for r in &remotes {
+        eprintln!("  {} (user {})", r.label(), r.user_name);
+    }
+    done(be);
+}
+
+/// Uses a THROWAWAY second client that opens a WebSocket like a real Jellyfin TV app (no real device
+/// is touched). The app must see it as controllable, the server must accept play / pause / seek / stop,
+/// and the "TV" must RECEIVE those commands with the right item and start position.
+#[test]
+fn jellyfin_session_commands_reach_the_client() {
+    let Some(be) = signed_in() else { return eprintln!("skipped: NV_LIVE_* not set") };
+    let base = std::env::var("NV_LIVE_JELLYFIN").unwrap();
+    let user = std::env::var("NV_LIVE_USER").unwrap();
+    let pass = std::fs::read_to_string(std::env::var("NV_LIVE_PASS_FILE").unwrap()).unwrap();
+    let mut tv = Client::new(&base, ClientInfo::new("NV-Throwaway-TV", "nv-throwaway-tv"));
+    tv.authenticate_by_name(&user, pass.trim_end_matches(['\n', '\r'])).unwrap();
+
+    // Open the socket a real client holds. This is what makes a session remote-controllable.
+    let ws_url = format!("ws://{}/socket?api_key={}&deviceId=nv-throwaway-tv", base.trim_start_matches("http://"), tv.token());
+    let (mut ws, _) = tungstenite::connect(ws_url).expect("websocket");
+    if let tungstenite::stream::MaybeTlsStream::Plain(s) = ws.get_mut() {
+        s.set_read_timeout(Some(std::time::Duration::from_millis(300))).unwrap();
+    }
+    tv.post_json("/Sessions/Capabilities/Full", serde_json::json!({"PlayableMediaTypes": ["Video"], "SupportedCommands": ["DisplayMessage", "SetVolume"], "SupportsMediaControl": true})).unwrap_or_else(|e| panic!("capabilities: {e:#}"));
+
+    let remotes = nv::sessions::list(be.client(), "nv-live-test").unwrap();
+    let fake = remotes.iter().find(|r| r.client_name == "NV-Throwaway-TV").unwrap_or_else(|| panic!("throwaway client not listed: {remotes:?}"));
+    eprintln!("sessions: listed the throwaway client as {:?}", fake.label());
+    let libs = be.libraries().unwrap();
+    let movies = libs.iter().find(|l| l.collection_type == "movies").unwrap();
+    let item = be.items(&ItemQuery { parent_id: Some(movies.id.clone()), kinds: vec![ItemKind::Movie], limit: 1, ..Default::default() }).unwrap().items.remove(0);
+
+    nv::sessions::play_on(be.client(), &fake.session_id, &item.id, 12.0).expect("play accepted");
+    nv::sessions::command(be.client(), &fake.session_id, "Pause", None).expect("pause accepted");
+    nv::sessions::command(be.client(), &fake.session_id, "Unpause", None).expect("unpause accepted");
+    nv::sessions::command(be.client(), &fake.session_id, "Seek", Some(30.0)).expect("seek accepted");
+    nv::sessions::command(be.client(), &fake.session_id, "Stop", None).expect("stop accepted");
+
+    // What the "TV" received, in order.
+    let mut got: Vec<(String, serde_json::Value)> = Vec::new();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(4);
+    while std::time::Instant::now() < end && got.len() < 5 {
+        if let Ok(tungstenite::Message::Text(t)) = ws.read() {
+            let v: serde_json::Value = serde_json::from_str(&t).unwrap_or_default();
+            if let Some(ty) = v["MessageType"].as_str().filter(|t| matches!(*t, "Play" | "Playstate")) {
+                got.push((ty.to_string(), v["Data"].clone()));
+            }
+        }
+    }
+    eprintln!("sessions: the client received {} message(s): {:?}", got.len(), got.iter().map(|(t, d)| format!("{t}:{}", d["Command"].as_str().unwrap_or(d["PlayCommand"].as_str().unwrap_or("?")))).collect::<Vec<_>>());
+    let play = got.iter().find(|(t, _)| t == "Play").expect("the client never received Play");
+    assert_eq!(play.1["ItemIds"][0], item.id.as_str(), "wrong item");
+    assert_eq!(play.1["StartPositionTicks"], 120_000_000u64, "12 s start position");
+    let cmds: Vec<&str> = got.iter().filter(|(t, _)| t == "Playstate").filter_map(|(_, d)| d["Command"].as_str()).collect();
+    assert_eq!(cmds, vec!["Pause", "Unpause", "Seek", "Stop"], "commands arrive in order");
+    let seek = got.iter().find(|(_, d)| d["Command"] == "Seek").unwrap();
+    assert_eq!(seek.1["SeekPositionTicks"], 300_000_000u64);
+
+    let _ = ws.close(None);
+    tv.logout().unwrap();
+    done(be);
+}

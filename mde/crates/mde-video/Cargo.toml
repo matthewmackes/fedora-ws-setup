@@ -43,3 +43,4 @@ gst-plugin-gtk4 = "0.13"
 
 [dev-dependencies]
 tempfile = "3"
+tungstenite = "0.24"

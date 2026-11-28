@@ -60,6 +60,8 @@ pub struct App {
     pub player_view: RefCell<Option<Rc<player_page::PlayerView>>>,
     pub cmds: Arc<remote::Commands>,
     pub live: RefCell<live::LiveData>,
+    /// The tuning suggestion is shown at most once per run.
+    pub tuning_nudged: std::cell::Cell<bool>,
 }
 
 /// Run blocking work off the UI thread, then hand the result back on it.
@@ -74,6 +76,15 @@ pub fn bg<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static, done: im
 impl App {
     pub fn toast(&self, msg: &str) {
         self.toasts.add_toast(adw::Toast::new(msg));
+    }
+
+    /// A toast with a button (e.g. "Fix…") that stays up long enough to read and act on.
+    pub fn toast_action(&self, msg: &str, label: &str, on_click: impl Fn() + 'static) {
+        let t = adw::Toast::new(msg);
+        t.set_button_label(Some(label));
+        t.set_timeout(20);
+        t.connect_button_clicked(move |_| on_click());
+        self.toasts.add_toast(t);
     }
 
     pub fn backend(&self) -> Option<Active> {
@@ -147,6 +158,7 @@ fn build(app: &adw::Application) {
         player_view: RefCell::new(None),
         cmds: Arc::new(remote::Commands::default()),
         live: RefCell::new(live::LiveData::default()),
+        tuning_nudged: std::cell::Cell::new(false),
     });
 
     remote::start(&state);

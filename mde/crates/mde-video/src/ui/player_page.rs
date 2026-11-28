@@ -62,8 +62,7 @@ pub struct PlayerView {
 }
 
 struct CastLink {
-    session: mde_media_core::cast::chromecast::Session,
-    name: String,
+    ctl: Box<dyn nv::castctl::CastControl>,
 }
 
 fn now_ms() -> i64 {
@@ -316,7 +315,7 @@ fn with_cast<R>(app: &Rc<App>, f: impl FnOnce(&CastLink) -> R) -> Option<R> {
 
 fn toggle_play(app: &Rc<App>) {
     if with_cast(app, |c| {
-        if c.session.state().player_state == "PLAYING" { c.session.pause() } else { c.session.play() }
+        if c.ctl.state().player_state == "PLAYING" { c.ctl.pause() } else { c.ctl.play() }
     }).is_some() {
         return;
     }
@@ -325,8 +324,8 @@ fn toggle_play(app: &Rc<App>) {
 
 fn seek_by(app: &Rc<App>, delta: f64) {
     if with_cast(app, |c| {
-        let st = c.session.state();
-        c.session.seek((st.current_time + delta).clamp(0.0, st.duration.unwrap_or(f64::MAX)));
+        let st = c.ctl.state();
+        c.ctl.seek((st.current_time + delta).clamp(0.0, st.duration.unwrap_or(f64::MAX)));
     }).is_some() {
         return;
     }
@@ -364,8 +363,35 @@ fn start_inner(app: &Rc<App>, item: &Item, start_secs: u64, force_transcode: boo
         let segs = be.segments(&id).unwrap_or_default();
         Ok::<_, String>((plan, segs))
     }, move |res| match res {
-        Ok((plan, segs)) => begin(&app2, item2, plan, segs, start_secs, force_transcode),
+        Ok((plan, segs)) => {
+            maybe_nudge_tuning(&app2, &item2, &plan);
+            begin(&app2, item2, plan, segs, start_secs, force_transcode)
+        }
         Err(e) => app2.toast(&format!("Can't play this: {e}")),
+    });
+}
+
+/// Tuning on demand: the first time an HDR title is being converted by a server that has tone-mapping
+/// off, say so and offer the fix right now (not buried in Settings).
+fn maybe_nudge_tuning(app: &Rc<App>, item: &Item, plan: &PlaybackPlan) {
+    if app.tuning_nudged.get() || !app.settings.borrow().tuning_nudge || !reports_to_server(app, item) {
+        return;
+    }
+    let hdr_transcode = plan.method == PlayMethod::Transcode && plan.transcode_reasons.iter().any(|r| r.contains("VideoRangeType"));
+    if !hdr_transcode {
+        return;
+    }
+    let Some(a) = app.backend() else { return };
+    app.tuning_nudged.set(true);
+    let client = a.be.client().clone();
+    let app2 = app.clone();
+    bg(move || nv::tuning::audit(&client).ok(), move |state| {
+        let Some(state) = state else { return };
+        let needs = nv::tuning::recommend(&state, nv::tuning::ServerGpu::Unknown).iter().any(|r| r.id == "tonemapping" && !r.changes.is_empty());
+        if needs {
+            let a3 = app2.clone();
+            app2.toast_action("This HDR video is being converted by your server, but its tone-mapping is off, so the picture may look grey.", "Fix…", move || super::tuning_dialog::open(&a3));
+        }
     });
 }
 
@@ -533,7 +559,7 @@ fn tick(app: &Rc<App>, v: &Rc<PlayerView>) {
 
 /// Casting heartbeat. Returns true when the TV is in charge (the local pipeline is idle).
 fn tick_cast(app: &Rc<App>, v: &Rc<PlayerView>) -> bool {
-    let snapshot = v.cast.borrow().as_ref().map(|c| (c.session.state(), c.name.clone()));
+    let snapshot = v.cast.borrow().as_ref().map(|c| (c.ctl.state(), c.ctl.name().to_string()));
     let Some((st, name)) = snapshot else { return false };
     app.player.poll_events();
     v.spinner.set_spinning(st.player_state == "BUFFERING");
@@ -948,7 +974,7 @@ fn fill_cast_popover(app: &Rc<App>, v: &Rc<PlayerView>, pop: &gtk::Popover) {
     col.set_margin_bottom(12);
     col.set_width_request(260);
     col.append(&widgets::label("Cast to", &["nv-title-2"]));
-    if let Some(name) = v.cast.borrow().as_ref().map(|c| c.name.clone()) {
+    if let Some(name) = v.cast.borrow().as_ref().map(|c| c.ctl.name().to_string()) {
         col.append(&widgets::label(&format!("Casting to {name}"), &["nv-dim"]));
         let stop = gtk::Button::with_label("Stop casting");
         let (a, vv, p) = (app.clone(), v.clone(), pop.clone());
@@ -960,31 +986,54 @@ fn fill_cast_popover(app: &Rc<App>, v: &Rc<PlayerView>, pop: &gtk::Popover) {
         pop.set_child(Some(&col));
         return;
     }
-    col.append(&widgets::spinner_page("Looking for TVs…"));
+    col.append(&widgets::spinner_page("Looking for devices…"));
     pop.set_child(Some(&col));
     let (app, v, pop) = (app.clone(), v.clone(), pop.clone());
-    bg(|| mde_media_core::cast::mdns::chromecasts(Duration::from_secs(3)), move |found| {
+    let client = app.backend().map(|a| a.be.client().clone());
+    let my_device = nv::auth::client_info().device_id;
+    // Both lookups run together: Chromecasts over mDNS (addresses resolved now), Jellyfin clients from the server.
+    bg(move || {
+        let tvs = mde_media_core::cast::mdns::chromecasts(Duration::from_secs(3));
+        let jf = client.map(|c| nv::sessions::list(&c, &my_device).unwrap_or_default()).unwrap_or_default();
+        (tvs, jf)
+    }, move |(tvs, jf)| {
         let col = gtk::Box::new(gtk::Orientation::Vertical, 6);
         col.set_margin_start(12);
         col.set_margin_end(12);
         col.set_margin_top(12);
         col.set_margin_bottom(12);
-        col.set_width_request(260);
+        col.set_width_request(280);
         col.append(&widgets::label("Cast to", &["nv-title-2"]));
-        if found.is_empty() {
-            col.append(&widgets::label("No TVs found on this network. Is the TV on?", &["nv-dim"]));
+        if !jf.is_empty() {
+            col.append(&widgets::label("Jellyfin devices  ·  play straight from your server", &["nv-dim"]));
         }
-        for dev in found {
-            let b = gtk::Button::with_label(&dev.name);
+        for r in jf {
+            let b = gtk::Button::with_label(&r.label());
             b.add_css_class("flat");
             let (a, vv, p) = (app.clone(), v.clone(), pop.clone());
+            b.connect_clicked(move |_| {
+                p.popdown();
+                start_jellyfin_cast(&a, &vv, r.clone());
+            });
+            col.append(&b);
+        }
+        if !tvs.is_empty() {
+            col.append(&widgets::label("TVs (Chromecast)", &["nv-dim"]));
+        }
+        for dev in &tvs {
+            let b = gtk::Button::with_label(&dev.name);
+            b.add_css_class("flat");
+            let (a, vv, p, dev) = (app.clone(), v.clone(), pop.clone(), dev.clone());
             b.connect_clicked(move |_| {
                 p.popdown();
                 start_cast(&a, &vv, dev.clone());
             });
             col.append(&b);
         }
-        col.append(&widgets::label("Chromecast only for now. AirPlay and DLNA are not built yet.", &["nv-dim"]));
+        if col.observe_children().n_items() <= 1 {
+            col.append(&widgets::label("No devices found. Is the TV on, or the Jellyfin app open?", &["nv-dim"]));
+        }
+        col.append(&widgets::label("AirPlay and DLNA are not built yet.", &["nv-dim"]));
         pop.set_child(Some(&col));
     });
 }
@@ -1001,33 +1050,63 @@ fn start_cast(app: &Rc<App>, v: &Rc<PlayerView>, dev: mde_media_core::cast::mdns
         return;
     }
     let Some(a) = app.backend() else { return };
-    let (be, id, max_bitrate) = (a.be.clone(), item.id.clone(), app.settings.borrow().max_bitrate());
+    let (be, id, max_bitrate, base) = (a.be.clone(), item.id.clone(), app.settings.borrow().max_bitrate(), a.cand.base_url.clone());
     app.toast(&format!("Casting to {}…", dev.name));
     let (app2, v2, name) = (app.clone(), v.clone(), dev.name.clone());
     bg(move || -> Result<_, String> {
         // The TV can't decode what this machine can: ask the server for a Chromecast-safe stream.
         let plan = be.playback_info(&id, &nv::profile::chromecast_profile(max_bitrate), &PlayOpts::default()).map_err(|e| format!("{e:#}"))?;
+        // This app is a remote, never a relay: the TV must fetch straight from the Jellyfin server.
+        if !nv::castctl::is_direct(&plan.url, &base) {
+            return Err("refusing to cast: the stream is not served by your Jellyfin server".to_string());
+        }
         let ct = mde_media_core::cast::chromecast::content_type_for(&plan.url);
         let title = item.display_title();
         // Resolve nothing from cache: the device address came from mDNS just now.
-        let s = mde_media_core::cast::chromecast::Session::start(&dev.addr.to_string(), &plan.url, ct, &title, pos).map_err(|e| format!("{e:#}"))?;
-        Ok(s)
+        let session = mde_media_core::cast::chromecast::Session::start(&dev.addr.to_string(), &plan.url, ct, &title, pos).map_err(|e| format!("{e:#}"))?;
+        Ok(nv::castctl::ChromecastCtl { name: dev.name.clone(), session })
     }, move |res| match res {
-        Ok(session) => {
+        Ok(ctl) => {
             let _ = app2.player.pause();
-            *v2.cast.borrow_mut() = Some(CastLink { session, name });
+            let _ = &name;
+            *v2.cast.borrow_mut() = Some(CastLink { ctl: Box::new(ctl) });
             app2.toast("Casting. Local playback is paused");
         }
         Err(e) => app2.toast(&format!("Could not cast: {e}")),
     });
 }
 
+/// Hand the video to another Jellyfin client (a TV app, a phone). The server tells it to play the
+/// item itself, so the media never passes through this machine.
+fn start_jellyfin_cast(app: &Rc<App>, v: &Rc<PlayerView>, remote: nv::sessions::Remote) {
+    let (item, pos) = match v.pb.borrow().as_ref() {
+        Some(p) => (p.item.clone(), app.player.position_secs()),
+        None => return,
+    };
+    let Some(a) = app.backend() else { return };
+    if item.backend_id != a.cand.id || is_live(&item) {
+        app.toast("Only videos from your Jellyfin server can be sent to a Jellyfin device");
+        return;
+    }
+    let client = a.be.client().clone();
+    app.toast(&format!("Sending to {}…", remote.label()));
+    let (app2, v2) = (app.clone(), v.clone());
+    bg(move || nv::sessions::JfCast::start(&client, &remote, &item.id, pos).map_err(|e| format!("{e:#}")), move |res| match res {
+        Ok(ctl) => {
+            let _ = app2.player.pause();
+            *v2.cast.borrow_mut() = Some(CastLink { ctl: Box::new(ctl) });
+            app2.toast("Playing on the other device. Local playback is paused");
+        }
+        Err(e) => app2.toast(&format!("Could not send it: {e}")),
+    });
+}
+
 /// End the cast (the TV returns to its home screen). `resume_local` continues here from where the TV was.
 fn stop_cast(app: &Rc<App>, v: &Rc<PlayerView>, resume_local: bool) {
     let Some(c) = v.cast.borrow_mut().take() else { return };
-    let at = c.session.state().current_time;
+    let at = c.ctl.state().current_time;
     v.cast_banner.set_visible(false);
-    c.session.stop();
+    c.ctl.stop();
     if resume_local {
         let _ = app.player.seek_secs(at);
         let _ = app.player.pause();
@@ -1235,6 +1314,7 @@ pub fn settings_dialog(app: &Rc<App>) {
     let a = app.clone();
     tune.connect_activated(move |_| super::tuning_dialog::open(&a));
     server_g.add(&tune);
+    server_g.add(&sw("Suggest server improvements when they would help", "For example, offering tone-mapping the first time an HDR video is converted", app.settings.borrow().tuning_nudge, Box::new(|a, v| a.settings.borrow_mut().tuning_nudge = v)));
     page.add(&server_g);
 
     let live_g = adw::PreferencesGroup::new();
