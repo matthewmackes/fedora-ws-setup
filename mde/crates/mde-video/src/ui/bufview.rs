@@ -2,7 +2,7 @@
 //! animated loading bars, the step name and a countdown, drawn above the picture and below the network bar.
 
 use super::*;
-use nv::bufscreen::{BufferScreen, Signals, Step};
+use nv::bufscreen::{BufferScreen, Signals};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -150,9 +150,6 @@ impl BufView {
         self.model.borrow().is_active()
     }
 
-    pub fn step(&self) -> Step {
-        nv::bufscreen::pick_step(&self.signals.get())
-    }
 
     /// Fade the sound with the picture. `current` is the player's volume now; returns the volume to set, if it
     /// should change. The user's own volume is restored exactly when the screen is gone.

@@ -5,7 +5,6 @@ use adw::prelude::*;
 use gtk::glib;
 use gtk4 as gtk;
 use libadwaita as adw;
-use nv::model::*;
 use nv::pluto::{self, Category, Channel, Program, Session};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;

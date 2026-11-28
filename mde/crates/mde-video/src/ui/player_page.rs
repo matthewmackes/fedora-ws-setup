@@ -857,7 +857,7 @@ fn tick(app: &Rc<App>, v: &Rc<PlayerView>) {
     }
 
     tick_live_health(app, v, pos);
-    update_buffer_signals(app, v, pos);
+    update_buffer_signals(app, v);
     if v.stats.is_visible() {
         v.stats.set_text(&stats_text(app, v, pos, dur));
     }
@@ -887,7 +887,7 @@ fn tick_live_health(app: &Rc<App>, v: &Rc<PlayerView>, pos: f64) {
     }
     let playing = app.player.state() == PlayState::Playing;
     let now = now_ms() as u64;
-    let mut give_up_stall = false;
+    let give_up_stall;
     {
         let mut l = app.live.borrow_mut();
         let root = l.cache.root().to_path_buf();
@@ -940,7 +940,7 @@ fn tick_live_health(app: &Rc<App>, v: &Rc<PlayerView>, pos: f64) {
 // -------------------------------------------------------- buffering cover ---
 
 /// Work out whether playback is waiting on the network and what step it is on, and feed the cover.
-fn update_buffer_signals(app: &Rc<App>, v: &Rc<PlayerView>, pos: f64) {
+fn update_buffer_signals(app: &Rc<App>, v: &Rc<PlayerView>) {
     let (started, prerolled, item) = match v.pb.borrow().as_ref() {
         Some(p) => (p.started, p.prerolled, p.item.clone()),
         None => return,
@@ -2460,10 +2460,6 @@ pub(super) fn lb_stop(app: &Rc<App>) {
     }
 }
 
-/// The player page's nav page, to compare against `nav.visible_page()`.
-pub(super) fn lb_player_page(app: &Rc<App>) -> Option<adw::NavigationPage> {
-    app.player_view.borrow().as_ref().map(|v| v.page.clone())
-}
 
 /// Re-hide or re-show the desktop controls after a mode switch.
 pub(super) fn lb_refresh_controls(app: &Rc<App>) {

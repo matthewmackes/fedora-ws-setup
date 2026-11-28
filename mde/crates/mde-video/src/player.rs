@@ -24,9 +24,6 @@ pub enum PlayState {
     Playing,
 }
 
-/// playbin `flags`: video | audio | text | soft-volume (| native-video off so the sink gets frames).
-const FLAGS: u32 = 0x1 | 0x2 | 0x4 | 0x10;
-
 /// See [`Player::live_stats`].
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct LiveStats {
@@ -211,9 +208,8 @@ impl Player {
                 bin.connect_deep_element_added(|_, _, e| tune_live_demux(e));
             }
         } else {
-            // Keep playbin's own default flags (video+audio+text+soft-volume+deinterlace+colorbalance). Forcing the
-            // narrower FLAGS set made files fail with "not-linked" and play with no audio (checked: tests/audio_path.rs).
-            let _ = FLAGS;
+            // Keep playbin's own default flags (video+audio+text+soft-volume+deinterlace+colorbalance). Forcing a
+            // narrower set made files fail with "not-linked" and play with no audio (checked: tests/audio_path.rs).
         }
         if let Some(v) = video_sink {
             playbin.set_property("video-sink", v);
@@ -839,12 +835,6 @@ impl Drop for Player {
         }
         let _ = self.pb().set_state(gst::State::Null);
     }
-}
-
-fn glib_flags(playbin: &gst::Element, bits: u32) -> glib::Value {
-    let pspec = playbin.find_property("flags").expect("playbin flags");
-    let class = glib::FlagsClass::with_type(pspec.value_type()).expect("flags class");
-    class.to_value(bits).expect("flags value")
 }
 
 fn glib_flags_value(v: &glib::Value) -> Option<u32> {

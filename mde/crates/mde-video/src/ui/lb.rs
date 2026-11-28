@@ -231,10 +231,6 @@ impl Lb {
         self.t0.elapsed().as_millis() as u64
     }
 
-    pub fn mode(&self) -> Mode {
-        self.mode.get()
-    }
-
     // ------------------------------------------------------------- input ---
 
     /// Evdev/gamepad events from the reader threads (the same raw stream feeds both modes).

@@ -698,11 +698,6 @@ fn serve(listener: TcpListener, s: Arc<Shared>) {
     }
 }
 
-fn respond(stream: &mut TcpStream, code: &str, ctype: &str, body: &[u8]) -> std::io::Result<()> {
-    write!(stream, "HTTP/1.1 {code}\\r\\nContent-Type: {ctype}\\r\\nContent-Length: {}\\r\\nCache-Control: no-cache\\r\\nConnection: close\\r\\n\\r\\n", body.len()).or(Ok::<(), std::io::Error>(()))?;
-    stream.write_all(body)
-}
-
 fn handle(mut stream: TcpStream, s: &Shared) -> std::io::Result<()> {
     stream.set_read_timeout(Some(Duration::from_secs(5)))?;
     stream.set_write_timeout(Some(Duration::from_secs(20)))?;
