@@ -30,6 +30,13 @@ install_prefix() {
     echo "Skipping $prefix (not writable)"; return 0
   fi
   install -D -m 0755 "$TARGET_DIR/release/$BIN" "$bin_dir/$BIN"
+  # Lean Back typography (W835): Selawik, Microsoft's open Segoe UI-compatible face (SIL OFL).
+  local fonts_src="$ROOT/mde/assets/fonts/Selawik"
+  if [[ -d "$fonts_src" ]]; then
+    mkdir -p "$prefix/share/fonts/mde/Selawik" 2>/dev/null \
+      && cp -a "$fonts_src/." "$prefix/share/fonts/mde/Selawik/" 2>/dev/null \
+      && { command -v fc-cache >/dev/null 2>&1 && fc-cache -f "$prefix/share/fonts/mde" 2>/dev/null || true; }
+  fi
   local tmp; tmp="$(mktemp)"
   sed -e "s|^Exec=.*|Exec=$bin_dir/$BIN|" -e "s|^TryExec=.*|TryExec=$bin_dir/$BIN|" \
       "$DATA/neighbourhood-video.desktop" >"$tmp"

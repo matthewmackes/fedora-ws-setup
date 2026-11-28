@@ -1,0 +1,51 @@
+//! Lean Back core (W830/W831): the contract shared by Neighbourhood Video and Music.
+//!
+//! Headless on purpose (rule R5): every screen is a pure-Rust model that turns an [`Action`] into
+//! [`Effect`]s; a thin GTK view (added with W833/W834) only draws the model. That is what lets the
+//! input-flow tests run in `cargo test` without a display.
+//!
+//! The contract, frozen by W831:
+//! * [`action`]: the closed `Action` set and the key-code → `Action` maps (R1).
+//! * [`input`]: duplicate-press filtering (R4) and long-press detection.
+//! * [`focus`]: spatial D-pad navigation and reachability checks (R2).
+//! * [`screen`]: the `Screen` trait, `Effect`, `Legend`, and the `Navigator` back-stack (Q13).
+//! * [`osd`] / [`idle`]: on-screen display model, idle fade and "still watching".
+//! * [`guide`]: `GuideSource` (Timeline and Shelf layouts) and channel stepping.
+//! * [`seek`], [`digits`], [`volume`]: accelerated seek, channel-number entry, system volume.
+//! * [`metrics`] / [`theme`]: 10-foot sizing from the output height and the shared dark CSS (W834/W835).
+//! * [`testkit`]: the W845 harness that drives screens with `Action` scripts.
+
+pub mod action;
+pub mod cookies;
+pub mod digits;
+pub mod evdev;
+pub mod focus;
+pub mod guide;
+pub mod guide_model;
+pub mod idle;
+pub mod input;
+pub mod keyboard;
+pub mod meta;
+pub mod metrics;
+pub mod osd;
+pub mod preview;
+pub mod screen;
+pub mod seek;
+pub mod testkit;
+pub mod theme;
+pub mod volume;
+
+#[cfg(feature = "gtk")]
+pub mod idle_view;
+#[cfg(feature = "gtk")]
+pub mod keyboard_view;
+#[cfg(feature = "gtk")]
+pub mod osd_view;
+#[cfg(feature = "gtk")]
+pub mod view;
+
+#[cfg(feature = "gtk")]
+pub mod guide_view;
+
+pub use action::Action;
+pub use screen::{Effect, Legend, Navigator, Route, Screen};

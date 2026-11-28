@@ -612,6 +612,15 @@ impl MediaBackend for JellyfinBackend {
         self.cover(item_id)
     }
 
+    fn lyrics_synced(&self, track_id: &str) -> Result<Option<String>> {
+        if let Ok(v) = self.get(&format!("/Audio/{track_id}/Lyrics")) {
+            if let Some(lrc) = lrc_from_lyric_lines(&v) {
+                return Ok(Some(lrc));
+            }
+        }
+        self.lyrics(track_id)
+    }
+
     fn lyrics(&self, track_id: &str) -> Result<Option<String>> {
         match self.get(&format!("/Audio/{track_id}/Lyrics")) {
             Ok(v) => {
@@ -710,5 +719,32 @@ impl MediaBackend for JellyfinBackend {
         // Capabilities ping so Jellyfin can see this client
         let _ = self.get("/Sessions");
         Ok(())
+    }
+}
+
+/// Jellyfin timed lyrics (`Lyrics: [{Text, Start}]`, `Start` in 100 ns ticks) as LRC. `None` when
+/// the lines carry no timings.
+fn lrc_from_lyric_lines(v: &serde_json::Value) -> Option<String> {
+    let arr = v.pointer("/Lyrics")?.as_array()?;
+    let mut out = String::new();
+    for line in arr {
+        let start = line.get("Start").and_then(|s| s.as_u64())?;
+        let text = line.get("Text").and_then(|t| t.as_str()).unwrap_or("");
+        let cs = start / 100_000; // centiseconds
+        out.push_str(&format!("[{:02}:{:02}.{:02}]{}\n", cs / 6000, (cs / 100) % 60, cs % 100, text));
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+#[cfg(test)]
+mod lrc_tests {
+    use super::*;
+
+    #[test]
+    fn timed_lines_become_lrc() {
+        let v = serde_json::json!({"Lyrics":[{"Text":"a","Start":12_500_000u64},{"Text":"b","Start":750_000_000u64}]});
+        assert_eq!(lrc_from_lyric_lines(&v).unwrap(), "[00:01.25]a\n[01:15.00]b\n");
+        assert!(lrc_from_lyric_lines(&serde_json::json!({"Lyrics":[{"Text":"a"}]})).is_none());
+        assert!(lrc_from_lyric_lines(&serde_json::json!({"Lyrics":"plain"})).is_none());
     }
 }

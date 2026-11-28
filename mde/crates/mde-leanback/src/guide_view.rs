@@ -1,0 +1,588 @@
+//! GTK views for the guide models (W850-W856, feature `gtk`). They only draw what the models in
+//! [`crate::guide_model`] say: call `update(&model)` after every action or tick. Virtualised: a
+//! view owns one widget per *visible* row (a pool sized to the viewport) and one widget per cell
+//! inside the visible time window, never one per channel or programme (R9).
+//!
+//! Not done here: poster/fanart decoding (W848); the panel exposes the URLs via the model and shows
+//! a placeholder block where the image goes.
+
+use crate::guide_model::{fmt_hm, FocusPanel, MiniGuide, PanelStatus, ShelfGuide, TimelineGuide, VisibleRow};
+use crate::metrics::Metrics;
+use gtk::prelude::*;
+use gtk4 as gtk;
+
+fn label(text: &str, classes: &[&str]) -> gtk::Label {
+    let l = gtk::Label::new(Some(text));
+    l.set_xalign(0.0);
+    l.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    l.set_single_line_mode(true);
+    for c in classes {
+        l.add_css_class(c);
+    }
+    l
+}
+
+fn clear_fixed(f: &gtk::Fixed) {
+    while let Some(c) = f.first_child() {
+        f.remove(&c);
+    }
+}
+
+fn clear_box(b: &gtk::Box) {
+    while let Some(c) = b.first_child() {
+        b.remove(&c);
+    }
+}
+
+fn set_a11y(w: &impl IsA<gtk::Accessible>, text: &str) {
+    w.update_property(&[gtk::accessible::Property::Label(text)]);
+}
+
+fn badge_text(b: &crate::guide::Badges) -> Vec<&'static str> {
+    let mut v = Vec::new();
+    if b.live {
+        v.push("LIVE");
+    }
+    if b.new {
+        v.push("NEW");
+    }
+    if b.hd {
+        v.push("HD");
+    }
+    if b.repeat {
+        v.push("R");
+    }
+    v
+}
+
+// ---------------------------------------------------------------------------------------------
+
+struct RowWidgets {
+    root: gtk::Box,
+    chan: gtk::Label,
+    cells: gtk::Fixed,
+}
+
+/// The Timeline grid: chips, time header, a sticky channel column, 30-minute columns and the now line.
+pub struct TimelineView {
+    root: gtk::Box,
+    chips: gtk::Box,
+    header: gtk::Fixed,
+    body: gtk::Box,
+    rows: Vec<RowWidgets>,
+    col_px: i32,
+    chan_px: i32,
+    row_px: i32,
+}
+
+impl TimelineView {
+    pub fn new(m: &Metrics) -> Self {
+        let root = gtk::Box::new(gtk::Orientation::Vertical, (m.gap / 3).max(2));
+        root.add_css_class("lb-root");
+        let chips = gtk::Box::new(gtk::Orientation::Horizontal, m.gap / 2);
+        let header = gtk::Fixed::new();
+        header.add_css_class("lb-guide-header");
+        let body = gtk::Box::new(gtk::Orientation::Vertical, (m.gap / 4).max(2));
+        root.append(&chips);
+        root.append(&header);
+        root.append(&body);
+        Self { root, chips, header, body, rows: Vec::new(), col_px: m.tile_w, chan_px: m.menu_w * 7 / 10, row_px: m.row_h }
+    }
+
+    pub fn widget(&self) -> &gtk::Box {
+        &self.root
+    }
+
+    /// Number of row widgets alive (equals the viewport, not the channel count).
+    pub fn row_widgets(&self) -> usize {
+        self.rows.len()
+    }
+
+    /// Cell widgets currently alive across all rows.
+    pub fn cell_widgets(&self) -> usize {
+        self.rows
+            .iter()
+            .map(|r| {
+                let mut n = 0;
+                let mut c = r.cells.first_child();
+                while let Some(w) = c {
+                    n += 1;
+                    c = w.next_sibling();
+                }
+                n
+            })
+            .sum()
+    }
+
+    fn ensure_rows(&mut self, n: usize, cols: usize) {
+        while self.rows.len() < n {
+            let root = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+            let chan = label("", &["lb-guide-chan"]);
+            chan.set_size_request(self.chan_px, self.row_px);
+            let cells = gtk::Fixed::new();
+            cells.set_size_request(self.col_px * cols as i32, self.row_px);
+            root.append(&chan);
+            root.append(&cells);
+            self.body.append(&root);
+            self.rows.push(RowWidgets { root, chan, cells });
+        }
+        for r in &self.rows {
+            r.cells.set_size_request(self.col_px * cols as i32, self.row_px);
+        }
+    }
+
+    pub fn update(&mut self, g: &TimelineGuide) {
+        let cols = g.cols();
+        self.ensure_rows(g.viewport_rows(), cols);
+
+        clear_box(&self.chips);
+        for c in g.chips() {
+            self.chips.append(&label(&c.label, &if c.active { vec!["lb-guide-chip", "lb-guide-chip-active"] } else { vec!["lb-guide-chip"] }));
+        }
+
+        clear_fixed(&self.header);
+        self.header.set_size_request(self.chan_px + self.col_px * cols as i32, self.row_px);
+        for (i, t) in g.header().iter().enumerate() {
+            self.header.put(&label(&fmt_hm(*t, g.timezone()), &["lb-guide-header"]), (self.chan_px + i as i32 * self.col_px) as f64, 0.0);
+        }
+
+        let vis = g.visible_rows();
+        for (i, rw) in self.rows.iter().enumerate() {
+            match vis.get(i) {
+                Some(v) => {
+                    rw.root.set_visible(true);
+                    self.fill_row(rw, v, g);
+                }
+                None => rw.root.set_visible(false),
+            }
+        }
+    }
+
+    fn fill_row(&self, rw: &RowWidgets, v: &VisibleRow, g: &TimelineGuide) {
+        let num = v.channel.number.map(|n| format!("{n}  ")).unwrap_or_default();
+        let star = if v.favourite { "\u{2605} " } else { "" };
+        rw.chan.set_text(&format!("{num}{star}{}", v.channel.name));
+        if v.favourite {
+            rw.chan.add_css_class("lb-guide-chan-fav");
+        } else {
+            rw.chan.remove_css_class("lb-guide-chan-fav");
+        }
+        clear_fixed(&rw.cells);
+        for c in &v.cells {
+            let w = ((c.col_span * self.col_px as f32) as i32 - 4).max(8);
+            let cell = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            cell.set_size_request(w, self.row_px);
+            cell.add_css_class("lb-guide-cell");
+            cell.add_css_class("lb-focusable");
+            if c.airing {
+                cell.add_css_class("lb-guide-cell-airing");
+            }
+            if c.soon {
+                cell.add_css_class("lb-guide-cell-soon");
+            }
+            if c.reminder {
+                cell.add_css_class("lb-guide-cell-reminder");
+            }
+            if c.focused {
+                cell.add_css_class("lb-guide-cell-focused");
+                cell.add_css_class("lb-focused");
+            }
+            let top = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+            let prefix = if c.clipped_left { "\u{25C2} " } else { "" };
+            let t = label(&format!("{prefix}{}", c.title), &[]);
+            t.set_hexpand(true);
+            top.append(&t);
+            for b in badge_text(&c.badges) {
+                top.append(&label(b, &if b == "LIVE" { vec!["lb-badge", "lb-badge-live"] } else { vec!["lb-badge"] }));
+            }
+            cell.append(&top);
+            if c.airing {
+                let pb = gtk::ProgressBar::new();
+                pb.add_css_class("lb-progress");
+                pb.set_fraction(c.progress as f64);
+                cell.append(&pb);
+            }
+            set_a11y(&cell, &format!("{}, {} {}", c.title, v.channel.name, if c.airing { "on now" } else { "" }));
+            rw.cells.put(&cell, (c.col_start * self.col_px as f32) as f64 + 2.0, 0.0);
+        }
+        if v.focused {
+            if let Some(x) = g.now_line() {
+                let line = gtk::Box::new(gtk::Orientation::Vertical, 0);
+                line.add_css_class("lb-guide-nowline");
+                line.set_size_request(3, self.row_px);
+                rw.cells.put(&line, (x * self.col_px as f32) as f64, 0.0);
+            }
+        } else if let Some(x) = g.now_line() {
+            let line = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            line.add_css_class("lb-guide-nowline");
+            line.set_size_request(3, self.row_px);
+            rw.cells.put(&line, (x * self.col_px as f32) as f64, 0.0);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+
+/// The YouTube Shelf: channel label on the left, newest videos to the right.
+pub struct ShelfView {
+    root: gtk::Box,
+    rows: Vec<(gtk::Box, gtk::Label, gtk::Box)>,
+    m: Metrics,
+}
+
+impl ShelfView {
+    pub fn new(m: &Metrics) -> Self {
+        let root = gtk::Box::new(gtk::Orientation::Vertical, m.gap / 3);
+        root.add_css_class("lb-root");
+        Self { root, rows: Vec::new(), m: *m }
+    }
+
+    pub fn widget(&self) -> &gtk::Box {
+        &self.root
+    }
+
+    pub fn row_widgets(&self) -> usize {
+        self.rows.len()
+    }
+
+    pub fn card_widgets(&self) -> usize {
+        self.rows
+            .iter()
+            .map(|(_, _, cards)| {
+                let mut n = 0;
+                let mut c = cards.first_child();
+                while let Some(w) = c {
+                    n += 1;
+                    c = w.next_sibling();
+                }
+                n
+            })
+            .sum()
+    }
+
+    pub fn update(&mut self, g: &ShelfGuide, viewport_rows: usize) {
+        while self.rows.len() < viewport_rows {
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, self.m.gap / 2);
+            let chan = label("", &["lb-guide-chan"]);
+            chan.set_size_request(self.m.menu_w * 7 / 10, self.m.row_h * 2);
+            let cards = gtk::Box::new(gtk::Orientation::Horizontal, self.m.gap / 2);
+            row.append(&chan);
+            row.append(&cards);
+            self.root.append(&row);
+            self.rows.push((row, chan, cards));
+        }
+        let vis = g.visible_rows();
+        for (i, (row, chan, cards)) in self.rows.iter().enumerate() {
+            let Some(v) = vis.get(i) else {
+                row.set_visible(false);
+                continue;
+            };
+            row.set_visible(true);
+            chan.set_text(&format!("{}{}{}", if v.favourite { "\u{2605} " } else { "" }, v.channel.name, if v.unwatched > 0 { format!("  ({})", v.unwatched) } else { String::new() }));
+            if v.header_focused {
+                chan.add_css_class("lb-guide-cell-focused");
+            } else {
+                chan.remove_css_class("lb-guide-cell-focused");
+            }
+            clear_box(cards);
+            for c in &v.items {
+                let card = gtk::Box::new(gtk::Orientation::Vertical, 2);
+                card.add_css_class("lb-guide-card");
+                card.add_css_class("lb-focusable");
+                if c.watched {
+                    card.add_css_class("lb-guide-card-watched");
+                }
+                if c.focused {
+                    card.add_css_class("lb-guide-card-focused");
+                    card.add_css_class("lb-focused");
+                }
+                let t = label(&format!("{}{}", if c.watched { "\u{2713} " } else { "" }, c.title), &[]);
+                t.set_max_width_chars(14);
+                card.append(&t);
+                card.append(&label(&crate::guide_model::fmt_date(c.published, 0), &["lb-small", "lb-dim"]));
+                set_a11y(&card, &format!("{}{}", c.title, if c.watched { ", watched" } else { "" }));
+                cards.append(&card);
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+
+/// The rich focus panel (W852): title, time, status, description, badges, skeleton while loading.
+pub struct FocusPanelView {
+    root: gtk::Box,
+    title: gtk::Label,
+    line: gtk::Label,
+    desc: gtk::Label,
+    web: gtk::Label,
+    extra: gtk::Label,
+    badges: gtk::Box,
+    progress: gtk::ProgressBar,
+    poster: gtk::Box,
+    skeleton: gtk::Box,
+}
+
+impl FocusPanelView {
+    pub fn new(m: &Metrics) -> Self {
+        let root = gtk::Box::new(gtk::Orientation::Horizontal, m.gap);
+        root.add_css_class("lb-guide-panel");
+        let poster = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        poster.add_css_class("lb-tile");
+        poster.set_size_request(m.tile_w * 2 / 3, m.tile_h * 2 / 3);
+        let col = gtk::Box::new(gtk::Orientation::Vertical, m.gap / 3);
+        col.set_hexpand(true);
+        let title = label("", &["lb-heading"]);
+        let line = label("", &["lb-small", "lb-dim"]);
+        let badges = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        let progress = gtk::ProgressBar::new();
+        progress.add_css_class("lb-progress");
+        let desc = gtk::Label::new(None);
+        desc.set_wrap(true);
+        desc.set_xalign(0.0);
+        desc.set_lines(4);
+        desc.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        let extra = label("", &["lb-small", "lb-dim"]);
+        let web = label("From the web", &["lb-guide-web"]);
+        let skeleton = gtk::Box::new(gtk::Orientation::Vertical, m.gap / 3);
+        for _ in 0..3 {
+            let b = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+            b.add_css_class("lb-guide-skeleton");
+            skeleton.append(&b);
+        }
+        for w in [title.upcast_ref::<gtk::Widget>(), line.upcast_ref(), badges.upcast_ref(), progress.upcast_ref(), desc.upcast_ref(), extra.upcast_ref(), web.upcast_ref(), skeleton.upcast_ref()] {
+            col.append(w);
+        }
+        root.append(&poster);
+        root.append(&col);
+        Self { root, title, line, desc, web, extra, badges, progress, poster, skeleton }
+    }
+
+    pub fn widget(&self) -> &gtk::Box {
+        &self.root
+    }
+
+    pub fn is_skeleton_visible(&self) -> bool {
+        self.skeleton.is_visible()
+    }
+
+    pub fn update(&self, p: &FocusPanel) {
+        self.skeleton.set_visible(p.loading);
+        for w in [self.title.upcast_ref::<gtk::Widget>(), self.line.upcast_ref(), self.desc.upcast_ref(), self.extra.upcast_ref(), self.badges.upcast_ref()] {
+            w.set_visible(!p.loading);
+        }
+        self.poster.set_visible(!p.loading && p.poster_url.is_some());
+        if p.loading {
+            self.progress.set_visible(false);
+            self.web.set_visible(false);
+            self.title.set_text(&p.channel_name);
+            self.title.set_visible(true);
+            return;
+        }
+        self.title.set_text(&p.title);
+        let status = match p.status {
+            PanelStatus::Live => "On now".to_string(),
+            PanelStatus::Upcoming(m) => format!("In {m} min"),
+            PanelStatus::Aired => "Aired".to_string(),
+            PanelStatus::Unscheduled => String::new(),
+        };
+        let runtime = p.runtime_min.map(|r| format!("{r} min")).unwrap_or_default();
+        let line: Vec<String> = [p.channel_name.clone(), p.time_text.clone(), runtime, status].into_iter().filter(|s| !s.is_empty()).collect();
+        self.line.set_text(&line.join("  \u{00B7}  "));
+        self.desc.set_text(p.description.as_deref().unwrap_or("No description available."));
+        let mut extra = Vec::new();
+        if let Some(r) = &p.meta.rating {
+            extra.push(r.clone());
+        }
+        if let Some(g) = &p.meta.genre {
+            extra.push(g.clone());
+        }
+        if !p.meta.cast.is_empty() {
+            extra.push(p.meta.cast.iter().take(4).cloned().collect::<Vec<_>>().join(", "));
+        }
+        self.extra.set_text(&extra.join("  \u{00B7}  "));
+        self.extra.set_visible(!extra.is_empty());
+        clear_box(&self.badges);
+        for b in badge_text(&p.badges) {
+            self.badges.append(&label(b, &["lb-badge"]));
+        }
+        match p.progress {
+            Some(f) => {
+                self.progress.set_fraction(f as f64);
+                self.progress.set_visible(true);
+            }
+            None => self.progress.set_visible(false),
+        }
+        self.web.set_visible(p.description_enriched || p.poster_enriched);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+
+/// The mini guide strip over playback.
+pub struct MiniGuideView {
+    root: gtk::Box,
+    rows: Vec<(gtk::Box, gtk::Label, gtk::Label, gtk::ProgressBar)>,
+}
+
+impl MiniGuideView {
+    pub fn new(m: &Metrics) -> Self {
+        let root = gtk::Box::new(gtk::Orientation::Vertical, m.gap / 4);
+        root.add_css_class("lb-guide-mini");
+        Self { root, rows: Vec::new() }
+    }
+
+    pub fn widget(&self) -> &gtk::Box {
+        &self.root
+    }
+
+    pub fn update(&mut self, g: &MiniGuide) {
+        let data = g.rows();
+        while self.rows.len() < data.len() {
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+            let chan = label("", &["lb-guide-chan"]);
+            chan.set_width_chars(16);
+            let what = label("", &[]);
+            what.set_hexpand(true);
+            let pb = gtk::ProgressBar::new();
+            pb.add_css_class("lb-progress");
+            pb.set_valign(gtk::Align::Center);
+            pb.set_size_request(120, -1);
+            row.append(&chan);
+            row.append(&what);
+            row.append(&pb);
+            self.root.append(&row);
+            self.rows.push((row, chan, what, pb));
+        }
+        for (i, (row, chan, what, pb)) in self.rows.iter().enumerate() {
+            let Some(d) = data.get(i) else {
+                row.set_visible(false);
+                continue;
+            };
+            row.set_visible(true);
+            chan.set_text(&format!("{}{}", d.channel.number.map(|n| format!("{n}  ")).unwrap_or_default(), d.channel.name));
+            what.set_text(&match (&d.now_title, &d.next_title) {
+                (Some(n), Some(x)) => format!("{n}   \u{25B8} {x}"),
+                (Some(n), None) => n.clone(),
+                (None, Some(x)) => format!("Next: {x}"),
+                _ => "No guide data".to_string(),
+            });
+            pb.set_fraction(d.now_progress as f64);
+            if d.selected {
+                row.add_css_class("lb-guide-cell-focused");
+                row.add_css_class("lb-focused");
+            } else {
+                row.remove_css_class("lb-guide-cell-focused");
+                row.remove_css_class("lb-focused");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::guide::Badges;
+    use crate::guide_model::fake::FakeSource;
+    use crate::guide_model::{floor_col, PanelMeta, DAY_SECS};
+    use crate::view::on_gtk;
+    use crate::{Action, Screen};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    const T0: i64 = 1_700_000_000;
+
+    #[test]
+    fn the_theme_css_including_the_guide_block_parses() {
+        let _ = on_gtk(|| {
+            for (w, h) in [(1920, 1080), (3840, 2160), (1366, 768)] {
+                let errors: Rc<RefCell<Vec<String>>> = Rc::default();
+                let provider = gtk::CssProvider::new();
+                let e = errors.clone();
+                provider.connect_parsing_error(move |_, s, err| e.borrow_mut().push(format!("{s}: {err}")));
+                let css = crate::theme::css(&Metrics::for_output(w, h));
+                assert!(css.contains("lb-guide-cell-soon"));
+                provider.load_from_string(&css);
+                assert!(errors.borrow().is_empty(), "{w}x{h}: {:?}", errors.borrow());
+            }
+        });
+    }
+
+    #[test]
+    fn the_timeline_view_is_virtualised_and_follows_the_model() {
+        let _ = on_gtk(|| {
+            let (src, _) = FakeSource::timeline(400, 1800, floor_col(T0) - 3 * DAY_SECS);
+            let mut g = TimelineGuide::new(Box::new(src), T0);
+            g.set_viewport(8, 6);
+            let mut v = TimelineView::new(&Metrics::default());
+            v.update(&g);
+            assert_eq!(v.row_widgets(), 8, "one widget row per viewport row, not per channel");
+            assert!(v.cell_widgets() <= 8 * 9, "cells exist only inside the window: {}", v.cell_widgets());
+            let n = v.cell_widgets();
+            g.handle(Action::PageDown, 100);
+            for _ in 0..30 {
+                g.handle(Action::Down, 200);
+            }
+            v.update(&g);
+            assert_eq!(v.row_widgets(), 8, "scrolling reuses the pool");
+            assert!(v.cell_widgets() <= 8 * 9 && n > 0);
+        });
+    }
+
+    #[test]
+    fn the_timeline_view_hides_unused_rows_when_filtered() {
+        let _ = on_gtk(|| {
+            let (src, _) = FakeSource::timeline(5, 1800, floor_col(T0) - DAY_SECS);
+            let mut g = TimelineGuide::new(Box::new(src), T0);
+            let mut v = TimelineView::new(&Metrics::default());
+            v.update(&g);
+            g.set_search("channel 2");
+            v.update(&g);
+            assert_eq!(v.rows.iter().filter(|r| r.root.is_visible()).count(), 1);
+        });
+    }
+
+    #[test]
+    fn the_shelf_view_builds_only_visible_cards() {
+        let _ = on_gtk(|| {
+            let (src, _) = FakeSource::shelf(100, 40);
+            let mut g = ShelfGuide::new(Box::new(src));
+            g.set_viewport(4, 5);
+            let mut v = ShelfView::new(&Metrics::default());
+            v.update(&g, 4);
+            assert_eq!(v.row_widgets(), 4);
+            assert_eq!(v.card_widgets(), 4 * 5);
+        });
+    }
+
+    #[test]
+    fn the_panel_shows_a_skeleton_then_content_with_the_web_label() {
+        let _ = on_gtk(|| {
+            let (src, _) = FakeSource::timeline(1, 1800, floor_col(T0) - DAY_SECS);
+            let g = TimelineGuide::new(Box::new(src), T0);
+            let ch = g.focused_channel().unwrap().clone();
+            let v = FocusPanelView::new(&Metrics::default());
+            v.update(&FocusPanel::skeleton(&ch));
+            assert!(v.is_skeleton_visible() && !v.desc.is_visible());
+            let mut p = FocusPanel::from_programme(&ch, g.focused_programme().unwrap(), T0, 0).with_meta(PanelMeta { rating: Some("PG".into()), ..Default::default() });
+            p.description = Some("A plot".into());
+            p.description_enriched = true;
+            p.badges = Badges { new: true, ..Default::default() };
+            v.update(&p);
+            assert!(!v.is_skeleton_visible() && v.desc.is_visible() && v.web.is_visible());
+            assert_eq!(v.desc.text(), "A plot");
+            assert!(v.extra.text().contains("PG"));
+        });
+    }
+
+    #[test]
+    fn the_mini_guide_view_builds() {
+        let _ = on_gtk(|| {
+            let (src, _) = FakeSource::timeline(10, 1800, floor_col(T0) - DAY_SECS);
+            let g = crate::guide_model::MiniGuide::new(Box::new(src), "c3", T0);
+            let mut v = MiniGuideView::new(&Metrics::default());
+            v.update(&g);
+            assert_eq!(v.rows.len(), 5);
+        });
+    }
+}

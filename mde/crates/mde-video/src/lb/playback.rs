@@ -1,0 +1,414 @@
+//! W864 / W862 / W863 / W864a / W865: the Lean Back playback key map as a pure model (R3, R5).
+//!
+//! | Key                         | Live (Pluto, Jellyfin TV)         | Episode / Bookmark / YouTube feed | Film |
+//! |-----------------------------|-----------------------------------|-----------------------------------|------|
+//! | Up / Down                   | previous / next channel           | previous / next episode / bookmark | info bar |
+//! | Channel Up / Down, PgUp/Dn  | next / previous channel (guide order) | next / previous              | info bar |
+//! | OK                          | pause + info bar                  | same                              | same |
+//! | OK long, Menu               | options panel                     | same                              | same |
+//! | Info                        | info bar; again while shown = options | same                          | same |
+//! | Left / Right                | nothing (no seeking live)         | accelerated seek 10/30/60/300 s   | same |
+//! | 0-9, then OK or 1.5 s       | tune channel number               | nothing                           | nothing |
+//! | Back / Stop                 | stop, return to the list          | same                              | same |
+
+use leanback::digits::DigitEntry;
+use leanback::guide::{find_by_number, GuideChannel};
+use leanback::osd::{InfoBar, OsdModel};
+use leanback::screen::{Effect, Legend, Route, Screen};
+use leanback::seek::{clamp_position, SeekAccel};
+use leanback::Action;
+
+/// What is playing decides what Up/Down and the digits mean.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Context {
+    /// Pluto or Jellyfin Live TV.
+    Live,
+    /// A TV episode (Up/Down = previous/next episode).
+    Episode,
+    /// Started from the Bookmarks list (Up/Down walks the saved order).
+    Bookmark,
+    /// A YouTube video that did not come from Bookmarks (neighbours in its feed).
+    Feed,
+    /// A film or any single video: no neighbour.
+    Film,
+}
+
+impl Context {
+    pub fn has_neighbours(self) -> bool {
+        !matches!(self, Context::Film)
+    }
+
+    pub fn is_live(self) -> bool {
+        self == Context::Live
+    }
+
+    pub fn can_bookmark(self) -> bool {
+        matches!(self, Context::Bookmark | Context::Feed)
+    }
+}
+
+/// How long after the info bar appears a second Info press means "options".
+const INFO_TO_OPTIONS_MS: u64 = 4000;
+
+pub struct PlaybackScreen {
+    ctx: Context,
+    playing: bool,
+    position: i64,
+    duration: Option<i64>,
+    info: InfoBar,
+    info_at: Option<u64>,
+    seek: SeekAccel,
+    digits: DigitEntry,
+    channels: Vec<GuideChannel>,
+    can_record: bool,
+}
+
+impl PlaybackScreen {
+    pub fn new(ctx: Context) -> Self {
+        Self { ctx, playing: true, position: 0, duration: None, info: InfoBar::default(), info_at: None, seek: SeekAccel::default(), digits: DigitEntry::default(), channels: vec![], can_record: false }
+    }
+
+    pub fn context(&self) -> Context {
+        self.ctx
+    }
+
+    /// The channels digit entry validates against (live only).
+    pub fn with_channels(mut self, c: Vec<GuideChannel>) -> Self {
+        self.channels = c;
+        self
+    }
+
+    pub fn with_record(mut self, on: bool) -> Self {
+        self.can_record = on;
+        self
+    }
+
+    pub fn set_info(&mut self, info: InfoBar) {
+        self.info = info;
+    }
+
+    pub fn set_clock(&mut self, position: i64, duration: Option<i64>) {
+        self.position = position;
+        self.duration = duration;
+    }
+
+    pub fn set_playing(&mut self, playing: bool) {
+        self.playing = playing;
+    }
+
+    pub fn is_playing(&self) -> bool {
+        self.playing
+    }
+
+    pub fn entering_number(&self) -> bool {
+        self.digits.is_active()
+    }
+
+    /// Call from a ~4 Hz timer: commits typed digits after the pause (W839).
+    pub fn tick(&mut self, now_ms: u64) -> Vec<Effect> {
+        match self.digits.tick(now_ms) {
+            Some(n) => self.tune(n),
+            None => vec![],
+        }
+    }
+
+    fn show_info(&mut self, now: u64) -> Effect {
+        self.info_at = Some(now);
+        Effect::Osd(OsdModel::Info(self.info.clone()))
+    }
+
+    fn info_visible(&self, now: u64) -> bool {
+        self.info_at.is_some_and(|t| now.saturating_sub(t) < INFO_TO_OPTIONS_MS)
+    }
+
+    fn tune(&mut self, n: u32) -> Vec<Effect> {
+        match find_by_number(&self.channels, n) {
+            Some(_) => vec![Effect::Tune(n)],
+            None => vec![Effect::Osd(OsdModel::Toast(format!("No channel {n}")))],
+        }
+    }
+
+    fn step(&mut self, delta: i32, now: u64) -> Vec<Effect> {
+        if self.ctx.has_neighbours() {
+            self.info_at = Some(now);
+            vec![Effect::Step(delta)]
+        } else {
+            vec![self.show_info(now)]
+        }
+    }
+
+    fn do_seek(&mut self, forward: bool, now: u64) -> Vec<Effect> {
+        if self.ctx.is_live() {
+            return vec![self.show_info(now)];
+        }
+        let step = self.seek.press(forward, now);
+        let target = clamp_position(self.position + self.seek.total(), self.duration);
+        vec![Effect::Seek { seconds: step }, Effect::Osd(OsdModel::Seek { position_secs: target, delta_secs: step, duration_secs: self.duration })]
+    }
+
+    fn pause_toggle(&mut self, now: u64) -> Vec<Effect> {
+        self.playing = !self.playing;
+        vec![Effect::TogglePause, self.show_info(now)]
+    }
+}
+
+impl Screen for PlaybackScreen {
+    fn route(&self) -> Route {
+        Route::Playback
+    }
+
+    fn handle(&mut self, action: Action, now: u64) -> Vec<Effect> {
+        // Typing a channel number: digits extend it, OK confirms, Back (via captures_back) deletes.
+        if let Action::Digit(d) = action {
+            if self.ctx.is_live() {
+                self.digits.push(d, now);
+                return vec![Effect::Osd(OsdModel::ChannelEntry(self.digits.text().to_string()))];
+            }
+            return vec![self.show_info(now)];
+        }
+        if action == Action::Ok && self.digits.is_active() {
+            return match self.digits.confirm() {
+                Some(n) => self.tune(n),
+                None => vec![],
+            };
+        }
+        if action == Action::Back && self.digits.is_active() {
+            self.digits.backspace();
+            return if self.digits.is_active() { vec![Effect::Osd(OsdModel::ChannelEntry(self.digits.text().to_string()))] } else { vec![Effect::Osd(OsdModel::Toast(String::new()))] };
+        }
+        match action {
+            Action::Up => self.step(-1, now),
+            Action::Down => self.step(1, now),
+            Action::ChannelUp | Action::Next | Action::PageDown => self.step(1, now),
+            Action::ChannelDown | Action::Previous | Action::PageUp => self.step(-1, now),
+            Action::Left | Action::SeekBack => self.do_seek(false, now),
+            Action::Right | Action::SeekForward => self.do_seek(true, now),
+            Action::Ok | Action::PlayPause => self.pause_toggle(now),
+            Action::Play => {
+                if self.playing { vec![self.show_info(now)] } else { self.pause_toggle(now) }
+            }
+            Action::Pause => {
+                if self.playing { self.pause_toggle(now) } else { vec![self.show_info(now)] }
+            }
+            Action::OkLong | Action::Menu => vec![Effect::OpenOptions],
+            Action::Info => {
+                if self.info_visible(now) {
+                    self.info_at = None;
+                    vec![Effect::OpenOptions]
+                } else {
+                    vec![self.show_info(now)]
+                }
+            }
+            Action::Stop => vec![Effect::Pop],
+            Action::Guide => {
+                if self.ctx.is_live() { vec![Effect::OpenGuide] } else { vec![self.show_info(now)] }
+            }
+            Action::Subtitles => vec![Effect::Custom("options:subtitles".into())],
+            Action::Audio => vec![Effect::Custom("options:audio".into())],
+            Action::VolumeUp => vec![Effect::VolumeStep(1)],
+            Action::VolumeDown => vec![Effect::VolumeStep(-1)],
+            Action::Mute => vec![Effect::VolumeMute],
+            // Colour keys, mirrored in the options panel (R2).
+            Action::Red if self.ctx.is_live() && self.can_record => vec![Effect::Custom("record".into())],
+            Action::Green if self.ctx.is_live() => vec![Effect::OpenGuide],
+            Action::Yellow if self.ctx.can_bookmark() => vec![Effect::Custom("bookmark".into())],
+            Action::Blue => vec![Effect::OpenOptions],
+            // Anything else just brings the bar back ("any key", W865).
+            _ => vec![self.show_info(now)],
+        }
+    }
+
+    fn legend(&self) -> Legend {
+        Legend {
+            red: (self.ctx.is_live() && self.can_record).then(|| "Record".into()),
+            green: self.ctx.is_live().then(|| "Guide".into()),
+            yellow: self.ctx.can_bookmark().then(|| "Bookmark".into()),
+            blue: Some("Options".into()),
+        }
+    }
+
+    fn captures_back(&self) -> bool {
+        self.digits.is_active()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use leanback::testkit::Harness;
+
+    fn chans() -> Vec<GuideChannel> {
+        (1..=3u32).map(|n| GuideChannel { id: format!("c{n}"), number: Some(n * 4), name: format!("Ch{n}"), logo_url: None, streamable: true, source: "Pluto".into() }).collect()
+    }
+
+    fn h(ctx: Context) -> Harness {
+        let mut s = PlaybackScreen::new(ctx).with_channels(chans());
+        s.set_clock(100, Some(3600));
+        Harness::new(Box::new(s))
+    }
+
+    fn only(h: &Harness) -> Vec<Effect> {
+        h.effects.iter().filter(|e| !matches!(e, Effect::Osd(_))).cloned().collect()
+    }
+
+    #[test]
+    fn up_down_step_in_every_context_that_has_neighbours() {
+        for ctx in [Context::Live, Context::Episode, Context::Bookmark, Context::Feed] {
+            let mut x = h(ctx);
+            x.run("Up Down");
+            assert_eq!(only(&x), vec![Effect::Step(-1), Effect::Step(1)], "{ctx:?}");
+        }
+    }
+
+    #[test]
+    fn a_film_has_no_neighbour_so_up_down_just_show_the_bar() {
+        let mut x = h(Context::Film);
+        x.run("Up Down ChannelUp");
+        assert!(only(&x).is_empty());
+        assert!(x.effects.iter().all(|e| matches!(e, Effect::Osd(OsdModel::Info(_)))));
+    }
+
+    #[test]
+    fn channel_keys_and_page_keys_step_like_the_spec() {
+        let mut x = h(Context::Live);
+        x.run("ChannelUp ChannelDown PageDown PageUp Next Previous");
+        assert_eq!(only(&x), vec![Effect::Step(1), Effect::Step(-1), Effect::Step(1), Effect::Step(-1), Effect::Step(1), Effect::Step(-1)]);
+    }
+
+    #[test]
+    fn ok_pauses_and_shows_the_bar_in_all_contexts() {
+        for ctx in [Context::Live, Context::Episode, Context::Bookmark, Context::Film] {
+            let mut x = h(ctx);
+            x.run("Ok");
+            assert!(x.took(&Effect::TogglePause), "{ctx:?}");
+            assert!(x.effects.iter().any(|e| matches!(e, Effect::Osd(OsdModel::Info(_)))), "{ctx:?}");
+        }
+    }
+
+    #[test]
+    fn options_open_from_ok_long_menu_and_info_twice_and_blue() {
+        for key in ["OkLong", "Menu", "Blue"] {
+            let mut x = h(Context::Film);
+            x.run(key);
+            assert!(x.took(&Effect::OpenOptions), "{key}");
+        }
+        let mut x = h(Context::Film);
+        x.run("Info");
+        assert!(!x.took(&Effect::OpenOptions), "the first Info only shows the bar");
+        x.run("Info");
+        assert!(x.took(&Effect::OpenOptions), "Info again while the bar is up: options (R3, CEC remotes)");
+    }
+
+    #[test]
+    fn left_right_seek_with_acceleration_and_a_preview_target() {
+        let mut x = h(Context::Film);
+        x.run("Right Right Right Right Left");
+        let seeks: Vec<i64> = x.effects.iter().filter_map(|e| if let Effect::Seek { seconds } = e { Some(*seconds) } else { None }).collect();
+        assert_eq!(seeks, vec![10, 30, 60, 300, -10], "10 -> 30 -> 60 -> 300 then a reversal restarts");
+        let last_osd = x.effects.iter().rev().find_map(|e| if let Effect::Osd(OsdModel::Seek { position_secs, duration_secs, .. }) = e { Some((*position_secs, *duration_secs)) } else { None }).unwrap();
+        assert_eq!(last_osd.1, Some(3600));
+    }
+
+    #[test]
+    fn seek_target_is_clamped_to_the_media() {
+        let mut s = PlaybackScreen::new(Context::Episode);
+        s.set_clock(5, Some(100));
+        let e = s.handle(Action::Left, 0);
+        assert!(matches!(&e[1], Effect::Osd(OsdModel::Seek { position_secs: 0, .. })));
+    }
+
+    #[test]
+    fn live_does_not_seek() {
+        let mut x = h(Context::Live);
+        x.run("Left Right SeekBack");
+        assert!(only(&x).is_empty());
+    }
+
+    #[test]
+    fn typing_a_channel_number_tunes_it_on_ok() {
+        let mut x = h(Context::Live);
+        x.run("Digit1 Digit2 Ok");
+        assert!(x.took(&Effect::Tune(12)), "{:?}", x.effects);
+        assert!(x.took(&Effect::Osd(OsdModel::ChannelEntry("12".into()))));
+    }
+
+    #[test]
+    fn an_unknown_number_says_so_and_never_tunes() {
+        let mut x = h(Context::Live);
+        x.run("Digit9 Digit9 Ok");
+        assert!(x.took(&Effect::Osd(OsdModel::Toast("No channel 99".into()))));
+        assert!(!x.effects.iter().any(|e| matches!(e, Effect::Tune(_))));
+    }
+
+    #[test]
+    fn an_unstreamable_channel_cannot_be_tuned_by_number() {
+        let mut c = chans();
+        c[0].streamable = false;
+        let mut s = PlaybackScreen::new(Context::Live).with_channels(c);
+        s.handle(Action::Digit(4), 0);
+        assert_eq!(s.handle(Action::Ok, 10), vec![Effect::Osd(OsdModel::Toast("No channel 4".into()))]);
+    }
+
+    #[test]
+    fn digits_commit_after_the_pause_and_back_edits_before_leaving() {
+        let mut s = PlaybackScreen::new(Context::Live).with_channels(chans());
+        s.handle(Action::Digit(8), 0);
+        assert!(s.captures_back());
+        assert!(s.tick(1000).is_empty());
+        assert_eq!(s.tick(1600), vec![Effect::Tune(8)]);
+        assert!(!s.captures_back());
+        s.handle(Action::Digit(1), 2000);
+        s.handle(Action::Back, 2100);
+        assert!(!s.entering_number(), "Back deleted the digit instead of leaving");
+    }
+
+    #[test]
+    fn back_stops_playback_through_the_navigator_and_digits_are_nothing_on_demand() {
+        let mut x = h(Context::Episode);
+        x.run("Digit1 Digit2 Ok");
+        assert!(!x.effects.iter().any(|e| matches!(e, Effect::Tune(_))));
+        x.run("Back");
+        assert!(x.took(&Effect::AskLeave) || x.took(&Effect::Pop), "root playback screen: Back reaches the host");
+    }
+
+    #[test]
+    fn yellow_bookmarks_only_where_it_makes_sense_and_the_legend_matches() {
+        let mut y = h(Context::Feed);
+        y.run("Yellow");
+        assert!(y.took(&Effect::Custom("bookmark".into())));
+        let mut f = h(Context::Film);
+        f.run("Yellow");
+        assert!(!f.took(&Effect::Custom("bookmark".into())));
+        assert_eq!(PlaybackScreen::new(Context::Feed).legend().yellow.as_deref(), Some("Bookmark"));
+        assert_eq!(PlaybackScreen::new(Context::Film).legend().yellow, None);
+        assert_eq!(PlaybackScreen::new(Context::Live).legend().green.as_deref(), Some("Guide"));
+    }
+
+    #[test]
+    fn volume_keys_become_volume_effects_for_the_host_r4() {
+        let mut x = h(Context::Film);
+        x.run("VolumeUp VolumeDown Mute");
+        assert_eq!(only(&x), vec![Effect::VolumeStep(1), Effect::VolumeStep(-1), Effect::VolumeMute]);
+    }
+
+    #[test]
+    fn explicit_play_and_pause_follow_the_state() {
+        let mut s = PlaybackScreen::new(Context::Film);
+        assert!(!s.handle(Action::Play, 0).contains(&Effect::TogglePause), "already playing");
+        assert!(s.handle(Action::Pause, 10).contains(&Effect::TogglePause));
+        assert!(!s.is_playing());
+        assert!(s.handle(Action::Play, 20).contains(&Effect::TogglePause));
+    }
+
+    /// R3: no key leaves playback without an exit and every action is reachable without colour keys.
+    #[test]
+    fn r3_nothing_is_unreachable_in_playback() {
+        for ctx in [Context::Live, Context::Episode, Context::Bookmark, Context::Feed, Context::Film] {
+            let mut x = h(ctx);
+            x.run("Menu");
+            assert!(x.took(&Effect::OpenOptions), "options reachable: {ctx:?}");
+            x.run("Stop");
+            assert!(x.took(&Effect::Pop) || x.took(&Effect::AskLeave), "playback can always be left: {ctx:?}");
+        }
+    }
+}

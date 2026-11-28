@@ -7,3 +7,4 @@ mod podcast_page;
 mod shell;
 
 pub use shell::run_app;
+pub(crate) use shell::{play_track, AppState};

@@ -107,6 +107,32 @@ pub fn start(tx: Sender<RemoteKey>) -> usize {
     opened
 }
 
+/// Like [`start`], but forwards raw key events (down, repeat AND up) from remotes and gamepads for the
+/// Lean Back input hub (W832). Returns how many devices were opened.
+pub fn start_raw(tx: Sender<crate::lb::input::Raw>) -> usize {
+    use leanback::input::Source;
+    let text = std::fs::read_to_string("/proc/bus/input/devices").unwrap_or_default();
+    let mut list: Vec<(String, Source)> = remote_devices(&text).into_iter().map(|p| (p, Source::Evdev)).collect();
+    list.extend(crate::lb::input::gamepad_devices(&text).into_iter().map(|p| (p, Source::Gamepad)));
+    let mut opened = 0;
+    for (path, source) in list {
+        let Ok(mut f) = std::fs::File::open(&path) else { continue };
+        opened += 1;
+        let tx = tx.clone();
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 24];
+            while f.read_exact(&mut buf).is_ok() {
+                let ev = crate::lb::input::parse_raw(&buf);
+                // Only key and absolute-axis events matter; skip sync/misc noise here.
+                if (ev.ty == crate::lb::input::EV_KEY || ev.ty == crate::lb::input::EV_ABS) && tx.send(crate::lb::input::Raw { source, ev }).is_err() {
+                    break;
+                }
+            }
+        });
+    }
+    opened
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

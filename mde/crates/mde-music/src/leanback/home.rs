@@ -1,0 +1,448 @@
+//! Music home (W870), Estuary layout: a left section menu and rows of large album-art tiles.
+//! The focused item's art is the backdrop (Q16).
+
+use super::keys::{self, Jump, NumberJump};
+use super::options::{ColourKeys, OptionItem};
+use super::Tile;
+use ::leanback::focus::{Dir, FocusGraph, Rect};
+use ::leanback::osd::OsdModel;
+use ::leanback::screen::{Legend, Route, Screen};
+use ::leanback::{Action, Effect};
+
+pub const MENU_BASE: u32 = 1000;
+/// Layout units (the view scales them with the theme metrics; only relative geometry matters here).
+const TILE_W: i32 = 220;
+const TILE_H: i32 = 330;
+const GAP: i32 = 24;
+const MENU_W: i32 = 280;
+const MENU_ROW: i32 = 100;
+const TILES_X: i32 = 340;
+/// Rows a Page Up/Down press moves.
+const PAGE_ROWS: usize = 3;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Section {
+    Artists,
+    Albums,
+    Playlists,
+    Genres,
+}
+
+impl Section {
+    pub const ALL: [Section; 4] = [Section::Artists, Section::Albums, Section::Playlists, Section::Genres];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Section::Artists => "Artists",
+            Section::Albums => "Albums",
+            Section::Playlists => "Playlists",
+            Section::Genres => "Genres",
+        }
+    }
+
+    /// The route key prefix a tile in this section opens: `artist:ID`, `album:ID`...
+    pub fn key(self) -> &'static str {
+        match self {
+            Section::Artists => "artist",
+            Section::Albums => "album",
+            Section::Playlists => "playlist",
+            Section::Genres => "genre",
+        }
+    }
+
+    fn index(self) -> usize {
+        Self::ALL.iter().position(|s| *s == self).unwrap_or(0)
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct HomeData {
+    pub artists: Vec<Tile>,
+    pub albums: Vec<Tile>,
+    pub playlists: Vec<Tile>,
+    pub genres: Vec<Tile>,
+}
+
+impl HomeData {
+    pub fn tiles(&self, s: Section) -> &[Tile] {
+        match s {
+            Section::Artists => &self.artists,
+            Section::Albums => &self.albums,
+            Section::Playlists => &self.playlists,
+            Section::Genres => &self.genres,
+        }
+    }
+}
+
+pub struct MusicHome {
+    data: HomeData,
+    section: Section,
+    graph: FocusGraph,
+    cols: usize,
+    remembered: [u32; 4],
+    jump: NumberJump,
+    keys: ColourKeys,
+}
+
+impl MusicHome {
+    /// `cols` is how many tiles fit across at the current size.
+    pub fn new(cols: usize) -> Self {
+        let keys = ColourKeys {
+            red: Some(OptionItem::new("Shuffle all", Effect::Custom("shuffle-all".into()))),
+            green: Some(OptionItem::new("Search", Effect::OpenSearch)),
+            yellow: Some(OptionItem::new("Now Playing", Effect::Push(Route::NowPlaying))),
+            blue: Some(OptionItem::new("Refresh", Effect::Custom("refresh".into()))),
+        };
+        let mut h = Self { data: HomeData::default(), section: Section::Artists, graph: FocusGraph::new(), cols: cols.max(1), remembered: [0; 4], jump: NumberJump::default(), keys };
+        h.rebuild(Some(MENU_BASE));
+        h
+    }
+
+    pub fn set_data(&mut self, data: HomeData) {
+        self.data = data;
+        self.remembered = [0; 4];
+        let f = self.graph.focused().filter(|f| *f >= MENU_BASE);
+        self.rebuild(f.or(Some(MENU_BASE + self.section.index() as u32)));
+    }
+
+    pub fn set_cols(&mut self, cols: usize) {
+        self.cols = cols.max(1);
+        let f = self.graph.focused();
+        self.rebuild(f);
+    }
+
+    pub fn cols(&self) -> usize {
+        self.cols
+    }
+
+    pub fn section(&self) -> Section {
+        self.section
+    }
+
+    pub fn tiles(&self) -> &[Tile] {
+        self.data.tiles(self.section)
+    }
+
+    /// Tile indices per visual row for the current section.
+    pub fn rows(&self) -> Vec<std::ops::Range<usize>> {
+        let n = self.tiles().len();
+        (0..n.div_ceil(self.cols)).map(|r| r * self.cols..((r + 1) * self.cols).min(n)).collect()
+    }
+
+    pub fn in_menu(&self) -> bool {
+        self.graph.focused().map(|f| f >= MENU_BASE).unwrap_or(true)
+    }
+
+    pub fn focused_tile_index(&self) -> Option<usize> {
+        self.graph.focused().filter(|f| *f < MENU_BASE).map(|f| f as usize)
+    }
+
+    pub fn focused_tile(&self) -> Option<&Tile> {
+        self.focused_tile_index().and_then(|i| self.tiles().get(i))
+    }
+
+    pub fn graph(&self) -> &FocusGraph {
+        &self.graph
+    }
+
+    /// Art for the backdrop: the focused tile, or the first tile of the section while on the menu.
+    pub fn backdrop(&self) -> Option<String> {
+        self.focused_tile().or_else(|| self.tiles().first()).and_then(|t| t.art_url.clone())
+    }
+
+    pub fn options(&self) -> Vec<OptionItem> {
+        let mut v = self.keys.all();
+        v.push(OptionItem::new("Back to the desktop", Effect::LeaveLeanBack));
+        v
+    }
+
+    fn rebuild(&mut self, focus: Option<u32>) {
+        self.graph.clear();
+        for (i, _) in Section::ALL.iter().enumerate() {
+            self.graph.add(MENU_BASE + i as u32, Rect::new(0, i as i32 * (MENU_ROW + 20), MENU_W, MENU_ROW));
+        }
+        for i in 0..self.tiles().len() {
+            let (r, c) = (i / self.cols, i % self.cols);
+            self.graph.add(i as u32, Rect::new(TILES_X + c as i32 * (TILE_W + GAP), r as i32 * (TILE_H + GAP), TILE_W, TILE_H));
+        }
+        if let Some(f) = focus {
+            self.graph.set_focus(f);
+        }
+    }
+
+    fn move_dir(&mut self, dir: Dir) {
+        let Some(from) = self.graph.focused() else { return };
+        let from_menu = from >= MENU_BASE;
+        if from_menu && dir == Dir::Right {
+            self.enter_tiles();
+            return;
+        }
+        let Some(mut to) = self.graph.neighbour(from, dir) else { return };
+        if !from_menu && to >= MENU_BASE {
+            // Leaving the tiles to the left lands on this section's own menu entry.
+            to = MENU_BASE + self.section.index() as u32;
+        }
+        let to_menu = to >= MENU_BASE;
+        // Vertical moves never cross between the menu and the tiles: Right enters, Left leaves.
+        if matches!(dir, Dir::Up | Dir::Down) && from_menu != to_menu {
+            return;
+        }
+        self.graph.set_focus(to);
+        if to_menu {
+            let s = Section::ALL[(to - MENU_BASE) as usize];
+            if s != self.section {
+                self.section = s;
+                self.rebuild(Some(to));
+            }
+        } else {
+            self.remembered[self.section.index()] = to;
+        }
+    }
+
+    fn enter_tiles(&mut self) {
+        if self.tiles().is_empty() {
+            return;
+        }
+        let want = self.remembered[self.section.index()].min(self.tiles().len() as u32 - 1);
+        self.graph.set_focus(want);
+        self.remembered[self.section.index()] = want;
+    }
+
+    fn focus_tile(&mut self, i: usize) {
+        if i < self.tiles().len() {
+            self.graph.set_focus(i as u32);
+            self.remembered[self.section.index()] = i as u32;
+        }
+    }
+}
+
+impl Screen for MusicHome {
+    fn route(&self) -> Route {
+        Route::MusicHome
+    }
+
+    fn handle(&mut self, action: Action, now_ms: u64) -> Vec<Effect> {
+        if let Some(d) = Dir::from_action(action) {
+            self.move_dir(d);
+            return vec![];
+        }
+        match action {
+            Action::Ok => {
+                if let Some(t) = self.focused_tile() {
+                    return vec![Effect::Push(Route::Other(format!("{}:{}", self.section.key(), t.id)))];
+                }
+                self.enter_tiles();
+                vec![]
+            }
+            Action::OkLong | Action::Menu | Action::Info => vec![Effect::OpenOptions],
+            Action::PageDown | Action::PageUp => {
+                if let Some(i) = self.focused_tile_index() {
+                    let step = PAGE_ROWS * self.cols;
+                    let n = self.tiles().len();
+                    let target = if action == Action::PageDown { (i + step).min(n - 1) } else { i.saturating_sub(step) };
+                    self.focus_tile(target);
+                }
+                vec![]
+            }
+            Action::Digit(d) => {
+                // Digits jump along the tiles; from the menu they enter the tiles first.
+                let (j, text) = self.jump.press(d, self.tiles().len(), now_ms);
+                match j {
+                    Jump::To(i) => {
+                        self.focus_tile(i);
+                        vec![Effect::Osd(OsdModel::ChannelEntry(text))]
+                    }
+                    Jump::Missing(t) => vec![Effect::Toast(format!("No item {t}"))],
+                }
+            }
+            Action::Home => vec![Effect::LeaveLeanBack],
+            a if a.is_colour() => self.keys.item(a).map(|i| vec![i.effect.clone()]).unwrap_or_default(),
+            a => keys::global(a).into_iter().collect(),
+        }
+    }
+
+    fn legend(&self) -> Legend {
+        self.keys.legend()
+    }
+
+    fn focused(&self) -> Option<u32> {
+        self.graph.focused()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ::leanback::testkit::{dpad_reachability_failures, Harness};
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    fn tiles(prefix: &str, n: usize) -> Vec<Tile> {
+        (0..n).map(|i| Tile { id: format!("{prefix}{i}"), title: format!("{prefix} {i}"), art_url: Some(format!("http://art/{prefix}{i}")), ..Default::default() }).collect()
+    }
+
+    fn data() -> HomeData {
+        HomeData { artists: tiles("ar", 12), albums: tiles("al", 7), playlists: tiles("pl", 3), genres: vec![] }
+    }
+
+    fn home() -> (Harness, Rc<RefCell<MusicHome>>) {
+        let h = Rc::new(RefCell::new(MusicHome::new(5)));
+        h.borrow_mut().set_data(data());
+        (Harness::new(Box::new(super::super::Shared(h.clone()))), h)
+    }
+
+    #[test]
+    fn starts_on_the_menu_with_artists() {
+        let (hn, h) = home();
+        assert_eq!(hn.focused(), Some(MENU_BASE));
+        assert!(h.borrow().in_menu());
+        assert_eq!(h.borrow().section(), Section::Artists);
+    }
+
+    #[test]
+    fn menu_moves_switch_the_section_and_right_enters_the_tiles() {
+        let (mut hn, h) = home();
+        hn.run("Down");
+        assert_eq!(h.borrow().section(), Section::Albums);
+        assert_eq!(h.borrow().tiles().len(), 7);
+        hn.run("Right");
+        assert_eq!(hn.focused(), Some(0));
+        hn.run("Right Right Down");
+        assert_eq!(hn.focused(), Some(6));
+        hn.run("Left");
+        assert_eq!(hn.focused(), Some(5), "row 2 starts at tile 5");
+        hn.run("Left");
+        assert!(h.borrow().in_menu(), "Left from the first column goes back to the menu");
+        assert_eq!(h.borrow().section(), Section::Albums, "and stays on the section");
+    }
+
+    #[test]
+    fn the_menu_remembers_the_tile_per_section() {
+        let (mut hn, _h) = home();
+        hn.run("Right Right Right Left Left Left Left");
+        hn.run("Right");
+        assert_eq!(hn.focused(), Some(0), "tile 0 after going back through the menu");
+        hn.run("Right Right Left Left Left Down Up Right");
+        assert!(hn.focused().unwrap() < MENU_BASE);
+    }
+
+    #[test]
+    fn up_and_down_never_jump_between_menu_and_tiles() {
+        let (mut hn, h) = home();
+        hn.run("Up");
+        assert!(h.borrow().in_menu());
+        hn.run("Right Up");
+        assert_eq!(hn.focused(), Some(0), "Up from the top tile row stays put");
+        hn.run("Left Down Down Down Down");
+        assert_eq!(hn.focused(), Some(MENU_BASE + 3), "Genres is the last menu item");
+        hn.run("Down");
+        assert!(h.borrow().in_menu());
+    }
+
+    #[test]
+    fn ok_on_a_tile_opens_it_and_on_the_menu_enters_it() {
+        let (mut hn, _h) = home();
+        hn.run("Ok");
+        assert_eq!(hn.focused(), Some(0), "OK on the menu goes into the tiles");
+        hn.run("Right Ok");
+        assert!(hn.took(&Effect::Push(Route::Other("artist:ar1".into()))));
+        hn.run("Left Left Down Right Ok");
+        assert!(hn.took(&Effect::Push(Route::Other("album:al0".into()))) || hn.took(&Effect::Push(Route::Other("album:al1".into()))));
+    }
+
+    #[test]
+    fn an_empty_section_still_navigates() {
+        let (mut hn, h) = home();
+        hn.run("Down Down Down");
+        assert_eq!(h.borrow().section(), Section::Genres);
+        hn.run("Right Ok");
+        assert_eq!(hn.focused(), Some(MENU_BASE + 3));
+        assert_eq!(h.borrow().backdrop(), None);
+    }
+
+    #[test]
+    fn the_backdrop_follows_focus() {
+        let (mut hn, h) = home();
+        assert_eq!(h.borrow().backdrop().as_deref(), Some("http://art/ar0"), "menu shows the section's first art");
+        hn.run("Right Right Right");
+        assert_eq!(h.borrow().backdrop().as_deref(), Some("http://art/ar2"), "the first Right enters tile 0");
+    }
+
+    #[test]
+    fn digits_jump_to_item_n_and_report_missing_ones() {
+        let (mut hn, h) = home();
+        hn.run("Digit4");
+        assert_eq!(h.borrow().focused_tile_index(), Some(3));
+        hn.wait(3000).run("Digit1");
+        hn.run("Digit1");
+        assert_eq!(h.borrow().focused_tile_index(), Some(10), "1 then 1 is item 11");
+        hn.wait(3000).run("Digit9");
+        hn.run("Digit9");
+        assert_eq!(h.borrow().focused_tile_index(), Some(8), "99 does not exist, so 9");
+        assert!(hn.effects.iter().any(|e| matches!(e, Effect::Osd(OsdModel::ChannelEntry(_)))));
+        let (mut hn, _h) = home();
+        hn.run("Down Down Down Digit5");
+        assert!(hn.took(&Effect::Toast("No item 5".into())), "genres are empty");
+    }
+
+    #[test]
+    fn transport_and_volume_keys_work_from_home() {
+        let (mut hn, _h) = home();
+        hn.run("ChannelUp ChannelDown Next Previous VolumeUp VolumeDown Mute PlayPause Search");
+        for e in [Effect::Step(1), Effect::Step(-1), Effect::VolumeStep(1), Effect::VolumeStep(-1), Effect::VolumeMute, Effect::TogglePause, Effect::OpenSearch] {
+            assert!(hn.took(&e), "{e:?}");
+        }
+    }
+
+    #[test]
+    fn page_keys_move_three_rows() {
+        let (mut hn, h) = home();
+        hn.run("Right PageDown");
+        assert_eq!(h.borrow().focused_tile_index(), Some(11), "clamped to the last tile");
+        hn.run("PageUp");
+        assert_eq!(h.borrow().focused_tile_index(), Some(0));
+    }
+
+    #[test]
+    fn options_open_with_ok_long_menu_and_info() {
+        let (mut hn, _h) = home();
+        hn.run("OkLong Menu Info");
+        assert_eq!(hn.effects.iter().filter(|e| **e == Effect::OpenOptions).count(), 3);
+    }
+
+    #[test]
+    fn back_asks_to_leave_then_leaves_and_home_key_leaves_at_the_root() {
+        let (mut hn, _h) = home();
+        hn.run("Back Back");
+        assert!(hn.took(&Effect::AskLeave) && hn.took(&Effect::LeaveLeanBack));
+        let (mut hn, _h) = home();
+        hn.run("Home");
+        assert!(hn.took(&Effect::LeaveLeanBack));
+    }
+
+    #[test]
+    fn r2_every_tile_and_menu_entry_is_reachable_by_dpad() {
+        let (_hn, h) = home();
+        let h = h.borrow();
+        let mut ids: Vec<u32> = (0..4).map(|i| MENU_BASE + i).collect();
+        ids.extend(0..12);
+        // The graph is for the current (Artists) section: 12 tiles + 4 menu entries.
+        let g = h.graph();
+        for s in [0, 5, 11, MENU_BASE, MENU_BASE + 3] {
+            assert!(g.unreachable_from(s).is_empty(), "from {s}: {:?}", g.unreachable_from(s));
+        }
+        assert!(dpad_reachability_failures(g, &ids).is_empty());
+    }
+
+    #[test]
+    fn r2_every_colour_action_is_also_in_the_options_panel() {
+        let h = MusicHome::new(5);
+        let opts = h.options();
+        let l = h.legend();
+        for label in [&l.red, &l.green, &l.yellow, &l.blue].into_iter().flatten() {
+            assert!(opts.iter().any(|o| &o.label == label), "{label} missing from options");
+        }
+        // and the colour key and the option run the same effect
+        assert!(opts.iter().any(|o| o.effect == Effect::OpenSearch));
+    }
+}

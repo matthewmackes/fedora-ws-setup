@@ -11,3 +11,8 @@ Categories=AudioVideo;Audio;Player;GTK;
 Keywords=music;spotify;jellyfin;airsonic;navidrome;audio;
 StartupNotify=true
 StartupWMClass=neighbourhood-music
+Actions=LeanBack;
+
+[Desktop Action LeanBack]
+Name=Lean Back
+Exec=neighbourhood-music --leanback

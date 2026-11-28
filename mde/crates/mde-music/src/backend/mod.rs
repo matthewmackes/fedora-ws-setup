@@ -51,6 +51,11 @@ pub trait MediaBackend: Send + Sync {
         None
     }
     fn lyrics(&self, track_id: &str) -> Result<Option<String>>;
+    /// Lyrics as LRC (`[mm:ss.xx]` lines) when the server has timings, else the same as `lyrics`.
+    /// Lean Back follows the position with these.
+    fn lyrics_synced(&self, track_id: &str) -> Result<Option<String>> {
+        self.lyrics(track_id)
+    }
     fn scrobble(&self, track_id: &str, submission: bool) -> Result<()>;
     fn set_favorite(&self, track_id: &str, liked: bool) -> Result<()>;
     fn report_progress(&self, track_id: &str, position_ticks_or_secs: u64, is_paused: bool) -> Result<()>;

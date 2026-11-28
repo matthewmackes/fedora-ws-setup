@@ -19,7 +19,10 @@ fn db_path() -> PathBuf {
 
 impl TasteProfile {
     pub fn open() -> Result<Self> {
-        let path = db_path();
+        Self::open_path(db_path())
+    }
+
+    pub fn open_path(path: PathBuf) -> Result<Self> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent)?;
         }

@@ -37,9 +37,16 @@ install_prefix() {
   fi
   install -D -m 0755 "$TARGET_DIR/release/neighbourhood-music" \
     "$prefix/bin/neighbourhood-music"
+  # Lean Back typography (W835): Selawik, Microsoft's open Segoe UI-compatible face (SIL OFL).
+  local fonts_src="$ROOT/mde/assets/fonts/Selawik"
+  if [[ -d "$fonts_src" ]]; then
+    mkdir -p "$prefix/share/fonts/mde/Selawik" 2>/dev/null \
+      && cp -a "$fonts_src/." "$prefix/share/fonts/mde/Selawik/" 2>/dev/null \
+      && { command -v fc-cache >/dev/null 2>&1 && fc-cache -f "$prefix/share/fonts/mde" 2>/dev/null || true; }
+  fi
   local desktop_tmp
   desktop_tmp="$(mktemp)"
-  sed -e "s|^Exec=.*|Exec=$prefix/bin/neighbourhood-music|" \
+  sed -e "/--leanback/!s|^Exec=.*|Exec=$prefix/bin/neighbourhood-music|" \
       -e "s|^TryExec=.*|TryExec=$prefix/bin/neighbourhood-music|" \
       "$CRATE_DATA/neighbourhood-music.desktop" >"$desktop_tmp"
   install -D -m 0644 "$desktop_tmp" \

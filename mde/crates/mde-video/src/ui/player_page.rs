@@ -314,7 +314,7 @@ impl PlayerView {
         let key = gtk::EventControllerKey::new();
         let (a, vv) = (app.clone(), v.clone());
         key.connect_key_pressed(move |_, k, _, mods| {
-            if a.nav.visible_page().as_ref() != Some(&vv.page) {
+            if a.nav.visible_page().as_ref() != Some(&vv.page) || super::LEAN.load(std::sync::atomic::Ordering::Relaxed) {
                 return glib::Propagation::Proceed;
             }
             let shift = mods.contains(gdk::ModifierType::SHIFT_MASK);
@@ -347,6 +347,8 @@ impl PlayerView {
     }
 
     fn set_controls_visible(&self, on: bool) {
+        // Lean Back draws its own bottom info bar (W865); the desktop controls stay hidden.
+        let on = on && !super::LEAN.load(std::sync::atomic::Ordering::Relaxed);
         self.controls.set_visible(on);
         self.topbar.set_visible(on);
         self.root.set_cursor_from_name(if on { None } else { Some("none") });
@@ -357,6 +359,9 @@ impl PlayerView {
 /// the focused item, or goes back.
 pub fn handle_remote_key(app: &Rc<App>, key: nv::ir::RemoteKey) {
     use nv::ir::RemoteKey as K;
+    if super::LEAN.load(std::sync::atomic::Ordering::Relaxed) {
+        return; // Lean Back has its own input path (ui/lb.rs)
+    }
     let view = app.player_view.borrow().clone();
     let in_player = view.as_ref().is_some_and(|v| app.nav.visible_page().as_ref() == Some(&v.page));
     if in_player {
@@ -432,7 +437,7 @@ fn group_request(app: &Rc<App>, what: impl FnOnce(&mde_media_core::jellyfin::Cli
     true
 }
 
-fn toggle_play(app: &Rc<App>) {
+pub(super) fn toggle_play(app: &Rc<App>) {
     if group_request(app, {
         let playing = app.player.state() == PlayState::Playing;
         move |c| if playing { nv::syncplay::request_pause(c) } else { nv::syncplay::request_unpause(c) }
@@ -447,7 +452,7 @@ fn toggle_play(app: &Rc<App>) {
     let _ = if app.player.state() == PlayState::Playing { app.player.pause() } else { app.player.play() };
 }
 
-fn seek_by(app: &Rc<App>, delta: f64) {
+pub(super) fn seek_by(app: &Rc<App>, delta: f64) {
     if group_request(app, {
         let target = (app.player.position_secs() + delta).max(0.0);
         move |c| nv::syncplay::request_seek(c, target)
@@ -495,7 +500,7 @@ fn start_inner(app: &Rc<App>, item: &Item, start_secs: u64, force_transcode: boo
     let st = app.settings.borrow().clone();
     let opts = PlayOpts {
         mode: if force_transcode { TranscodeMode::Transcode } else { st.mode },
-        max_bitrate: st.max_bitrate(),
+        max_bitrate: super::lb::lean_max_bitrate(app).unwrap_or_else(|| st.max_bitrate()),
         start_secs: 0,
         audio_index: None,
         subtitle_index: None,
@@ -979,7 +984,7 @@ fn apply_default_tracks(app: &Rc<App>, v: &Rc<PlayerView>) {
 }
 
 /// Switch to a subtitle track by Jellyfin stream index (or off).
-fn select_subtitle(app: &Rc<App>, plan: &PlaybackPlan, idx: Option<i32>) {
+pub(super) fn select_subtitle(app: &Rc<App>, plan: &PlaybackPlan, idx: Option<i32>) {
     if app.player.is_split() {
         // YouTube captions are a separate source: swap it and preroll again from the same position.
         let url = idx.and_then(|i| plan.subtitles.iter().find(|s| s.index == i)).and_then(|s| s.external_url.clone());
@@ -1113,7 +1118,7 @@ fn build_tracks_menu(app: &Rc<App>, v: &Rc<PlayerView>, plan: &PlaybackPlan, aud
 }
 
 /// Save a YouTube video into the downloads folder; progress as toasts, a notification at the end.
-fn download_youtube(app: &Rc<App>, item: &Item) {
+pub(super) fn download_youtube(app: &Rc<App>, item: &Item) {
     let Some(video_id) = nv::youtube::video_id(&item.id).map(str::to_string) else { return };
     let policy = nv::youtube::HwPolicy::from_caps(&app.caps, app.settings.borrow().youtube_cap);
     let (cache, title, dir) = (app.yt_cache.clone(), item.title.clone(), app.settings.borrow().download_path().join("YouTube"));
@@ -1228,7 +1233,7 @@ fn reports_to_server(app: &Rc<App>, item: &Item) -> bool {
     app.backend().map(|a| a.cand.id == item.backend_id).unwrap_or(false)
 }
 
-fn is_live(item: &Item) -> bool {
+pub(super) fn is_live(item: &Item) -> bool {
     item.kind == ItemKind::Channel || item.live
 }
 
@@ -1317,15 +1322,20 @@ fn finish_playback(app: &Rc<App>, halt: bool) {
     }
 }
 
-fn leave(app: &Rc<App>, v: &Rc<PlayerView>) {
+pub(super) fn leave(app: &Rc<App>, v: &Rc<PlayerView>) {
     if v.pip.borrow().is_some() {
         // Keep playing in the PiP window while the user browses.
-        app.window.set_fullscreened(false);
+        if !super::LEAN.load(std::sync::atomic::Ordering::Relaxed) {
+            app.window.set_fullscreened(false);
+        }
         app.nav.pop();
         return;
     }
     finish_playback(app, true);
-    app.window.set_fullscreened(false);
+    // Lean Back stays fullscreen between videos; the desktop UI leaves it.
+    if !super::LEAN.load(std::sync::atomic::Ordering::Relaxed) {
+        app.window.set_fullscreened(false);
+    }
     v.root.set_cursor_from_name(None);
     app.nav.pop();
 }
@@ -1394,7 +1404,7 @@ fn on_eos(app: &Rc<App>, v: &Rc<PlayerView>) {
     }
 }
 
-fn play_adjacent(app: &Rc<App>, delta: i32) {
+pub(super) fn play_adjacent(app: &Rc<App>, delta: i32) {
     if let Some(item) = app.player_view.borrow().as_ref().and_then(|v| v.pb.borrow().as_ref().map(|p| p.item.clone())) {
         if item.backend_id == nv::pluto::BACKEND_ID {
             if let Some(ch) = nv::pluto::channel_id(&item.id).and_then(|id| super::live::adjacent(app, id, delta)) {
@@ -1434,6 +1444,9 @@ fn play_adjacent_from(app: &Rc<App>, it: &Item, delta: i32, leave_if_none: bool)
 }
 
 pub fn handle_command(app: &Rc<App>, c: Command) {
+    if super::lb::mpris_command(app, &c) {
+        return;
+    }
     match c {
         Command::Next => play_adjacent(app, 1),
         Command::Previous => play_adjacent(app, -1),
@@ -2043,4 +2056,48 @@ pub fn settings_dialog(app: &Rc<App>) {
     page.add(&disp);
     d.add(&page);
     d.present(Some(&app.window));
+}
+
+
+// ------------------------------------------------------- Lean Back hooks ---
+// Small accessors so `ui/lb.rs` can drive the existing player without touching its internals.
+
+/// What is playing now, for Lean Back's info bar, options panel and context.
+pub(super) struct LbNow {
+    pub item: Item,
+    pub plan: PlaybackPlan,
+    pub live: bool,
+    pub audio_pick: usize,
+    pub sub_pick: Option<usize>,
+}
+
+pub(super) fn lb_now(app: &Rc<App>) -> Option<LbNow> {
+    let v = app.player_view.borrow().clone()?;
+    let pb = v.pb.borrow();
+    let p = pb.as_ref()?;
+    let cur_text = app.player.current_text_index();
+    Some(LbNow { item: p.item.clone(), plan: p.plan.clone(), live: is_live(&p.item) || p.item.kind == ItemKind::Channel, audio_pick: app.player.current_audio().max(0) as usize, sub_pick: cur_text.map(|c| c.max(0) as usize) })
+}
+
+/// Is the player the page on screen?
+pub(super) fn lb_player_visible(app: &Rc<App>) -> bool {
+    app.player_view.borrow().as_ref().is_some_and(|v| app.nav.visible_page().as_ref() == Some(&v.page))
+}
+
+pub(super) fn lb_stop(app: &Rc<App>) {
+    if let Some(v) = app.player_view.borrow().clone() {
+        leave(app, &v);
+    }
+}
+
+/// The player page's nav page, to compare against `nav.visible_page()`.
+pub(super) fn lb_player_page(app: &Rc<App>) -> Option<adw::NavigationPage> {
+    app.player_view.borrow().as_ref().map(|v| v.page.clone())
+}
+
+/// Re-hide or re-show the desktop controls after a mode switch.
+pub(super) fn lb_refresh_controls(app: &Rc<App>) {
+    if let Some(v) = app.player_view.borrow().clone() {
+        v.set_controls_visible(true);
+    }
 }

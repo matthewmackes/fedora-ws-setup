@@ -71,6 +71,8 @@ pub struct Player {
     inner: Arc<Mutex<PlayerInner>>,
     /// When true, souphttpsrc gets the YouTube android User-Agent.
     android_ua: Arc<AtomicBool>,
+    /// Lean Back visualiser tap (W871a); silent until enabled.
+    spectrum: Option<crate::leanback::spectrum::SpectrumTap>,
 }
 
 struct PlayerInner {
@@ -103,12 +105,23 @@ impl Player {
 
         crate::eq::ensure_registered();
         let equalizer = gst::ElementFactory::make("nmeq").name("nm-eq").build().ok();
-        if let Some(ref eq) = equalizer {
-            pipeline.set_property("audio-filter", eq);
+        if equalizer.is_some() {
             tracing::info!("playback EQ is nmeq (Rust graphic EQ)");
         } else {
             tracing::warn!("nmeq failed to instantiate; playback is unfiltered");
         }
+        // The visualiser's `spectrum` element rides behind the EQ in the same filter bin. It posts
+        // no messages until Now Playing turns it on.
+        let spectrum_el = crate::leanback::spectrum::make_element();
+        let filter = crate::leanback::spectrum::build_filter(equalizer.as_ref(), spectrum_el.as_ref())
+            .or_else(|| equalizer.clone());
+        if let Some(ref f) = filter {
+            pipeline.set_property("audio-filter", f);
+        }
+        let spectrum = match (spectrum_el, filter.is_some()) {
+            (Some(el), true) => pipeline.bus().map(|bus| crate::leanback::spectrum::SpectrumTap::attach(el, &bus)),
+            _ => None,
+        };
 
         // YouTube CDN rejects default souphttpsrc UA — stamp android UA when requested.
         let android_ua = Arc::new(AtomicBool::new(false));
@@ -139,7 +152,12 @@ impl Player {
                 pending_uri: String::new(),
             })),
             android_ua,
+            spectrum,
         })
+    }
+
+    pub fn spectrum(&self) -> Option<&crate::leanback::spectrum::SpectrumTap> {
+        self.spectrum.as_ref()
     }
 
     pub fn bus(&self) -> gst::Bus {

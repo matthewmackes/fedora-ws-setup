@@ -13,6 +13,7 @@ mod podcasts;
 mod radio;
 mod sync;
 mod taste;
+mod leanback;
 mod ui;
 mod unify;
 mod urlfix;

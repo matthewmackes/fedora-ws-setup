@@ -1,0 +1,132 @@
+//! The shared Lean Back look (Q16–Q18, Q28, W834/W835): dark only, Selawik, one CSS for both apps.
+
+use crate::metrics::Metrics;
+
+pub const FONT_FAMILY: &str = "Selawik, \"Segoe UI\", Cantarell, \"Noto Sans\", sans-serif";
+pub const ACCENT: &str = "#e5484d";
+pub const BG: &str = "#0b0d10";
+pub const TEXT: &str = "#f3f5f7";
+
+/// Colour-key legend colours (Q5).
+pub const RED: &str = "#e5484d";
+pub const GREEN: &str = "#3fb950";
+pub const YELLOW: &str = "#e3b341";
+pub const BLUE: &str = "#4493f8";
+
+/// The CSS for a given output size. Pure: tests inspect the string, the GTK layer installs it.
+pub fn css(m: &Metrics) -> String {
+    let f = m.font_px;
+    format!(
+        r#"
+/* Lean Back (W834). Dark only; sizes scale with the output height. */
+window.lb-window, .lb-root {{ background: {BG}; color: {TEXT}; font-family: {FONT_FAMILY}; font-size: {f}px; font-feature-settings: "tnum" 1; }}
+.lb-title {{ font-size: {title}px; font-weight: 700; letter-spacing: -0.01em; }}
+.lb-heading {{ font-size: {f}px; font-weight: 700; }}
+.lb-small, .lb-dim {{ font-size: {small}px; color: alpha({TEXT}, 0.66); }}
+.lb-safe {{ padding: {my}px {mx}px; }}
+.lb-menu {{ min-width: {menu_w}px; background: alpha(black, 0.45); }}
+.lb-menu-item {{ min-height: {row_h}px; padding: 0 {gap}px; border-radius: {rad}px; font-size: {f}px; }}
+.lb-menu-item:selected, .lb-menu-item.lb-focused {{ background: alpha({ACCENT}, 0.28); }}
+.lb-tile {{ min-width: {tw}px; min-height: {th}px; border-radius: {rad}px; background: #1a1e24; }}
+.lb-tile-caption {{ font-size: {small}px; }}
+/* Focus: thick ring on a dark scrim so it reads against any fanart (R10: contrast >= 3:1). */
+.lb-focusable:focus, .lb-focusable.lb-focused, .lb-tile:focus, .lb-menu-item:focus {{
+  outline: {ring}px solid {ACCENT}; outline-offset: {ring}px;
+  box-shadow: 0 0 0 {ring2}px alpha(black, 0.75), 0 {gap}px {gap2}px alpha(black, 0.6);
+}}
+.lb-legend {{ background: alpha(black, 0.72); padding: {pad}px {gap}px; }}
+.lb-legend-item {{ font-size: {small}px; margin: 0 {gap}px; }}
+.lb-key {{ min-width: {dot}px; min-height: {dot}px; border-radius: 999px; margin-right: {pad}px; }}
+.lb-key-red {{ background: {RED}; }}
+.lb-key-green {{ background: {GREEN}; }}
+.lb-key-yellow {{ background: {YELLOW}; }}
+.lb-key-blue {{ background: {BLUE}; }}
+.lb-osd {{ background-image: linear-gradient(to top, alpha(black, 0.9), alpha(black, 0)); padding: {gap2}px {mx}px {my}px; }}
+.lb-progress trough {{ min-height: {bar}px; background: alpha(white, 0.25); border-radius: 999px; }}
+.lb-progress progress {{ min-height: {bar}px; background: {ACCENT}; border-radius: 999px; }}
+.lb-key-cap {{ min-width: {tw2}px; min-height: {row_h}px; background: alpha(white, 0.1); border-radius: {rad}px; }}
+.lb-key-cap.lb-focused {{ background: alpha({ACCENT}, 0.5); outline: {ring}px solid {ACCENT}; }}
+.lb-suggestion {{ padding: 0 {gap}px; }}
+.lb-badge {{ background: alpha(white, 0.16); border-radius: {rad_s}px; padding: 0 {pad}px; font-size: {small}px; }}
+.lb-badge-live {{ background: {ACCENT}; color: white; font-weight: 700; }}
+/* --- guide block (W850-W856): Timeline, Shelf, focus panel, mini guide --- */
+.lb-guide-header {{ font-size: {small}px; color: alpha({TEXT}, 0.66); min-height: {row_h}px; }}
+.lb-guide-chan {{ min-height: {row_h}px; padding: 0 {pad}px; background: alpha(white, 0.06); border-radius: {rad}px; font-size: {small}px; }}
+.lb-guide-chan-fav {{ color: {YELLOW}; }}
+.lb-guide-cell {{ background: #1a1e24; border-radius: {rad_s}px; padding: 0 {pad}px; min-height: {row_h}px; font-size: {small}px; }}
+.lb-guide-cell-airing {{ background: #232a33; }}
+.lb-guide-cell-soon {{ background: alpha({YELLOW}, 0.22); }}
+.lb-guide-cell-reminder {{ border-bottom: {pad}px solid {BLUE}; }}
+.lb-guide-cell-focused {{ background: alpha({ACCENT}, 0.35); outline: {ring}px solid {ACCENT}; }}
+.lb-guide-nowline {{ background: {ACCENT}; min-width: {ring}px; }}
+.lb-guide-chip {{ padding: 0 {gap}px; border-radius: 999px; background: alpha(white, 0.1); font-size: {small}px; }}
+.lb-guide-chip-active {{ background: {ACCENT}; color: white; }}
+.lb-guide-card {{ background: #1a1e24; border-radius: {rad}px; padding: {pad}px; min-width: {tw}px; font-size: {small}px; }}
+.lb-guide-card-watched {{ opacity: 0.5; }}
+.lb-guide-card-focused {{ background: alpha({ACCENT}, 0.35); outline: {ring}px solid {ACCENT}; }}
+.lb-guide-panel {{ background: alpha(black, 0.6); border-radius: {rad}px; padding: {gap}px; }}
+.lb-guide-skeleton {{ background: alpha(white, 0.1); border-radius: {rad_s}px; min-height: {small}px; }}
+.lb-guide-web {{ font-size: {small}px; color: alpha({TEXT}, 0.5); font-style: italic; }}
+.lb-guide-mini {{ background: alpha(black, 0.8); padding: {pad}px {gap}px; }}
+.lb-guide-prompt {{ background: alpha(black, 0.88); border: {ring}px solid {ACCENT}; border-radius: {rad}px; padding: {gap}px; }}
+"#,
+        title = m.title_px,
+        small = m.small_px,
+        mx = m.margin_x,
+        my = m.margin_y,
+        menu_w = m.menu_w,
+        row_h = m.row_h,
+        gap = m.gap,
+        gap2 = m.gap * 2,
+        rad = (12.0 * m.scale).round() as i32,
+        rad_s = (6.0 * m.scale).round() as i32,
+        tw = m.tile_w,
+        tw2 = (m.tile_w as f64 * 0.45).round() as i32,
+        th = m.tile_h,
+        ring = m.ring_px,
+        ring2 = m.ring_px * 2,
+        pad = (10.0 * m.scale).round() as i32,
+        dot = (22.0 * m.scale).round() as i32,
+        bar = (8.0 * m.scale).round() as i32,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn css_uses_selawik_and_the_scaled_size() {
+        let c = css(&Metrics::for_output(1920, 1080));
+        assert!(c.contains("Selawik"));
+        assert!(c.contains("font-size: 28px"));
+        assert!(c.contains("tnum"), "tabular numerals for times");
+    }
+
+    #[test]
+    fn css_scales_with_the_output() {
+        let c = css(&Metrics::for_output(3840, 2160));
+        assert!(c.contains("font-size: 56px"));
+    }
+
+    #[test]
+    fn focus_ring_is_thick_and_has_a_scrim() {
+        let c = css(&Metrics::default());
+        assert!(c.contains("outline: 4px solid"));
+        assert!(c.contains("alpha(black, 0.75)"), "scrim under the ring (R10)");
+    }
+
+    #[test]
+    fn all_four_legend_colours_exist() {
+        let c = css(&Metrics::default());
+        for k in ["lb-key-red", "lb-key-green", "lb-key-yellow", "lb-key-blue"] {
+            assert!(c.contains(k), "{k}");
+        }
+    }
+
+    #[test]
+    fn braces_balance() {
+        let c = css(&Metrics::default());
+        assert_eq!(c.matches('{').count(), c.matches('}').count());
+    }
+}

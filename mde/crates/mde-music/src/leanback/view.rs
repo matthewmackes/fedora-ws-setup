@@ -1,0 +1,1188 @@
+//! GTK view for Music Lean Back (W870-W873): draws the models in `super::core`, using the shared
+//! toolkit for the theme, legend bar, OSD and keyboard. No Lean Back logic lives here beyond
+//! translating GTK keys to `Action`s and carrying out the effects the models ask for.
+
+use super::core::{Core, Entry};
+use super::home::{HomeData, Section, MENU_BASE};
+use super::list::{ListKind, ListScreen};
+use super::lyrics::ShownLine;
+use super::now_playing::{QueueItem, Snapshot, Zone};
+use super::spectrum::{Bars, BANDS};
+use super::{clock, Tile};
+use crate::model::{Track, RepeatMode};
+use crate::ui::{play_track, AppState};
+use ::leanback::idle::IdleState;
+use ::leanback::evdev::Edge;
+use ::leanback::input::{Dedupe, LongPress, Source};
+use ::leanback::keyboard_view::KeyboardView;
+use ::leanback::metrics::Metrics;
+use ::leanback::osd_view::OsdView;
+use ::leanback::screen::Route;
+use ::leanback::view::{install_theme, metrics_for_display, LegendBar};
+use ::leanback::volume::Wpctl;
+use ::leanback::{Action, Effect};
+use gtk4 as gtk;
+use gtk::gdk;
+use gtk::prelude::*;
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::mpsc;
+use std::time::Instant;
+
+/// Milliseconds on a monotonic clock, for the models.
+fn now_ms() -> u64 {
+    use std::sync::OnceLock;
+    static START: OnceLock<Instant> = OnceLock::new();
+    START.get_or_init(Instant::now).elapsed().as_millis() as u64
+}
+
+/// GTK key to remote action (R1). Keyboard stand-ins for remote keys: `[`/`]` are Channel Down/Up,
+/// F1-F4 the colour keys, `i` Info, `m`/F10 Menu, `/` Search. Ctrl+L and Home toggle the mode and
+/// are handled before this.
+pub fn key_to_action(key: gdk::Key, ctrl: bool) -> Option<Action> {
+    use gdk::Key as K;
+    if ctrl {
+        return (key == K::l || key == K::L).then_some(Action::ToggleLeanBack);
+    }
+    if let Some(c) = key.to_unicode() {
+        if let Some(d) = c.to_digit(10) {
+            return Some(Action::Digit(d as u8));
+        }
+    }
+    Some(match key {
+        K::Up | K::KP_Up => Action::Up,
+        K::Down | K::KP_Down => Action::Down,
+        K::Left | K::KP_Left => Action::Left,
+        K::Right | K::KP_Right => Action::Right,
+        K::Return | K::KP_Enter | K::ISO_Enter => Action::Ok,
+        K::Escape | K::BackSpace | K::Back => Action::Back,
+        K::HomePage => Action::Home,
+        K::Menu | K::F10 | K::m => Action::Menu,
+        K::i => Action::Info,
+        K::F1 | K::Red => Action::Red,
+        K::F2 | K::Green => Action::Green,
+        K::F3 | K::Yellow => Action::Yellow,
+        K::F4 | K::Blue => Action::Blue,
+        K::Page_Up => Action::PageUp,
+        K::Page_Down => Action::PageDown,
+        K::bracketright => Action::ChannelUp,
+        K::bracketleft => Action::ChannelDown,
+        K::space | K::AudioPlay => Action::PlayPause,
+        K::AudioNext => Action::Next,
+        K::AudioPrev => Action::Previous,
+        K::AudioStop => Action::Stop,
+        K::AudioRaiseVolume => Action::VolumeUp,
+        K::AudioLowerVolume => Action::VolumeDown,
+        K::AudioMute => Action::Mute,
+        K::AudioRewind => Action::SeekBack,
+        K::AudioForward => Action::SeekForward,
+        K::slash | K::Search => Action::Search,
+        _ => return None,
+    })
+}
+
+/// Messages from worker threads (network) to the UI thread.
+enum Msg {
+    Home(HomeData),
+    List { key: String, title: String, kind: ListKind, tiles: Vec<Tile>, tracks: Vec<Track> },
+    Lyrics(String, Option<String>),
+    Play(Vec<Track>, usize),
+    Toast(String),
+}
+
+fn tile_of_track(t: &Track) -> Tile {
+    Tile { id: t.id.clone(), title: t.title.clone(), subtitle: format!("{} \u{b7} {}", t.artist, t.album), art_url: t.cover_url.clone(), badge: Some(t.source.badge().into()) }
+}
+
+thread_local! {
+    static IN_FLIGHT: RefCell<std::collections::HashSet<String>> = RefCell::default();
+}
+
+/// Show the picture for `url`: from the cache at once, else fetched off the UI thread.
+fn bind_art(pic: &gtk::Picture, url: Option<&str>) {
+    let Some(url) = url.map(str::trim).filter(|u| !u.is_empty()) else {
+        pic.set_filename(None::<&str>);
+        return;
+    };
+    if let Some(p) = crate::artwork::cached_image_path(url) {
+        pic.set_filename(Some(p));
+        return;
+    }
+    if !IN_FLIGHT.with(|s| s.borrow_mut().insert(url.to_string())) {
+        return;
+    }
+    let (pic, url) = (pic.clone(), url.to_string());
+    gtk::glib::spawn_future_local(async move {
+        let u = url.clone();
+        if let Ok(Ok(path)) = gtk::gio::spawn_blocking(move || crate::artwork::fetch_image_file(&u)).await {
+            pic.set_filename(Some(path));
+        }
+        IN_FLIGHT.with(|s| s.borrow_mut().remove(&url));
+    });
+}
+
+fn label(text: &str, class: &str) -> gtk::Label {
+    let l = gtk::Label::builder().label(text).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
+    l.add_css_class(class);
+    l
+}
+
+struct NowWidgets {
+    root: gtk::Box,
+    art: gtk::Picture,
+    title: gtk::Label,
+    artist: gtk::Label,
+    state: gtk::Label,
+    lyrics: gtk::Box,
+    queue: gtk::Box,
+    next: gtk::Label,
+    progress: gtk::ProgressBar,
+    time: gtk::Label,
+    viz: gtk::DrawingArea,
+    /// Everything that fades after 5 s of quiet (R10 / Q33).
+    fading: Vec<gtk::Widget>,
+}
+
+struct Inner {
+    state: Rc<AppState>,
+    core: RefCell<Core>,
+    metrics: Cell<Metrics>,
+    root: gtk::Overlay,
+    backdrop: gtk::Picture,
+    backdrop_url: RefCell<Option<String>>,
+    pages: gtk::Stack,
+    home_menu: gtk::Box,
+    home_rows: gtk::Box,
+    home_page: gtk::Box,
+    list_page: gtk::Box,
+    options_page: gtk::Box,
+    keyboard: KeyboardView,
+    now: NowWidgets,
+    legend: LegendBar,
+    osd: OsdView,
+    saver: gtk::Picture,
+    bars: RefCell<Bars>,
+    top_row: Cell<usize>,
+    list_tracks: RefCell<HashMap<String, Vec<Track>>>,
+    rx: mpsc::Receiver<Msg>,
+    tx: mpsc::Sender<Msg>,
+    long: RefCell<LongPress>,
+    /// One press, one action: a remote that is also a keyboard arrives through GTK and evdev (R4).
+    dedupe: RefCell<Dedupe>,
+    active: Cell<bool>,
+    viz_timer: RefCell<Option<gtk::glib::SourceId>>,
+    tick_timer: RefCell<Option<gtk::glib::SourceId>>,
+    shown_osd: RefCell<Option<::leanback::osd::OsdModel>>,
+    lyrics_asked: RefCell<Option<String>>,
+    liked: Cell<bool>,
+}
+
+pub struct LeanbackUi {
+    inner: Rc<Inner>,
+}
+
+impl LeanbackUi {
+    pub fn new(state: Rc<AppState>) -> Self {
+        let display = gtk::gdk::Display::default().expect("display");
+        let metrics = metrics_for_display(&display);
+        let (tx, rx) = mpsc::channel();
+        let core = Core::new(now_ms(), 5, Box::new(Wpctl));
+
+        let backdrop = gtk::Picture::new();
+        backdrop.set_content_fit(gtk::ContentFit::Cover);
+        backdrop.set_can_shrink(true);
+        backdrop.set_hexpand(true);
+        backdrop.set_vexpand(true);
+        backdrop.add_css_class("lb-backdrop");
+        backdrop.set_opacity(0.45);
+
+        // Home: left menu, right rows.
+        let home_menu = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        home_menu.add_css_class("lb-menu");
+        let home_rows = gtk::Box::new(gtk::Orientation::Vertical, metrics.gap);
+        home_rows.set_hexpand(true);
+        let home_page = gtk::Box::new(gtk::Orientation::Horizontal, metrics.gap * 2);
+        home_page.append(&home_menu);
+        home_page.append(&home_rows);
+
+        let list_page = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        let options_page = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        options_page.set_halign(gtk::Align::Center);
+        options_page.set_valign(gtk::Align::Center);
+        options_page.add_css_class("lb-menu");
+        let keyboard = KeyboardView::new();
+
+        let now = Self::build_now(&metrics);
+
+        let pages = gtk::Stack::new();
+        pages.set_vexpand(true);
+        pages.set_hexpand(true);
+        pages.add_named(&home_page, Some("home"));
+        pages.add_named(&list_page, Some("list"));
+        pages.add_named(&now.root, Some("now"));
+        pages.add_named(&options_page, Some("options"));
+        pages.add_named(keyboard.widget(), Some("keyboard"));
+
+        let legend = LegendBar::new();
+        let content = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        content.add_css_class("lb-root");
+        content.add_css_class("lb-safe");
+        content.append(&pages);
+        content.append(legend.widget());
+
+        let osd = OsdView::new();
+        let saver = gtk::Picture::new();
+        saver.set_content_fit(gtk::ContentFit::Cover);
+        saver.add_css_class("lb-root");
+        saver.set_visible(false);
+
+        let root = gtk::Overlay::new();
+        root.add_css_class("lb-root");
+        root.set_child(Some(&backdrop));
+        root.add_overlay(&content);
+        root.add_overlay(osd.widget());
+        root.add_overlay(&saver);
+
+        let inner = Rc::new(Inner {
+            state,
+            core: RefCell::new(core),
+            metrics: Cell::new(metrics),
+            root,
+            backdrop,
+            backdrop_url: RefCell::default(),
+            pages,
+            home_menu,
+            home_rows,
+            home_page,
+            list_page,
+            options_page,
+            keyboard,
+            now,
+            legend,
+            osd,
+            saver,
+            bars: RefCell::new(Bars::new(BANDS)),
+            top_row: Cell::new(0),
+            list_tracks: RefCell::default(),
+            rx,
+            tx,
+            long: RefCell::new(LongPress::new(500)),
+            dedupe: RefCell::new(Dedupe::new(80)),
+            active: Cell::new(false),
+            viz_timer: RefCell::default(),
+            tick_timer: RefCell::default(),
+            shown_osd: RefCell::default(),
+            lyrics_asked: RefCell::default(),
+            liked: Cell::new(false),
+        });
+        let weak = Rc::downgrade(&inner);
+        inner.now.viz.set_draw_func(move |_, cr, w, h| {
+            let Some(i) = weak.upgrade() else { return };
+            let bars = i.bars.borrow();
+            let n = bars.levels().len().max(1) as f64;
+            cr.set_source_rgba(0.9, 0.28, 0.3, 0.85);
+            for (k, l) in bars.levels().iter().enumerate() {
+                let bw = w as f64 / n;
+                let bh = (*l as f64) * h as f64;
+                cr.rectangle(k as f64 * bw + bw * 0.12, h as f64 - bh, bw * 0.76, bh);
+            }
+            let _ = cr.fill();
+        });
+        Self { inner }
+    }
+
+    fn build_now(m: &Metrics) -> NowWidgets {
+        let root = gtk::Box::new(gtk::Orientation::Horizontal, m.gap * 2);
+        let art = gtk::Picture::new();
+        art.set_content_fit(gtk::ContentFit::Cover);
+        art.set_can_shrink(true);
+        let side = (m.tile_w as f64 * 2.4) as i32;
+        art.set_size_request(side, side);
+        art.set_valign(gtk::Align::Start);
+        art.add_css_class("lb-tile");
+        let right = gtk::Box::new(gtk::Orientation::Vertical, 10);
+        right.set_hexpand(true);
+        let title = label("", "lb-title");
+        let artist = label("", "lb-heading");
+        let state = label("", "lb-small");
+        let lyrics = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        lyrics.set_vexpand(true);
+        lyrics.set_valign(gtk::Align::Center);
+        let queue = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        let next = label("", "lb-small");
+        let progress = gtk::ProgressBar::new();
+        progress.add_css_class("lb-progress");
+        let time = label("", "lb-small");
+        let viz = gtk::DrawingArea::new();
+        viz.set_content_height((m.row_h as f64 * 1.2) as i32);
+        viz.set_hexpand(true);
+        for w in [title.upcast_ref::<gtk::Widget>(), artist.upcast_ref(), art.upcast_ref()] {
+            let _ = w;
+        }
+        right.append(&title);
+        right.append(&artist);
+        right.append(&state);
+        right.append(&lyrics);
+        right.append(&viz);
+        right.append(&progress);
+        right.append(&time);
+        right.append(&next);
+        right.append(&queue);
+        root.append(&art);
+        root.append(&right);
+        let fading = vec![next.clone().upcast(), queue.clone().upcast(), progress.clone().upcast(), time.clone().upcast(), state.clone().upcast()];
+        NowWidgets { root, art, title, artist, state, lyrics, queue, next, progress, time, viz, fading }
+    }
+
+    pub fn widget(&self) -> &gtk::Overlay {
+        &self.inner.root
+    }
+
+    pub fn is_active(&self) -> bool {
+        self.inner.active.get()
+    }
+
+    /// Switch on: theme, data, timers. The caller shows the widget.
+    pub fn enter(&self, on_leave: Rc<dyn Fn()>) {
+        let i = &self.inner;
+        if i.active.replace(true) {
+            return;
+        }
+        if let Some(d) = gtk::gdk::Display::default() {
+            let m = metrics_for_display(&d);
+            i.metrics.set(m);
+            thread_local! { static PROVIDER: RefCell<Option<gtk::CssProvider>> = const { RefCell::new(None) }; }
+            PROVIDER.with(|p| {
+                if let Some(old) = p.borrow_mut().take() {
+                    gtk::style_context_remove_provider_for_display(&d, &old);
+                }
+                *p.borrow_mut() = Some(install_theme(&d, &m));
+            });
+        }
+        i.refresh_data();
+        i.render();
+        // One 250 ms tick while Lean Back is on (idle fade, long press, workers, position).
+        let weak = Rc::downgrade(i);
+        let leave = on_leave;
+        let id = gtk::glib::timeout_add_local(std::time::Duration::from_millis(250), move || {
+            let Some(i) = weak.upgrade() else { return gtk::glib::ControlFlow::Break };
+            if !i.active.get() {
+                return gtk::glib::ControlFlow::Break;
+            }
+            i.tick(&leave);
+            gtk::glib::ControlFlow::Continue
+        });
+        *i.tick_timer.borrow_mut() = Some(id);
+    }
+
+    pub fn leave(&self) {
+        let i = &self.inner;
+        i.active.set(false);
+        if let Some(id) = i.tick_timer.borrow_mut().take() {
+            id.remove();
+        }
+        i.set_visualiser(false);
+    }
+
+    /// Feed a GTK key press while Lean Back is on. True when consumed.
+    pub fn key_pressed(&self, key: gdk::Key, ctrl: bool, leave: &Rc<dyn Fn()>) -> bool {
+        let Some(a) = key_to_action(key, ctrl) else { return false };
+        let i = &self.inner;
+        if a == Action::ToggleLeanBack {
+            leave();
+            return true;
+        }
+        if !i.dedupe.borrow_mut().accept(a, Source::Gtk, now_ms()) {
+            return true;
+        }
+        if let Some(a) = i.long.borrow_mut().down(a, now_ms()) {
+            i.press(a, leave);
+        }
+        true
+    }
+
+    /// An evdev remote or gamepad event while Lean Back is on (W832). Home and the gamepad Guide
+    /// button toggle; OK long-press works; held directions repeat but OK does not.
+    pub fn remote_edge(&self, e: Edge, leave: &Rc<dyn Fn()>) {
+        let i = &self.inner;
+        let now = now_ms();
+        if e.down {
+            if matches!(e.action, Action::Home | Action::ToggleLeanBack) {
+                if !e.repeat {
+                    leave();
+                }
+                return;
+            }
+            if !e.repeat && !i.dedupe.borrow_mut().accept(e.action, Source::Evdev, now) {
+                return;
+            }
+            if e.repeat && e.action == Action::Ok {
+                return;
+            }
+            if let Some(a) = i.long.borrow_mut().down(e.action, now) {
+                i.press(a, leave);
+            }
+        } else if let Some(a) = i.long.borrow_mut().up(e.action) {
+            i.press(a, leave);
+        }
+    }
+
+    pub fn key_released(&self, key: gdk::Key, leave: &Rc<dyn Fn()>) -> bool {
+        let Some(a) = key_to_action(key, false) else { return false };
+        let up = self.inner.long.borrow_mut().up(a);
+        if let Some(a) = up {
+            self.inner.press(a, leave);
+        }
+        true
+    }
+
+    /// Test hook: press an action through the same path as a key.
+    #[cfg(test)]
+    fn press(&self, a: Action) {
+        self.inner.press(a, &(Rc::new(|| {}) as Rc<dyn Fn()>));
+    }
+}
+
+impl Inner {
+    fn press(self: &Rc<Self>, a: Action, leave: &Rc<dyn Fn()>) {
+        let effects = self.core.borrow_mut().key(a, now_ms());
+        for e in effects {
+            self.apply(e, leave);
+        }
+        self.render();
+    }
+
+    fn backend(&self) -> Option<Arc<dyn crate::backend::MediaBackend>> {
+        self.state.backend.read().clone().or_else(|| self.state.ytm.read().clone())
+    }
+
+    fn refresh_data(&self) {
+        let Some(be) = self.backend() else {
+            let _ = self.tx.send(Msg::Toast("Connect to a music server in the desktop view first".into()));
+            return;
+        };
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let artists = be.artists().unwrap_or_default().into_iter().map(|a| Tile { id: a.id, title: a.name, subtitle: a.album_count.map(|n| format!("{n} albums")).unwrap_or_default(), art_url: a.cover_url, badge: None }).collect();
+            let albums = be.albums().unwrap_or_default().into_iter().map(|a| Tile { id: a.id, title: a.name, subtitle: a.artist, art_url: a.cover_url, badge: Some(a.source.badge().into()) }).collect();
+            let playlists = be.playlists().unwrap_or_default().into_iter().map(|p| Tile { id: p.id, title: p.name, subtitle: p.song_count.map(|n| format!("{n} songs")).unwrap_or_default(), art_url: p.cover_url, badge: None }).collect();
+            // The backends expose no genre list yet (see the report): the section stays empty.
+            let _ = tx.send(Msg::Home(HomeData { artists, albums, playlists, genres: vec![] }));
+        });
+    }
+
+    fn open_route(&self, key: &str) {
+        let Some(be) = self.backend() else { return };
+        let (kind, id) = key.split_once(':').unwrap_or((key, ""));
+        let (kind, id, key) = (kind.to_string(), id.to_string(), key.to_string());
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let msg = match kind.as_str() {
+                "artist" => be.artist_albums(&id).map(|albums| Msg::List {
+                    key: key.clone(),
+                    title: "Albums".into(),
+                    kind: ListKind::Albums,
+                    tiles: albums.into_iter().map(|a| Tile { id: a.id, title: a.name, subtitle: a.year.map(|y| y.to_string()).unwrap_or_default(), art_url: a.cover_url, badge: Some(a.source.badge().into()) }).collect(),
+                    tracks: vec![],
+                }),
+                "album" => be.album_tracks(&id).map(|t| Msg::List { key: key.clone(), title: "Album".into(), kind: ListKind::Tracks, tiles: t.iter().map(tile_of_track).collect(), tracks: t }),
+                "playlist" => be.playlist_tracks(&id).map(|t| Msg::List { key: key.clone(), title: "Playlist".into(), kind: ListKind::Tracks, tiles: t.iter().map(tile_of_track).collect(), tracks: t }),
+                _ => Err(anyhow::anyhow!("nothing to open")),
+            };
+            let _ = tx.send(msg.unwrap_or_else(|e| Msg::Toast(format!("Could not open: {e}"))));
+        });
+    }
+
+    fn top_list_tracks(&self) -> Vec<Track> {
+        match self.core.borrow().top() {
+            Entry::List(l) => self.list_tracks.borrow().get(l.borrow().key()).cloned().unwrap_or_default(),
+            _ => vec![],
+        }
+    }
+
+    fn play_queue(&self, tracks: Vec<Track>, start: usize) {
+        if let Some(t) = tracks.get(start).cloned() {
+            self.state.player.set_queue(tracks, start);
+            play_track(&self.state, t);
+            self.core.borrow_mut().show_now_playing();
+        }
+    }
+
+    fn apply(self: &Rc<Self>, e: Effect, leave: &Rc<dyn Fn()>) {
+        let p = &self.state.player;
+        match e {
+            Effect::LeaveLeanBack => leave(),
+            Effect::TogglePause => {
+                let _ = p.toggle();
+            }
+            Effect::Seek { seconds } => {
+                let target = (p.position_secs() as i64 + seconds).max(0) as u64;
+                let _ = p.seek_secs(target);
+            }
+            Effect::Step(n) => {
+                if p.current().is_some() {
+                    crate::player::request_skip(if n > 0 { crate::player::SkipRequest::Next } else { crate::player::SkipRequest::Previous });
+                }
+            }
+            Effect::Push(Route::Other(key)) => self.open_route(&key),
+            Effect::Custom(c) => self.custom(&c),
+            _ => {}
+        }
+    }
+
+    fn custom(self: &Rc<Self>, c: &str) {
+        let p = &self.state.player;
+        if let Some(n) = c.strip_prefix("play-track:").and_then(|n| n.parse::<usize>().ok()) {
+            self.play_queue(self.top_list_tracks(), n);
+        } else if let Some(n) = c.strip_prefix("play-index:").and_then(|n| n.parse::<usize>().ok()) {
+            self.play_queue(p.queue(), n);
+        } else if c == "play-all" {
+            self.play_queue(self.top_list_tracks(), 0);
+        } else if c == "shuffle-all" {
+            let tracks = self.top_list_tracks();
+            if tracks.is_empty() {
+                self.shuffle_something();
+            } else {
+                p.set_shuffle(true);
+                let start = (now_ms() as usize) % tracks.len();
+                self.play_queue(tracks, start);
+            }
+        } else if c == "enqueue-focused" {
+            let tracks = self.top_list_tracks();
+            let idx = match self.core.borrow().top() {
+                Entry::List(l) => l.borrow().focused_index(),
+                _ => None,
+            };
+            if let Some(t) = idx.and_then(|i| tracks.get(i).cloned()) {
+                p.enqueue(t);
+                self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast("Added to the queue".into()), now_ms());
+            }
+        } else if c == "shuffle" {
+            p.set_shuffle(!p.shuffle());
+        } else if c == "repeat" {
+            let r: RepeatMode = p.repeat().next();
+            p.set_repeat(r);
+            self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(r.label().into()), now_ms());
+        } else if c == "like" {
+            if let (Some(t), Some(be)) = (p.current(), self.backend()) {
+                let liked = !self.liked.get();
+                self.liked.set(liked);
+                std::thread::spawn(move || {
+                    let _ = be.set_favorite(&t.id, liked);
+                });
+            }
+        } else if c == "refresh" {
+            self.refresh_data();
+        } else if c == "play" {
+            let _ = p.play();
+        } else if c == "pause" {
+            let _ = p.pause();
+        } else if let Some(q) = c.strip_prefix("submit:") {
+            self.search(q);
+        }
+    }
+
+    fn shuffle_something(&self) {
+        let Some(be) = self.backend() else { return };
+        let tx = self.tx.clone();
+        std::thread::spawn(move || match be.top_tracks(None) {
+            Ok(t) if !t.is_empty() => {
+                let start = (now_ms() as usize) % t.len();
+                let _ = tx.send(Msg::Play(t, start));
+            }
+            _ => {
+                let _ = tx.send(Msg::Toast("Nothing to shuffle yet".into()));
+            }
+        });
+    }
+
+    fn search(&self, q: &str) {
+        let Some(be) = self.backend() else { return };
+        let (tx, q) = (self.tx.clone(), q.to_string());
+        std::thread::spawn(move || {
+            let msg = be.search(&q).map(|r| Msg::List { key: format!("search:{q}"), title: format!("Results for {q}"), kind: ListKind::Tracks, tiles: r.tracks.iter().map(tile_of_track).collect(), tracks: r.tracks });
+            let _ = tx.send(msg.unwrap_or_else(|e| Msg::Toast(format!("Search failed: {e}"))));
+        });
+    }
+
+    fn tick(self: &Rc<Self>, leave: &Rc<dyn Fn()>) {
+        let now = now_ms();
+        if let Some(a) = self.long.borrow_mut().tick(now) {
+            self.press(a, leave);
+        }
+        while let Ok(m) = self.rx.try_recv() {
+            match m {
+                Msg::Home(d) => self.core.borrow_mut().set_home_data(d),
+                Msg::List { key, title, kind, tiles, tracks } => {
+                    if !tracks.is_empty() {
+                        self.list_tracks.borrow_mut().insert(key.clone(), tracks);
+                    }
+                    self.core.borrow_mut().push_list(ListScreen::new(&key, &title, kind, tiles));
+                }
+                Msg::Lyrics(id, raw) => self.core.borrow().now().borrow_mut().set_lyrics(&id, raw.as_deref()),
+                Msg::Play(t, i) => self.play_queue(t, i),
+                Msg::Toast(t) => self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(t), now),
+            }
+        }
+        self.core.borrow_mut().set_snapshot(self.snapshot(), now);
+        self.ask_lyrics();
+        self.sync_size();
+        self.render();
+    }
+
+    fn snapshot(&self) -> Snapshot {
+        let p = &self.state.player;
+        let t = self.state.now.read().clone().or_else(|| p.current());
+        let Some(t) = t else { return Snapshot::default() };
+        let dur = p.duration_secs();
+        Snapshot {
+            track_id: t.id.clone(),
+            title: t.title.clone(),
+            artist: t.artist.clone(),
+            album: t.album.clone(),
+            art_url: t.cover_url.clone(),
+            position_secs: p.position_secs(),
+            duration_secs: (dur > 0).then_some(dur),
+            playing: p.is_playing(),
+            queue: p.queue().into_iter().map(|q| QueueItem { title: q.title, artist: q.artist }).collect(),
+            index: p.index(),
+            shuffle: p.shuffle(),
+            liked: t.liked != self.liked.get() && false || t.liked,
+        }
+    }
+
+    fn ask_lyrics(&self) {
+        let need = self.core.borrow().now().borrow().needs_lyrics().map(String::from);
+        let Some(id) = need else { return };
+        if self.lyrics_asked.borrow().as_deref() == Some(id.as_str()) {
+            return;
+        }
+        *self.lyrics_asked.borrow_mut() = Some(id.clone());
+        let Some(be) = self.backend() else {
+            let _ = self.tx.send(Msg::Lyrics(id, None));
+            return;
+        };
+        let alt = self.state.ytm.read().clone();
+        let tx = self.tx.clone();
+        std::thread::spawn(move || {
+            let raw = be.lyrics_synced(&id).ok().flatten().or_else(|| alt.and_then(|b| b.lyrics_synced(&id).ok().flatten()));
+            let _ = tx.send(Msg::Lyrics(id, raw));
+        });
+    }
+
+    /// Tiles per row and rows on screen follow the window size.
+    fn sync_size(&self) {
+        let m = self.metrics.get();
+        let w = self.root.width();
+        if w > 0 {
+            let avail = w - 2 * m.margin_x - m.menu_w - m.gap * 3;
+            let cols = (avail / (m.tile_w + m.gap)).max(1) as usize;
+            let core = self.core.borrow();
+            if core.home().borrow().cols() != cols {
+                core.home().borrow_mut().set_cols(cols);
+            }
+        }
+    }
+
+    fn rows_visible(&self) -> usize {
+        let m = self.metrics.get();
+        let h = self.root.height();
+        if h <= 0 {
+            return 2;
+        }
+        (((h - 2 * m.margin_y - m.row_h * 2) / (m.tile_h + m.gap)).max(1)) as usize
+    }
+
+    /// Visualiser on only while Now Playing shows, music plays and motion is allowed (W871a).
+    fn set_visualiser(self: &Rc<Self>, on: bool) {
+        let motion = gtk::Settings::default().map(|s| s.is_gtk_enable_animations()).unwrap_or(true);
+        let on = on && motion;
+        self.bars.borrow_mut().set_reduce_motion(!motion);
+        let running = self.viz_timer.borrow().is_some();
+        if on == running {
+            self.now.viz.set_visible(motion);
+            return;
+        }
+        self.now.viz.set_visible(motion);
+        let tap = self.state.player.spectrum();
+        if on {
+            let Some(tap) = tap else { return };
+            tap.set_enabled(true);
+            let weak = Rc::downgrade(self);
+            let id = gtk::glib::timeout_add_local(std::time::Duration::from_millis(super::spectrum::MIN_FRAME_MS), move || {
+                let Some(i) = weak.upgrade() else { return gtk::glib::ControlFlow::Break };
+                let db = i.state.player.spectrum().map(|t| t.latest()).unwrap_or_default();
+                if i.bars.borrow_mut().ingest(&db, now_ms()) {
+                    i.now.viz.queue_draw();
+                }
+                gtk::glib::ControlFlow::Continue
+            });
+            *self.viz_timer.borrow_mut() = Some(id);
+        } else {
+            if let Some(tap) = tap {
+                tap.set_enabled(false);
+            }
+            if let Some(id) = self.viz_timer.borrow_mut().take() {
+                id.remove();
+            }
+            self.bars.borrow_mut().clear();
+            self.now.viz.queue_draw();
+        }
+    }
+
+    fn render(self: &Rc<Self>) {
+        let now = now_ms();
+        let core = self.core.borrow();
+        let top = core.top().clone();
+        let idle = core.idle_state(now);
+        let route = core.top_route();
+        // Backdrop (Q16).
+        let want = top.backdrop();
+        if *self.backdrop_url.borrow() != want {
+            bind_art(&self.backdrop, want.as_deref());
+            *self.backdrop_url.borrow_mut() = want.clone();
+        }
+        match &top {
+            Entry::Home(h) => {
+                self.pages.set_visible_child_name("home");
+                self.render_home(&h.borrow());
+            }
+            Entry::List(l) => {
+                self.pages.set_visible_child_name("list");
+                self.render_list(&l.borrow());
+            }
+            Entry::Now(n) => {
+                self.pages.set_visible_child_name("now");
+                self.render_now(&n.borrow(), idle);
+            }
+            Entry::Options(_) => {
+                self.pages.set_visible_child_name("options");
+                self.render_options(&top);
+            }
+            Entry::Keyboard(k) => {
+                self.pages.set_visible_child_name("keyboard");
+                self.keyboard.render(&k.borrow());
+            }
+        }
+        let playing_now = route == Route::NowPlaying && core.now().borrow().snapshot().playing;
+        drop(core);
+        self.set_visualiser(route == Route::NowPlaying && playing_now && idle != IdleState::Screensaver);
+        let core = self.core.borrow();
+        let faded = idle == IdleState::Faded;
+        self.legend.widget().set_opacity(if faded { 0.0 } else { 1.0 });
+        self.legend.set(&core.legend());
+        // OSD.
+        match core.osd(now) {
+            Some(m) => {
+                if self.shown_osd.borrow().as_ref() != Some(m) {
+                    self.osd.show(m.clone(), now);
+                    *self.shown_osd.borrow_mut() = Some(m.clone());
+                }
+                self.osd.refresh(now);
+            }
+            None => {
+                *self.shown_osd.borrow_mut() = None;
+                self.osd.refresh(now);
+            }
+        }
+        // Fanart screensaver (Q33).
+        let saver = idle == IdleState::Screensaver;
+        if saver != self.saver.is_visible() {
+            if saver {
+                match &want {
+                    Some(u) => bind_art(&self.saver, Some(u)),
+                    None => self.saver.set_filename(None::<&str>),
+                }
+            }
+            self.saver.set_visible(saver);
+        }
+    }
+
+    fn clear(b: &gtk::Box) {
+        while let Some(c) = b.first_child() {
+            b.remove(&c);
+        }
+    }
+
+    fn tile_widget(&self, t: &Tile, focused: bool, index: usize) -> gtk::Box {
+        let m = self.metrics.get();
+        let tile = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        tile.add_css_class("lb-tile");
+        tile.add_css_class("lb-focusable");
+        if focused {
+            tile.add_css_class("lb-focused");
+        }
+        let pic = gtk::Picture::new();
+        pic.set_content_fit(gtk::ContentFit::Cover);
+        pic.set_can_shrink(true);
+        pic.set_size_request(m.tile_w, m.tile_w);
+        bind_art(&pic, t.art_url.as_deref());
+        tile.append(&pic);
+        tile.append(&label(&t.title, "lb-tile-caption"));
+        tile.append(&label(&t.subtitle, "lb-small"));
+        tile.update_property(&[gtk::accessible::Property::Label(&format!("{}. {}, {}", index + 1, t.title, t.subtitle))]);
+        tile
+    }
+
+    fn render_home(&self, h: &super::home::MusicHome) {
+        let m = self.metrics.get();
+        Self::clear(&self.home_menu);
+        self.home_menu.set_size_request(m.menu_w, -1);
+        for (i, s) in Section::ALL.iter().enumerate() {
+            let l = label(s.label(), "lb-menu-item");
+            l.set_valign(gtk::Align::Center);
+            if h.graph().focused() == Some(MENU_BASE + i as u32) {
+                l.add_css_class("lb-focused");
+            } else if *s == h.section() {
+                l.add_css_class("lb-heading");
+            }
+            l.update_property(&[gtk::accessible::Property::Label(s.label())]);
+            self.home_menu.append(&l);
+        }
+        Self::clear(&self.home_rows);
+        let rows = h.rows();
+        if rows.is_empty() {
+            let msg = if h.section() == Section::Genres { "Genres are not available from your sources yet" } else { "Nothing here yet" };
+            self.home_rows.append(&label(msg, "lb-dim"));
+            return;
+        }
+        // Only the visible rows exist as widgets (R9).
+        let vis = self.rows_visible();
+        let focus_row = h.focused_tile_index().map(|i| i / h.cols()).unwrap_or(self.top_row.get());
+        let mut top = self.top_row.get().min(rows.len() - 1);
+        if focus_row < top {
+            top = focus_row;
+        } else if focus_row >= top + vis {
+            top = focus_row + 1 - vis;
+        }
+        self.top_row.set(top);
+        for r in rows.iter().skip(top).take(vis) {
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, m.gap);
+            for i in r.clone() {
+                row.append(&self.tile_widget(&h.tiles()[i], h.focused_tile_index() == Some(i), i));
+            }
+            self.home_rows.append(&row);
+        }
+    }
+
+    fn render_list(&self, l: &ListScreen) {
+        let m = self.metrics.get();
+        Self::clear(&self.list_page);
+        self.list_page.append(&label(l.title(), "lb-title"));
+        let focus = l.focused_index().unwrap_or(0);
+        let vis = (((self.root.height() - 2 * m.margin_y - m.row_h * 3) / (m.row_h * 3 / 2)).max(3)) as usize;
+        let start = focus.saturating_sub(vis / 2).min(l.items().len().saturating_sub(vis));
+        for (i, t) in l.items().iter().enumerate().skip(start).take(vis) {
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, m.gap);
+            row.add_css_class("lb-menu-item");
+            if i == focus {
+                row.add_css_class("lb-focused");
+            }
+            let pic = gtk::Picture::new();
+            pic.set_size_request(m.row_h, m.row_h);
+            pic.set_content_fit(gtk::ContentFit::Cover);
+            pic.set_can_shrink(true);
+            bind_art(&pic, t.art_url.as_deref());
+            let num = label(&format!("{}", i + 1), "lb-dim");
+            num.set_width_chars(3);
+            let col = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            col.set_hexpand(true);
+            col.append(&label(&t.title, "lb-heading"));
+            col.append(&label(&t.subtitle, "lb-small"));
+            row.append(&num);
+            row.append(&pic);
+            row.append(&col);
+            if let Some(b) = &t.badge {
+                row.append(&label(b, "lb-badge"));
+            }
+            row.update_property(&[gtk::accessible::Property::Label(&format!("{}. {}, {}", i + 1, t.title, t.subtitle))]);
+            self.list_page.append(&row);
+        }
+    }
+
+    fn render_options(&self, top: &Entry) {
+        Self::clear(&self.options_page);
+        if let Entry::Options(o) = top {
+            let o = o.borrow();
+            let cur = ::leanback::Screen::focused(&*o);
+            self.options_page.append(&label("Options", "lb-title"));
+            for (i, it) in o.items().iter().enumerate() {
+                let l = label(&it.label, "lb-menu-item");
+                if cur == Some(i as u32) {
+                    l.add_css_class("lb-focused");
+                }
+                self.options_page.append(&l);
+            }
+        }
+    }
+
+    fn render_now(&self, n: &super::now_playing::NowPlaying, idle: IdleState) {
+        let w = &self.now;
+        let s = n.snapshot();
+        if s.track_id.is_empty() {
+            w.title.set_text("Nothing is playing");
+            w.artist.set_text("Pick something from Music home");
+        } else {
+            w.title.set_text(&s.title);
+            w.artist.set_text(&format!("{} \u{2014} {}", s.artist, s.album));
+        }
+        bind_art(&w.art, s.art_url.as_deref());
+        w.state.set_text(if s.playing { "Playing" } else { "Paused" });
+        w.progress.set_fraction(n.progress().unwrap_or(0.0) as f64);
+        w.time.set_text(&match s.duration_secs {
+            Some(d) => format!("{} / {}", clock(s.position_secs), clock(d)),
+            None => clock(s.position_secs),
+        });
+        Self::clear(&w.lyrics);
+        let lines: Vec<ShownLine> = n.lyric_lines(2, 3);
+        if lines.is_empty() && n.lyrics_visible() {
+            w.lyrics.append(&label(if n.lyrics().is_empty() { "" } else { "" }, "lb-dim"));
+        }
+        for l in lines {
+            let lab = label(&l.text, if l.current { "lb-title" } else { "lb-heading" });
+            lab.set_opacity(if l.current { 1.0 } else { 0.5 });
+            lab.set_wrap(true);
+            lab.set_ellipsize(gtk::pango::EllipsizeMode::None);
+            w.lyrics.append(&lab);
+        }
+        w.next.set_text(&n.up_next().map(|u| format!("Up next: {} \u{2014} {}", u.title, u.artist)).unwrap_or_default());
+        Self::clear(&w.queue);
+        for (i, q) in n.queue_peek() {
+            let l = label(&format!("{}  {} \u{2014} {}", i + 1, q.title, q.artist), "lb-small");
+            if n.zone() == Zone::Queue && n.queue_cursor() == i {
+                l.add_css_class("lb-menu-item");
+                l.add_css_class("lb-focused");
+            }
+            w.queue.append(&l);
+        }
+        let op = if idle == IdleState::Faded { 0.0 } else { 1.0 };
+        for f in &w.fading {
+            f.set_opacity(op);
+        }
+    }
+}
+
+use std::sync::Arc;
+
+/// Wire Lean Back into the main window: the mode toggle (Ctrl+L and Home), the `lb-window` class,
+/// fullscreen while on, and the key handling. `hide` are the desktop chrome widgets hidden while on.
+/// Leaving returns to the desktop UI and never quits (Q1, W838).
+pub fn install(win: &gtk::ApplicationWindow, root_stack: &gtk::Stack, hide: Vec<gtk::Widget>, state: Rc<AppState>, start_active: bool) -> Mode {
+    let ui = Rc::new(LeanbackUi::new(state));
+    root_stack.add_named(ui.widget(), Some("leanback"));
+    let previous: Rc<RefCell<String>> = Rc::default();
+    let we_fullscreened = Rc::new(Cell::new(false));
+    let toggle_cell: Rc<RefCell<Option<Rc<dyn Fn()>>>> = Rc::default();
+
+    let toggle: Rc<dyn Fn()> = {
+        let (ui, win, stack, previous, fs, cell) = (ui.clone(), win.clone(), root_stack.clone(), previous.clone(), we_fullscreened.clone(), toggle_cell.clone());
+        Rc::new(move || {
+            if ui.is_active() {
+                ui.leave();
+                win.remove_css_class("lb-window");
+                for w in &hide {
+                    w.set_visible(true);
+                }
+                let prev = previous.borrow().clone();
+                stack.set_visible_child_name(if prev.is_empty() { "main" } else { &prev });
+                if fs.replace(false) {
+                    win.unfullscreen();
+                }
+            } else {
+                *previous.borrow_mut() = stack.visible_child_name().map(|s| s.to_string()).filter(|s| s != "leanback").unwrap_or_default();
+                win.add_css_class("lb-window");
+                for w in &hide {
+                    w.set_visible(false);
+                }
+                if !win.is_fullscreen() {
+                    win.fullscreen();
+                    fs.set(true);
+                }
+                let leave = cell.borrow().clone().expect("toggle set");
+                ui.enter(leave);
+                stack.set_visible_child_name("leanback");
+                ui.widget().grab_focus();
+            }
+        })
+    };
+    *toggle_cell.borrow_mut() = Some(toggle.clone());
+
+    let keys = gtk::EventControllerKey::new();
+    keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+    {
+        let (ui, win, toggle) = (ui.clone(), win.clone(), toggle.clone());
+        keys.connect_key_pressed(move |_, key, _, mods| {
+            let ctrl = mods.contains(gdk::ModifierType::CONTROL_MASK);
+            let is_toggle = (ctrl && (key == gdk::Key::l || key == gdk::Key::L)) || (!ctrl && key == gdk::Key::Home);
+            if is_toggle {
+                // Home in a text field keeps its editing meaning on the desktop.
+                let editing = !ui.is_active() && gtk::prelude::GtkWindowExt::focus(&win).map(|f| f.is::<gtk::Editable>() || f.is::<gtk::TextView>()).unwrap_or(false);
+                if !editing || ctrl {
+                    toggle();
+                    return gtk::glib::Propagation::Stop;
+                }
+            }
+            if ui.is_active() && ui.key_pressed(key, ctrl, &toggle) {
+                return gtk::glib::Propagation::Stop;
+            }
+            gtk::glib::Propagation::Proceed
+        });
+    }
+    {
+        let (ui, toggle) = (ui.clone(), toggle.clone());
+        keys.connect_key_released(move |_, key, _, _| {
+            if ui.is_active() {
+                ui.key_released(key, &toggle);
+            }
+        });
+    }
+    win.add_controller(keys);
+    // Remotes and gamepads straight from /dev/input (a silent no-op with none or no permission).
+    {
+        let (tx, rx) = std::sync::mpsc::channel::<Edge>();
+        let keymap = ::leanback::evdev::load_keymap();
+        if ::leanback::evdev::start(tx, keymap) > 0 {
+            let (ui, toggle) = (ui.clone(), toggle.clone());
+            gtk::glib::timeout_add_local(std::time::Duration::from_millis(16), move || {
+                while let Ok(e) = rx.try_recv() {
+                    if ui.is_active() {
+                        ui.remote_edge(e, &toggle);
+                    } else if e.down && !e.repeat && matches!(e.action, Action::Home | Action::ToggleLeanBack) {
+                        toggle();
+                    }
+                }
+                gtk::glib::ControlFlow::Continue
+            });
+        }
+    }
+    if start_active {
+        let t = toggle.clone();
+        gtk::glib::idle_add_local_once(move || t());
+    }
+    Mode { toggle, ui }
+}
+
+/// Handle to the window's Lean Back mode.
+pub struct Mode {
+    toggle: Rc<dyn Fn()>,
+    ui: Rc<LeanbackUi>,
+}
+
+impl Mode {
+    /// Switch Lean Back on if it is off (the `--leanback` flag and the desktop-entry action).
+    pub fn ensure_on(&self) {
+        if !self.ui.is_active() {
+            (self.toggle)();
+        }
+    }
+}
+
+/// Set by `--leanback` on the command line.
+static START_FLAG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn requested_at_start() -> bool {
+    START_FLAG.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Register `--leanback` on the application. A second launch with the flag asks the running
+/// instance (through the `leanback` app action) instead of starting another.
+pub fn register_cli(app: &gtk::Application) {
+    use gtk::gio::prelude::*;
+    app.add_main_option("leanback", gtk::glib::Char::from(0), gtk::glib::OptionFlags::NONE, gtk::glib::OptionArg::None, "Start in Lean Back (10-foot) mode", None);
+    app.connect_handle_local_options(|app, opts| {
+        if opts.contains("leanback") {
+            if app.is_remote() {
+                app.activate_action("leanback", None);
+                return 0;
+            }
+            START_FLAG.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        -1
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ::leanback::view::on_gtk;
+
+    #[test]
+    fn keys_map_to_actions() {
+        use gdk::Key as K;
+        assert_eq!(key_to_action(K::Up, false), Some(Action::Up));
+        assert_eq!(key_to_action(K::Return, false), Some(Action::Ok));
+        assert_eq!(key_to_action(K::Escape, false), Some(Action::Back));
+        assert_eq!(key_to_action(K::_5, false), Some(Action::Digit(5)));
+        assert_eq!(key_to_action(K::bracketright, false), Some(Action::ChannelUp));
+        assert_eq!(key_to_action(K::AudioRaiseVolume, false), Some(Action::VolumeUp));
+        assert_eq!(key_to_action(K::l, true), Some(Action::ToggleLeanBack));
+        assert_eq!(key_to_action(K::Home, false), None, "Home toggles the mode before it gets here");
+        assert_eq!(key_to_action(K::z, false), None);
+    }
+
+    /// Builds every widget under the real display, parses the theme CSS and renders each screen.
+    #[test]
+    fn the_widgets_construct_and_render_under_a_real_display() {
+        let ok = on_gtk(|| {
+            let errors: Rc<RefCell<Vec<String>>> = Rc::default();
+            let m = Metrics::default();
+            let provider = gtk::CssProvider::new();
+            let e = errors.clone();
+            provider.connect_parsing_error(move |_, s, err| e.borrow_mut().push(format!("{s}: {err}")));
+            provider.load_from_string(&::leanback::theme::css(&m));
+            assert!(errors.borrow().is_empty(), "{:?}", errors.borrow());
+            let Some(state) = test_state() else { return false };
+            let ui = LeanbackUi::new(state);
+            let i = ui.inner.clone();
+            {
+                let mut c = i.core.borrow_mut();
+                c.set_home_data(HomeData { artists: (0..9).map(|n| Tile { id: format!("{n}"), title: format!("Artist {n}"), ..Default::default() }).collect(), ..Default::default() });
+            }
+            i.render();
+            ui.press(Action::Right);
+            ui.press(Action::Menu);
+            i.render();
+            ui.press(Action::Back);
+            i.core.borrow_mut().push_list(ListScreen::new("album:1", "Album", ListKind::Tracks, vec![Tile { id: "t".into(), title: "T".into(), ..Default::default() }]));
+            i.render();
+            ui.press(Action::Back);
+            i.core.borrow_mut().show_now_playing();
+            i.core.borrow_mut().set_snapshot(Snapshot { track_id: "x".into(), title: "S".into(), playing: true, queue: vec![QueueItem::default(); 3], ..Default::default() }, 0);
+            i.render();
+            ui.press(Action::Down);
+            ui.press(Action::VolumeUp);
+            ui.press(Action::Info);
+            assert_eq!(i.pages.visible_child_name().as_deref(), Some("now"));
+            ui.press(Action::Back);
+            ui.press(Action::Search);
+            assert_eq!(i.pages.visible_child_name().as_deref(), Some("keyboard"));
+            true
+        });
+        match ok {
+            None => eprintln!("no display: skipped"),
+            Some(false) => eprintln!("no AppState available: skipped"),
+            Some(true) => {}
+        }
+    }
+
+    /// A player-backed state needs GStreamer and a history database; skip where that is unavailable.
+    fn test_state() -> Option<Rc<AppState>> {
+        use parking_lot::RwLock;
+        let dir = std::env::temp_dir().join(format!("nm-lb-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).ok()?;
+        Some(Rc::new(AppState {
+            backend: RwLock::new(None),
+            ytm: RwLock::new(None),
+            server: RwLock::new(None),
+            player: crate::player::Player::new().ok()?,
+            history: crate::history::History::open_path(&dir.join("h.sqlite3")).ok()?,
+            taste: crate::taste::TasteProfile::open_path(dir.join("t.sqlite3")).ok()?,
+            acquire: crate::acquire::AcquireQueue::new(),
+            now: Arc::new(RwLock::new(None)),
+            cast_devices: RwLock::new(Vec::new()),
+            stage_open: Cell::new(false),
+            mini_player: Cell::new(false),
+        }))
+    }
+}

@@ -5,6 +5,7 @@ mod dlna_page;
 mod downloads_page;
 mod dvr_page;
 mod home;
+mod lb;
 mod library;
 mod live;
 mod profile_ui;
@@ -31,6 +32,9 @@ use serde_json::Value;
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
+
+/// True while the window is in Lean Back (read by the player page to hide desktop controls).
+pub static LEAN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 pub const APP_ID: &str = "org.mde.NeighbourhoodVideo";
 
@@ -73,6 +77,10 @@ pub struct App {
     pub player_view: RefCell<Option<Rc<player_page::PlayerView>>>,
     pub cmds: Arc<remote::Commands>,
     pub live: RefCell<live::LiveData>,
+    /// Lean Back (W837): the 10-foot UI, built once at start.
+    pub lb: RefCell<Option<Rc<lb::Lb>>>,
+    /// The window's `desktop`/`lb` stack.
+    pub stack: RefCell<Option<gtk::Stack>>,
     /// The tuning suggestion is shown at most once per run.
     pub tuning_nudged: std::cell::Cell<bool>,
     /// A restricted profile's settings are unlocked for this run once its PIN was entered.
@@ -113,6 +121,12 @@ impl App {
     }
 
     pub fn toast(&self, msg: &str) {
+        if LEAN.load(std::sync::atomic::Ordering::Relaxed) {
+            if let Some(lb) = self.lb.borrow().as_ref() {
+                lb.toast(msg);
+                return;
+            }
+        }
         self.toasts.add_toast(adw::Toast::new(msg));
     }
 
@@ -150,7 +164,7 @@ fn load_css() {
     }
 }
 
-fn build(app: &adw::Application) {
+fn build(app: &adw::Application, start_lean: bool) -> Rc<App> {
     load_css();
     adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceDark);
 
@@ -164,7 +178,12 @@ fn build(app: &adw::Application) {
     let sink2 = gstreamer::ElementFactory::make("gtk4paintablesink").build().expect("gtk4paintablesink");
     let paintable_split = sink2.property::<gdk::Paintable>("paintable");
     player.enable_split(sink2, None).expect("two-source pipeline");
-    let settings = Settings::load();
+    let mut settings = Settings::load();
+    // W744 is superseded by Lean Back: a `tv_mode` user starts in Lean Back from now on (W837).
+    if nv::lb::mode::migrate_tv_mode(&mut settings) {
+        let _ = settings.save();
+    }
+    let initial_mode = if start_lean || nv::lb::mode::wants_leanback(&std::env::args().collect::<Vec<_>>()) { nv::lb::mode::Mode::LeanBack } else { nv::lb::mode::initial(&[], &settings) };
     player.set_night_mode(settings.night_mode);
 
     let caps = nv::profile::Capabilities::probe();
@@ -178,7 +197,12 @@ fn build(app: &adw::Application) {
 
     let nav = adw::NavigationView::new();
     let toasts = adw::ToastOverlay::new();
-    toasts.set_child(Some(&nav));
+    // `desktop` = the navigation view (it also hosts the player page); `lb` = Lean Back screens.
+    let stack = gtk::Stack::new();
+    stack.add_named(&nav, Some("desktop"));
+    let outer = gtk::Overlay::new();
+    outer.set_child(Some(&stack));
+    toasts.set_child(Some(&outer));
     let window = adw::ApplicationWindow::builder()
         .application(app)
         .title("Neighbourhood Video")
@@ -209,6 +233,8 @@ fn build(app: &adw::Application) {
         player_view: RefCell::new(None),
         cmds: Arc::new(remote::Commands::default()),
         live: RefCell::new(live::LiveData::default()),
+        lb: RefCell::new(None),
+        stack: RefCell::new(None),
         tuning_nudged: std::cell::Cell::new(false),
         settings_unlocked: std::cell::Cell::new(false),
         net_retries: std::cell::Cell::new(0),
@@ -219,14 +245,17 @@ fn build(app: &adw::Application) {
     });
 
     remote::start(&state);
-    // IR / CEC remotes: only devices that look like remotes are opened; none is fine.
-    let (ir_tx, ir_rx) = std::sync::mpsc::channel();
-    if nv::ir::start(ir_tx) > 0 {
-        tracing::info!("remote control input enabled");
+    *state.stack.borrow_mut() = Some(stack);
+    lb::attach(&state, &outer);
+    // IR / CEC remotes and gamepads: one raw reader feeds both the desktop mapping and Lean Back's
+    // input hub (R4 dedupe lives there). Only remote-/gamepad-looking devices are opened.
+    let (raw_tx, raw_rx) = std::sync::mpsc::channel();
+    if nv::ir::start_raw(raw_tx) > 0 {
+        tracing::info!("remote control / gamepad input enabled");
         let app_ir = state.clone();
-        glib::timeout_add_local(std::time::Duration::from_millis(80), move || {
-            while let Ok(k) = ir_rx.try_recv() {
-                player_page::handle_remote_key(&app_ir, k);
+        glib::timeout_add_local(std::time::Duration::from_millis(40), move || {
+            while let Ok(r) = raw_rx.try_recv() {
+                lb::raw_event(&app_ir, r);
             }
             glib::ControlFlow::Continue
         });
@@ -244,11 +273,36 @@ fn build(app: &adw::Application) {
     });
     servers::push_servers(&state);
     window.present();
+    if initial_mode == nv::lb::mode::Mode::LeanBack {
+        lb::set_mode(&state, nv::lb::mode::Mode::LeanBack);
+    }
+    state
+}
+
+thread_local! {
+    static STATE: RefCell<Option<Rc<App>>> = const { RefCell::new(None) };
 }
 
 pub fn run() -> glib::ExitCode {
-    let app = adw::Application::builder().application_id(APP_ID).build();
-    app.connect_activate(build);
+    // HANDLES_COMMAND_LINE so `--leanback` (the desktop-entry action) reaches an already running app.
+    let app = adw::Application::builder().application_id(std::env::var("NV_APP_ID").ok().filter(|i| !i.is_empty()).unwrap_or_else(|| APP_ID.to_string())).flags(gio::ApplicationFlags::HANDLES_COMMAND_LINE).build();
+    app.connect_command_line(|app, cmd| {
+        let want_lean = cmd.arguments().iter().any(|a| a.to_str() == Some("--leanback"));
+        let existing = STATE.with(|s| s.borrow().clone());
+        match existing {
+            Some(state) => {
+                state.window.present();
+                if want_lean {
+                    lb::set_mode(&state, nv::lb::mode::Mode::LeanBack);
+                }
+            }
+            None => {
+                let state = build(app, want_lean);
+                STATE.with(|s| *s.borrow_mut() = Some(state));
+            }
+        }
+        0
+    });
     app.run()
 }
 

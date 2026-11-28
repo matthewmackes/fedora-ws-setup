@@ -126,7 +126,12 @@ pub struct Settings {
     pub downmix: Downmix,
     pub night_mode: bool,
     pub reduced_motion: bool,
+    /// Superseded by Lean Back (W744/W837): migrated to `leanback_last` at start.
     pub tv_mode: bool,
+    /// The window was in Lean Back when the app last ran (W837).
+    pub leanback_last: bool,
+    /// Manual quality choice in Lean Back (index into `QUALITY_PRESETS`); None = automatic (W867).
+    pub leanback_quality: Option<usize>,
     pub download_cap_gb: u32,
     pub download_dir: Option<PathBuf>,
     pub control_port: u16,
@@ -163,6 +168,8 @@ impl Default for Settings {
             night_mode: false,
             reduced_motion: false,
             tv_mode: false,
+            leanback_last: false,
+            leanback_quality: None,
             download_cap_gb: 50,
             download_dir: None,
             control_port: 3848,

@@ -1,0 +1,467 @@
+//! W857 / W858 / W859: the three concrete `leanback::guide::GuideSource`s.
+//!
+//! * [`PlutoGuide`] (Timeline): channels from the Pluto lineup, programmes loaded lazily per
+//!   2-hour window and cached; [`PlutoGuide::prefetch`] loads one window for the *visible* channels
+//!   in a single request, so no full 24 h fetch for all channels ever happens (W857).
+//! * [`YouTubeShelf`] (Shelf): subscription channels as rows, newest videos by publish date,
+//!   watched marks from the imported history; OK on a row plays its newest unwatched (W858).
+//! * [`JellyfinLiveGuide`] (Timeline): the server's tuner channels with a source badge; Record
+//!   where the server has DVR (W859). `merge_timeline` sorts server channels beside Pluto.
+//!
+//! The sources take their data/loaders as plain values and closures so tests need no network.
+
+use crate::model::Item;
+use crate::pluto;
+use crate::ytaccount::Account;
+use crate::ytfeed::Entry;
+use leanback::guide::{Badges, GuideChannel, GuideLayout, GuideProgramme, GuideSource};
+use std::collections::{HashMap, HashSet};
+use std::sync::Mutex;
+
+/// Programme window size for lazy loading (seconds).
+pub const WINDOW_SECS: i64 = 2 * 3600;
+
+fn window_of(t: i64) -> i64 {
+    t.div_euclid(WINDOW_SECS) * WINDOW_SECS
+}
+
+// ------------------------------------------------------------------ Pluto ---
+
+pub fn pluto_programme(p: &pluto::Program, now: i64) -> GuideProgramme {
+    GuideProgramme {
+        id: format!("{}-{}", p.start, p.title),
+        title: p.title.clone(),
+        start: p.start,
+        end: p.stop,
+        description: Some(p.description.clone()).filter(|d| !d.trim().is_empty()),
+        description_from: Default::default(),
+        poster_url: p.thumbnail.clone(),
+        poster_from: Default::default(),
+        // Pluto marks nothing as new/repeat; "live" is whatever airs now.
+        badges: Badges { live: p.start <= now && now < p.stop, ..Default::default() },
+        watched: false,
+    }
+}
+
+pub fn pluto_channels(chs: &[pluto::Channel]) -> Vec<GuideChannel> {
+    chs.iter()
+        .map(|c| GuideChannel { id: c.id.clone(), number: (c.number > 0).then_some(c.number), name: c.name.clone(), logo_url: c.logo_url.clone(), streamable: c.stitched, source: "Pluto".into() })
+        .collect()
+}
+
+/// Fetches programmes for these channel ids in `[from, to)` (one network request in production).
+pub type PlutoLoader = Box<dyn Fn(&[String], i64, i64) -> HashMap<String, Vec<pluto::Program>> + Send + Sync>;
+
+pub struct PlutoGuide {
+    channels: Vec<GuideChannel>,
+    loader: PlutoLoader,
+    now: Box<dyn Fn() -> i64 + Send + Sync>,
+    /// (channel, window start) -> programmes overlapping that window.
+    cache: Mutex<HashMap<(String, i64), Vec<GuideProgramme>>>,
+}
+
+impl PlutoGuide {
+    pub fn new(channels: &[pluto::Channel], loader: PlutoLoader, now: Box<dyn Fn() -> i64 + Send + Sync>) -> Self {
+        Self { channels: pluto_channels(channels), loader, now, cache: Mutex::new(HashMap::new()) }
+    }
+
+    fn missing(&self, ids: &[String], from: i64, to: i64) -> Vec<(String, i64)> {
+        let cache = self.cache.lock().unwrap();
+        let mut out = vec![];
+        let mut w = window_of(from);
+        while w < to {
+            for id in ids {
+                if !cache.contains_key(&(id.clone(), w)) {
+                    out.push((id.clone(), w));
+                }
+            }
+            w += WINDOW_SECS;
+        }
+        out
+    }
+
+    /// Load `[from, to)` for the visible channels, one request per missing window (W857).
+    pub fn prefetch(&self, ids: &[String], from: i64, to: i64) {
+        let missing = self.missing(ids, from, to);
+        let mut windows: Vec<i64> = missing.iter().map(|(_, w)| *w).collect();
+        windows.sort_unstable();
+        windows.dedup();
+        for w in windows {
+            let need: Vec<String> = missing.iter().filter(|(_, mw)| *mw == w).map(|(id, _)| id.clone()).collect();
+            let got = (self.loader)(&need, w, w + WINDOW_SECS);
+            let now = (self.now)();
+            let mut cache = self.cache.lock().unwrap();
+            for id in need {
+                let progs: Vec<GuideProgramme> = got.get(&id).map(|v| v.iter().filter(|p| p.stop > w && p.start < w + WINDOW_SECS).map(|p| pluto_programme(p, now)).collect()).unwrap_or_default();
+                cache.insert((id, w), progs);
+            }
+        }
+    }
+
+    pub fn cached_windows(&self) -> usize {
+        self.cache.lock().unwrap().len()
+    }
+}
+
+impl GuideSource for PlutoGuide {
+    fn layout(&self) -> GuideLayout {
+        GuideLayout::Timeline
+    }
+
+    fn name(&self) -> &str {
+        "Pluto"
+    }
+
+    fn channels(&self) -> Vec<GuideChannel> {
+        self.channels.clone()
+    }
+
+    fn programmes(&self, channel_id: &str, from: i64, to: i64, _limit: usize) -> Vec<GuideProgramme> {
+        self.prefetch(&[channel_id.to_string()], from, to);
+        let cache = self.cache.lock().unwrap();
+        let mut seen = HashSet::new();
+        let mut out = vec![];
+        let mut w = window_of(from);
+        while w < to {
+            if let Some(v) = cache.get(&(channel_id.to_string(), w)) {
+                for p in v {
+                    if p.end > from && p.start < to && seen.insert((p.start, p.title.clone())) {
+                        out.push(p.clone());
+                    }
+                }
+            }
+            w += WINDOW_SECS;
+        }
+        out.sort_by_key(|p| p.start);
+        out
+    }
+}
+
+// ---------------------------------------------------------------- YouTube ---
+
+pub struct YouTubeShelf {
+    channels: Vec<GuideChannel>,
+    entries: Vec<Entry>,
+    watched: HashSet<String>,
+}
+
+impl YouTubeShelf {
+    pub fn new(account: &Account, entries: Vec<Entry>) -> Self {
+        let channels = account
+            .channels
+            .iter()
+            .enumerate()
+            .map(|(i, c)| GuideChannel { id: c.id.clone(), number: Some(i as u32 + 1), name: c.name.clone(), logo_url: None, streamable: true, source: "YouTube".into() })
+            .collect();
+        Self { channels, entries, watched: account.watched.iter().cloned().collect() }
+    }
+
+    fn of_channel(&self, channel_id: &str) -> Vec<&Entry> {
+        let mut v: Vec<&Entry> = self.entries.iter().filter(|e| e.channel_id == channel_id).collect();
+        v.sort_by(|a, b| b.published.cmp(&a.published));
+        v
+    }
+
+    /// OK on a channel row plays its newest unwatched video; when everything is watched, the newest.
+    pub fn newest_unwatched(&self, channel_id: &str) -> Option<&str> {
+        let v = self.of_channel(channel_id);
+        v.iter().find(|e| !self.watched.contains(&e.video_id)).or(v.first()).map(|e| e.video_id.as_str())
+    }
+}
+
+impl GuideSource for YouTubeShelf {
+    fn layout(&self) -> GuideLayout {
+        GuideLayout::Shelf
+    }
+
+    fn name(&self) -> &str {
+        "YouTube"
+    }
+
+    fn channels(&self) -> Vec<GuideChannel> {
+        self.channels.clone()
+    }
+
+    fn programmes(&self, channel_id: &str, _from: i64, _to: i64, limit: usize) -> Vec<GuideProgramme> {
+        self.of_channel(channel_id)
+            .into_iter()
+            .take(limit)
+            .map(|e| GuideProgramme {
+                id: e.video_id.clone(),
+                title: e.title.clone(),
+                start: e.published,
+                end: e.published,
+                description: e.views.map(|v| crate::youtube::watching_label(v)),
+                description_from: Default::default(),
+                poster_url: Some(crate::youtube::thumbnail_url(&e.video_id)),
+                poster_from: Default::default(),
+                badges: Badges::default(),
+                watched: self.watched.contains(&e.video_id),
+            })
+            .collect()
+    }
+}
+
+// --------------------------------------------------------- Jellyfin Live TV ---
+
+/// Parse `/LiveTv/Programs` into guide programmes (pure).
+pub fn parse_programs(v: &serde_json::Value) -> Vec<GuideProgramme> {
+    let t = |s: &serde_json::Value| chrono::DateTime::parse_from_rfc3339(s.as_str().unwrap_or("")).ok().map(|d| d.timestamp());
+    v["Items"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|p| {
+                    let (start, end) = (t(&p["StartDate"])?, t(&p["EndDate"])?);
+                    Some(GuideProgramme {
+                        id: p["Id"].as_str()?.to_string(),
+                        title: p["Name"].as_str().unwrap_or("").to_string(),
+                        start,
+                        end,
+                        description: p["Overview"].as_str().filter(|d| !d.trim().is_empty()).map(str::to_string),
+                        description_from: Default::default(),
+                        poster_url: None,
+                        poster_from: Default::default(),
+                        badges: Badges { new: p["IsNew"].as_bool().unwrap_or(false), live: p["IsLive"].as_bool().unwrap_or(false), hd: p["IsHD"].as_bool().unwrap_or(false), repeat: p["IsRepeat"].as_bool().unwrap_or(false) },
+                        watched: false,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Loads one channel's programmes for `[from, to)`.
+pub type JellyfinLoader = Box<dyn Fn(&str, i64, i64) -> Vec<GuideProgramme> + Send + Sync>;
+
+pub struct JellyfinLiveGuide {
+    channels: Vec<GuideChannel>,
+    loader: JellyfinLoader,
+    pub can_record: bool,
+    cache: Mutex<HashMap<(String, i64), Vec<GuideProgramme>>>,
+}
+
+impl JellyfinLiveGuide {
+    /// `items` are the server's channels (`JellyfinVideo::live_channels`, number in `episode_number`).
+    pub fn new(items: &[Item], loader: JellyfinLoader, can_record: bool) -> Self {
+        let channels = items
+            .iter()
+            .map(|c| GuideChannel { id: c.id.clone(), number: c.episode_number, name: c.title.clone(), logo_url: None, streamable: true, source: "Jellyfin".into() })
+            .collect();
+        Self { channels, loader, can_record, cache: Mutex::new(HashMap::new()) }
+    }
+}
+
+impl GuideSource for JellyfinLiveGuide {
+    fn layout(&self) -> GuideLayout {
+        GuideLayout::Timeline
+    }
+
+    fn name(&self) -> &str {
+        "Jellyfin"
+    }
+
+    fn channels(&self) -> Vec<GuideChannel> {
+        self.channels.clone()
+    }
+
+    fn programmes(&self, channel_id: &str, from: i64, to: i64, _limit: usize) -> Vec<GuideProgramme> {
+        let mut out: Vec<GuideProgramme> = vec![];
+        let mut w = window_of(from);
+        while w < to {
+            let hit = self.cache.lock().unwrap().get(&(channel_id.to_string(), w)).cloned();
+            let v = match hit {
+                Some(v) => v,
+                None => {
+                    let v = (self.loader)(channel_id, w, w + WINDOW_SECS);
+                    self.cache.lock().unwrap().insert((channel_id.to_string(), w), v.clone());
+                    v
+                }
+            };
+            for p in v {
+                if p.end > from && p.start < to && !out.iter().any(|x| x.id == p.id) {
+                    out.push(p);
+                }
+            }
+            w += WINDOW_SECS;
+        }
+        out.sort_by_key(|p| p.start);
+        out
+    }
+}
+
+/// Server channels sort beside Pluto by channel number (unnumbered last, stable), each keeping its
+/// source badge; Channel Up/Down then walks this one list.
+pub fn merge_timeline(sources: &[&dyn GuideSource]) -> Vec<GuideChannel> {
+    let mut all: Vec<GuideChannel> = sources.iter().filter(|s| s.layout() == GuideLayout::Timeline).flat_map(|s| s.channels()).collect();
+    all.sort_by_key(|c| c.number.unwrap_or(u32::MAX));
+    all
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ytaccount::Channel as YtChannel;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    fn pch(id: &str, n: u32, stitched: bool) -> pluto::Channel {
+        pluto::Channel { id: id.into(), name: id.into(), number: n, stitched, ..Default::default() }
+    }
+
+    fn prog(title: &str, start: i64, stop: i64) -> pluto::Program {
+        pluto::Program { title: title.into(), start, stop, ..Default::default() }
+    }
+
+    type Calls = Arc<Mutex<Vec<(Vec<String>, i64)>>>;
+
+    fn pluto_guide(calls: Calls) -> PlutoGuide {
+        let loader: PlutoLoader = Box::new(move |ids, from, _to| {
+            calls.lock().unwrap().push((ids.to_vec(), from));
+            ids.iter().map(|id| (id.clone(), vec![prog("A", from - 600, from + 3600), prog("B", from + 3600, from + 7200 + 600)])).collect()
+        });
+        PlutoGuide::new(&[pch("c1", 4, true), pch("c2", 5, true), pch("c3", 6, false)], loader, Box::new(|| 100_000))
+    }
+
+    #[test]
+    fn pluto_channels_keep_numbers_and_mark_unstreamable() {
+        let g = pluto_guide(Default::default());
+        let c = g.channels();
+        assert_eq!(c.len(), 3);
+        assert_eq!(c[0].number, Some(4));
+        assert!(!c[2].streamable);
+        assert_eq!(g.layout(), GuideLayout::Timeline);
+    }
+
+    /// W857 acceptance: no full 24 h fetch for all channels at once.
+    #[test]
+    fn pluto_loads_only_the_visible_window_for_the_visible_channels() {
+        let calls: Calls = Default::default();
+        let g = pluto_guide(calls.clone());
+        let w = window_of(100_000);
+        g.prefetch(&["c1".into(), "c2".into()], w, w + 3600);
+        let c = calls.lock().unwrap().clone();
+        assert_eq!(c.len(), 1, "one request for both channels");
+        assert_eq!(c[0].0, vec!["c1".to_string(), "c2".to_string()]);
+        assert_eq!(c[0].1, w);
+        assert_eq!(g.cached_windows(), 2, "c3 was never asked for");
+    }
+
+    #[test]
+    fn pluto_caches_windows_and_never_refetches() {
+        let calls: Calls = Default::default();
+        let g = pluto_guide(calls.clone());
+        let w = window_of(100_000);
+        let a = g.programmes("c1", w, w + 3600, 0);
+        let b = g.programmes("c1", w, w + 3600, 0);
+        assert_eq!(a, b);
+        assert_eq!(calls.lock().unwrap().len(), 1);
+        assert!(a.iter().any(|p| p.title == "A"));
+    }
+
+    #[test]
+    fn pluto_programmes_are_sorted_deduped_across_window_edges() {
+        let calls: Calls = Default::default();
+        let g = pluto_guide(calls);
+        let w = window_of(100_000);
+        let v = g.programmes("c1", w, w + 2 * WINDOW_SECS, 0);
+        let starts: Vec<i64> = v.iter().map(|p| p.start).collect();
+        let mut sorted = starts.clone();
+        sorted.sort();
+        assert_eq!(starts, sorted);
+        let mut uniq = starts.clone();
+        uniq.dedup();
+        assert_eq!(uniq, starts, "a programme spanning two windows appears once");
+    }
+
+    #[test]
+    fn a_far_window_costs_one_more_request_only() {
+        let calls: Calls = Default::default();
+        let g = pluto_guide(calls.clone());
+        let w = window_of(100_000);
+        g.programmes("c1", w, w + 600, 0);
+        g.programmes("c1", w + 24 * 3600, w + 24 * 3600 + 600, 0);
+        assert_eq!(calls.lock().unwrap().len(), 2);
+    }
+
+    fn entry(vid: &str, ch: &str, t: i64) -> Entry {
+        Entry { video_id: vid.into(), title: format!("V {vid}"), channel: ch.into(), channel_id: ch.into(), published: t, views: None }
+    }
+
+    fn shelf() -> YouTubeShelf {
+        let acct = Account {
+            channels: vec![YtChannel { id: "UC1".into(), name: "One".into() }, YtChannel { id: "UC2".into(), name: "Two".into() }],
+            watched: vec!["v3".into()],
+            ..Default::default()
+        };
+        YouTubeShelf::new(&acct, vec![entry("v1", "UC1", 100), entry("v3", "UC1", 300), entry("v2", "UC1", 200), entry("w1", "UC2", 50)])
+    }
+
+    #[test]
+    fn shelf_rows_are_newest_first_with_positions_as_numbers_and_watched_marks() {
+        let s = shelf();
+        assert_eq!(s.layout(), GuideLayout::Shelf);
+        let ch = s.channels();
+        assert_eq!((ch[0].number, ch[1].number), (Some(1), Some(2)));
+        let v = s.programmes("UC1", 0, 0, 10);
+        assert_eq!(v.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), vec!["v3", "v2", "v1"]);
+        assert!(v[0].watched && !v[1].watched);
+        assert_eq!(s.programmes("UC1", 0, 0, 2).len(), 2, "limit");
+    }
+
+    #[test]
+    fn ok_on_a_row_plays_the_newest_unwatched() {
+        let s = shelf();
+        assert_eq!(s.newest_unwatched("UC1"), Some("v2"), "v3 is newest but watched");
+        assert_eq!(s.newest_unwatched("UC2"), Some("w1"));
+        assert_eq!(s.newest_unwatched("nope"), None);
+    }
+
+    #[test]
+    fn when_everything_is_watched_the_newest_plays() {
+        let acct = Account { channels: vec![YtChannel { id: "UC1".into(), name: "One".into() }], watched: vec!["a".into(), "b".into()], ..Default::default() };
+        let s = YouTubeShelf::new(&acct, vec![entry("a", "UC1", 1), entry("b", "UC1", 2)]);
+        assert_eq!(s.newest_unwatched("UC1"), Some("b"));
+    }
+
+    #[test]
+    fn jellyfin_programs_parse_with_badges() {
+        let v = serde_json::json!({"Items":[
+            {"Id":"p1","Name":"News","StartDate":"2026-11-28T10:00:00.0000000Z","EndDate":"2026-11-28T11:00:00.0000000Z","Overview":"Top","IsNew":true,"IsHD":true},
+            {"Id":"p2","Name":"Bad","StartDate":"nope","EndDate":"x"},
+            {"Name":"no id","StartDate":"2026-11-28T10:00:00Z","EndDate":"2026-11-28T11:00:00Z"}]});
+        let p = parse_programs(&v);
+        assert_eq!(p.len(), 1);
+        assert_eq!(p[0].end - p[0].start, 3600);
+        assert!(p[0].badges.new && p[0].badges.hd && !p[0].badges.repeat);
+        assert_eq!(p[0].description.as_deref(), Some("Top"));
+    }
+
+    #[test]
+    fn jellyfin_guide_loads_per_channel_window_once_and_merges_beside_pluto() {
+        let n = Arc::new(AtomicUsize::new(0));
+        let n2 = n.clone();
+        let loader: JellyfinLoader = Box::new(move |id, from, _| {
+            n2.fetch_add(1, Ordering::SeqCst);
+            vec![GuideProgramme { id: format!("{id}-{from}"), title: "T".into(), start: from, end: from + 3600, description: None, description_from: Default::default(), poster_url: None, poster_from: Default::default(), badges: Default::default(), watched: false }]
+        });
+        let items = vec![Item { id: "j1".into(), title: "Server One".into(), episode_number: Some(5), ..Default::default() }, Item { id: "j2".into(), title: "Late".into(), episode_number: None, ..Default::default() }];
+        let j = JellyfinLiveGuide::new(&items, loader, true);
+        let w = window_of(100_000);
+        j.programmes("j1", w, w + 600, 0);
+        j.programmes("j1", w, w + 600, 0);
+        assert_eq!(n.load(Ordering::SeqCst), 1);
+        assert!(j.can_record);
+        let p = pluto_guide(Default::default());
+        let merged = merge_timeline(&[&p, &j]);
+        let order: Vec<_> = merged.iter().map(|c| (c.source.as_str(), c.number)).collect();
+        assert_eq!(order, vec![("Pluto", Some(4)), ("Pluto", Some(5)), ("Jellyfin", Some(5)), ("Pluto", Some(6)), ("Jellyfin", None)]);
+    }
+
+    #[test]
+    fn shelf_sources_are_not_part_of_the_timeline_merge() {
+        let s = shelf();
+        let p = pluto_guide(Default::default());
+        assert_eq!(merge_timeline(&[&s, &p]).len(), 3);
+    }
+}

@@ -69,6 +69,7 @@ enum NavFrame {
 
 pub fn run_app() -> Result<()> {
     let app = Application::builder().application_id(APP_ID).build();
+    crate::leanback::view::register_cli(&app);
     app.connect_activate(|app| {
         if let Err(e) = build(app) {
             eprintln!("Neighbourhood Music failed: {e:#}");
@@ -202,6 +203,21 @@ fn build(app: &Application) -> Result<()> {
 
     root.append(&stack);
     win.set_child(Some(&root));
+    // Lean Back (W837): Ctrl+L / Home toggle the 10-foot UI in this same window; `--leanback`
+    // starts in it. Leaving returns here and never quits.
+    {
+        let mode = crate::leanback::view::install(
+            &win,
+            &stack,
+            vec![chrome.clone().upcast(), repair_banner.clone().upcast()],
+            state.clone(),
+            crate::leanback::view::requested_at_start(),
+        );
+        let mode = Rc::new(mode);
+        let action = gio::SimpleAction::new("leanback", None);
+        action.connect_activate(move |_, _| mode.ensure_on());
+        app.add_action(&action);
+    }
     // Size to the usable work area above the MDE taskbar (never full-screen maximize).
     if should_start_maximized() {
         win.maximize();

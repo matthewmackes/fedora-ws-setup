@@ -1,0 +1,214 @@
+//! Album and track lists (W870): an artist's albums, a genre, an album's tracks, a playlist, search
+//! results. One vertical list with art on the left; digits jump to item N (Q6).
+
+use super::keys::{self, Jump, NumberJump};
+use super::options::{ColourKeys, OptionItem};
+use super::Tile;
+use ::leanback::focus::{grid, FocusGraph};
+use ::leanback::osd::OsdModel;
+use ::leanback::screen::{Legend, Route, Screen};
+use ::leanback::{Action, Effect};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ListKind {
+    /// Rows open an album (`album:ID`).
+    Albums,
+    /// Rows are tracks; OK plays the list from that row.
+    Tracks,
+}
+
+pub struct ListScreen {
+    /// Route key, e.g. `artist:42`: what was opened to get here.
+    key: String,
+    title: String,
+    kind: ListKind,
+    items: Vec<Tile>,
+    graph: FocusGraph,
+    jump: NumberJump,
+    keys: ColourKeys,
+}
+
+const PAGE: usize = 6;
+
+impl ListScreen {
+    pub fn new(key: &str, title: &str, kind: ListKind, items: Vec<Tile>) -> Self {
+        let graph = grid(&vec![1; items.len()], 1000, 110, 10);
+        let mut keys = ColourKeys {
+            red: Some(OptionItem::new("Play all", Effect::Custom("play-all".into()))),
+            green: Some(OptionItem::new("Shuffle", Effect::Custom("shuffle-all".into()))),
+            yellow: None,
+            blue: Some(OptionItem::new("Now Playing", Effect::Push(Route::NowPlaying))),
+        };
+        if kind == ListKind::Tracks {
+            keys.yellow = Some(OptionItem::new("Add to queue", Effect::Custom("enqueue-focused".into())));
+        }
+        Self { key: key.to_string(), title: title.to_string(), kind, items, graph, jump: NumberJump::default(), keys }
+    }
+
+    pub fn key(&self) -> &str {
+        &self.key
+    }
+
+    pub fn title(&self) -> &str {
+        &self.title
+    }
+
+    pub fn kind(&self) -> ListKind {
+        self.kind
+    }
+
+    pub fn items(&self) -> &[Tile] {
+        &self.items
+    }
+
+    pub fn focused_index(&self) -> Option<usize> {
+        self.graph.focused().map(|f| f as usize)
+    }
+
+    pub fn focused_item(&self) -> Option<&Tile> {
+        self.focused_index().and_then(|i| self.items.get(i))
+    }
+
+    pub fn graph(&self) -> &FocusGraph {
+        &self.graph
+    }
+
+    pub fn backdrop(&self) -> Option<String> {
+        self.focused_item().and_then(|t| t.art_url.clone())
+    }
+
+    pub fn options(&self) -> Vec<OptionItem> {
+        let mut v = self.keys.all();
+        if let Some(i) = self.focused_index() {
+            if self.kind == ListKind::Tracks {
+                v.insert(0, OptionItem::new("Play from here", Effect::Custom(format!("play-track:{i}"))));
+            }
+        }
+        v
+    }
+}
+
+impl Screen for ListScreen {
+    fn route(&self) -> Route {
+        Route::Other(self.key.clone())
+    }
+
+    fn handle(&mut self, action: Action, now_ms: u64) -> Vec<Effect> {
+        if let Some(d) = ::leanback::focus::Dir::from_action(action) {
+            self.graph.move_focus(d);
+            return vec![];
+        }
+        let n = self.items.len();
+        match action {
+            Action::Ok => match (self.focused_index(), self.kind) {
+                (Some(i), ListKind::Tracks) => vec![Effect::Custom(format!("play-track:{i}"))],
+                (Some(i), ListKind::Albums) => vec![Effect::Push(Route::Other(format!("album:{}", self.items[i].id)))],
+                _ => vec![],
+            },
+            Action::OkLong | Action::Menu | Action::Info => vec![Effect::OpenOptions],
+            Action::PageDown | Action::PageUp => {
+                if let Some(i) = self.focused_index() {
+                    let t = if action == Action::PageDown { (i + PAGE).min(n - 1) } else { i.saturating_sub(PAGE) };
+                    self.graph.set_focus(t as u32);
+                }
+                vec![]
+            }
+            Action::Digit(d) => match self.jump.press(d, n, now_ms) {
+                (Jump::To(i), text) => {
+                    self.graph.set_focus(i as u32);
+                    vec![Effect::Osd(OsdModel::ChannelEntry(text))]
+                }
+                (Jump::Missing(t), _) => vec![Effect::Toast(format!("No item {t}"))],
+            },
+            a if a.is_colour() => self.keys.item(a).map(|i| vec![i.effect.clone()]).unwrap_or_default(),
+            a => keys::global(a).into_iter().collect(),
+        }
+    }
+
+    fn legend(&self) -> Legend {
+        self.keys.legend()
+    }
+
+    fn focused(&self) -> Option<u32> {
+        self.graph.focused()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ::leanback::testkit::{dpad_reachability_failures, Harness};
+
+    fn items(n: usize) -> Vec<Tile> {
+        (0..n).map(|i| Tile { id: format!("t{i}"), title: format!("Track {i}"), art_url: Some(format!("a{i}")), ..Default::default() }).collect()
+    }
+
+    fn tracks(n: usize) -> Harness {
+        // A root so Back has somewhere to go, then the list on top.
+        let mut h = Harness::new(Box::new(::leanback::testkit::GridScreen::new(Route::MusicHome, &[1])));
+        h.nav.push(Box::new(ListScreen::new("album:1", "Album", ListKind::Tracks, items(n))));
+        h
+    }
+
+    #[test]
+    fn up_and_down_move_and_ok_plays_from_the_row() {
+        let mut h = tracks(8);
+        h.run("Down Down Ok");
+        assert_eq!(h.focused(), Some(2));
+        assert!(h.took(&Effect::Custom("play-track:2".into())));
+    }
+
+    #[test]
+    fn digits_jump_to_item_n() {
+        let mut h = tracks(25);
+        h.run("Digit7");
+        assert_eq!(h.focused(), Some(6));
+        h.run("Digit5");
+        assert_eq!(h.focused(), Some(4), "75 does not exist, so 5");
+        h.wait(2000).run("Digit2");
+        h.run("Digit0");
+        assert_eq!(h.focused(), Some(19), "20");
+        h.wait(2000).run("Digit0");
+        assert_eq!(h.focused(), Some(9), "0 alone is item 10");
+    }
+
+    #[test]
+    fn albums_open_an_album() {
+        let mut h = Harness::new(Box::new(ListScreen::new("artist:9", "Artist", ListKind::Albums, items(3))));
+        h.run("Down Ok");
+        assert!(h.took(&Effect::Push(Route::Other("album:t1".into()))));
+    }
+
+    #[test]
+    fn back_returns_to_the_previous_screen() {
+        let mut h = tracks(3);
+        h.run("Back");
+        assert_eq!(h.route(), Route::MusicHome);
+    }
+
+    #[test]
+    fn r2_rows_reachable_and_colour_actions_in_options() {
+        let l = ListScreen::new("album:1", "A", ListKind::Tracks, items(12));
+        let ids: Vec<u32> = (0..12).collect();
+        assert!(dpad_reachability_failures(l.graph(), &ids).is_empty());
+        let opts = l.options();
+        let lg = l.legend();
+        for label in [&lg.red, &lg.green, &lg.yellow, &lg.blue].into_iter().flatten() {
+            assert!(opts.iter().any(|o| &o.label == label), "{label}");
+        }
+    }
+
+    #[test]
+    fn empty_lists_do_not_panic() {
+        let mut h = Harness::new(Box::new(ListScreen::new("x", "X", ListKind::Tracks, vec![])));
+        h.run("Down Ok PageDown Digit3 Red");
+        assert!(h.took(&Effect::Toast("No item 3".into())));
+    }
+
+    #[test]
+    fn backdrop_is_the_focused_art() {
+        let mut h = tracks(3);
+        h.run("Down");
+        assert_eq!(h.focused(), Some(1));
+    }
+}

@@ -21,6 +21,7 @@ members = [
     "mde-media-core",
     "mde-music",
     "mde-video",
+    "mde-leanback",
     "mde-network-neighbourhood",
 ]
 default-members = [

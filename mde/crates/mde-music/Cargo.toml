@@ -12,6 +12,7 @@ path = "src/main.rs"
 
 [dependencies]
 mde-media-core = { path = "../mde-media-core", features = ["gst", "mpris"] }
+mde-leanback = { path = "../mde-leanback", features = ["gtk"] }
 anyhow = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

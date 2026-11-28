@@ -19,6 +19,7 @@ roxmltree = "0.20"
 tungstenite = "0.24"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 mde-media-core = { path = "../mde-media-core", features = ["gst", "mpris"] }
+mde-leanback = { path = "../mde-leanback", features = ["gtk"] }
 anyhow = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -43,6 +44,7 @@ gio = "0.20"
 gstreamer = "0.23"
 gstreamer-video = "0.23"
 gst-plugin-gtk4 = "0.13"
+qrcode = { version = "0.14", default-features = false }
 
 [dev-dependencies]
 tempfile = "3"
