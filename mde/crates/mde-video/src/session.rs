@@ -201,8 +201,36 @@ impl OfflineQueue {
     }
 }
 
+/// Automatic retries after a network error, then the error page.
+pub const MAX_NET_RETRIES: u32 = 3;
+
+/// Wait before retry number `attempt` (0-based): 1, 2, 4 … seconds, never more than 60.
+pub fn retry_delay_secs(attempt: u32) -> u64 {
+    (1u64 << attempt.min(6)).min(60)
+}
+
+/// Does a GStreamer/HTTP error message look like a lost connection (worth retrying) rather than a
+/// codec or container problem (where retrying the same stream cannot help)?
+pub fn is_network_error(msg: &str) -> bool {
+    let m = msg.to_lowercase();
+    ["could not read from resource", "connection", "timed out", "timeout", "unreachable", "reset by peer", "broken pipe", "http 5", "502", "503", "504", "temporarily", "resource not found", "could not resolve", "stalled"]
+        .iter()
+        .any(|k| m.contains(k))
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn retries_back_off_and_only_for_network_errors() {
+        assert_eq!((0..8).map(super::retry_delay_secs).collect::<Vec<_>>(), vec![1, 2, 4, 8, 16, 32, 60, 60]);
+        for e in ["Could not read from resource.", "Connection reset by peer", "HTTP 503 Service Unavailable", "no video frames were produced (stalled)", "Timed out"] {
+            assert!(super::is_network_error(e), "{e}");
+        }
+        for e in ["Your GStreamer installation is missing a plug-in", "Internal data stream error", "Unsupported codec"] {
+            assert!(!super::is_network_error(e), "{e}");
+        }
+    }
+
     use super::*;
 
     fn rep(kind: ReportKind, pos: u64, at: i64) -> PendingReport {

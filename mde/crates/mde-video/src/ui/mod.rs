@@ -73,6 +73,8 @@ pub struct App {
     pub tuning_nudged: std::cell::Cell<bool>,
     /// A restricted profile's settings are unlocked for this run once its PIN was entered.
     pub settings_unlocked: std::cell::Cell<bool>,
+    /// Automatic reconnect attempts used for the current playback (reset once it plays again).
+    pub net_retries: std::cell::Cell<u32>,
 }
 
 /// Run blocking work off the UI thread, then hand the result back on it.
@@ -184,6 +186,7 @@ fn build(app: &adw::Application) {
         live: RefCell::new(live::LiveData::default()),
         tuning_nudged: std::cell::Cell::new(false),
         settings_unlocked: std::cell::Cell::new(false),
+        net_retries: std::cell::Cell::new(0),
     });
 
     remote::start(&state);

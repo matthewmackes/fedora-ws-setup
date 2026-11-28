@@ -36,11 +36,36 @@ pub struct SubtitleStyle {
     pub background_opacity: u32,
     /// 0 = bottom, 100 = top.
     pub position_pct: u32,
+    /// Shift subtitles later (+) or earlier (−), in milliseconds.
+    pub delay_ms: i32,
 }
 
 impl Default for SubtitleStyle {
     fn default() -> Self {
-        Self { font: "Sans".into(), size_pct: 100, color: "#ffffff".into(), outline: true, background_opacity: 0, position_pct: 0 }
+        Self { font: "Sans".into(), size_pct: 100, color: "#ffffff".into(), outline: true, background_opacity: 0, position_pct: 0, delay_ms: 0 }
+    }
+}
+
+/// Size presets: label and percent of the default.
+pub const SIZE_PRESETS: &[(&str, u32)] = &[("Small", 75), ("Medium", 100), ("Large", 140), ("Extra large", 190)];
+/// Delay is clamped so a slip of the finger cannot push captions out of the film.
+pub const MAX_DELAY_MS: i32 = 30_000;
+
+impl SubtitleStyle {
+    /// Pango font description for the overlay, e.g. "Sans Bold 31". Size is 22 pt at 100 %, never below 8.
+    pub fn font_desc(&self) -> String {
+        let font = if self.font.trim().is_empty() { "Sans" } else { self.font.trim() };
+        format!("{} {}", font, (22 * self.size_pct.clamp(25, 400) / 100).max(8))
+    }
+
+    /// The delay in nanoseconds as the GStreamer offset properties expect (always within ±30 s).
+    pub fn delay_ns(&self) -> i64 {
+        self.delay_ms.clamp(-MAX_DELAY_MS, MAX_DELAY_MS) as i64 * 1_000_000
+    }
+
+    /// Move the delay by `step_ms`, staying within the limit.
+    pub fn nudge_delay(&mut self, step_ms: i32) {
+        self.delay_ms = (self.delay_ms + step_ms).clamp(-MAX_DELAY_MS, MAX_DELAY_MS);
     }
 }
 
@@ -147,6 +172,29 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn subtitle_style_maps_to_pango_and_offsets() {
+        let mut st = SubtitleStyle::default();
+        assert_eq!(st.font_desc(), "Sans 22");
+        st.size_pct = 190;
+        st.font = "  Noto Sans Bold ".into();
+        assert_eq!(st.font_desc(), "Noto Sans Bold 41");
+        st.size_pct = 1;
+        st.font = "".into();
+        assert_eq!(st.font_desc(), "Sans 8", "tiny sizes are floored, empty font falls back");
+        assert_eq!(SubtitleStyle::default().delay_ns(), 0);
+        st.nudge_delay(100);
+        st.nudge_delay(100);
+        assert_eq!(st.delay_ns(), 200_000_000);
+        st.nudge_delay(-500);
+        assert_eq!(st.delay_ns(), -300_000_000, "earlier is negative");
+        st.nudge_delay(10_000_000);
+        assert_eq!(st.delay_ms, MAX_DELAY_MS, "clamped");
+        assert!(SIZE_PRESETS.iter().any(|p| p.1 == 100));
+        let back: SubtitleStyle = serde_json::from_str("{\"font\":\"Mono\"}").unwrap();
+        assert_eq!(back.delay_ms, 0, "old settings files still load");
+    }
 
     #[test]
     fn round_trips_and_defaults_on_missing_or_corrupt() {

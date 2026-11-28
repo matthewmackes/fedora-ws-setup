@@ -314,6 +314,19 @@ impl Player {
         }
     }
 
+    /// Apply a subtitle style to whichever pipeline is active (font and delay).
+    pub fn apply_subtitle_style(&self, st: &crate::settings::SubtitleStyle) {
+        let desc = st.font_desc();
+        self.set_caption_font(&desc);
+        self.playbin.set_property("subtitle-font-desc", &desc);
+        self.playbin.set_property("text-offset", st.delay_ns());
+        if let Some(sp) = self.split.lock().as_ref() {
+            if sp.overlay.find_property("subtitle-ts-offset").is_some() {
+                sp.overlay.set_property("subtitle-ts-offset", st.delay_ns());
+            }
+        }
+    }
+
     /// Change the caption of a running two-source pipeline: stop, swap the caption source, preroll again.
     /// The caller resumes from its remembered position when the pipeline reports PAUSED.
     pub fn change_caption(&self, url: Option<&str>) -> Result<()> {
@@ -600,6 +613,18 @@ fn glib_flags_value(v: &glib::Value) -> Option<u32> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn subtitle_style_reaches_both_pipelines_without_error() {
+        let p = Player::headless().unwrap();
+        let mut st = crate::settings::SubtitleStyle::default();
+        st.size_pct = 190;
+        st.delay_ms = -1500;
+        p.apply_subtitle_style(&st);
+        // The font property is write-only on playbin; the offset can be read back.
+        let off: i64 = p.playbin.property("text-offset");
+        assert_eq!(off, -1_500_000_000);
+    }
+
     use super::*;
     use std::process::Command;
     use std::time::{Duration, Instant};

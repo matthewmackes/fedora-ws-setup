@@ -2989,7 +2989,7 @@ Opened **2026-11-28** from the request to build a "Video Neighbourhood Applicati
 #### W739 — Network resilience in the player (v1-full)
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | verify — 2026-11-28, partial. A lost connection mid-playback (read/timeout/reset/5xx/stalled) retries up to 3 times at 1, 2, 4 s, resuming at the last position with a toast; a codec error does not retry; ten seconds of progress restores the allowance. Classifier and backoff unit-tested. **Not simulated live** (no link throttling done); buffer-size tuning for remote vs LAN not done |
 | **Depends** | W730 |
 | **Do** | Buffering spinner on `Buffering < 100`, with a `queue2`/`playbin3` buffer of 10 s for remote and 3 s for LAN; on a network error, auto-retry 3× with backoff, re-requesting PlaybackInfo (fresh transcode session) and resuming at the last position; then show an error state with Retry. |
 | **Accept** | Throttling the fixture link (`tc` or stopping the container for 10 s) mid-play recovers without user action. |
@@ -3062,7 +3062,7 @@ Opened **2026-11-28** from the request to build a "Video Neighbourhood Applicati
 #### W751 — Subtitle styling (v1-full)
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | verify — 2026-11-28, partial. Settings → Subtitles: font, size presets (Small/Medium/Large/Extra large), delay ±30 s in 0.1 s steps; applied live to both pipelines (`apply_subtitle_style`: Pango font + text offset). 2 tests. **Not built:** colour, outline, background box, vertical position (GStreamer's subtitle overlay has no properties for them; needs a custom renderer), and not seen on screen |
 | **Depends** | W750 |
 | **Do** | For text subtitles: font family, size presets (S/M/L/XL + %), colour, outline width/colour, background box opacity, vertical position, plus delay ±0.1 s steps. Apply via `subtitleoverlay` properties / a custom Pango overlay; ASS styles are left intact unless "Override ASS styles" is on. Live preview in Settings. Saved per user. |
 | **Accept** | Changes apply live in the player without restart. |

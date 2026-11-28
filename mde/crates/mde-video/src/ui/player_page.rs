@@ -467,11 +467,12 @@ fn begin(app: &Rc<App>, item: Item, plan: PlaybackPlan, segments: Vec<Segment>, 
         // Captions (YouTube): chosen up front, before the pipeline prerolls.
         let st = app.settings.borrow().clone();
         let _ = app.player.set_caption(sub.as_ref().and_then(|s| s.external_url.as_deref()));
-        app.player.set_caption_font(&format!("{} {}", st.subtitle_style.font, (22 * st.subtitle_style.size_pct / 100).max(8)));
+        app.player.apply_subtitle_style(&st.subtitle_style);
     }
     if let Some(url) = sub.as_ref().and_then(|s| s.external_url.clone()) {
         app.player.set_suburi(&url);
     }
+    app.player.apply_subtitle_style(&st.subtitle_style);
     app.player.set_night_mode(st.night_mode);
     let _ = app.player.pause();
 
@@ -548,6 +549,10 @@ fn tick(app: &Rc<App>, v: &Rc<PlayerView>) {
         v.wd_changed_ms.set(now_ms());
         on_error(app, v, "no video frames were produced (stalled)");
         return;
+    }
+    // Ten seconds of real progress means the connection is healthy again: restore the retry allowance.
+    if app.net_retries.get() > 0 && app.player.state() == PlayState::Playing && v.pb.borrow().as_ref().is_some_and(|p| pos > p.start_secs as f64 + 10.0) {
+        app.net_retries.set(0);
     }
     let dur = app.player.duration_secs().or_else(|| v.pb.borrow().as_ref().and_then(|p| p.plan.runtime_secs.map(|d| d as f64))).unwrap_or(0.0);
     if dur > 0.0 && !v.dragging.get() {
@@ -965,6 +970,19 @@ fn on_error(app: &Rc<App>, v: &Rc<PlayerView>, err: &str) {
             start_inner(app, &item, pos, true);
         }
         None => {
+            // A lost connection is retried with backoff, at the same position, before giving up.
+            let attempt = app.net_retries.get();
+            let again = v.pb.borrow().as_ref().filter(|p| !is_live(&p.item) && session::is_network_error(err)).map(|p| (p.item.clone(), app.player.position_secs().max(p.start_secs as f64) as u64));
+            if let (Some((item, pos)), true) = (again, attempt < session::MAX_NET_RETRIES) {
+                let wait = session::retry_delay_secs(attempt);
+                app.net_retries.set(attempt + 1);
+                app.toast(&format!("Connection lost. Retrying in {wait} s ({}/{})", attempt + 1, session::MAX_NET_RETRIES));
+                finish_playback(app, true);
+                let app2 = app.clone();
+                glib::timeout_add_seconds_local_once(wait as u32, move || start_inner(&app2, &item, pos, false));
+                return;
+            }
+            app.net_retries.set(0);
             app.toast(&format!("Playback failed: {}", err.split(" (").next().unwrap_or(err)));
             leave(app, v);
         }
@@ -1466,6 +1484,44 @@ pub fn settings_dialog(app: &Rc<App>) {
         a.save_settings();
     });
     subs_g.add(&lang);
+    // Style: font, size preset, delay. Applies live to the running video.
+    let font = adw::EntryRow::new();
+    font.set_title("Subtitle font (e.g. Sans Bold)");
+    font.set_text(&app.settings.borrow().subtitle_style.font);
+    let a = app.clone();
+    font.connect_changed(move |e| {
+        a.settings.borrow_mut().subtitle_style.font = e.text().to_string();
+        let st = a.settings.borrow().subtitle_style.clone();
+        a.player.apply_subtitle_style(&st);
+        a.save_settings();
+    });
+    subs_g.add(&font);
+    let size = adw::ComboRow::new();
+    size.set_title("Subtitle size");
+    size.set_model(Some(&gtk::StringList::new(&nv::settings::SIZE_PRESETS.iter().map(|p| p.0).collect::<Vec<_>>())));
+    let cur = app.settings.borrow().subtitle_style.size_pct;
+    size.set_selected(nv::settings::SIZE_PRESETS.iter().position(|p| p.1 == cur).unwrap_or(1) as u32);
+    let a = app.clone();
+    size.connect_selected_notify(move |r| {
+        if let Some(p) = nv::settings::SIZE_PRESETS.get(r.selected() as usize) {
+            a.settings.borrow_mut().subtitle_style.size_pct = p.1;
+            let st = a.settings.borrow().subtitle_style.clone();
+            a.player.apply_subtitle_style(&st);
+            a.save_settings();
+        }
+    });
+    subs_g.add(&size);
+    let delay = adw::SpinRow::with_range(-30.0, 30.0, 0.1);
+    delay.set_title("Subtitle delay (seconds)");
+    delay.set_value(app.settings.borrow().subtitle_style.delay_ms as f64 / 1000.0);
+    let a = app.clone();
+    delay.connect_value_notify(move |r| {
+        a.settings.borrow_mut().subtitle_style.delay_ms = (r.value() * 1000.0).round() as i32;
+        let st = a.settings.borrow().subtitle_style.clone();
+        a.player.apply_subtitle_style(&st);
+        a.save_settings();
+    });
+    subs_g.add(&delay);
     subs_g.add(&sw("Prefer audio description", "Choose descriptive audio tracks when available", app.settings.borrow().prefer_audio_description, Box::new(|a, v| a.settings.borrow_mut().prefer_audio_description = v)));
     subs_g.add(&sw("Night mode", "Compress loud scenes so dialogue stays audible", app.settings.borrow().night_mode, Box::new(|a, v| {
         a.settings.borrow_mut().night_mode = v;
