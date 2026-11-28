@@ -806,30 +806,55 @@ fn tick(app: &Rc<App>, v: &Rc<PlayerView>) {
     }
 }
 
-/// Live Pluto channels: measure the stream cache, update the badge, deepen the buffer after a stall.
+/// Live Pluto channels: measure the stream cache, update the badge, deepen the buffer after a stall, log what
+/// happened and re-tune early when a stall drags on.
 fn tick_live_health(app: &Rc<App>, v: &Rc<PlayerView>, pos: f64) {
-    let live_pluto = v.pb.borrow().as_ref().is_some_and(|p| p.item.backend_id == nv::pluto::BACKEND_ID);
-    if !live_pluto || !app.player.is_live() {
+    let item = v.pb.borrow().as_ref().filter(|p| p.item.backend_id == nv::pluto::BACKEND_ID).map(|p| p.item.clone());
+    let Some(item) = item.filter(|_| app.player.is_live()) else {
         v.cache_badge.set_visible(false);
         return;
-    }
+    };
     let st = app.player.live_stats();
     let playing = app.player.state() == PlayState::Playing;
-    let mut l = app.live.borrow_mut();
-    let h = l.health.get_or_insert_with(|| nv::plutocache::Health::new(now_ms() as u64));
-    let before = h.stalls;
-    h.sample(pos, playing, st.ahead, st.to_live, st.bandwidth_bps, now_ms() as u64);
-    if h.stalls > before {
-        // A stall deepens the next buffer (applies to the running demuxer at once).
-        app.player.set_live_target_secs(h.target_secs);
-        tracing::warn!("live stall #{}: buffer goal now {} s, {:.1} Mbps", h.stalls, h.target_secs, h.bandwidth_bps as f64 / 1e6);
+    let now = now_ms() as u64;
+    let mut give_up_stall = false;
+    {
+        let mut l = app.live.borrow_mut();
+        let root = l.cache.root().to_path_buf();
+        let h = l.health.get_or_insert_with(|| nv::plutocache::Health::new(now));
+        let before = h.stalls;
+        h.sample(pos, playing, st.ahead, st.to_live, st.bandwidth_bps, now);
+        let decoders = if app.player.hw_decode() { "VA-API" } else { "software" };
+        if h.stalls > before {
+            // A stall deepens the next buffer (applies to the running demuxer at once).
+            app.player.set_live_target_secs(h.target_secs);
+            let line = format!("STALL #{} on \"{}\" at {:.1}s: ahead {:?} to_live {:?} {:.1} Mbps decode {decoders} goal {}s", h.stalls, item.title, pos, st.ahead, st.to_live, h.bandwidth_bps as f64 / 1e6, h.target_secs);
+            tracing::warn!("live {line}");
+            nv::plutocache::append_health_log(&root, &line);
+        }
+        // A stall that is still going after 5 s will not fix itself: re-tune now rather than wait for the 12 s watchdog.
+        give_up_stall = h.stalled_for_ms(now) >= 5000 && h.can_reconnect();
+        for c in ["nv-cache-good", "nv-cache-low", "nv-cache-bad"] {
+            v.cache_badge.remove_css_class(c);
+        }
+        v.cache_badge.add_css_class(h.css_class());
+        v.cache_badge.set_text(&h.badge());
+        v.cache_badge.set_visible(true);
+        // Summary every 30 s so the log shows the health between stalls too.
+        if playing && now.saturating_sub(h.last_summary_ms()) >= 30_000 {
+            h.mark_summary(now);
+            nv::plutocache::append_health_log(&root, &format!("ok \"{}\" {}", item.title, h.badge()));
+        }
     }
-    for c in ["nv-cache-good", "nv-cache-low", "nv-cache-bad"] {
-        v.cache_badge.remove_css_class(c);
+    if give_up_stall {
+        {
+            let l = app.live.borrow();
+            nv::plutocache::append_health_log(l.cache.root(), &format!("stall >5s on \"{}\": re-tuning", item.title));
+        }
+        if reconnect_pluto(app, &item, "The picture froze") {
+            v.wd_changed_ms.set(now_ms());
+        }
     }
-    v.cache_badge.add_css_class(h.css_class());
-    v.cache_badge.set_text(&h.badge());
-    v.cache_badge.set_visible(true);
 }
 
 /// Casting heartbeat. Returns true when the TV is in charge (the local pipeline is idle).

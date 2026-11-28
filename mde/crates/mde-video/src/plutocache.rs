@@ -112,6 +112,29 @@ impl DiskCache {
     }
 }
 
+/// One line per event in `<cache>/pluto/health.log` (stalls, reconnects, a summary every 30 s of live playback),
+/// so a bad session can be read afterwards without a terminal. Trimmed to the last ~200 KB.
+pub fn append_health_log(root: &std::path::Path, line: &str) {
+    use std::io::Write;
+    let path = root.join("health.log");
+    let _ = std::fs::create_dir_all(root);
+    if std::fs::metadata(&path).map(|m| m.len() > 200_000).unwrap_or(false) {
+        if let Ok(old) = std::fs::read_to_string(&path) {
+            let keep: String = old.lines().rev().take(800).collect::<Vec<_>>().into_iter().rev().map(|l| format!("{l}\n")).collect();
+            let _ = std::fs::write(&path, keep);
+        }
+    }
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+        let _ = writeln!(f, "{} {}", chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ"), line);
+    }
+}
+
+impl DiskCache {
+    pub fn root(&self) -> &std::path::Path {
+        &self.root
+    }
+}
+
 // ----------------------------------------------------------------------- stats ---
 
 /// Where the data on screen came from.
@@ -299,6 +322,7 @@ pub struct Health {
     stalled_since: Option<u64>,
     started_ms: u64,
     smooth_since_ms: u64,
+    last_summary_ms: u64,
 }
 
 /// A reconnect is forgiven after this long of smooth playback.
@@ -324,6 +348,19 @@ impl Health {
         let mut h = Self::new(now_ms);
         h.target_secs = self.target_secs;
         h
+    }
+
+    /// How long the current stall has lasted (0 when not stalled).
+    pub fn stalled_for_ms(&self, now_ms: u64) -> u64 {
+        self.stalled_since.map(|s| now_ms.saturating_sub(s)).unwrap_or(0)
+    }
+
+    pub fn last_summary_ms(&self) -> u64 {
+        self.last_summary_ms
+    }
+
+    pub fn mark_summary(&mut self, now_ms: u64) {
+        self.last_summary_ms = now_ms;
     }
 
     pub fn can_reconnect(&self) -> bool {
@@ -549,6 +586,32 @@ mod tests {
         assert!(h.can_reconnect() && h.reconnects_total == MAX_RECONNECTS);
         let next = h.next_channel(t);
         assert_eq!((next.reconnects, next.target_secs), (0, h.target_secs));
+    }
+
+    #[test]
+    fn health_log_appends_and_trims() {
+        let d = std::env::temp_dir().join(format!("nv-health-{}", std::process::id()));
+        append_health_log(&d, "first");
+        append_health_log(&d, "second");
+        let t = std::fs::read_to_string(d.join("health.log")).unwrap();
+        assert!(t.lines().count() == 2 && t.contains("first") && t.contains("second"));
+        let big = "x".repeat(300);
+        for _ in 0..800 {
+            append_health_log(&d, &big);
+        }
+        append_health_log(&d, "last");
+        let t = std::fs::read_to_string(d.join("health.log")).unwrap();
+        assert!(t.len() < 400_000 && t.trim_end().ends_with("last"), "{}", t.len());
+        let _ = std::fs::remove_dir_all(d);
+    }
+
+    #[test]
+    fn stalled_for_counts_from_the_freeze() {
+        let mut h = Health::new(0);
+        h.sample(1.0, true, Some(2.0), None, 0, 100);
+        h.sample(1.0, true, Some(0.0), None, 0, 2000);
+        assert!(h.stalled_for_ms(5100) >= 5000 - 100);
+        assert_eq!(Health::new(0).stalled_for_ms(9999), 0);
     }
 
     #[test]

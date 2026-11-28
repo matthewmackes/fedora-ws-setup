@@ -199,3 +199,36 @@ fn pluto_live_stats() {
     }
     p.stop();
 }
+
+#[test]
+#[ignore]
+fn pluto_soak() {
+    gst::init().unwrap();
+    let secs: u64 = std::env::var("NV_SECS").ok().and_then(|x| x.parse().ok()).unwrap_or(120);
+    let now = chrono::Utc::now().timestamp();
+    let s = nv::pluto::start_session(now).unwrap();
+    let chs: Vec<_> = s.channels().unwrap().into_iter().filter(|c| c.stitched).collect();
+    let ch = &chs[std::env::var("NV_CH").ok().and_then(|x| x.parse().ok()).unwrap_or(0)];
+    eprintln!("channel {} #{}", ch.name, ch.number);
+    let v = gst::ElementFactory::make("fakesink").property("sync", true).build().unwrap();
+    let a = gst::ElementFactory::make("fakesink").property("sync", true).build().unwrap();
+    let p = Player::new(Some(v), Some(a)).unwrap();
+    p.set_live(true);
+    p.set_uri(&s.stream_url(&ch.id));
+    p.play().unwrap();
+    let t0 = std::time::Instant::now();
+    let mut h = nv::plutocache::Health::new(0);
+    let mut last_stalls = 0;
+    let mut next_print = 0;
+    while t0.elapsed().as_secs() < secs {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        let ms = t0.elapsed().as_millis() as u64;
+        for e in p.poll_events() { match e { nv::player::PlayerEvent::Buffering(x) => eprintln!("  [{:.1}] buffering msg {x}%", ms as f32 / 1000.0), nv::player::PlayerEvent::Error(m) => eprintln!("  [{:.1}] ERROR {m}", ms as f32 / 1000.0), nv::player::PlayerEvent::Eos => eprintln!("  [{:.1}] EOS", ms as f32/1000.0), nv::player::PlayerEvent::State(st) => eprintln!("  [{:.1}] state {st:?}", ms as f32/1000.0), _ => {} } }
+        let st = p.live_stats();
+        h.sample(p.position_secs(), p.state() == nv::player::PlayState::Playing, st.ahead, st.to_live, st.bandwidth_bps, ms);
+        if h.stalls > last_stalls { last_stalls = h.stalls; eprintln!("  [{:.1}] STALL #{} pos {:.1} {:?}", ms as f32 / 1000.0, h.stalls, p.position_secs(), st); }
+        if ms / 10000 >= next_print { next_print += 1; eprintln!("[{:>4.0}s] pos {:.1} {}", ms as f32 / 1000.0, p.position_secs(), h.badge()); }
+    }
+    eprintln!("RESULT stalls={} stalled_ms={}", h.stalls, h.stalled_ms);
+    p.stop();
+}
