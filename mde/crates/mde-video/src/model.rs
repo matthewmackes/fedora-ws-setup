@@ -239,6 +239,9 @@ pub struct PlaybackPlan {
     pub media_source_id: String,
     pub method: PlayMethod,
     pub url: String,
+    /// Separate audio stream (YouTube serves video and audio apart). `None` for muxed sources.
+    #[serde(default)]
+    pub audio_url: Option<String>,
     pub container: Option<String>,
     pub play_session_id: String,
     pub audio: Vec<AudioTrack>,

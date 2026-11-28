@@ -63,6 +63,8 @@ pub struct Settings {
     pub download_dir: Option<PathBuf>,
     pub control_port: u16,
     pub last_server: Option<String>,
+    /// Show Pluto TV channels in the Live tab (contacts pluto.tv only when that tab is opened).
+    pub pluto_enabled: bool,
 }
 
 impl Default for Settings {
@@ -84,6 +86,7 @@ impl Default for Settings {
             download_dir: None,
             control_port: 3848,
             last_server: None,
+            pluto_enabled: true,
         }
     }
 }

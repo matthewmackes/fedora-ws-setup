@@ -2,6 +2,7 @@
 
 mod detail;
 mod home;
+mod live;
 mod player_page;
 mod remote;
 mod servers;
@@ -57,6 +58,7 @@ pub struct App {
     pub now: Arc<Mutex<Now>>,
     pub player_view: RefCell<Option<Rc<player_page::PlayerView>>>,
     pub cmds: Arc<remote::Commands>,
+    pub live: RefCell<live::LiveData>,
 }
 
 /// Run blocking work off the UI thread, then hand the result back on it.
@@ -143,6 +145,7 @@ fn build(app: &adw::Application) {
         now: Arc::new(Mutex::new(Now::default())),
         player_view: RefCell::new(None),
         cmds: Arc::new(remote::Commands::default()),
+        live: RefCell::new(live::LiveData::default()),
     });
 
     remote::start(&state);

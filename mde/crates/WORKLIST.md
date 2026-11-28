@@ -2632,7 +2632,7 @@ Opened **2026-11-28** from the request to build a "Video Neighbourhood Applicati
 
 ### Progress at 2026-11-28 (end of first build session)
 
-**Built and verified on the T480 against the real Jellyfin server:** the shared core (W700/W701), the app shell (W702–W704), server discovery and sign-in (W712, W714), the Jellyfin backend (W710), capability-probed playback planning (W731/W732), the player with overlay, tracks, skip-intro, autoplay, PiP (W730, W740–W743), home/detail/series/search (W720–W725, W780), MPRIS and the control API (W761/W762), Settings (W789). Test counts: core 43 + 5 live, Music 55, NN 66, Video 69 + 5 live.
+**Built and verified on the T480 against the real Jellyfin server:** the shared core (W700/W701), the app shell (W702–W704), server discovery and sign-in (W712, W714), the Jellyfin backend (W710), capability-probed playback planning (W731/W732), the player with overlay, tracks, skip-intro, autoplay, PiP (W730, W740–W743), home/detail/series/search (W720–W725, W780), MPRIS and the control API (W761/W762), Settings (W789). Test counts: core 43 + 5 live, Music 55, NN 66, Video 91 + 7 live (YouTube and Pluto live tests are opt-in via `NV_LIVE_YOUTUBE=1` / `NV_LIVE_PLUTO=1`).
 
 **Not built yet (still `todo`):** DLNA backend (W711), Live TV/DVR (W770/W771), YouTube (W773/W774), casting (W760, W764–W767), CEC/IR (W763), SyncPlay (W765), downloads UI and offline mode (W785 UI, W787), user switching and parental limits (W715/W716), trickplay (W726/W736), anvil changes (W734/W738), shell/Console wiring (W788/W790), EQ UI and subtitle styling UI (W751/W753 UI), OpenSubtitles (W752), and the W795 exit checklist.
 
@@ -3185,7 +3185,7 @@ Opened **2026-11-28** from the request to build a "Video Neighbourhood Applicati
 #### W770 — Jellyfin Live TV + EPG (Stretch)
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | verify — 2026-11-28, partial. **Live tab** (Home | Live switcher): Pluto TV channels with now-playing + progress, search, category filter, channel up/down (PageUp/PageDown), reconnect on stream end/stale session. See W776. Server Live TV: `JellyfinVideo::live_channels()` and `AutoOpenLiveStream` implemented but **untested** (this server has no tuners). No guide grid, no time-shift |
 | **Depends** | W730 |
 | **Do** | Channels (`/LiveTv/Channels`), guide (`/LiveTv/Programs` windowed 3 h × visible channels), now/next on channel cards; a guide grid with a time ruler, a now-line and virtual scrolling; tune = PlaybackInfo for the channel (always via server; HLS). Time-shift (pause/rewind) where the server provides it. A Live TV shelf on Home when the server has tuners. |
 | **Accept** | With an M3U tuner configured on the fixture (any public test M3U), channels tune and the guide renders. |
@@ -3209,7 +3209,7 @@ Opened **2026-11-28** from the request to build a "Video Neighbourhood Applicati
 #### W773 — YouTube search and playback (v1-full)
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | verify — 2026-11-28, partial. `youtube.rs`: search via yt-dlp (`ytsearchN:`), parsing, resolve to **separate video + audio URLs** (YouTube no longer serves muxed files; found by running it), resolve cache that expires before the URLs do, failure classification. Live-verified: search, both URLs resolve and serve bytes, cache hit. **Not playable yet:** `playbin` takes one URI, so playing needs a two-source pipeline; and it is not wired into search results or the UI |
 | **Depends** | W700 (ytdlp feature), W730 |
 | **Do** | `backend/youtube.rs`: search via `yt-dlp "ytsearch20:<q>" --flat-playlist -J` (no account), mapping to `Item{kind: YouTube}` (thumbnail, channel, duration, views). Playback: core `resolve_via_ytdlp` with a format selector honouring W731 caps (`bv*[height<=H][vcodec^=avc1]+ba/b[height<=H]`), separate video and audio URLs fed to playbin3 (`uri` + `suburi`-style via `uridecodebin` combiner, or let yt-dlp provide a muxed format ≤ 720p as fallback). A "YouTube" section in search results (W780) and a YouTube picks shelf (trending via `ytsearch` on the user's top genres from W782). |
 | **Accept** | Searching "big buck bunny" shows YouTube results that play in the same player at the capped quality; with `yt-dlp` missing, a clear "Install yt-dlp" state and no crash. |
@@ -3217,7 +3217,7 @@ Opened **2026-11-28** from the request to build a "Video Neighbourhood Applicati
 #### W774 — yt-dlp health, updates and caching (v1-full)
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | verify — 2026-11-28, partial. Cache keyed by (video, height) honouring `expire=`; `classify_failure` (unavailable / needs update / not installed) with user-readable messages; staleness check from the yt-dlp version date. Not wired: no update button, no auto-repair hook |
 | **Depends** | W773 |
 | **Do** | Cache resolved URLs until their `expire` query param minus 5 min. Detect breakage (HTTP 403 / extractor errors) and reuse the core repair engine (from `ytm/repair.rs`: `note_ytm_failure` → `spawn_auto_repair`) generalised for video. Weekly version check (`yt-dlp --version` vs the GitHub latest tag); offer "Update yt-dlp" (user-local `pip install --user -U yt-dlp` or a `~/.local/bin/yt-dlp` binary download, verified with SHA256 from the release). |
 | **Accept** | A forced extractor failure triggers repair; the update path upgrades a stale yt-dlp without root. |
@@ -3231,6 +3231,15 @@ Opened **2026-11-28** from the request to build a "Video Neighbourhood Applicati
 | **Accept** | Starting a movie pauses Music; the artist page links to their videos. |
 
 ---
+
+#### W776 — Pluto TV source and Live tab (user request, 2026-11-28)
+| | |
+|---|---|
+| **Status** | verify — 2026-11-28. `pluto.rs` (anonymous session, channels, categories, guide, HLS stream URL, ads guard) + `ui/live.rs` + live mode in the player. 12 unit tests; **live-verified:** 458 playable channels, 22 categories, a program on now for 60/60 sampled channels, HLS master playlist, and a channel (Star Trek, ch. 25) playing in the app with position advancing in real time. Not done: favourites, a full guide grid, per-channel details popover |
+| **Depends** | W730, W740 |
+| **Behaviour** | Home | Live tabs. The Live tab loads lazily, so pluto.tv is only contacted when it is opened, and can be turned off in Settings. Tiles show logo, channel number, now-playing and progress. Search by name/number/summary, category dropdown. In the player: no scrubber, "● LIVE", title follows the guide, channel up/down, never reported to the server, never pauses to buffer |
+| **Principles** | **Ads are not stripped:** streams are requested with `serverSideAds=true` and the code forces it on (tested). **Nothing about the user is sent:** the client id is a random UUID per session. The session carries location parameters Pluto derives from the connection; they go back only to Pluto inside the stream URL, and `Session`'s `Debug` and all error paths redact them and the token. The Live tab states that Pluto is ad-supported |
+| **Caveats** | Unofficial web endpoints: Pluto can change them without notice, and availability varies by region. Whether third-party clients are allowed under Pluto's terms was not checked: confirm before shipping to others |
 
 ### Search, discovery and imagery (W780–W784)
 

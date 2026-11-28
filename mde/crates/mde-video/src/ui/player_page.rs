@@ -247,7 +247,8 @@ impl PlayerView {
                 gdk::Key::Down => a.player.set_volume(a.player.volume() - 0.05),
                 gdk::Key::m => a.player.set_mute(!a.player.is_muted()),
                 gdk::Key::f => toggle_fullscreen(&a),
-                gdk::Key::n => play_adjacent(&a, 1),
+                gdk::Key::n | gdk::Key::Page_Down => play_adjacent(&a, 1),
+                gdk::Key::Page_Up => play_adjacent(&a, -1),
                 gdk::Key::p => open_pip(&a),
                 gdk::Key::i => vv.stats.set_visible(!vv.stats.is_visible()),
                 gdk::Key::c => cycle_subtitles(&a, &vv),
@@ -282,6 +283,9 @@ fn toggle_play(app: &Rc<App>) {
 }
 
 fn seek_by(app: &Rc<App>, delta: f64) {
+    if app.player_view.borrow().as_ref().and_then(|v| v.pb.borrow().as_ref().map(|p| is_live(&p.item))).unwrap_or(false) {
+        return;
+    }
     let dur = app.player.duration_secs().unwrap_or(f64::MAX);
     let _ = app.player.seek_secs((app.player.position_secs() + delta).clamp(0.0, dur - 0.5));
 }
@@ -319,7 +323,6 @@ fn start_inner(app: &Rc<App>, item: &Item, start_secs: u64, force_transcode: boo
 }
 
 fn begin(app: &Rc<App>, item: Item, plan: PlaybackPlan, segments: Vec<Segment>, start_secs: u64, retried: bool) {
-    let a = app.backend().unwrap();
     // A previous playback (e.g. autoplay) must be reported before this one replaces it.
     finish_playback(app, false);
 
@@ -343,6 +346,7 @@ fn begin(app: &Rc<App>, item: Item, plan: PlaybackPlan, segments: Vec<Segment>, 
     let sub_pick = subs::pick_subtitle(&plan.subtitles, st.subtitle_mode, &st.subtitle_lang, audio_lang.as_deref());
     let sub = sub_pick.and_then(|i| plan.subtitles.iter().find(|s| s.index == i)).cloned();
 
+    app.player.set_live(is_live(&item));
     app.player.set_uri(&plan.url);
     if let Some(url) = sub.as_ref().and_then(|s| s.external_url.clone()) {
         app.player.set_suburi(&url);
@@ -361,11 +365,14 @@ fn begin(app: &Rc<App>, item: Item, plan: PlaybackPlan, segments: Vec<Segment>, 
     }
     build_tracks_menu(app, &view, &plan, audio_pick, sub.as_ref().map(|s| s.index));
     view.scrub.set_value(0.0);
+    // Live: nothing to scrub, no remaining time.
+    let live = is_live(&item);
+    view.scrub.set_visible(!live);
+    view.remaining.set_visible(!live);
     *view.pb.borrow_mut() = Some(Playback {
         item, plan, session, start_secs, prerolled: false, started: false, last_report: None, segments,
         retried_transcode: retried, ended: false,
     });
-    let _ = a;
 
     // The heartbeat: events, UI, progress reports. Stops when a newer playback starts.
     let (app2, view2) = (app.clone(), view.clone());
@@ -383,7 +390,8 @@ fn tick(app: &Rc<App>, v: &Rc<PlayerView>) {
         match ev {
             PlayerEvent::State(PlayState::Paused) => on_paused(app, v),
             PlayerEvent::State(PlayState::Playing) => on_playing(app, v),
-            PlayerEvent::Buffering(p) => v.spinner.set_spinning(p < 100),
+            // Live streams report partial buffers forever: only show the spinner until they play.
+            PlayerEvent::Buffering(p) => v.spinner.set_spinning(p < 100 && !(app.player.is_live() && app.player.state() == PlayState::Playing)),
             PlayerEvent::Error(e) => {
                 on_error(app, v, &e);
                 return;
@@ -400,8 +408,14 @@ fn tick(app: &Rc<App>, v: &Rc<PlayerView>) {
     if dur > 0.0 && !v.dragging.get() {
         v.scrub.set_value((pos / dur).clamp(0.0, 1.0));
     }
-    v.elapsed.set_text(&session::format_clock(pos as u64));
-    v.remaining.set_text(&format!("-{}", session::format_clock((dur - pos).max(0.0) as u64)));
+    let live = v.pb.borrow().as_ref().map(|p| is_live(&p.item)).unwrap_or(false);
+    if live {
+        v.elapsed.set_text("● LIVE");
+        refresh_live_title(app, v);
+    } else {
+        v.elapsed.set_text(&session::format_clock(pos as u64));
+        v.remaining.set_text(&format!("-{}", session::format_clock((dur - pos).max(0.0) as u64)));
+    }
     v.play_btn.set_icon_name(if app.player.state() == PlayState::Playing { "media-playback-pause-symbolic" } else { "media-playback-start-symbolic" });
     app.now.lock().duration_secs = Some(dur);
 
@@ -617,8 +631,20 @@ fn dev_no_report() -> bool {
     cfg!(debug_assertions) && std::env::var("NV_DEV_NO_REPORT").is_ok()
 }
 
+/// Only the signed-in server's own items are reported. Pluto channels and YouTube videos never are.
+fn reports_to_server(app: &Rc<App>, item: &Item) -> bool {
+    app.backend().map(|a| a.cand.id == item.backend_id).unwrap_or(false)
+}
+
+fn is_live(item: &Item) -> bool {
+    item.kind == ItemKind::Channel
+}
+
 fn report(app: &Rc<App>, v: &Rc<PlayerView>, kind: ReportKind, pos: u64, paused: bool) {
     if dev_no_report() {
+        return;
+    }
+    if !v.pb.borrow().as_ref().map(|p| reports_to_server(app, &p.item) && !is_live(&p.item)).unwrap_or(false) {
         return;
     }
     let (be, sess, server) = {
@@ -668,7 +694,8 @@ fn finish_playback(app: &Rc<App>, halt: bool) {
     };
     if started {
         report(app, &v, ReportKind::Stop, pos as u64, false);
-        if is_watched(pos, dur, credits) && !dev_no_report() {
+        let serverish = v.pb.borrow().as_ref().map(|p| reports_to_server(app, &p.item) && !is_live(&p.item)).unwrap_or(false);
+        if serverish && is_watched(pos, dur, credits) && !dev_no_report() {
             if let Some(a) = app.backend() {
                 let be = a.be.clone();
                 bg(move || be.set_watched(&item_id, true).is_ok(), |_| {});
@@ -697,7 +724,16 @@ fn leave(app: &Rc<App>, v: &Rc<PlayerView>) {
 }
 
 fn on_error(app: &Rc<App>, v: &Rc<PlayerView>, err: &str) {
-    tracing::warn!("playback error: {err}");
+    tracing::warn!("playback error: {}", redact(err));
+    // Pluto: a stale or rejected session is the usual cause. Re-boot once and retry.
+    let pluto_retry = v.pb.borrow().as_ref().filter(|p| p.item.backend_id == nv::pluto::BACKEND_ID && !p.retried_transcode).map(|p| p.item.clone());
+    if let Some(item) = pluto_retry {
+        if let Some(ch) = nv::pluto::channel_id(&item.id).and_then(|id| super::live::find(app, id)) {
+            app.toast("Reconnecting to Pluto TV…");
+            start_live_inner(app, &ch, true);
+            return;
+        }
+    }
     let retry = {
         let pb = v.pb.borrow();
         pb.as_ref().filter(|p| p.plan.method == PlayMethod::DirectPlay && !p.retried_transcode && app.settings.borrow().mode != TranscodeMode::Direct).map(|p| (p.item.clone(), app.player.position_secs().max(p.start_secs as f64) as u64))
@@ -717,6 +753,15 @@ fn on_error(app: &Rc<App>, v: &Rc<PlayerView>, err: &str) {
 }
 
 fn on_eos(app: &Rc<App>, v: &Rc<PlayerView>) {
+    // A live stream should never end: treat it as a hiccup and reconnect.
+    let live_item = v.pb.borrow().as_ref().filter(|p| is_live(&p.item) && p.item.backend_id == nv::pluto::BACKEND_ID).map(|p| p.item.clone());
+    if let Some(item) = live_item {
+        if let Some(ch) = nv::pluto::channel_id(&item.id).and_then(|id| super::live::find(app, id)) {
+            app.toast("The stream ended; reconnecting");
+            start_live_inner(app, &ch, true);
+            return;
+        }
+    }
     let (item, next_ok) = {
         let pb = v.pb.borrow();
         let Some(p) = pb.as_ref() else { return };
@@ -730,6 +775,14 @@ fn on_eos(app: &Rc<App>, v: &Rc<PlayerView>) {
 }
 
 fn play_adjacent(app: &Rc<App>, delta: i32) {
+    if let Some(item) = app.player_view.borrow().as_ref().and_then(|v| v.pb.borrow().as_ref().map(|p| p.item.clone())) {
+        if item.backend_id == nv::pluto::BACKEND_ID {
+            if let Some(ch) = nv::pluto::channel_id(&item.id).and_then(|id| super::live::adjacent(app, id, delta)) {
+                start_live(app, &ch);
+            }
+            return;
+        }
+    }
     let item = app.player_view.borrow().as_ref().and_then(|v| v.pb.borrow().as_ref().map(|p| p.item.clone()));
     if let Some(it) = item {
         play_adjacent_from(app, &it, delta, false);
@@ -772,6 +825,65 @@ pub fn handle_command(app: &Rc<App>, c: Command) {
             }
         }
     }
+}
+
+// ------------------------------------------------------------------ live ---
+
+/// Strip anything that looks like a credential before an error reaches a log.
+fn redact(s: &str) -> String {
+    let mut out = String::new();
+    for part in s.split_inclusive(['&', '?', ' ']) {
+        let lower = part.to_ascii_lowercase();
+        if lower.starts_with("jwt=") || lower.starts_with("api_key=") || lower.starts_with("token=") || lower.contains("bearer") {
+            out.push_str("<redacted>");
+            if part.ends_with(['&', ' ']) {
+                out.push(part.chars().last().unwrap());
+            }
+        } else {
+            out.push_str(part);
+        }
+    }
+    out
+}
+
+fn refresh_live_title(app: &Rc<App>, v: &Rc<PlayerView>) {
+    let id = v.pb.borrow().as_ref().and_then(|p| nv::pluto::channel_id(&p.item.id).map(str::to_string));
+    if let Some(ch) = id.and_then(|id| super::live::find(app, &id)) {
+        let t = super::live::title_for(app, &ch);
+        if v.title.text() != t {
+            v.title.set_text(&t);
+            app.now.lock().title = t;
+        }
+    }
+}
+
+/// Play a Pluto TV channel.
+pub fn start_live(app: &Rc<App>, ch: &nv::pluto::Channel) {
+    start_live_inner(app, ch, false);
+}
+
+fn start_live_inner(app: &Rc<App>, ch: &nv::pluto::Channel, force_new_session: bool) {
+    let item = Item {
+        id: nv::pluto::item_id(&ch.id),
+        backend_id: nv::pluto::BACKEND_ID.into(),
+        kind: ItemKind::Channel,
+        title: super::live::title_for(app, ch),
+        overview: ch.summary.clone(),
+        ..Default::default()
+    };
+    app.toast(&format!("Tuning to {}…", ch.name));
+    let app2 = app.clone();
+    super::live::stream_url(app, &ch.id, force_new_session, move |res| match res {
+        Ok(url) => {
+            let plan = PlaybackPlan {
+                item_id: item.id.clone(), media_source_id: String::new(), method: PlayMethod::DirectPlay, url, audio_url: None,
+                container: Some("hls".into()), play_session_id: String::new(), audio: vec![], subtitles: vec![], runtime_secs: None, transcode_reasons: vec![],
+            };
+            // `retried` is set after a forced re-boot so a second failure is reported, not looped.
+            begin(&app2, item, plan, vec![], 0, force_new_session);
+        }
+        Err(e) => app2.toast(&format!("Can't reach Pluto TV: {e}")),
+    });
 }
 
 // ------------------------------------------------------------------- PiP ---
@@ -903,6 +1015,14 @@ pub fn settings_dialog(app: &Rc<App>) {
         a.player.set_night_mode(v);
     })));
     page.add(&subs_g);
+
+    let live_g = adw::PreferencesGroup::new();
+    live_g.set_title("Live");
+    live_g.add(&sw("Pluto TV channels", "Free, ad-supported live channels in the Live tab. Contacts pluto.tv only when you open that tab", app.settings.borrow().pluto_enabled, Box::new(|a, v| {
+        a.settings.borrow_mut().pluto_enabled = v;
+        a.toast("Reopen the Live tab to apply");
+    })));
+    page.add(&live_g);
 
     let disp = adw::PreferencesGroup::new();
     disp.set_title("Display");

@@ -110,6 +110,11 @@ fn which_bin(name: &str) -> Result<PathBuf> {
     Ok(PathBuf::from(path))
 }
 
+/// A `yt-dlp` command with the app-managed binary and the JS runtime args already applied.
+pub fn command() -> Command {
+    ytdlp_base_cmd()
+}
+
 fn ytdlp_base_cmd() -> Command {
     let mut cmd = Command::new(ytdlp_bin());
     for arg in js_runtime_args() {

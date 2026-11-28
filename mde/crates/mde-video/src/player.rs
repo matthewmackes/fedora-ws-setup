@@ -31,6 +31,8 @@ pub struct Player {
     playbin: gst::Element,
     dynamics: Option<gst::Element>,
     buffering: std::sync::atomic::AtomicBool,
+    /// Live stream: never pause to refill the buffer (a live source never reports 100%).
+    live: std::sync::atomic::AtomicBool,
 }
 
 /// Linear threshold/ratio for "night mode" (audiodynamic compressor).
@@ -70,7 +72,7 @@ impl Player {
             playbin.set_property("audio-sink", &a);
         }
         let dynamics = Self::build_audio_filter(&playbin);
-        Ok(Self { playbin, dynamics, buffering: Default::default() })
+        Ok(Self { playbin, dynamics, buffering: Default::default(), live: Default::default() })
     }
 
     /// Fake sinks: no window, no sound. For tests and headless benchmarking.
@@ -100,13 +102,22 @@ impl Player {
         bin.add_pad(&src).ok()?;
         playbin.set_property("audio-filter", &bin);
         dynamics.set_property_from_str("mode", "compressor");
-        let p = Self { playbin: playbin.clone(), dynamics: Some(dynamics.clone()), buffering: Default::default() };
+        let p = Self { playbin: playbin.clone(), dynamics: Some(dynamics.clone()), buffering: Default::default(), live: Default::default() };
         p.set_night_mode(false);
         Some(dynamics)
     }
 
     pub fn bus(&self) -> gst::Bus {
         self.playbin.bus().expect("playbin has a bus")
+    }
+
+    /// Mark the next stream as live (HLS channels): buffering messages then never pause playback.
+    pub fn set_live(&self, live: bool) {
+        self.live.store(live, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    pub fn is_live(&self) -> bool {
+        self.live.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     pub fn set_uri(&self, uri: &str) {
@@ -259,8 +270,8 @@ impl Player {
                 M::Buffering(b) => {
                     let p = b.percent();
                     self.buffering.store(p < 100, std::sync::atomic::Ordering::Relaxed);
-                    // Hold playback while the buffer refills, resume at 100%.
-                    if self.playbin.current_state() != gst::State::Null {
+                    // Hold playback while the buffer refills, resume at 100%. Not for live streams.
+                    if !self.is_live() && self.playbin.current_state() != gst::State::Null {
                         let _ = self.playbin.set_state(if p < 100 { gst::State::Paused } else { gst::State::Playing });
                     }
                     out.push(PlayerEvent::Buffering(p));
@@ -365,6 +376,16 @@ mod tests {
         assert!(p.night_mode());
         p.set_night_mode(false);
         assert!(!p.night_mode());
+    }
+
+    #[test]
+    fn live_flag_round_trips() {
+        let p = Player::headless().unwrap();
+        assert!(!p.is_live());
+        p.set_live(true);
+        assert!(p.is_live());
+        p.set_live(false);
+        assert!(!p.is_live());
     }
 
     #[test]

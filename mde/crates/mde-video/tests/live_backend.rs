@@ -200,3 +200,53 @@ fn transcode_playlist_is_actually_fetchable() {
     assert!(body.starts_with("#EXTM3U"), "not an HLS playlist: {}", body.chars().take(80).collect::<String>());
     done(be);
 }
+
+/// Needs the network and yt-dlp: opt in with NV_LIVE_YOUTUBE=1.
+#[test]
+fn youtube_search_and_resolve_work_live() {
+    if std::env::var("NV_LIVE_YOUTUBE").is_err() {
+        return eprintln!("skipped: NV_LIVE_YOUTUBE not set");
+    }
+    use nv::youtube::*;
+    let hits = search("blender sintel trailer", 3).expect("search");
+    eprintln!("youtube: {} results, first {:?}", hits.len(), hits.first().map(|h| (&h.id, &h.title)));
+    assert!(!hits.is_empty() && hits[0].id.starts_with("yt:"));
+    let cache = ResolveCache::default();
+    let url = resolve(&cache, video_id(&hits[0].id).unwrap(), 480).expect("resolve");
+    assert!(url.video.starts_with("http") && url.audio.as_deref().is_some_and(|a| a.starts_with("http")), "video and audio URLs: {url:?}");
+    assert_eq!(resolve(&cache, video_id(&hits[0].id).unwrap(), 480).unwrap(), url, "second call is served from the cache");
+    // both URLs really serve bytes
+    for u in [&url.video, url.audio.as_ref().unwrap()] {
+        let r = ureq::get(u).set("Range", "bytes=0-255").call().expect("fetch");
+        assert!(r.status() == 206 || r.status() == 200);
+    }
+    assert!(version().is_some());
+}
+
+/// Needs the network: opt in with NV_LIVE_PLUTO=1. Read-only; prints no session data.
+#[test]
+fn pluto_session_channels_guide_and_stream_work_live() {
+    if std::env::var("NV_LIVE_PLUTO").is_err() {
+        return eprintln!("skipped: NV_LIVE_PLUTO not set");
+    }
+    use nv::pluto::*;
+    let now = chrono::Utc::now();
+    let s = start_session(now.timestamp()).expect("session");
+    assert!(s.is_fresh(now.timestamp()));
+    let channels = s.channels().expect("channels");
+    let cats = s.categories().expect("categories");
+    let playable = filter(&channels, "", None);
+    eprintln!("pluto: {} channels ({} playable), {} categories", channels.len(), playable.len(), cats.len());
+    assert!(playable.len() > 50 && !cats.is_empty());
+    let ids: Vec<String> = playable.iter().take(60).map(|c| c.id.clone()).collect();
+    let guide = s.guide(&ids, now, 120);
+    let with_now = ids.iter().filter(|id| guide.get(*id).and_then(|p| now_next(p, now.timestamp()).0).is_some()).count();
+    eprintln!("pluto: {with_now}/{} channels have a program on now", ids.len());
+    assert!(with_now > ids.len() / 2, "most channels should have a program on now");
+    // The playlist itself: HLS, with variants, and ads enabled in the request.
+    let url = s.stream_url(&playable[0].id);
+    assert!(url.contains("serverSideAds=true"));
+    let body = ureq::get(&url).call().expect("playlist").into_string().unwrap();
+    assert!(body.starts_with("#EXTM3U") && body.contains("#EXT-X-STREAM-INF"), "not an HLS master playlist");
+    eprintln!("pluto: HLS master playlist ok ({} variants)", body.matches("#EXT-X-STREAM-INF").count());
+}

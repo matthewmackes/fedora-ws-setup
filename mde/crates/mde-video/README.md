@@ -17,6 +17,7 @@ and plays through GStreamer into a GTK4 paintable.
 - Resume prompt, watched sync, progress reports every 10 s; reports queue offline and replay in order
 - Audio/subtitle track menu with preferred-language defaults (forced / always / off), audio-description preference
 - Skip Intro / Credits from the server's media segments, autoplay next episode
+- **Live tab:** free Pluto TV channels (ads included, see below) with now-playing, search and categories; channel up/down with PageUp/PageDown
 - Night mode (compressor), shared `nmeq` EQ in the audio chain, fullscreen, Picture-in-Picture window
 - MPRIS2 (media keys, taskbar now-playing) and an HTTP control API on **127.0.0.1:3848**
 
@@ -42,7 +43,7 @@ Bound to `127.0.0.1` by default. `NV_CONTROL_BIND=0.0.0.0` opens it to the LAN, 
 ## Tests
 
 ```bash
-cargo test -p mde-video                                   # 69 unit tests, no network or display needed
+cargo test -p mde-video                                   # 91 unit tests, no network or display needed
 # Live, read-only checks against a real Jellyfin server (skipped when unset):
 NV_LIVE_JELLYFIN=http://host:8096 NV_LIVE_USER=name NV_LIVE_PASS_FILE=/path/to/file \
   cargo test -p mde-video --test live_backend -- --test-threads=1
@@ -53,6 +54,14 @@ watched, favourite or progress state.
 
 Debug builds only (compiled out of release): `NV_DEV_PASSWORD_FILE` auto-signs in to the first saved server,
 `NV_DEV_PLAY=1` auto-plays a movie, `NV_DEV_NO_REPORT=1` suppresses all progress/watched writes during such a run.
+
+## Live tab and Pluto TV
+
+The Live tab lists Pluto TV channels. It contacts pluto.tv only when you open it, and Settings → Live can switch it off.
+Pluto is a free, ad-supported service: streams are requested with ads on and they play. The client id is a random
+UUID per session and nothing about you is sent; the location parameters Pluto derives from your connection go back
+only to Pluto and are never logged. These are Pluto's unofficial web endpoints, so they can change, and the channel
+line-up varies by region.
 
 ## Hardware decode on Intel
 

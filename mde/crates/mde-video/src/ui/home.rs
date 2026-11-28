@@ -49,7 +49,29 @@ pub fn push_home(app: &Rc<App>) {
     scroller.set_child(Some(&body));
     scroller.set_vexpand(true);
 
+    // Home | Live tabs. The Live tab loads lazily, so Pluto is only contacted once it is opened.
+    let stack = adw::ViewStack::new();
+    stack.add_titled_with_icon(&scroller, Some("home"), "Home", "go-home-symbolic");
+    let live = super::live::build(app);
+    stack.add_titled_with_icon(&live.widget, Some("live"), "Live", "media-playback-start-symbolic");
+    let l2 = live.clone();
+    stack.connect_visible_child_name_notify(move |st| {
+        if st.visible_child_name().as_deref() == Some("live") {
+            l2.ensure_loaded();
+        }
+    });
+    // Developer hook (debug builds only): open on the Live tab.
+    #[cfg(debug_assertions)]
+    if std::env::var("NV_DEV_LIVE").is_ok() {
+        stack.set_visible_child_name("live");
+        live.ensure_loaded();
+    }
+    let switcher = adw::ViewSwitcher::new();
+    switcher.set_stack(Some(&stack));
+    switcher.set_policy(adw::ViewSwitcherPolicy::Wide);
+
     let header = adw::HeaderBar::new();
+    header.set_title_widget(Some(&switcher));
     header.set_show_back_button(true);
     let search = gtk::Button::from_icon_name("system-search-symbolic");
     search.set_tooltip_text(Some("Search"));
@@ -59,7 +81,7 @@ pub fn push_home(app: &Rc<App>) {
     header.pack_end(&menu);
     let tv = adw::ToolbarView::new();
     tv.add_top_bar(&header);
-    tv.set_content(Some(&scroller));
+    tv.set_content(Some(&stack));
     let page = adw::NavigationPage::new(&tv, &active.cand.name);
     page.set_tag(Some("home"));
     app.nav.push(&page);

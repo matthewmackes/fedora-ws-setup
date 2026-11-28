@@ -292,6 +292,7 @@ pub fn plan_from_playback_info(v: &Value, item_id: &str, base: &str, token: &str
         media_source_id: ms_id,
         method,
         url,
+        audio_url: None,
         container: src["Container"].as_str().map(str::to_string),
         play_session_id,
         audio,
@@ -357,6 +358,26 @@ impl JellyfinVideo {
 
     fn map(&self, v: &Value) -> Item {
         item_from_json(v, &self.id)
+    }
+
+    /// Live TV channels from the server's tuners (empty when none are configured).
+    /// The channel's current program, if any, is returned as `overview`.
+    pub fn live_channels(&self) -> Result<Vec<Item>> {
+        let v = self.client.get(&format!("/LiveTv/Channels?userId={}&AddCurrentProgram=true&Limit=500&SortBy=SortName", self.uid()))?;
+        Ok(v["Items"]
+            .as_array()
+            .map(|a| {
+                a.iter()
+                    .map(|c| {
+                        let mut it = item_from_json(c, &self.id);
+                        it.kind = ItemKind::Channel;
+                        it.overview = c["CurrentProgram"]["Name"].as_str().unwrap_or("").to_string();
+                        it.episode_number = c["Number"].as_str().and_then(|n| n.parse().ok());
+                        it
+                    })
+                    .collect()
+            })
+            .unwrap_or_default())
     }
 
     fn list(&self, path: &str) -> Result<Vec<Item>> {
@@ -453,7 +474,7 @@ impl VideoBackend for JellyfinVideo {
             "EnableDirectPlay": opts.mode != TranscodeMode::Transcode,
             "EnableDirectStream": opts.mode != TranscodeMode::Transcode,
             "EnableTranscoding": opts.mode != TranscodeMode::Direct,
-            "AutoOpenLiveStream": false,
+            "AutoOpenLiveStream": true,
         });
         if opts.max_bitrate > 0 {
             body["MaxStreamingBitrate"] = json!(opts.max_bitrate);
