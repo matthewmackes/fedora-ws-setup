@@ -136,6 +136,7 @@ fn try_connect(app: &Rc<App>, c: Candidate, password: Option<String>, anchor: gt
             app2.settings.borrow_mut().last_server = Some(c.id.clone());
             app2.save_settings();
             // Switching user: drop back to the picker first so Home is rebuilt for this user.
+            open_socket(&app2);
             app2.nav.pop_to_tag("servers");
             super::home::push_home(&app2);
         }
@@ -206,4 +207,22 @@ fn add_dialog(app: &Rc<App>, reload: Rc<dyn Fn()>) {
         reload();
     });
     d.present(Some(&app.window));
+}
+
+/// Hold the server socket so other Jellyfin clients can control this app and SyncPlay can reach it.
+/// Quietly skipped for servers it cannot reach this way (https).
+pub fn open_socket(app: &Rc<App>) {
+    let Some(a) = app.backend() else { return };
+    let c = a.be.client().clone();
+    let app2 = app.clone();
+    bg(move || {
+        let rx = nv::ws::connect(c.base(), c.token(), &nv::auth::client_info().device_id).ok();
+        if rx.is_some() {
+            // Tell the server we can be controlled (this is what lists us as a cast target).
+            let _ = c.post_json("/Sessions/Capabilities/Full", serde_json::json!({"PlayableMediaTypes": ["Video"], "SupportedCommands": [], "SupportsMediaControl": true}));
+        }
+        rx
+    }, move |rx| {
+        *app2.socket_rx.borrow_mut() = rx;
+    });
 }

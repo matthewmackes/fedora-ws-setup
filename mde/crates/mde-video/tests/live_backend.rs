@@ -780,3 +780,36 @@ fn dvr_lists_answer() {
     eprintln!("dvr: {} scheduled, {} recorded", timers.len(), recs.len());
     done(be);
 }
+
+/// Session-only writes (a throwaway login). Opens the real socket with the app's own `ws` client, declares
+/// the session controllable, checks another login can see and command it, and reads the (empty) group
+/// list. Never creates or joins a SyncPlay group.
+#[test]
+fn the_app_socket_receives_remote_commands_and_syncplay_lists() {
+    let Some(be) = signed_in() else { return eprintln!("skipped: NV_LIVE_* not set") };
+    let base = std::env::var("NV_LIVE_JELLYFIN").unwrap();
+    let user = std::env::var("NV_LIVE_USER").unwrap();
+    let pass = std::fs::read_to_string(std::env::var("NV_LIVE_PASS_FILE").unwrap()).unwrap();
+    let mut me = Client::new(&base, ClientInfo::new("NV-SocketTest", "nv-socket-test"));
+    me.authenticate_by_name(&user, pass.trim_end_matches(['\n', '\r'])).unwrap();
+    let rx = nv::ws::connect(me.base(), me.token(), "nv-socket-test").expect("socket");
+    me.post_json("/Sessions/Capabilities/Full", serde_json::json!({"PlayableMediaTypes": ["Video"], "SupportedCommands": [], "SupportsMediaControl": true})).unwrap();
+
+    let remotes = nv::sessions::list(be.client(), "nv-live-test").unwrap();
+    let mine = remotes.iter().find(|r| r.client_name == "NV-SocketTest").unwrap_or_else(|| panic!("not listed as a cast target: {remotes:?}"));
+    nv::sessions::command(be.client(), &mine.session_id, "Pause", None).unwrap();
+    nv::sessions::command(be.client(), &mine.session_id, "Seek", Some(42.0)).unwrap();
+    let mut actions = Vec::new();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while std::time::Instant::now() < end && actions.len() < 2 {
+        if let Ok(m) = rx.recv_timeout(std::time::Duration::from_millis(300)) {
+            if let Some(a) = nv::syncplay::route(&m) { actions.push(a); }
+        }
+    }
+    eprintln!("socket: the app routed {actions:?}");
+    assert_eq!(actions, vec![nv::syncplay::Action::Pause, nv::syncplay::Action::Seek(42.0)]);
+    let groups = nv::syncplay::list(&me).unwrap();
+    eprintln!("socket: {} SyncPlay group(s) on the server", groups.len());
+    me.logout().unwrap();
+    done(be);
+}

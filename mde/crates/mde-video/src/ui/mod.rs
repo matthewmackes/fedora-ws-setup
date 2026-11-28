@@ -10,6 +10,7 @@ mod live;
 mod profile_ui;
 mod player_page;
 mod remote;
+mod syncplay_ui;
 mod servers;
 mod tuning_dialog;
 mod widgets;
@@ -80,6 +81,12 @@ pub struct App {
     pub net_retries: std::cell::Cell<u32>,
     /// Cookie of the active idle inhibit (0 = none): the screen must not lock while a video plays.
     pub idle_cookie: std::cell::Cell<u32>,
+    /// The server socket (other clients can control us; SyncPlay commands arrive here).
+    pub socket_rx: RefCell<Option<std::sync::mpsc::Receiver<serde_json::Value>>>,
+    /// Name of the SyncPlay group we are in, if any.
+    pub group: RefCell<Option<String>>,
+    /// The group's id for the item being played (needed to report "ready").
+    pub group_item: RefCell<String>,
 }
 
 /// Run blocking work off the UI thread, then hand the result back on it.
@@ -206,6 +213,9 @@ fn build(app: &adw::Application) {
         settings_unlocked: std::cell::Cell::new(false),
         net_retries: std::cell::Cell::new(0),
         idle_cookie: std::cell::Cell::new(0),
+        socket_rx: RefCell::new(None),
+        group: RefCell::new(None),
+        group_item: RefCell::new(String::new()),
     });
 
     remote::start(&state);
@@ -221,6 +231,17 @@ fn build(app: &adw::Application) {
             glib::ControlFlow::Continue
         });
     }
+    // Drain the server socket: remote control and SyncPlay.
+    let app_ws = state.clone();
+    glib::timeout_add_local(std::time::Duration::from_millis(150), move || {
+        let msgs: Vec<serde_json::Value> = app_ws.socket_rx.borrow().as_ref().map(|rx| rx.try_iter().collect()).unwrap_or_default();
+        for m in msgs {
+            if let Some(a) = nv::syncplay::route(&m) {
+                player_page::handle_socket_action(&app_ws, a);
+            }
+        }
+        glib::ControlFlow::Continue
+    });
     servers::push_servers(&state);
     window.present();
 }

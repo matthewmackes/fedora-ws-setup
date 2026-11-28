@@ -147,6 +147,11 @@ fn build_detail(app: &Rc<App>, col: &gtk::Box, it: &Item) {
     buttons.append(&fav);
     if matches!(it.kind, ItemKind::Movie | ItemKind::Episode | ItemKind::MusicVideo | ItemKind::Video) {
         buttons.append(&super::downloads_page::download_button(app, it));
+        let together = gtk::Button::with_label("👥  Watch together");
+        together.add_css_class("nv-secondary");
+        let (a2, it2) = (app.clone(), it.clone());
+        together.connect_clicked(move |_| super::syncplay_ui::open(&a2, &it2));
+        buttons.append(&together);
     }
     if it.kind.is_playable() {
         let watched = gtk::ToggleButton::with_label(if it.played { "✓  Watched" } else { "Mark watched" });

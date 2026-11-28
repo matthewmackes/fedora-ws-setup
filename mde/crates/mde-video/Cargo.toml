@@ -16,6 +16,7 @@ path = "src/main.rs"
 
 [dependencies]
 roxmltree = "0.20"
+tungstenite = "0.24"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 mde-media-core = { path = "../mde-media-core", features = ["gst", "mpris"] }
 anyhow = { workspace = true }
@@ -45,4 +46,3 @@ gst-plugin-gtk4 = "0.13"
 
 [dev-dependencies]
 tempfile = "3"
-tungstenite = "0.24"

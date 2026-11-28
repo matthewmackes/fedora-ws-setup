@@ -419,7 +419,26 @@ fn with_cast<R>(app: &Rc<App>, f: impl FnOnce(&CastLink) -> R) -> Option<R> {
     c.as_ref().map(f)
 }
 
+/// In a SyncPlay group, a local pause/play/seek is a request to the group, not an action: the server
+/// answers with a command that every member (including us) applies together.
+fn group_request(app: &Rc<App>, what: impl FnOnce(&mde_media_core::jellyfin::Client) -> anyhow::Result<()> + Send + 'static) -> bool {
+    if app.group.borrow().is_none() {
+        return false;
+    }
+    if let Some(a) = app.backend() {
+        let c = a.be.client().clone();
+        bg(move || what(&c).is_ok(), |_| {});
+    }
+    true
+}
+
 fn toggle_play(app: &Rc<App>) {
+    if group_request(app, {
+        let playing = app.player.state() == PlayState::Playing;
+        move |c| if playing { nv::syncplay::request_pause(c) } else { nv::syncplay::request_unpause(c) }
+    }) {
+        return;
+    }
     if with_cast(app, |c| {
         if c.ctl.state().player_state == "PLAYING" { c.ctl.pause() } else { c.ctl.play() }
     }).is_some() {
@@ -429,6 +448,12 @@ fn toggle_play(app: &Rc<App>) {
 }
 
 fn seek_by(app: &Rc<App>, delta: f64) {
+    if group_request(app, {
+        let target = (app.player.position_secs() + delta).max(0.0);
+        move |c| nv::syncplay::request_seek(c, target)
+    }) {
+        return;
+    }
     if with_cast(app, |c| {
         let st = c.ctl.state();
         c.ctl.seek((st.current_time + delta).clamp(0.0, st.duration.unwrap_or(f64::MAX)));
@@ -825,7 +850,86 @@ fn on_paused(app: &Rc<App>, v: &Rc<PlayerView>) {
     if start > 0 {
         let _ = app.player.seek_secs(start as f64);
     }
+    // In a SyncPlay group, wait for the group's go: report that we are loaded and ready instead of playing.
+    if app.group.borrow().is_some() {
+        if let Some(a) = app.backend() {
+            let (c, pos, item) = (a.be.client().clone(), start as f64, app.group_item.borrow().clone());
+            bg(move || nv::syncplay::ready(&c, pos, false, &item).is_ok(), |_| {});
+        }
+        return;
+    }
     let _ = app.player.play();
+}
+
+/// Apply something another client or the SyncPlay group asked of us.
+pub fn handle_socket_action(app: &Rc<App>, a: nv::syncplay::Action) {
+    use nv::syncplay::Action as A;
+    let view = app.player_view.borrow().clone();
+    let playing_page = view.as_ref().is_some_and(|v| v.pb.borrow().is_some());
+    let fetch_and_play = |item_id: String, pos: f64| {
+        let Some(b) = app.backend() else { return };
+        let (be, app2) = (b.be.clone(), app.clone());
+        bg(move || be.item(&item_id).ok(), move |it| match it {
+            Some(it) => start(&app2, &it, pos as u64),
+            None => app2.toast("Could not open the requested video"),
+        });
+    };
+    match a {
+        A::PlayItem { item_id, start_secs } => {
+            app.toast("Another device asked this one to play");
+            fetch_and_play(item_id, start_secs);
+        }
+        A::Pause if playing_page => {
+            let _ = app.player.pause();
+        }
+        A::Unpause if playing_page => {
+            let _ = app.player.play();
+        }
+        A::Seek(p) if playing_page => {
+            let _ = app.player.seek_secs(p);
+        }
+        A::Stop if playing_page => {
+            if let Some(v) = view {
+                leave(app, &v);
+            }
+        }
+        A::GroupPause { position } if playing_page => {
+            let _ = app.player.pause();
+            let _ = app.player.seek_secs(position);
+        }
+        A::GroupSeek { position } if playing_page => {
+            let _ = app.player.pause();
+            let _ = app.player.seek_secs(position);
+        }
+        A::GroupUnpause { position, at } if playing_page => {
+            let _ = app.player.seek_secs(position);
+            let now = chrono::Utc::now().timestamp_millis() as f64 / 1000.0;
+            let wait = nv::syncplay::start_delay(at, now, 0.0);
+            let app2 = app.clone();
+            glib::timeout_add_local_once(Duration::from_millis((wait * 1000.0) as u64), move || {
+                let _ = app2.player.play();
+            });
+        }
+        A::GroupStop if playing_page => {
+            if let Some(v) = view {
+                leave(app, &v);
+            }
+        }
+        A::GroupPlay { item_id, playlist_item_id, position, .. } => {
+            *app.group_item.borrow_mut() = playlist_item_id;
+            fetch_and_play(item_id, position);
+        }
+        A::GroupJoined { name } => {
+            app.toast(&format!("Watching together: {name}"));
+            *app.group.borrow_mut() = Some(name);
+        }
+        A::GroupLeft => {
+            if app.group.borrow_mut().take().is_some() {
+                app.toast("Left the group");
+            }
+        }
+        _ => {}
+    }
 }
 
 fn on_playing(app: &Rc<App>, v: &Rc<PlayerView>) {
