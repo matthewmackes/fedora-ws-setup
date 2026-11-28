@@ -135,8 +135,22 @@ pub fn parse_profiles_ini(ini: &str, base: &Path) -> Vec<Profile> {
 
 /// Firefox profile directories to look in (native, Flatpak, Snap).
 pub fn firefox_roots() -> Vec<PathBuf> {
-    let home = dirs::home_dir().unwrap_or_default();
-    vec![home.join(".mozilla/firefox"), home.join(".var/app/org.mozilla.firefox/.mozilla/firefox"), home.join("snap/firefox/common/.mozilla/firefox")]
+    roots_for(&dirs::home_dir().unwrap_or_default(), dirs::config_dir().as_deref())
+}
+
+/// Newer Firefox (about 147 onwards) keeps profiles under the XDG config dir, older ones in `~/.mozilla`.
+pub fn roots_for(home: &Path, config: Option<&Path>) -> Vec<PathBuf> {
+    let mut v = Vec::new();
+    if let Some(c) = config {
+        v.push(c.join("mozilla/firefox"));
+    }
+    v.push(home.join(".config/mozilla/firefox"));
+    v.push(home.join(".mozilla/firefox"));
+    v.push(home.join(".var/app/org.mozilla.firefox/.mozilla/firefox"));
+    v.push(home.join(".var/app/org.mozilla.firefox/config/mozilla/firefox"));
+    v.push(home.join("snap/firefox/common/.mozilla/firefox"));
+    v.dedup();
+    v
 }
 
 pub fn firefox_profiles() -> Vec<Profile> {
@@ -291,6 +305,16 @@ mod tests {
         assert!(parse_profiles_ini("junk", base).is_empty());
         let abs = parse_profiles_ini("[Profile0]\nName=x\nIsRelative=0\nPath=/data/ff\n", base);
         assert_eq!(abs[0].path, PathBuf::from("/data/ff"), "absolute paths are kept");
+    }
+
+    #[test]
+    fn modern_firefox_xdg_location_is_searched_first() {
+        let roots = roots_for(Path::new("/home/u"), Some(Path::new("/home/u/.config")));
+        assert_eq!(roots[0], PathBuf::from("/home/u/.config/mozilla/firefox"), "found on a Fedora 44 box with Firefox 161");
+        assert!(roots.contains(&PathBuf::from("/home/u/.mozilla/firefox")), "the classic location is still searched");
+        assert!(roots.iter().any(|r| r.to_string_lossy().contains("org.mozilla.firefox")) && roots.iter().any(|r| r.to_string_lossy().contains("snap/firefox")));
+        let mut seen = std::collections::HashSet::new();
+        assert!(roots.iter().all(|r| seen.insert(r.clone())), "no duplicates");
     }
 
     #[test]

@@ -20,5 +20,6 @@ pub mod youtube;
 pub mod ytaccount;
 pub mod ytdownload;
 pub mod ytfeed;
+pub mod ytlounge;
 pub mod ytresume;
 pub mod ytupkeep;

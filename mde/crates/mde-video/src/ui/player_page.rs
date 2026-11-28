@@ -1127,9 +1127,30 @@ fn start_cast(app: &Rc<App>, v: &Rc<PlayerView>, dev: mde_media_core::cast::mdns
         Some(p) => (p.item.clone(), app.player.position_secs()),
         None => return,
     };
-    if is_live(&item) || item.backend_id == nv::youtube::BACKEND_ID {
-        // A Pluto channel's URL is tied to this session and ads; YouTube needs a two-stream mux. Not yet.
-        app.toast("Casting works for videos from your server for now");
+    // YouTube plays on the TV's OWN YouTube app: the TV pulls the video from YouTube, nothing passes through here.
+    if item.backend_id == nv::youtube::BACKEND_ID {
+        let Some(video_id) = nv::youtube::video_id(&item.id).map(str::to_string) else { return };
+        app.toast(&format!("Opening YouTube on {}…", dev.name));
+        let (app2, v2, host, name) = (app.clone(), v.clone(), dev.addr.to_string(), dev.name.clone());
+        bg(move || -> Result<Box<dyn nv::castctl::CastControl>, String> {
+            // The address came from mDNS just now. Launch the TV's YouTube app, pair with it, play the video.
+            let screen = mde_media_core::cast::youtube::launch_and_get_screen_id(&host).map_err(|e| format!("{e:#}"))?;
+            let lounge = nv::ytlounge::Lounge::connect(&name, &host, &screen).map_err(|e| format!("{e:#}"))?;
+            lounge.play_video(&video_id, pos).map_err(|e| format!("{e:#}"))?;
+            Ok(Box::new(lounge))
+        }, move |res| match res {
+            Ok(ctl) => {
+                let _ = app2.player.pause();
+                *v2.cast.borrow_mut() = Some(CastLink { ctl });
+                app2.toast("Playing on the TV's YouTube app. Local playback is paused");
+            }
+            Err(e) => app2.toast(&format!("Could not cast to the TV: {e}")),
+        });
+        return;
+    }
+    if is_live(&item) {
+        // A Pluto channel's stream is tied to this session and its ads.
+        app.toast("Live channels can't be cast yet");
         return;
     }
     let Some(a) = app.backend() else { return };

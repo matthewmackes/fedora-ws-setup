@@ -537,3 +537,75 @@ fn a_youtube_video_downloads_as_one_playable_mp4() {
     assert!(last > 50.0, "progress was reported: {last}");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+/// REAL ACCOUNT, READ-ONLY, COUNTS ONLY. Opt in with NV_LIVE_YT_SYNC=1 (needs Firefox signed in to YouTube).
+/// Runs the one-time import and checks only properties and counts; names and ids are never printed.
+#[test]
+fn real_account_sync_imports_valid_channels_and_stores_no_cookies() {
+    if std::env::var("NV_LIVE_YT_SYNC").is_err() {
+        return eprintln!("skipped: NV_LIVE_YT_SYNC not set");
+    }
+    use nv::ytaccount::*;
+    let profiles = firefox_profiles();
+    let p = pick_profile(&profiles).expect("a Firefox profile with cookies");
+    let a = sync_once(p, chrono::Utc::now().timestamp()).unwrap_or_else(|e| panic!("{}", e.message()));
+    eprintln!("sync: channels={} watched_history={}", a.channels.len(), a.watched.len());
+    assert!(!a.channels.is_empty());
+    assert!(a.channels.iter().all(|c| c.id.starts_with("UC") && c.id.len() >= 22), "valid channel ids");
+    let tmp = std::env::temp_dir().join(format!("nv-sync-check-{}.json", std::process::id()));
+    save(&tmp, &a).unwrap();
+    let text = std::fs::read_to_string(&tmp).unwrap().to_lowercase();
+    assert!(!["cookie", "sapisid", "token"].iter().any(|w| text.contains(w)), "stored data must not mention cookies");
+    let _ = std::fs::remove_file(tmp);
+}
+
+/// PUTS A REAL VIDEO ON REAL TVs through their own YouTube apps. Opt in with NV_LIVE_YT_CAST="Name1,Name2".
+/// Plays a short Creative-Commons trailer, pauses, seeks, resumes, then stops (closing the TV's YouTube app).
+#[test]
+fn native_youtube_casting_works_on_real_tvs() {
+    let Ok(names) = std::env::var("NV_LIVE_YT_CAST") else { return eprintln!("skipped: NV_LIVE_YT_CAST not set") };
+    use mde_media_core::cast::{mdns, youtube};
+    use nv::castctl::CastControl;
+    use std::time::{Duration, Instant};
+    for name in names.split(',').map(str::trim).filter(|n| !n.is_empty()) {
+        let wait = |l: &dyn CastControl, want: &str, secs: u64| {
+            let end = Instant::now() + Duration::from_secs(secs);
+            while Instant::now() < end {
+                if l.state().player_state == want { return true; }
+                std::thread::sleep(Duration::from_millis(300));
+            }
+            false
+        };
+        // Fresh address by name, never a remembered IP.
+        let dev = mdns::resolve_chromecast(name, Duration::from_secs(6)).unwrap_or_else(|| panic!("no TV named {name:?} answered mDNS"));
+        let host = dev.addr.to_string();
+        let screen = youtube::launch_and_get_screen_id(&host).unwrap_or_else(|e| panic!("{name}: could not launch YouTube: {e:#}"));
+        // Whatever happens below, close the TV's YouTube app so no TV is left playing.
+        struct CloseApp(String);
+        impl Drop for CloseApp {
+            fn drop(&mut self) {
+                let _ = mde_media_core::cast::youtube::stop_app(&self.0);
+            }
+        }
+        let _close = CloseApp(host.clone());
+        let l = nv::ytlounge::Lounge::connect(name, &host, &screen).unwrap_or_else(|e| panic!("{name}: could not pair: {e:#}"));
+        l.play_video("HOfdboHvshg", 0.0).unwrap_or_else(|e| panic!("{name}: could not start the video: {e:#}"));
+        assert!(wait(&l, "PLAYING", 30), "{name}: never started playing: {:?}", l.state());
+        let st = l.state();
+        eprintln!("{name}: PLAYING, duration {:?}", st.duration);
+        assert!(st.duration.is_some_and(|d| (d - 52.0).abs() < 2.0), "{name}: wrong video? {:?}", st.duration);
+        std::thread::sleep(Duration::from_secs(3));
+        l.pause();
+        assert!(wait(&l, "PAUSED", 10), "{name}: pause did not take: {:?}", l.state());
+        eprintln!("{name}: PAUSED at {:.1}s", l.state().current_time);
+        l.seek(30.0);
+        l.play();
+        assert!(wait(&l, "PLAYING", 12), "{name}: did not resume after seek: {:?}", l.state());
+        std::thread::sleep(Duration::from_secs(3));
+        let t = l.state().current_time;
+        eprintln!("{name}: resumed, now at {t:.1}s");
+        assert!(t >= 28.0, "{name}: seek to 30 s did not land: {t}");
+        Box::new(l).stop();
+        eprintln!("{name}: stopped; its YouTube app was closed");
+    }
+}

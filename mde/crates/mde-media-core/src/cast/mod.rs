@@ -3,6 +3,7 @@
 pub mod chromecast;
 pub mod mdns;
 pub mod serve;
+pub mod youtube;
 
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
