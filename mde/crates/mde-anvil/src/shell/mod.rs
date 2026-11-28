@@ -516,6 +516,31 @@ fn place_new_window(
     space.map_element(window.clone(), (x, y), activate);
 }
 
+/// Surfaces that currently hold an idle inhibitor (`zwp_idle_inhibit_manager_v1`, W738).
+static IDLE_INHIBITORS: std::sync::Mutex<Vec<WlSurface>> = std::sync::Mutex::new(Vec::new());
+
+pub fn idle_inhibit_add(surface: WlSurface) {
+    if let Ok(mut v) = IDLE_INHIBITORS.lock() {
+        if !v.contains(&surface) {
+            v.push(surface);
+        }
+    }
+}
+
+pub fn idle_inhibit_remove(surface: &WlSurface) {
+    if let Ok(mut v) = IDLE_INHIBITORS.lock() {
+        v.retain(|s| s != surface);
+    }
+}
+
+/// Does this window's surface hold an inhibitor? Dead surfaces are dropped on the way.
+fn window_inhibits_idle(window: &WindowElement) -> bool {
+    let Some(surface) = window.wl_surface() else { return false };
+    let Ok(mut v) = IDLE_INHIBITORS.lock() else { return false };
+    v.retain(|s| s.is_alive());
+    v.iter().any(|s| s == surface.as_ref())
+}
+
 fn window_publish_fields(window: &WindowElement) -> Option<(String, String, bool)> {
     let surface = window.wl_surface()?;
     Some(with_states(surface.as_ref(), |states| {
@@ -569,6 +594,7 @@ pub fn publish_window_list(
             app_id,
             fullscreen,
             workspace: ws,
+            idle_inhibit: window_inhibits_idle(&window),
         });
     }
     let snapshot = mde_protocol::WindowsSnapshot {

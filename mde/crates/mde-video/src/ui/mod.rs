@@ -77,6 +77,8 @@ pub struct App {
     pub settings_unlocked: std::cell::Cell<bool>,
     /// Automatic reconnect attempts used for the current playback (reset once it plays again).
     pub net_retries: std::cell::Cell<u32>,
+    /// Cookie of the active idle inhibit (0 = none): the screen must not lock while a video plays.
+    pub idle_cookie: std::cell::Cell<u32>,
 }
 
 /// Run blocking work off the UI thread, then hand the result back on it.
@@ -89,6 +91,19 @@ pub fn bg<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static, done: im
 }
 
 impl App {
+    /// Keep the session awake exactly while video is playing here (windowed, PiP or fullscreen).
+    /// GTK uses the compositor's idle-inhibit protocol, or the desktop portal when it lacks one.
+    pub fn set_idle_inhibit(&self, on: bool) {
+        let Some(gapp) = self.window.application() else { return };
+        let cookie = self.idle_cookie.get();
+        if on && cookie == 0 {
+            self.idle_cookie.set(gapp.inhibit(Some(&self.window), gtk::ApplicationInhibitFlags::IDLE, Some("Playing a video")));
+        } else if !on && cookie != 0 {
+            gapp.uninhibit(cookie);
+            self.idle_cookie.set(0);
+        }
+    }
+
     pub fn toast(&self, msg: &str) {
         self.toasts.add_toast(adw::Toast::new(msg));
     }
@@ -189,6 +204,7 @@ fn build(app: &adw::Application) {
         tuning_nudged: std::cell::Cell::new(false),
         settings_unlocked: std::cell::Cell::new(false),
         net_retries: std::cell::Cell::new(0),
+        idle_cookie: std::cell::Cell::new(0),
     });
 
     remote::start(&state);

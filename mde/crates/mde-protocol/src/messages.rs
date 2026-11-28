@@ -434,6 +434,9 @@ pub struct WindowInfo {
     pub app_id: String,
     pub fullscreen: bool,
     pub workspace: usize,
+    /// The client holds a `zwp_idle_inhibitor_v1` on this window (a video player, a presentation…).
+    #[serde(default)]
+    pub idle_inhibit: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

@@ -2949,7 +2949,7 @@ Opened **2026-11-28** from the request to build a "Video Neighbourhood Applicati
 #### W734 — Idle-inhibit while playing (v1-full)
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | verify — 2026-11-28, partial. The player keeps the session awake exactly while video plays locally (a tick-driven `Application::inhibit(IDLE)`, released on pause, stop, leaving and while casting), which GTK sends through the compositor's idle-inhibit protocol (W738) or the desktop portal. Builds; **not verified against a real idle timeout** (needs the new compositor running and a 60 s lock setting) |
 | **Depends** | W738 |
 | **Do** | Fullscreen is already covered by `mde-shell` (`idle_inhibited = any fullscreen`). For windowed and PiP playback, create a `zwp_idle_inhibitor_v1` on the video surface while state is Playing (GTK: `gtk::Application::inhibit(window, IDLE)` maps to the portal or protocol; if that doesn't reach `mde-anvil`, use `wayland-client` directly via `gdk4-wayland` `wl_surface`). Release on pause, stop and window hide. |
 | **Accept** | With `idle_lock_seconds=60`, a 3-minute windowed playback does not lock; pausing for > 60 s does. |
@@ -2981,7 +2981,7 @@ Opened **2026-11-28** from the request to build a "Video Neighbourhood Applicati
 #### W738 — `zwp_idle_inhibit_manager_v1` in `mde-anvil` (v1-full)
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | verify — 2026-11-28, partial. `mde-anvil` now offers `zwp_idle_inhibit_manager_v1` (smithay `IdleInhibitManagerState`, handler records inhibiting surfaces; dead ones are dropped), publishes `idle_inhibit` per window in the windows snapshot (new `#[serde(default)]` field on `mde_protocol::WindowInfo`), and `mde-shell` ORs it with fullscreen for its idle lock. Anvil, shell and protocol build and the protocol tests pass. **Not run on a live compositor**: the running session still has the old anvil, so `wayland-info` / a real windowed video were not checked |
 | **Depends** | — |
 | **Do** | Add smithay `IdleInhibitManagerState` + `IdleInhibitHandler` in `mde-anvil` (`state.rs`). Track inhibiting surfaces that are mapped and visible; expose `idle_inhibited` in the window snapshot that `mde-shell` reads (alongside `fullscreen`), and make `mde-shell/src/main.rs:1961` OR them together. |
 | **Accept** | `wayland-info` lists the global; mpv/Firefox video in a window also stops idle-lock (bonus beyond Video). |

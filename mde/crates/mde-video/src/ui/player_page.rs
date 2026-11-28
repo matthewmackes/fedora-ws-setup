@@ -537,6 +537,8 @@ fn tick(app: &Rc<App>, v: &Rc<PlayerView>) {
     if tick_cast(app, v) {
         return;
     }
+    // Awake while (and only while) playing locally.
+    app.set_idle_inhibit(app.player.state() == PlayState::Playing && v.cast.borrow().is_none());
     for ev in app.player.poll_events() {
         match ev {
             PlayerEvent::State(PlayState::Paused) => on_paused(app, v),
@@ -995,6 +997,7 @@ fn send_pending(be: &nv::backend::JellyfinVideo, r: &PendingReport) -> anyhow::R
 
 /// Report stop + watched state for the current playback and clear it. `halt` also stops the pipeline.
 fn finish_playback(app: &Rc<App>, halt: bool) {
+    app.set_idle_inhibit(false);
     let Some(v) = app.player_view.borrow().clone() else { return };
     // Never leave the TV playing after the user has left the player.
     if halt || v.cast.borrow().is_some() {

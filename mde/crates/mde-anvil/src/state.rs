@@ -20,7 +20,7 @@ use smithay::{
     delegate_input_method_manager, delegate_keyboard_shortcuts_inhibit, delegate_layer_shell,
     delegate_output, delegate_pointer_constraints, delegate_pointer_gestures, delegate_presentation,
     delegate_primary_selection, delegate_relative_pointer, delegate_seat, delegate_security_context,
-    delegate_shm, delegate_tablet_manager, delegate_text_input_manager, delegate_viewporter,
+    delegate_idle_inhibit, delegate_shm, delegate_tablet_manager, delegate_text_input_manager, delegate_viewporter,
     delegate_virtual_keyboard_manager, delegate_xdg_activation, delegate_xdg_decoration,
     delegate_xdg_shell,
     desktop::{
@@ -90,6 +90,7 @@ use smithay::{
         tablet_manager::{TabletManagerState, TabletSeatHandler},
         text_input::TextInputManagerState,
         viewporter::ViewporterState,
+        idle_inhibit::{IdleInhibitHandler, IdleInhibitManagerState},
         virtual_keyboard::VirtualKeyboardManagerState,
         xdg_activation::{
             XdgActivationHandler, XdgActivationState, XdgActivationToken, XdgActivationTokenData,
@@ -160,6 +161,8 @@ pub struct AnvilState<BackendData: Backend + 'static> {
     /// wlr-screencopy for xdg-desktop-portal-wlr (W449).
     pub screencopy_state: crate::screencopy::ScreencopyState,
     pub viewporter_state: ViewporterState,
+    /// Keeps the `zwp_idle_inhibit_manager_v1` global alive.
+    pub idle_inhibit_state: IdleInhibitManagerState,
     pub xdg_activation_state: XdgActivationState,
     pub xdg_decoration_state: XdgDecorationState,
     pub xdg_shell_state: XdgShellState,
@@ -418,6 +421,17 @@ delegate_pointer_constraints!(@<BackendData: Backend + 'static> AnvilState<Backe
 
 delegate_viewporter!(@<BackendData: Backend + 'static> AnvilState<BackendData>);
 
+impl<BackendData: Backend> IdleInhibitHandler for AnvilState<BackendData> {
+    fn inhibit(&mut self, surface: smithay::reexports::wayland_server::protocol::wl_surface::WlSurface) {
+        crate::shell::idle_inhibit_add(surface);
+    }
+
+    fn uninhibit(&mut self, surface: smithay::reexports::wayland_server::protocol::wl_surface::WlSurface) {
+        crate::shell::idle_inhibit_remove(&surface);
+    }
+}
+delegate_idle_inhibit!(@<BackendData: Backend + 'static> AnvilState<BackendData>);
+
 impl<BackendData: Backend> XdgActivationHandler for AnvilState<BackendData> {
     fn activation_state(&mut self) -> &mut XdgActivationState {
         &mut self.xdg_activation_state
@@ -647,6 +661,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
         let shm_state = ShmState::new::<Self>(&dh, vec![]);
         let screencopy_state = crate::screencopy::ScreencopyState::new::<Self>(&dh);
         let viewporter_state = ViewporterState::new::<Self>(&dh);
+        let idle_inhibit_state = IdleInhibitManagerState::new::<Self>(&dh);
         let xdg_activation_state = XdgActivationState::new::<Self>(&dh);
         let xdg_decoration_state = XdgDecorationState::new::<Self>(&dh);
         let xdg_shell_state = XdgShellState::new::<Self>(&dh);
@@ -716,6 +731,7 @@ impl<BackendData: Backend + 'static> AnvilState<BackendData> {
             shm_state,
             screencopy_state,
             viewporter_state,
+            idle_inhibit_state,
             xdg_activation_state,
             xdg_decoration_state,
             xdg_shell_state,

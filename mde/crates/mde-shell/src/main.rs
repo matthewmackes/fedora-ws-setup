@@ -1958,7 +1958,8 @@ impl Shell {
     fn apply_windows_snapshot(&mut self, snap: mde_protocol::WindowsSnapshot) {
         self.desktop_active = snap.active;
         self.desktop_count = snap.count.max(1);
-        self.idle_inhibited = snap.windows.iter().any(|w| w.fullscreen);
+        // Fullscreen windows, and any window whose client holds a Wayland idle inhibitor (video players, W738).
+        self.idle_inhibited = snap.windows.iter().any(|w| w.fullscreen || w.idle_inhibit);
         self.windows = snap
             .windows
             .into_iter()
@@ -2002,8 +2003,10 @@ impl Shell {
         let windows = v.get("windows").and_then(|w| w.as_array());
         self.idle_inhibited = windows
             .map(|arr| {
-                arr.iter()
-                    .any(|w| w.get("fullscreen").and_then(|f| f.as_bool()).unwrap_or(false))
+                arr.iter().any(|w| {
+                    w.get("fullscreen").and_then(|f| f.as_bool()).unwrap_or(false)
+                        || w.get("idle_inhibit").and_then(|f| f.as_bool()).unwrap_or(false)
+                })
             })
             .unwrap_or(false);
         self.windows = windows
