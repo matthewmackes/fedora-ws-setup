@@ -123,6 +123,13 @@ pub fn prefer_hw_decoders() -> Vec<String> {
     }
     for f in gst::ElementFactory::factories_with_type(gst::ElementFactoryType::DECODER | gst::ElementFactoryType::MEDIA_VIDEO, gst::Rank::NONE) {
         let name = f.name().to_string();
+        // msdk*/qsv*/v4l2* factories exist and rank high on machines with no working runtime for them (here
+        // msdkh264dec fails with "Could not negotiate the stream" after linking, so decodebin never falls back and
+        // playback freezes with no audio). Only trust VA-API and NVDEC; push those others below software decoders.
+        if (name.starts_with("msdk") || name.starts_with("qsv") || name.starts_with("v4l2")) && name.contains("dec") && f.rank() > gst::Rank::NONE {
+            f.set_rank(gst::Rank::NONE);
+            continue;
+        }
         let hw = (name.starts_with("va") && name.ends_with("dec")) || (name.starts_with("nv") && name.ends_with("dec"));
         if hw && f.rank() < gst::Rank::PRIMARY + 10 {
             f.set_rank(gst::Rank::PRIMARY + 10);
@@ -735,6 +742,17 @@ fn glib_flags_value(v: &glib::Value) -> Option<u32> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn untrusted_hardware_decoders_rank_below_software() {
+        gst::init().unwrap();
+        prefer_hw_decoders();
+        for n in ["msdkh264dec", "msdkh265dec", "v4l2h264dec", "qsvh264dec"] {
+            if let Some(f) = gst::ElementFactory::find(n) {
+                assert_eq!(f.rank(), gst::Rank::NONE, "{n}");
+            }
+        }
+    }
+
     #[test]
     fn a_5_1_stream_is_folded_to_stereo_when_asked() {
         gst::init().unwrap();

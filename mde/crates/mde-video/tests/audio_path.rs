@@ -97,3 +97,21 @@ fn bisect_chain() {
         eprintln!("{:?} => {}", chain, try_chain(&f, &chain));
     }
 }
+
+#[test]
+#[ignore]
+fn real_sink_stream() {
+    gst::init().unwrap();
+    let f = std::env::var("NV_AUDIO_FILES").unwrap();
+    let v = gst::ElementFactory::make("fakesink").build().unwrap();
+    let p = Player::new(Some(v), None).unwrap();
+    p.set_uri(&format!("file://{f}"));
+    p.play().unwrap();
+    std::thread::sleep(std::time::Duration::from_secs(2));
+    let out = std::process::Command::new("wpctl").arg("status").output().unwrap();
+    eprintln!("{}", String::from_utf8_lossy(&out.stdout).lines().skip_while(|l| !l.contains("Streams")).take(8).collect::<Vec<_>>().join("\n"));
+    let bus = p.bus();
+    while let Some(m) = bus.pop() { if let gst::MessageView::Error(e) = m.view() { eprintln!("ERR {} {:?}", e.error(), e.debug()); } }
+    eprintln!("pos {}", p.position_secs());
+    p.stop();
+}
