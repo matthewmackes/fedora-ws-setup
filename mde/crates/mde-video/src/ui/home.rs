@@ -72,6 +72,12 @@ pub fn push_home(app: &Rc<App>) {
         Some("youtube") => y2.ensure_loaded(),
         _ => {}
     });
+    // Developer hook (debug builds only): NV_DEV_DLNA=1 opens the DLNA server list.
+    #[cfg(debug_assertions)]
+    if std::env::var("NV_DEV_DLNA").is_ok() {
+        let a = app.clone();
+        glib::timeout_add_local_once(Duration::from_secs(3), move || super::dlna_page::push_servers(&a));
+    }
     // Developer hook (debug builds only): NV_DEV_DOWNLOADS=1 opens the Downloads page; =play plays the first one.
     #[cfg(debug_assertions)]
     if let Ok(mode) = std::env::var("NV_DEV_DOWNLOADS") {

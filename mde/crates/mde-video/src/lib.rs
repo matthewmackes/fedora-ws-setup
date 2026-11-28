@@ -2,6 +2,7 @@
 pub mod auth;
 pub mod backend;
 pub mod castctl;
+pub mod dlna;
 pub mod downloads;
 pub mod model;
 pub mod offline;

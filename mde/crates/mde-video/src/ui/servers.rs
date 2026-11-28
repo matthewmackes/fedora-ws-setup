@@ -50,6 +50,11 @@ pub fn push_servers(app: &Rc<App>) {
     let a = app.clone();
     offline_btn.connect_clicked(move |_| super::downloads_page::push_downloads(&a));
     header.pack_end(&offline_btn);
+    let dlna_btn = gtk::Button::with_label("DLNA");
+    dlna_btn.set_tooltip_text(Some("Browse DLNA / UPnP media servers (MiniDLNA, Plex, Serviio…)"));
+    let a = app.clone();
+    dlna_btn.connect_clicked(move |_| super::dlna_page::push_servers(&a));
+    header.pack_end(&dlna_btn);
     let tv = adw::ToolbarView::new();
     tv.add_top_bar(&header);
     tv.set_content(Some(&scroller));

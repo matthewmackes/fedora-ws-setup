@@ -712,3 +712,44 @@ fn download_interrupt_resume_and_list_offline() {
     eprintln!("download: {} MB, interrupted at {} KB, resumed to the exact size", size / 1_000_000, got / 1000);
     done(be);
 }
+
+/// READ-ONLY: find DLNA media servers on the LAN and browse the top level of each (Browse calls only).
+#[test]
+fn dlna_servers_are_found_and_browsable() {
+    use std::io::Read;
+    if std::env::var("NV_LIVE_DLNA").is_err() {
+        return eprintln!("skipped: NV_LIVE_DLNA not set");
+    }
+    let servers = nv::dlna::discover(std::time::Duration::from_secs(4));
+    assert!(!servers.is_empty(), "no DLNA media servers answered");
+    for s in &servers {
+        let (top, total) = nv::dlna::browse(s, "0", 0, 50).unwrap_or_else(|e| panic!("{}: {e:#}", s.name));
+        eprintln!("dlna: {:?} -> {} top-level entries ({} total), {} folders", s.name, top.len(), total, top.iter().filter(|e| e.is_container).count());
+        assert!(total as usize >= top.len() && !top.is_empty());
+        // walk down (breadth-first, at most 40 Browse calls) to a real video and prove its URL answers a range request
+        let mut queue = std::collections::VecDeque::from(vec![("0".to_string(), 0)]);
+        let (mut calls, mut found) = (0, None);
+        while let Some((oid, depth)) = queue.pop_front() {
+            if calls >= 40 || found.is_some() { break; }
+            calls += 1;
+            let Ok((kids, _)) = nv::dlna::browse(s, &oid, 0, 60) else { continue };
+            if let Some(v) = kids.iter().find(|k| k.is_video() && k.url.is_some()) { found = Some(v.clone()); break; }
+            if depth < 4 { for k in kids.iter().filter(|k| k.is_container) { queue.push_back((k.id.clone(), depth + 1)); } }
+        }
+        match found {
+            Some(v) => {
+                let r = ureq::get(v.url.as_ref().unwrap()).set("Range", "bytes=0-1023").call().expect("range request");
+                let mut got = Vec::new();
+                std::io::Read::read_to_end(&mut r.into_reader().take(1024), &mut got).unwrap();
+                eprintln!("dlna:   video {:?} ({:?}, {:?} s) answered a range request with {} bytes", v.title, v.mime, v.duration_secs, got.len());
+                assert!(got.len() > 0);
+            }
+            None => eprintln!("dlna:   no video found within 40 Browse calls on {:?}", s.name),
+        }
+        // go one level down into the first folder
+        if let Some(f) = top.iter().find(|e| e.is_container) {
+            let (kids, n) = nv::dlna::browse(s, &f.id, 0, 20).unwrap();
+            eprintln!("dlna:   folder {:?}: {} children, {} total, {} videos with urls", f.title, kids.len(), n, kids.iter().filter(|k| k.is_video() && k.url.is_some()).count());
+        }
+    }
+}

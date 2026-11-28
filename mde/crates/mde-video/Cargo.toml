@@ -15,6 +15,7 @@ name = "neighbourhood-video"
 path = "src/main.rs"
 
 [dependencies]
+roxmltree = "0.20"
 mde-media-core = { path = "../mde-media-core", features = ["gst", "mpris"] }
 anyhow = { workspace = true }
 serde = { workspace = true }

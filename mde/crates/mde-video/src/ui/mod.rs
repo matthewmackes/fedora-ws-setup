@@ -1,6 +1,7 @@
 //! Application shell: window, navigation, shared state and async helpers.
 
 mod detail;
+mod dlna_page;
 mod downloads_page;
 mod home;
 mod library;

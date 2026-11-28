@@ -2780,7 +2780,7 @@ Opened **2026-11-28** from the request to build a "Video Neighbourhood Applicati
 #### W711 — DLNA/UPnP backend (v1-full)
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | verify — 2026-11-28, partial. `dlna.rs`: SSDP discovery of media servers, ContentDirectory Browse (read-only) with paging, DIDL-Lite parsing (folders, video res, duration, size, resolution, art, caption URL); 4 unit tests. **Live-verified on this network:** found two servers (Plex DLNA and the fileserver's MiniDLNA), browsed their folders, and a real video URL from each answered a range request. UI: a DLNA button on the server picker → server list (screenshot) → folders → click a video to play it direct (not run through the player). Not done: the unified `VideoBackend` trait for DLNA (it is a separate browser, not merged with Jellyfin shelves/search), local resume, Home/search integration |
 | **Depends** | W710 |
 | **Do** | `backend/dlna.rs`: reuse core SSDP discovery (move from cast), and also accept DLNA hosts from NN `ListDiscovered`; `ContentDirectory:1#Browse` (BrowseDirectChildren, paging via `StartingIndex/RequestedCount`); parse DIDL-Lite (`dc:title`, `upnp:class`, `res@protocolInfo`, `res@duration`, `res@resolution`, `upnp:albumArtURI`, `sec:CaptionInfoEx` subtitles). Map to `Item` (`Video`/`Movie`). Unsupported trait methods return empty or "not supported", and the UI hides those affordances. Playback is always Direct. Local history provides resume. |
 | **Accept** | Browses and plays from MiniDLNA (`dnf install minidlna` on a test box, or the fixture host). |
