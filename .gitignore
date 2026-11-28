@@ -19,3 +19,4 @@ venv/
 *.swp
 *~
 .DS_Store
+mde/crates/target-music

@@ -339,7 +339,13 @@ impl Lb {
                 }
             }
             "search" => self.run_search(app, rest),
-            "launch" => self.osd.show(OsdModel::Toast("Open Neighbourhood Music from the desktop for now".into()), self.now_ms()),
+            "launch" => {
+                let msg = match nv::lb::launch::launch(&format!("launch:{rest}")) {
+                    Ok(()) => "Opening Neighbourhood Music…".to_string(),
+                    Err(e) => e,
+                };
+                self.osd.show(OsdModel::Toast(msg), self.now_ms());
+            }
             "record" => self.osd.show(OsdModel::Toast("Recording is set from the server's guide".into()), self.now_ms()),
             "options" => self.open_options(app),
             "opt" => self.apply_option(app, rest),

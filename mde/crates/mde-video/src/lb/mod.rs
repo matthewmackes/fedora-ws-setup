@@ -8,6 +8,7 @@ pub mod bookmarks;
 pub mod guide_src;
 pub mod home;
 pub mod input;
+pub mod launch;
 pub mod mode;
 pub mod options;
 pub mod phone;
