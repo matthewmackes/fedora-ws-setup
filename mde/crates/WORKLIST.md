@@ -3041,7 +3041,7 @@ Opened **2026-11-28** from the request to build a "Video Neighbourhood Applicati
 #### W745 — Accessibility pass (v1-full)
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | verify — 2026-11-28, partial. Every card has a screen-reader label ("Sintel, 2010, movie, 52% watched", live/watched/My List included; tested); hero rotation and zoom honour Reduce motion and the desktop animation setting. **Not done:** Orca not run, accessible labels on the player controls, high-contrast focus ring, scrim contrast check |
 | **Depends** | W720, W740 |
 | **Do** | `gtk::Accessible` labels and roles on every card and control (e.g. "Sintel, 2010, movie, 52% watched"); full keyboard reach (W742/W744); honour `gtk-enable-animations=false` and a "Reduce motion" setting (disables hero rotation, card scaling, W726, W784); high-contrast focus ring; subtitle size presets in W751; minimum 4.5:1 text contrast on scrims (use core `scrim_contrast`). |
 | **Accept** | Orca reads Home shelves and player controls meaningfully; with reduced motion on, nothing animates except the video. |
@@ -3201,7 +3201,7 @@ Opened **2026-11-28** from the request to build a "Video Neighbourhood Applicati
 #### W772 — Music Videos library (v1-full)
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | verify — 2026-11-28, partial. Music-video libraries appear in Browse (typed as music videos) and in the Home "Recently added" shelves like any video library; no per-artist grouping or artist pages. **This server has no music-video library, so none of it could be run** |
 | **Depends** | W721 |
 | **Do** | Music Videos library type: grid by artist, artist pages, a Home shelf. |
 | **Accept** | A fixture music-videos library browses and plays. |
@@ -3293,7 +3293,7 @@ Opened **2026-11-28** from the request to build a "Video Neighbourhood Applicati
 #### W784 — Hero backdrop motion (v1-full)
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | verify — 2026-11-28. Hero backdrop zooms 1.0 → 1.06 over 20 s (CSS transform + transition, restarted for each rotation, clipped to the hero); off with Reduce motion or when the desktop disables animations. Screenshots 2 s apart show the slow drift (0.2 % of pixels changed). Not done: alternating pan direction, detail-page backdrop, CPU measurement |
 | **Depends** | W720, W745 |
 | **Do** | Slow Ken Burns pan/zoom (1.0 → 1.06 over 20 s, alternating direction) on hero and detail backdrops, reusing the approach from the W650–W699 motion work in Music; crossfade between hero items; disabled by reduced motion. |
 | **Accept** | Smooth at 60 fps with < 3% CPU. |

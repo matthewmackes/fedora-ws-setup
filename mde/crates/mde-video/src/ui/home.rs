@@ -233,11 +233,30 @@ fn load(app: &Rc<App>, body: &gtk::Box) {
 }
 
 /// Rotating billboard: backdrop, title, meta, Play / More info. Pauses on hover.
+/// Slow 20 s zoom (1.0 → 1.06) on a backdrop; restarts for each new picture. Off with reduced motion or
+/// when the desktop has animations disabled.
+pub fn restart_slow_zoom(pic: &impl IsA<gtk::Widget>, app: &Rc<App>) {
+    pic.remove_css_class("nv-kb-run");
+    let animations = gtk::Settings::default().map(|s| s.is_gtk_enable_animations()).unwrap_or(true);
+    if app.settings.borrow().reduced_motion || !animations {
+        return;
+    }
+    let weak = pic.downgrade();
+    // A beat later, so the class removal above is rendered first and the zoom starts from 1.0.
+    glib::timeout_add_local_once(Duration::from_millis(60), move || {
+        if let Some(w) = weak.upgrade() {
+            w.add_css_class("nv-kb-run");
+        }
+    });
+}
+
 fn hero(app: &Rc<App>, items: Vec<Item>) -> gtk::Overlay {
     let overlay = gtk::Overlay::new();
     overlay.add_css_class("nv-hero");
     let backdrop = widgets::art_picture(-1, 420);
     backdrop.set_hexpand(true);
+    backdrop.add_css_class("nv-kb");
+    overlay.set_overflow(gtk::Overflow::Hidden);
     overlay.set_child(Some(&backdrop));
     let scrim = gtk::Box::new(gtk::Orientation::Vertical, 0);
     scrim.add_css_class("nv-hero-scrim");
@@ -282,6 +301,7 @@ fn hero(app: &Rc<App>, items: Vec<Item>) -> gtk::Overlay {
             if let Some(a) = app.backend() {
                 widgets::load_art(a.be.image_url_for(it, "Backdrop", 720).or_else(|| a.be.image_url_for(it, "Primary", 720)), &backdrop);
             }
+            restart_slow_zoom(&backdrop, &app);
         })
     };
     show(0);

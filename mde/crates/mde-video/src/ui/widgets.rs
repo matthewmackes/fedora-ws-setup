@@ -55,6 +55,38 @@ pub fn chip(text: &str) -> gtk::Label {
 }
 
 /// "2013 · PG-13 · 1h 52m" style line.
+/// What a screen reader says for a card: "Sintel, 2010, movie, 52% watched".
+pub fn accessible_description(it: &Item) -> String {
+    let kind = match it.kind {
+        ItemKind::Movie => "movie",
+        ItemKind::Series => "series",
+        ItemKind::Episode => "episode",
+        ItemKind::MusicVideo => "music video",
+        ItemKind::Channel => "live channel",
+        ItemKind::Program => "programme",
+        ItemKind::YouTube => "YouTube video",
+        ItemKind::Collection => "collection",
+        _ => "video",
+    };
+    let mut parts = vec![it.display_title()];
+    if let Some(y) = it.year {
+        parts.push(y.to_string());
+    }
+    parts.push(kind.to_string());
+    if it.live {
+        parts.push("live now".into());
+    }
+    if it.played {
+        parts.push("watched".into());
+    } else if let Some(p) = it.progress() {
+        parts.push(format!("{}% watched", (p * 100.0).round() as u32));
+    }
+    if it.favourite {
+        parts.push("in My List".into());
+    }
+    parts.join(", ")
+}
+
 pub fn meta_line(it: &Item) -> String {
     let mut parts: Vec<String> = Vec::new();
     if let Some(y) = it.year {
@@ -131,6 +163,7 @@ pub fn card(app: &Rc<App>, it: &Item) -> gtk::Button {
     btn.add_css_class("flat");
     btn.add_css_class("nv-card");
     btn.set_tooltip_text(Some(&it.display_title()));
+    btn.update_property(&[gtk::accessible::Property::Label(&accessible_description(it))]);
     let (app2, it2) = (app.clone(), it.clone());
     btn.connect_clicked(move |_| {
         // YouTube has no detail page: it plays straight away.
@@ -196,4 +229,22 @@ pub fn spinner_page(text: &str) -> gtk::Box {
 #[allow(dead_code)]
 pub fn idle(f: impl FnOnce() + 'static) {
     glib::idle_add_local_once(f);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cards_are_described_for_screen_readers() {
+        let mut it = Item { title: "Sintel".into(), kind: ItemKind::Movie, year: Some(2010), runtime_secs: Some(200), resume_secs: 104, ..Default::default() };
+        assert_eq!(accessible_description(&it), "Sintel, 2010, movie, 52% watched");
+        it.played = true;
+        it.favourite = true;
+        assert_eq!(accessible_description(&it), "Sintel, 2010, movie, watched, in My List");
+        let ch = Item { title: "Movies 24/7".into(), kind: ItemKind::Channel, live: true, ..Default::default() };
+        assert_eq!(accessible_description(&ch), "Movies 24/7, live channel, live now");
+        let ep = Item { title: "Pilot".into(), kind: ItemKind::Episode, series_name: Some("Show".into()), season_number: Some(1), episode_number: Some(2), ..Default::default() };
+        assert_eq!(accessible_description(&ep), "Show — S1E2 · Pilot, episode");
+    }
 }
