@@ -4,5 +4,7 @@ fn main() -> gtk4::glib::ExitCode {
     tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")))
         .init();
+    // An app-managed yt-dlp (from the one-click update) is preferred over the system one.
+    mde_media_core::ytdlp::set_local_dir(nv::ytupkeep::local_dir());
     ui::run()
 }

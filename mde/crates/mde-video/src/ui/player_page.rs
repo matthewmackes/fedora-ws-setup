@@ -911,6 +911,16 @@ fn finish_playback(app: &Rc<App>, halt: bool) {
             }
         }
     }
+    // YouTube has no server to remember where we were: keep it locally.
+    let yt = v.pb.borrow().as_ref().filter(|p| p.item.backend_id == nv::youtube::BACKEND_ID && !is_live(&p.item)).map(|p| p.item.id.clone());
+    if let (Some(item_id), Some(vid)) = (yt.as_ref(), yt.as_deref().and_then(nv::youtube::video_id)) {
+        let _ = item_id;
+        if dur > 0.0 && pos > 0.0 {
+            let mut store = nv::ytresume::Store::load(&nv::ytresume::path());
+            store.record(vid, pos as u64, dur as u64, chrono::Utc::now().timestamp());
+            let _ = store.save(&nv::ytresume::path());
+        }
+    }
     v.pb.borrow_mut().take();
     v.generation.set(v.generation.get() + 1);
     if halt {
@@ -1194,7 +1204,13 @@ pub fn start_youtube(app: &Rc<App>, item: &Item) {
     let policy = nv::youtube::HwPolicy::from_caps(&app.caps, app.settings.borrow().youtube_cap);
     let (cache, it) = (app.yt_cache.clone(), item.clone());
     let sponsorblock = app.settings.borrow().sponsorblock;
-    app.toast("Getting the video from YouTube…");
+    // Local resume: pick up where this video was left.
+    let resume = nv::youtube::video_id(&item.id).and_then(|id| nv::ytresume::Store::load(&nv::ytresume::path()).resume_at(id)).unwrap_or(0);
+    if resume > 0 {
+        app.toast(&format!("Resuming at {}", session::format_clock(resume)));
+    } else {
+        app.toast("Getting the video from YouTube…");
+    }
     let (app2, item2) = (app.clone(), item.clone());
     bg(move || {
         let plan = nv::youtube::plan(&cache, &it, &PlayOpts::default(), &policy).map_err(|e| format!("{e:#}"))?;
@@ -1206,8 +1222,30 @@ pub fn start_youtube(app: &Rc<App>, item: &Item) {
         };
         Ok::<_, String>((plan, segs))
     }, move |res| match res {
-        Ok((plan, segs)) => begin(&app2, item2, plan, segs, 0, false),
+        Ok((plan, segs)) => begin(&app2, item2, plan, segs, resume, false),
+        Err(e) if e.contains("yt-dlp needs updating") => {
+            // YouTube changed: offer the fix right where it is needed.
+            let a3 = app2.clone();
+            app2.toast_action("YouTube changed and yt-dlp needs updating.", "Update now", move || update_ytdlp(&a3));
+        }
         Err(e) => app2.toast(&e),
+    });
+}
+
+/// One-click, user-level, checksum-verified yt-dlp update.
+pub fn update_ytdlp(app: &Rc<App>) {
+    app.toast("Updating yt-dlp…");
+    let app2 = app.clone();
+    bg(move || {
+        let rel = nv::ytupkeep::latest().map_err(|e| format!("{e:#}"))?;
+        let bin = nv::ytupkeep::install(&rel, &nv::ytupkeep::local_dir()).map_err(|e| format!("{e:#}"))?;
+        Ok::<_, String>((rel.tag, nv::ytupkeep::version_of(&bin)))
+    }, move |res| match res {
+        Ok((tag, v)) => {
+            app2.yt_cache.forget_all();
+            app2.toast(&format!("yt-dlp updated to {}. Try the video again.", v.unwrap_or(tag)));
+        }
+        Err(e) => app2.toast(&format!("Could not update yt-dlp: {e}")),
     });
 }
 
@@ -1418,6 +1456,33 @@ pub fn settings_dialog(app: &Rc<App>) {
     yt_g.set_title("YouTube");
     yt_g.add(&sw("Show the YouTube tab", "Contacts YouTube only when you open the tab or search. Restart to apply", app.settings.borrow().youtube_enabled, Box::new(|a, v| a.settings.borrow_mut().youtube_enabled = v)));
     yt_g.add(&sw("Refresh subscriptions in the background", "Fetches your channels' public feeds at startup so the feed is ready. Uses no cookies and no account", app.settings.borrow().youtube_preload, Box::new(|a, v| a.settings.borrow_mut().youtube_preload = v)));
+    let upd = adw::ActionRow::new();
+    upd.set_title("yt-dlp");
+    upd.set_subtitle(&format!("Installed: {}", nv::youtube::version().unwrap_or_else(|| "not found".into())));
+    let ub = gtk::Button::with_label("Check and update");
+    ub.set_valign(gtk::Align::Center);
+    let a = app.clone();
+    ub.connect_clicked(move |b| {
+        b.set_sensitive(false);
+        let (a2, b2) = (a.clone(), b.clone());
+        bg(|| {
+            let rel = nv::ytupkeep::latest().map_err(|e| format!("{e:#}"))?;
+            let have = nv::youtube::version().unwrap_or_default();
+            Ok::<_, String>((nv::ytupkeep::is_older(&have, &rel.tag), rel.tag, have))
+        }, move |res| {
+            b2.set_sensitive(true);
+            match res {
+                Ok((true, tag, have)) => {
+                    let a3 = a2.clone();
+                    a2.toast_action(&format!("yt-dlp {tag} is available (you have {have})."), "Update", move || update_ytdlp(&a3));
+                }
+                Ok((false, _, have)) => a2.toast(&format!("yt-dlp {have} is up to date")),
+                Err(e) => a2.toast(&format!("Could not check: {e}")),
+            }
+        });
+    });
+    upd.add_suffix(&ub);
+    yt_g.add(&upd);
     yt_g.add(&sw("SponsorBlock", "Skip sponsor segments automatically (with Undo) and offer Skip for intros and outros. Only a 4-character hash of the video id is sent", app.settings.borrow().sponsorblock, Box::new(|a, v| a.settings.borrow_mut().sponsorblock = v)));
     page.add(&yt_g);
 

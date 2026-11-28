@@ -497,3 +497,43 @@ fn a_channel_handle_resolves_to_a_channel_id() {
     let entries = nv::ytfeed::fetch_channel(&c.id).expect("its public feed");
     assert!(!entries.is_empty(), "the resolved id works with the RSS feed");
 }
+
+/// Needs the network: opt in with NV_LIVE_YTDLP_UPDATE=1. Downloads the real latest yt-dlp (~35 MB) into a
+/// TEMP dir only, verifies its published checksum and runs it. Never touches the installed yt-dlp.
+#[test]
+fn ytdlp_update_downloads_verifies_and_runs() {
+    if std::env::var("NV_LIVE_YTDLP_UPDATE").is_err() {
+        return eprintln!("skipped: NV_LIVE_YTDLP_UPDATE not set");
+    }
+    use nv::ytupkeep::*;
+    let rel = latest().expect("latest release");
+    let dir = std::env::temp_dir().join(format!("nv-ytdlp-test-{}", std::process::id()));
+    let bin = install(&rel, &dir).expect("install (checksum verified)");
+    let v = version_of(&bin).expect("the downloaded binary runs");
+    eprintln!("ytdlp: latest release {} installed to a temp dir, runs as {v}", rel.tag);
+    assert!(!is_older(&v, &rel.tag), "the installed version should be the release");
+    assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&bin).unwrap().permissions()) & 0o777, 0o755);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+/// Needs the network, yt-dlp and ffmpeg: opt in with NV_LIVE_YOUTUBE=1. Downloads a short Creative-Commons
+/// video into a TEMP dir, then checks that it is a real MP4 with video + audio streams.
+#[test]
+fn a_youtube_video_downloads_as_one_playable_mp4() {
+    if std::env::var("NV_LIVE_YOUTUBE").is_err() {
+        return eprintln!("skipped: NV_LIVE_YOUTUBE not set");
+    }
+    use nv::youtube::*;
+    let policy = HwPolicy::from_caps(&nv::profile::Capabilities::probe(), 480); // small, fast
+    let r = resolve(&ResolveCache::default(), "HOfdboHvshg", &policy).unwrap_or_else(|e| panic!("{}", e.message()));
+    let dir = std::env::temp_dir().join(format!("nv-ytdl-test-{}", std::process::id()));
+    let mut last = 0.0f32;
+    let path = nv::ytdownload::download("HOfdboHvshg", &r.choice, &r.info.title, &dir, |p| last = p, || false).expect("download");
+    eprintln!("download: {} ({} bytes), last progress {last:.0}%", path.file_name().unwrap().to_string_lossy(), std::fs::metadata(&path).unwrap().len());
+    assert!(path.extension().is_some_and(|e| e == "mp4"));
+    let probe = std::process::Command::new("ffprobe").args(["-v", "error", "-show_entries", "stream=codec_type", "-of", "csv=p=0"]).arg(&path).output().unwrap();
+    let streams = String::from_utf8_lossy(&probe.stdout).to_string();
+    assert!(streams.contains("video") && streams.contains("audio"), "expected both streams, got {streams:?}");
+    assert!(last > 50.0, "progress was reported: {last}");
+    let _ = std::fs::remove_dir_all(dir);
+}

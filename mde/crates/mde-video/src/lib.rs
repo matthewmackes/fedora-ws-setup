@@ -18,4 +18,7 @@ pub mod tuning;
 pub mod unify;
 pub mod youtube;
 pub mod ytaccount;
+pub mod ytdownload;
 pub mod ytfeed;
+pub mod ytresume;
+pub mod ytupkeep;

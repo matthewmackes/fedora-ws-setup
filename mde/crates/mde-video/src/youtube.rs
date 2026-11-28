@@ -156,6 +156,11 @@ impl ResolveCache {
     pub fn forget(&self, video_id: &str) {
         self.map.lock().retain(|(v, _), _| v != video_id);
     }
+
+    /// Drop everything (after a yt-dlp update, old results may be stale).
+    pub fn forget_all(&self) {
+        self.map.lock().clear();
+    }
 }
 
 /// Why yt-dlp failed, in words a person can act on.
