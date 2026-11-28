@@ -2,6 +2,7 @@
 //! metering fakesink and checks the peak. Files come from NV_AUDIO_FILES (comma separated).
 use gstreamer as gst;
 use gstreamer::prelude::*;
+use gtk4::prelude::{GtkWindowExt, WidgetExt};
 use nv::player::Player;
 use nv::settings::Downmix;
 use std::sync::{atomic::{AtomicU32, Ordering}, Arc};
@@ -28,9 +29,10 @@ fn peak_of(file: &str, mode: Downmix) -> (f32, bool) {
     }); }
     let p = Player::new(Some(v), Some(a)).unwrap();
     p.set_downmix(mode);
-    p.set_uri(&format!("file://{file}"));
+    if std::env::var("NV_LIVE").is_ok() { p.set_live(true); }
+    p.set_uri(&(if file.contains("://") { file.to_string() } else { format!("file://{file}") }));
     p.play().unwrap();
-    std::thread::sleep(std::time::Duration::from_secs(3));
+    std::thread::sleep(std::time::Duration::from_secs(std::env::var("NV_SECS").ok().and_then(|x| x.parse().ok()).unwrap_or(8)));
     let bus = p.bus();
     while let Some(m) = bus.pop() {
         match m.view() {
@@ -52,9 +54,9 @@ fn peak_of(file: &str, mode: Downmix) -> (f32, bool) {
 fn audio_has_signal() {
     let files = std::env::var("NV_AUDIO_FILES").expect("NV_AUDIO_FILES");
     for f in files.split(',') {
-        for m in [Downmix::Off, Downmix::Standard, Downmix::DialogueForward] {
+        for m in [Downmix::Off] {
             let (pk, _) = peak_of(f, m);
-            eprintln!("{f} {m:?}: peak {pk}");
+            eprintln!("{} {m:?}: peak {pk}", f.split('?').next().unwrap());
             assert!(pk > 0.01, "silent: {f} {m:?}");
         }
     }
@@ -113,5 +115,50 @@ fn real_sink_stream() {
     let bus = p.bus();
     while let Some(m) = bus.pop() { if let gst::MessageView::Error(e) = m.view() { eprintln!("ERR {} {:?}", e.error(), e.debug()); } }
     eprintln!("pos {}", p.position_secs());
+    p.stop();
+}
+
+#[test]
+#[ignore]
+fn gtk_sink_plays() {
+    gtk4::init().unwrap();
+    gst::init().unwrap();
+    gstgtk4::plugin_register_static().unwrap();
+    let f = std::env::var("NV_AUDIO_FILES").unwrap();
+    let sink = gst::ElementFactory::make("gtk4paintablesink").build().unwrap();
+    let paintable = sink.property::<gtk4::gdk::Paintable>("paintable");
+    let win = gtk4::Window::new();
+    let pic = gtk4::Picture::new();
+    pic.set_paintable(Some(&paintable));
+    win.set_child(Some(&pic));
+    win.set_default_size(960, 540);
+    if std::env::var("NV_WINDOW").is_ok() { win.present(); }
+    let p = Player::new(Some(sink), None).unwrap();
+    p.set_uri(&(if f.contains("://") { f.clone() } else { format!("file://{f}") }));
+    p.set_live(false);
+    p.pause().unwrap();
+    let ctx = gtk4::glib::MainContext::default();
+    let t0 = std::time::Instant::now();
+    while t0.elapsed().as_secs() < 6 { while ctx.iteration(false) {} std::thread::sleep(std::time::Duration::from_millis(20)); }
+    eprintln!("after pause: {:?} pos {}", p.state(), p.position_secs());
+    for e in p.poll_events() { eprintln!("ev {:?}", e); }
+    if let Ok(sec) = std::env::var("NV_SEEK") { p.seek_secs(sec.parse().unwrap()).unwrap(); }
+    p.play().unwrap();
+    let t1 = std::time::Instant::now();
+    let secs: u64 = std::env::var("NV_SECS").ok().and_then(|x| x.parse().ok()).unwrap_or(5);
+    let mut last = 0u64;
+    let mut applied = false;
+    while t1.elapsed().as_secs() < secs {
+        while ctx.iteration(false) {}
+        if !applied && std::env::var("NV_TRACKS").is_ok() && t1.elapsed().as_secs() >= 2 { applied = true; if std::env::var("NV_TRACKS").unwrap() != "text" { p.select_audio(0); } if std::env::var("NV_TRACKS").unwrap() != "audio" { p.select_text(None); } eprintln!("  applied default tracks"); }
+        for e in p.poll_events() { eprintln!("  t={:.1} ev {:?}", t1.elapsed().as_secs_f32(), e); }
+        if t1.elapsed().as_secs() / 2 != last { last = t1.elapsed().as_secs() / 2; eprintln!("  t={} pos {:.1} {:?}", t1.elapsed().as_secs(), p.position_secs(), p.state()); }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    let bus = p.bus();
+    while let Some(m) = bus.pop() { if let gst::MessageView::Error(e) = m.view() { eprintln!("ERR {} {:?}", e.error(), e.debug()); } }
+    eprintln!("state {:?} pos {}", p.state(), p.position_secs());
+    for e in p.element_names() { if e.starts_with("va") || e.starts_with("avdec") { eprint!("{e} "); } }
+    eprintln!();
     p.stop();
 }

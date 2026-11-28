@@ -240,7 +240,16 @@ fn load(app: &Rc<App>, body: &gtk::Box) {
         // any other value is searched as a title.
         #[cfg(debug_assertions)]
         if let Ok(want) = std::env::var("NV_DEV_PLAY") {
-            if want == "1" {
+            if let Some(id) = want.strip_prefix("id:") {
+                // NV_DEV_PLAY=id:<item id> plays that exact item (episodes too); NV_DEV_START = resume seconds.
+                let start = std::env::var("NV_DEV_START").ok().and_then(|x| x.parse::<u64>().ok()).unwrap_or(0);
+                let (be, app2, id) = (app.backend().unwrap().be, app.clone(), id.to_string());
+                bg(move || be.item(&id).ok(), move |it| {
+                    if let Some(it) = it {
+                        super::detail::play_item(&app2, &it, Some(start));
+                    }
+                });
+            } else if want == "1" {
                 if let Some(m) = d.latest.iter().flat_map(|(_, v)| v.iter()).find(|i| i.kind == ItemKind::Movie) {
                     super::detail::play_item(&app, m, Some(0));
                 }

@@ -581,6 +581,7 @@ fn begin(app: &Rc<App>, item: Item, plan: PlaybackPlan, segments: Vec<Segment>, 
     let sub_pick = subs::pick_subtitle(&plan.subtitles, st.subtitle_mode, &st.subtitle_lang, audio_lang.as_deref());
     let sub = sub_pick.and_then(|i| plan.subtitles.iter().find(|s| s.index == i)).cloned();
 
+    tracing::info!("begin playback: {} via {:?} ({} audio / {} subtitle tracks) split={}", item.display_title(), plan.method, plan.audio.len(), plan.subtitles.len(), plan.audio_url.is_some());
     app.player.set_live(is_live(&item));
     // Services that serve video and audio separately (YouTube) use the two-source pipeline.
     match &plan.audio_url {
@@ -842,6 +843,7 @@ fn stats_text(app: &Rc<App>, v: &Rc<PlayerView>, pos: f64, dur: f64) -> String {
 }
 
 fn on_paused(app: &Rc<App>, v: &Rc<PlayerView>) {
+    tracing::info!("preroll reached (paused), engine ready");
     // Preroll done: jump to the resume point, then play.
     let start = {
         let mut pb = v.pb.borrow_mut();

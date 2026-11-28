@@ -121,8 +121,14 @@ pub fn prefer_hw_decoders() -> Vec<String> {
     if gst::init().is_err() {
         return raised;
     }
+    // NV_SW_DECODE=1: software decoding only (a diagnostic when a hardware path freezes the picture).
+    let sw_only = std::env::var_os("NV_SW_DECODE").is_some();
     for f in gst::ElementFactory::factories_with_type(gst::ElementFactoryType::DECODER | gst::ElementFactoryType::MEDIA_VIDEO, gst::Rank::NONE) {
         let name = f.name().to_string();
+        if sw_only && (name.starts_with("va") || name.starts_with("nv") || name.starts_with("msdk") || name.starts_with("qsv") || name.starts_with("v4l2")) && name.contains("dec") {
+            f.set_rank(gst::Rank::NONE);
+            continue;
+        }
         // msdk*/qsv*/v4l2* factories exist and rank high on machines with no working runtime for them (here
         // msdkh264dec fails with "Could not negotiate the stream" after linking, so decodebin never falls back and
         // playback freezes with no audio). Only trust VA-API and NVDEC; push those others below software decoders.
@@ -639,17 +645,16 @@ impl Player {
         self.pb().set_property("current-audio", i);
     }
 
-    /// `None` turns subtitles off.
+    /// `None` turns subtitles off. Never rewrite playbin `flags` while a stream is running: dropping the `text`
+    /// flag mid-playback reconfigures playsink and freezes the whole pipeline (audio and video stop; found with
+    /// tests/audio_path.rs). Deselect the text stream instead.
     pub fn select_text(&self, i: Option<i32>) {
         if self.is_split() || !self.is_legacy() {
             return;
         }
-        let flags = self.pb().property_value("flags");
-        let cur: u32 = flags.get::<u32>().ok().or_else(|| glib_flags_value(&flags)).unwrap_or(FLAGS);
-        let want = if i.is_some() { cur | 0x4 } else { cur & !0x4 };
-        self.pb().set_property_from_value("flags", &glib_flags(&self.pb(), want));
-        if let Some(i) = i {
-            self.pb().set_property("current-text", i);
+        match i {
+            Some(i) => self.pb().set_property("current-text", i),
+            None => self.pb().set_property("current-text", -1i32),
         }
     }
 
@@ -679,9 +684,11 @@ impl Player {
         while let Some(msg) = bus.pop() {
             use gst::MessageView as M;
             match msg.view() {
+                M::Warning(w) => tracing::warn!("player warning: {} ({})", w.error(), w.debug().unwrap_or_default()),
                 M::Eos(_) => out.push(PlayerEvent::Eos),
                 M::Error(e) => out.push(PlayerEvent::Error(format!("{} ({})", e.error(), e.debug().unwrap_or_default()))),
                 M::Buffering(b) => {
+                    tracing::debug!("player buffering {}%", b.percent());
                     // Two sources each report their own fill level: hold until ALL are full.
                     let key = msg.src().map(|x| x.name().to_string()).unwrap_or_default();
                     let p = {
@@ -698,6 +705,7 @@ impl Player {
                     out.push(PlayerEvent::Buffering(p));
                 }
                 M::StateChanged(s) if msg.src().map(|x| x == self.root().upcast_ref::<gst::Object>()).unwrap_or(false) => {
+                    tracing::info!("player state {:?} -> {:?}", s.old(), s.current());
                     out.push(PlayerEvent::State(match s.current() {
                         gst::State::Playing => PlayState::Playing,
                         gst::State::Paused => PlayState::Paused,
