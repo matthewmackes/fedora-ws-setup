@@ -152,7 +152,7 @@ fn gtk_sink_plays() {
         while ctx.iteration(false) {}
         if !applied && std::env::var("NV_TRACKS").is_ok() && t1.elapsed().as_secs() >= 2 { applied = true; if std::env::var("NV_TRACKS").unwrap() != "text" { p.select_audio(0); } if std::env::var("NV_TRACKS").unwrap() != "audio" { p.select_text(None); } eprintln!("  applied default tracks"); }
         for e in p.poll_events() { eprintln!("  t={:.1} ev {:?}", t1.elapsed().as_secs_f32(), e); }
-        if t1.elapsed().as_secs() / 2 != last { last = t1.elapsed().as_secs() / 2; eprintln!("  t={} pos {:.1} {:?}", t1.elapsed().as_secs(), p.position_secs(), p.state()); }
+        if t1.elapsed().as_secs() / 2 != last { last = t1.elapsed().as_secs() / 2; eprintln!("  t={} pos {:.1} {:?} {:?}", t1.elapsed().as_secs(), p.position_secs(), p.state(), p.live_stats()); }
         std::thread::sleep(std::time::Duration::from_millis(20));
     }
     let bus = p.bus();
@@ -230,5 +230,60 @@ fn pluto_soak() {
         if ms / 10000 >= next_print { next_print += 1; eprintln!("[{:>4.0}s] pos {:.1} {}", ms as f32 / 1000.0, p.position_secs(), h.badge()); }
     }
     eprintln!("RESULT stalls={} stalled_ms={}", h.stalls, h.stalled_ms);
+    p.stop();
+}
+
+#[test]
+#[ignore]
+fn pluto_dump_playlists() {
+    let now = chrono::Utc::now().timestamp();
+    let s = nv::pluto::start_session(now).unwrap();
+    let ch = s.channels().unwrap().into_iter().find(|c| c.stitched).unwrap();
+    let url = s.stream_url(&ch.id);
+    let get = |u: &str| ureq::get(u).set("User-Agent", "Mozilla/5.0 NeighbourhoodVideo/2026").call().unwrap().into_string().unwrap();
+    let mask = |t: &str| { let mut o = String::new(); for l in t.lines() { let l = if let Some(i) = l.find("jwt=") { format!("{}jwt=XXX", &l[..i]) } else { l.to_string() }; o.push_str(&l.chars().take(170).collect::<String>()); o.push('\n'); } o };
+    let m = get(&url);
+    eprintln!("MASTER\n{}", mask(&m));
+    let base = url.rsplit_once('/').unwrap().0.to_string();
+    let first = m.lines().find(|l| !l.starts_with('#') && !l.is_empty()).unwrap();
+    let vu = if first.starts_with("http") { first.to_string() } else { format!("{base}/{first}") };
+    let v = get(&vu);
+    eprintln!("MEDIA segs={} total={}s", v.lines().filter(|l| l.starts_with("#EXTINF")).count(), v.lines().filter(|l| l.starts_with("#EXTINF")).map(|l| l[8..].trim_end_matches(',').split(',').next().unwrap().parse::<f64>().unwrap_or(0.0)).sum::<f64>());
+    for l in v.lines().filter(|l| l.contains("EXT-X-KEY") || l.contains("EXT-X-MAP")) { eprintln!("KEYLINE {}", l.split("URI").next().unwrap()); }
+    eprintln!("disc={} endlist={}", v.matches("DISCONTINUITY\n").count(), v.contains("ENDLIST"));
+    let t0 = std::time::Instant::now();
+    for _ in 0..4 { std::thread::sleep(std::time::Duration::from_secs(5)); let v2 = get(&vu); eprintln!("t={} seq={:?} segs={}", t0.elapsed().as_secs(), v2.lines().find(|l| l.starts_with("#EXT-X-MEDIA-SEQUENCE")), v2.lines().filter(|l| l.starts_with("#EXTINF")).count()); }
+}
+
+#[test]
+#[ignore]
+fn pluto_recorded_soak() {
+    gst::init().unwrap();
+    let secs: u64 = std::env::var("NV_SECS").ok().and_then(|x| x.parse().ok()).unwrap_or(70);
+    let delay: u32 = std::env::var("NV_DELAY").ok().and_then(|x| x.parse().ok()).unwrap_or(25);
+    let now = chrono::Utc::now().timestamp();
+    let s = nv::pluto::start_session(now).unwrap();
+    let ch = s.channels().unwrap().into_iter().find(|c| c.stitched).unwrap();
+    let t_start = std::time::Instant::now();
+    let rec = nv::timeshift::Recorder::start(&s.stream_url(&ch.id), nv::timeshift::Config { delay_secs: delay, ..Default::default() }).unwrap();
+    eprintln!("recorder ready in {:?}: {:?}", t_start.elapsed(), rec.stats());
+    let v = gst::ElementFactory::make("fakesink").property("sync", true).build().unwrap();
+    let a = gst::ElementFactory::make("fakesink").property("sync", true).build().unwrap();
+    let p = Player::new(Some(v), Some(a)).unwrap();
+    p.set_live(std::env::var("NV_LEGACY").is_err());
+    p.set_uri(rec.url());
+    p.play().unwrap();
+    let t0 = std::time::Instant::now();
+    let mut h = nv::plutocache::Health::new(0);
+    let mut next = 0;
+    while t0.elapsed().as_secs() < secs {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        let ms = t0.elapsed().as_millis() as u64;
+        for e in p.poll_events() { if let nv::player::PlayerEvent::Error(m) = e { eprintln!("  [{:.1}] ERROR {m}", ms as f32 / 1000.0); } }
+        let st = p.live_stats();
+        h.sample(p.position_secs(), p.state() == nv::player::PlayState::Playing, st.ahead, st.to_live, st.bandwidth_bps, ms);
+        if ms / 10000 >= next { next += 1; let r = rec.stats(); eprintln!("[{:>3}s] pos {:.1} player {:?} | rec {:.0}s held {:.0}s segs {} fail {} gaps {} | behind live ~{:.0}s", ms / 1000, p.position_secs(), st, r.recorded_secs, r.held_back_secs, r.segments, r.upstream_fail, r.gaps, rec.behind_live_secs()); }
+    }
+    eprintln!("RESULT stalls={} stalled_ms={} {:?}", h.stalls, h.stalled_ms, rec.stats());
     p.stop();
 }
