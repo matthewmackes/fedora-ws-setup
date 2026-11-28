@@ -3,6 +3,7 @@
 mod detail;
 mod home;
 mod live;
+mod profile_ui;
 mod player_page;
 mod remote;
 mod servers;
@@ -43,6 +44,8 @@ pub struct Now {
 pub struct Active {
     pub cand: Candidate,
     pub be: Arc<JellyfinVideo>,
+    /// Limits from the server's policy for the signed-in user (parental controls).
+    pub restrictions: nv::profiles::Restrictions,
 }
 
 pub struct App {
@@ -67,6 +70,8 @@ pub struct App {
     pub live: RefCell<live::LiveData>,
     /// The tuning suggestion is shown at most once per run.
     pub tuning_nudged: std::cell::Cell<bool>,
+    /// A restricted profile's settings are unlocked for this run once its PIN was entered.
+    pub settings_unlocked: std::cell::Cell<bool>,
 }
 
 /// Run blocking work off the UI thread, then hand the result back on it.
@@ -94,6 +99,11 @@ impl App {
 
     pub fn backend(&self) -> Option<Active> {
         self.active.borrow().clone()
+    }
+
+    /// May this profile see sources the server cannot rating-filter (YouTube, Pluto TV)?
+    pub fn external_sources_allowed(&self) -> bool {
+        self.active.borrow().as_ref().map(|a| a.restrictions.allows_external_sources()).unwrap_or(true)
     }
 
     /// Persist current settings (errors are logged, never fatal).
@@ -172,6 +182,7 @@ fn build(app: &adw::Application) {
         cmds: Arc::new(remote::Commands::default()),
         live: RefCell::new(live::LiveData::default()),
         tuning_nudged: std::cell::Cell::new(false),
+        settings_unlocked: std::cell::Cell::new(false),
     });
 
     remote::start(&state);

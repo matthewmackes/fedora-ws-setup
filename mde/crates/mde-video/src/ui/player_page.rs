@@ -1382,6 +1382,20 @@ fn open_pip(app: &Rc<App>) {
 // -------------------------------------------------------------- settings ---
 
 pub fn settings_dialog(app: &Rc<App>) {
+    // A restricted profile with an app PIN must enter it to change settings.
+    if let Some(a) = app.backend() {
+        let has_pin = nv::profiles::PinStore::load(&nv::profiles::pin_path()).has_pin(&a.cand.base_url, &a.cand.username);
+        if a.restrictions.is_restricted() && has_pin && !app.settings_unlocked.get() {
+            let (app2, user) = (app.clone(), a.cand.username.clone());
+            super::profile_ui::ask_pin_then(app, "Settings are locked", &user, Box::new(move || {
+                app2.settings_unlocked.set(true);
+                settings_dialog(&app2);
+            }));
+            return;
+        }
+    }
+    let allow_external = app.external_sources_allowed();
+    let allow_tuning = app.backend().map(|a| a.restrictions.allows_server_tuning()).unwrap_or(true);
     let d = adw::PreferencesDialog::new();
     d.set_title("Settings");
     let page = adw::PreferencesPage::new();
@@ -1459,6 +1473,11 @@ pub fn settings_dialog(app: &Rc<App>) {
     })));
     page.add(&subs_g);
 
+    let profile_g = adw::PreferencesGroup::new();
+    profile_g.set_title("Profile");
+    profile_g.add(&super::profile_ui::pin_row(app));
+    page.add(&profile_g);
+
     let server_g = adw::PreferencesGroup::new();
     server_g.set_title("Server");
     let tune = adw::ActionRow::new();
@@ -1469,7 +1488,7 @@ pub fn settings_dialog(app: &Rc<App>) {
     tune.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
     let a = app.clone();
     tune.connect_activated(move |_| super::tuning_dialog::open(&a));
-    server_g.add(&tune);
+    if allow_tuning { server_g.add(&tune); }
     server_g.add(&sw("Suggest server improvements when they would help", "For example, offering tone-mapping the first time an HDR video is converted", app.settings.borrow().tuning_nudge, Box::new(|a, v| a.settings.borrow_mut().tuning_nudge = v)));
     page.add(&server_g);
 
@@ -1505,7 +1524,7 @@ pub fn settings_dialog(app: &Rc<App>) {
     upd.add_suffix(&ub);
     yt_g.add(&upd);
     yt_g.add(&sw("SponsorBlock", "Skip sponsor segments automatically (with Undo) and offer Skip for intros and outros. Only a 4-character hash of the video id is sent", app.settings.borrow().sponsorblock, Box::new(|a, v| a.settings.borrow_mut().sponsorblock = v)));
-    page.add(&yt_g);
+    if allow_external { page.add(&yt_g); }
 
     let live_g = adw::PreferencesGroup::new();
     live_g.set_title("Live");
@@ -1513,7 +1532,7 @@ pub fn settings_dialog(app: &Rc<App>) {
         a.settings.borrow_mut().pluto_enabled = v;
         a.toast("Reopen the Live tab to apply");
     })));
-    page.add(&live_g);
+    if allow_external { page.add(&live_g); }
 
     let disp = adw::PreferencesGroup::new();
     disp.set_title("Display");

@@ -9,6 +9,14 @@ use nv::places::{self, Candidate, Origin};
 use std::rc::Rc;
 use std::sync::Arc;
 
+/// Sign in as another user of the current server (the profile switcher).
+pub fn switch_user(app: &Rc<App>, username: &str) {
+    let Some(a) = app.backend() else { return };
+    let mut cand = a.cand.clone();
+    cand.username = username.to_string();
+    try_connect(app, cand, None, app.window.clone().upcast());
+}
+
 pub fn push_servers(app: &Rc<App>) {
     let list = gtk::ListBox::new();
     list.add_css_class("boxed-list");
@@ -103,14 +111,24 @@ fn try_connect(app: &Rc<App>, c: Candidate, password: Option<String>, anchor: gt
     let pw = password.clone();
     app.toast(&format!("Connecting to {}…", c.name));
     let app2 = app.clone();
-    bg(move || auth::connect(&cand, pw.as_deref(), &store_dir), move |res| match res {
-        Ok(Connect::Ready(be)) => {
-            *app2.active.borrow_mut() = Some(Active { cand: c.clone(), be: Arc::new(be) });
+    bg(move || {
+        let r = auth::connect(&cand, pw.as_deref(), &store_dir)?;
+        // The server's own policy for this user decides the restrictions.
+        let restrictions = match &r {
+            Connect::Ready(be) => be.client().get(&format!("/Users/{}", be.client().user_id())).ok().map(|u| nv::profiles::Restrictions::from_policy(&u["Policy"])).unwrap_or_default(),
+            _ => Default::default(),
+        };
+        Ok::<_, anyhow::Error>((r, restrictions))
+    }, move |res| match res.map(|(r, rs)| (r, rs)) {
+        Ok((Connect::Ready(be), restrictions)) => {
+            *app2.active.borrow_mut() = Some(Active { cand: c.clone(), be: Arc::new(be), restrictions });
             app2.settings.borrow_mut().last_server = Some(c.id.clone());
             app2.save_settings();
+            // Switching user: drop back to the picker first so Home is rebuilt for this user.
+            app2.nav.pop_to_tag("servers");
             super::home::push_home(&app2);
         }
-        Ok(Connect::NeedPassword) => password_dialog(&app2, c, anchor),
+        Ok((Connect::NeedPassword, _)) => password_dialog(&app2, c, anchor),
         Err(e) => {
             let wrong = matches!(e.downcast_ref::<mde_media_core::jellyfin::Error>(), Some(mde_media_core::jellyfin::Error::Unauthorized));
             if wrong && password.is_some() {

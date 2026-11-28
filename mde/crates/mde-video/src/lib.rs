@@ -5,6 +5,7 @@ pub mod castctl;
 pub mod downloads;
 pub mod model;
 pub mod places;
+pub mod profiles;
 pub mod pluto;
 pub mod player;
 pub mod profile;

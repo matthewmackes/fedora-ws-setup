@@ -52,14 +52,18 @@ pub fn push_home(app: &Rc<App>) {
     // Home | Live tabs. The Live tab loads lazily, so Pluto is only contacted once it is opened.
     let stack = adw::ViewStack::new();
     stack.add_titled_with_icon(&scroller, Some("home"), "Home", "go-home-symbolic");
+    // Restricted profiles do not get sources the server cannot rating-filter (Pluto TV, YouTube).
+    let external = app.external_sources_allowed();
     let live = super::live::build(app);
-    stack.add_titled_with_icon(&live.widget, Some("live"), "Live", "media-playback-start-symbolic");
+    if external {
+        stack.add_titled_with_icon(&live.widget, Some("live"), "Live", "media-playback-start-symbolic");
+    }
     let yt = super::youtube_tab::build(app);
-    if app.settings.borrow().youtube_enabled {
+    if external && app.settings.borrow().youtube_enabled {
         stack.add_titled_with_icon(&yt.widget, Some("youtube"), "YouTube", "video-x-generic-symbolic");
     }
     // Background pre-load of the subscriptions feed (from the local list; no cookies), so it is fresh when opened.
-    if app.settings.borrow().youtube_enabled && app.settings.borrow().youtube_preload {
+    if external && app.settings.borrow().youtube_enabled && app.settings.borrow().youtube_preload {
         yt.preload_feed();
     }
     let (l2, y2) = (live.clone(), yt.clone());
@@ -119,6 +123,15 @@ pub fn push_home(app: &Rc<App>) {
     let menu = gtk::Button::from_icon_name("emblem-system-symbolic");
     menu.set_tooltip_text(Some("Settings"));
     header.pack_end(&menu);
+    // Profile switcher: the server's other users.
+    let who = gtk::MenuButton::new();
+    who.set_icon_name("avatar-default-symbolic");
+    who.set_tooltip_text(Some(&format!("Signed in as {}. Switch profile", active.cand.username)));
+    let pop = gtk::Popover::new();
+    who.set_popover(Some(&pop));
+    let a = app.clone();
+    pop.connect_show(move |p| super::profile_ui::fill_switcher(&a, p));
+    header.pack_end(&who);
     let tv = adw::ToolbarView::new();
     tv.add_top_bar(&header);
     tv.set_content(Some(&stack));

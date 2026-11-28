@@ -2815,7 +2815,7 @@ Opened **2026-11-28** from the request to build a "Video Neighbourhood Applicati
 #### W715 — User quick-switch + app PIN (v1-full)
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | verify — 2026-11-28, partial. `profiles.rs`: per-user app PIN (4–8 digits, stored only as a salted SHA-256 hash in a 0600 file, constant-time compare, lockout from the 5th wrong try doubling to 15 min; even the right PIN is refused while locked), server user list via `/Users/Public`, profile switcher button on Home that asks the PIN before signing in as another user, PIN set/remove in Settings. 8 tests. **Not exercised in the GUI** (no click-through), and this server returns 0 public users so the switcher list was not seen with real data |
 | **Depends** | W714 |
 | **Do** | Avatar menu lists the server's public users (`/Users/Public`) plus signed-in users; switching swaps token, history scope and recommendations. An optional 4-digit PIN per user is stored hashed (argon2 or sha256+salt) in the secret store and asked on switch. |
 | **Accept** | Switching `admin` → `kid` takes < 1 s and shows only kid-appropriate shelves. |
@@ -2823,7 +2823,7 @@ Opened **2026-11-28** from the request to build a "Video Neighbourhood Applicati
 #### W716 — Parental rating limits (v1-full)
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | verify — 2026-11-28, partial. Restrictions read from the server's own policy for the signed-in user (max rating / blocked tags ⇒ restricted). A restricted profile loses the Live and YouTube tabs, the Pluto/YouTube settings and server tuning; its Settings need the app PIN when one is set. Unit-tested; **live-checked only that the real admin account reads as unrestricted** (no restricted test user exists on the server, so the hiding was not seen in the app) |
 | **Depends** | W710, W715 |
 | **Do** | Rely on server-side filtering (Jellyfin applies `MaxParentalRating`/blocked tags per user). Additionally, client-side: hide YouTube and DLNA sources when the user has any rating limit (`Policy.MaxParentalRating` set), and hide the Settings page behind the PIN for limited users. |
 | **Accept** | As `kid` on the fixture, no item above PG appears anywhere (home, search, similar, deep links via the control API). |

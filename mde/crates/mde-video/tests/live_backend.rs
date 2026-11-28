@@ -609,3 +609,16 @@ fn native_youtube_casting_works_on_real_tvs() {
         eprintln!("{name}: stopped; its YouTube app was closed");
     }
 }
+
+/// READ-ONLY: the server's public user list and this user's restrictions (counts and flags only).
+#[test]
+fn public_users_and_restrictions_are_readable() {
+    let Some(be) = signed_in() else { return eprintln!("skipped: NV_LIVE_* not set") };
+    let base = std::env::var("NV_LIVE_JELLYFIN").unwrap();
+    let users = nv::profiles::fetch_public_users(&base).expect("public users");
+    let me = be.client().get(&format!("/Users/{}", be.client().user_id())).unwrap();
+    let r = nv::profiles::Restrictions::from_policy(&me["Policy"]);
+    eprintln!("profiles: {} public user(s); this user: admin={} restricted={}", users.len(), r.is_admin, r.is_restricted());
+    assert!(r.is_admin, "the test account is the server's administrator");
+    done(be);
+}
