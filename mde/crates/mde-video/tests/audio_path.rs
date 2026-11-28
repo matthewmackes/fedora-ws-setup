@@ -162,3 +162,40 @@ fn gtk_sink_plays() {
     eprintln!();
     p.stop();
 }
+
+#[test]
+#[ignore]
+fn pluto_live_stats() {
+    gst::init().unwrap();
+    let now = chrono::Utc::now().timestamp();
+    let s = nv::pluto::start_session(now).unwrap();
+    let ch = s.channels().unwrap().into_iter().find(|c| c.stitched).unwrap();
+    let v = gst::ElementFactory::make("fakesink").property("sync", true).build().unwrap();
+    let a = gst::ElementFactory::make("fakesink").property("sync", true).build().unwrap();
+    let p = Player::new(Some(v), Some(a)).unwrap();
+    p.set_live(true);
+    p.set_uri(&s.stream_url(&ch.id));
+    p.play().unwrap();
+    let t0 = std::time::Instant::now();
+    while t0.elapsed().as_secs() < 40 {
+        std::thread::sleep(std::time::Duration::from_secs(4));
+        for e in p.poll_events() { if let nv::player::PlayerEvent::Error(m) = e { eprintln!("ERR {m}"); } }
+        if let Some(bin) = p.pipeline_for_test().downcast_ref::<gst::Bin>() {
+            let mut it = bin.iterate_recurse();
+            while let Ok(Some(e)) = it.next() {
+                let name = e.factory().map(|f| f.name().to_string()).unwrap_or_default();
+                if name == "hlsdemux2" || name == "urisourcebin" || name == "decodebin3" {
+                    let mut q = gst::query::Buffering::new(gst::Format::Time);
+                    let ok = e.query(&mut q);
+                    let mut sq = gst::query::Seeking::new(gst::Format::Time);
+                    let ok2 = e.query(&mut sq);
+                    let pos = e.query_position::<gst::ClockTime>();
+                    let dur = e.query_duration::<gst::ClockTime>();
+                    eprintln!("   {name}: buffering {ok} {:?} pct {:?} | seeking {ok2} {:?} | pos {:?} dur {:?}", q.ranges(), q.percent(), sq.result(), pos, dur);
+                }
+            }
+        }
+        eprintln!("t={} pos {:.1} stats {:?} {:?}", t0.elapsed().as_secs(), p.position_secs(), p.live_stats(), p.state());
+    }
+    p.stop();
+}

@@ -307,6 +307,135 @@ impl Session {
     }
 }
 
+// ------------------------------------------------------------------ cached loading ---
+
+use crate::plutocache::{Cached, DiskCache, Kind, Stats};
+
+/// Everything the Live page shows.
+pub struct LiveSnapshot {
+    pub channels: Vec<Channel>,
+    pub categories: Vec<Category>,
+    pub guide: HashMap<String, Vec<Program>>,
+}
+
+/// The guide is cached as a JSON array of the raw replies (one per 50 channels), so a partial failure still
+/// keeps what arrived.
+fn guide_from_bodies(bodies: &[String]) -> HashMap<String, Vec<Program>> {
+    let mut all = HashMap::new();
+    for b in bodies {
+        all.extend(parse_timelines(b));
+    }
+    all
+}
+
+/// What is on disk, no network. `None` when there are no usable channels (then a normal load is needed).
+pub fn load_from_disk(cache: &DiskCache, stats: &Stats, now: i64) -> Option<LiveSnapshot> {
+    let take = |kind: Kind| -> Option<Cached> {
+        let c = cache.load(kind, now);
+        match &c {
+            Some(c) => stats.note_served(kind, c),
+            None => stats.note_miss(kind),
+        }
+        c
+    };
+    let channels = parse_channels(&take(Kind::Channels)?.body);
+    if channels.is_empty() {
+        return None;
+    }
+    let categories = take(Kind::Categories).map(|c| parse_categories(&c.body)).unwrap_or_default();
+    let guide = take(Kind::Guide).and_then(|c| serde_json::from_str::<Vec<String>>(&c.body).ok()).map(|b| guide_from_bodies(&b)).unwrap_or_default();
+    Some(LiveSnapshot { channels, categories, guide })
+}
+
+impl Session {
+    /// Fetch the guide as raw replies. Returns the bodies that arrived and how many requests failed.
+    pub fn guide_bodies(&self, ids: &[String], start: DateTime<Utc>, minutes: u32) -> (Vec<String>, u32) {
+        let (mut bodies, mut failed) = (Vec::new(), 0);
+        for chunk in ids.chunks(50) {
+            let url = format!("{}/v2/guide/timelines?start={}&channelIds={}&duration={minutes}", self.channels_base, start.format("%Y-%m-%dT%H:%M:00.000Z"), chunk.join(","));
+            match http_get(&url, Some(&self.token)) {
+                Ok(b) => bodies.push(b),
+                Err(e) => {
+                    failed += 1;
+                    tracing::warn!("Pluto guide chunk failed: {e}");
+                }
+            }
+        }
+        (bodies, failed)
+    }
+}
+
+/// Fetch everything from Pluto and save it. Channels are required; categories and guide fall back to what is on
+/// disk (their failure is counted, never fatal). Every outcome lands in `stats`.
+pub fn refresh(cache: &DiskCache, stats: &Stats, now: i64) -> Result<(Session, LiveSnapshot)> {
+    let session = start_session_retry(now)?;
+    let body = match http_get(&format!("{}/v2/guide/channels?limit=1000&sort=number%3Aasc", session.channels_base), Some(&session.token)) {
+        Ok(b) => b,
+        Err(e) => {
+            stats.note_refresh_failed(Kind::Channels, &format!("{e:#}"));
+            return Err(e);
+        }
+    };
+    let channels = parse_channels(&body);
+    if channels.is_empty() {
+        stats.note_refresh_failed(Kind::Channels, "no channels returned");
+        bail!("Pluto returned no channels (it may not be available in your region)");
+    }
+    let _ = cache.store(Kind::Channels, &body, now);
+    stats.note_refreshed(Kind::Channels);
+
+    let categories = match http_get(&format!("{}/v2/guide/categories", session.channels_base), Some(&session.token)) {
+        Ok(b) => {
+            let cats = parse_categories(&b);
+            if !cats.is_empty() {
+                let _ = cache.store(Kind::Categories, &b, now);
+            }
+            stats.note_refreshed(Kind::Categories);
+            cats
+        }
+        Err(e) => {
+            stats.note_refresh_failed(Kind::Categories, &format!("{e:#}"));
+            cache.load(Kind::Categories, now).map(|c| parse_categories(&c.body)).unwrap_or_default()
+        }
+    };
+
+    let ids: Vec<String> = channels.iter().filter(|c| c.stitched).map(|c| c.id.clone()).collect();
+    let (bodies, failed) = session.guide_bodies(&ids, Utc::now(), 240);
+    let guide = if !bodies.is_empty() {
+        if let Ok(json) = serde_json::to_string(&bodies) {
+            let _ = cache.store(Kind::Guide, &json, now);
+        }
+        if failed > 0 {
+            stats.note_refresh_failed(Kind::Guide, &format!("{failed} guide request(s) failed"));
+        } else {
+            stats.note_refreshed(Kind::Guide);
+        }
+        guide_from_bodies(&bodies)
+    } else {
+        stats.note_refresh_failed(Kind::Guide, "guide unreachable");
+        cache.load(Kind::Guide, now).and_then(|c| serde_json::from_str::<Vec<String>>(&c.body).ok()).map(|b| guide_from_bodies(&b)).unwrap_or_default()
+    };
+    Ok((session, LiveSnapshot { channels, categories, guide }))
+}
+
+/// Session boot with a short retry: Pluto's boot endpoint fails now and then and a second try usually works.
+pub fn start_session_retry(now: i64) -> Result<Session> {
+    let mut last = None;
+    for attempt in 0..3u64 {
+        match start_session(now) {
+            Ok(s) => return Ok(s),
+            Err(e) => {
+                tracing::warn!("Pluto session start failed (attempt {}): {e}", attempt + 1);
+                last = Some(e);
+                if attempt < 2 {
+                    std::thread::sleep(Duration::from_millis(700 * (attempt + 1)));
+                }
+            }
+        }
+    }
+    Err(last.unwrap())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -326,6 +455,30 @@ mod tests {
       {"name":"no id","number":6},
       {"id":"c5","name":"Unnumbered","categoryIDs":["cat-m"],"isStitched":true}
     ]}"#;
+
+    #[test]
+    fn disk_snapshot_round_trips_channels_and_guide() {
+        let dir = std::env::temp_dir().join(format!("nv-pluto-snap-{}", std::process::id()));
+        let cache = DiskCache::at(dir.clone());
+        let stats = Stats::default();
+        assert!(load_from_disk(&cache, &stats, 100).is_none(), "empty cache: a normal load is needed");
+        cache.store(Kind::Channels, CHANNELS, 100).unwrap();
+        let snap = load_from_disk(&cache, &stats, 160).unwrap();
+        assert!(snap.channels.iter().any(|c| c.id == "c1") && snap.categories.is_empty() && snap.guide.is_empty());
+        let r = stats.report(0);
+        assert_eq!(r.hits, 1, "channels served from disk");
+        assert!(r.misses >= 2, "categories and guide were absent");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn an_unparseable_channel_cache_is_not_served() {
+        let dir = std::env::temp_dir().join(format!("nv-pluto-snap2-{}", std::process::id()));
+        let cache = DiskCache::at(dir.clone());
+        cache.store(Kind::Channels, "{\"data\":[]}", 1).unwrap();
+        assert!(load_from_disk(&cache, &Stats::default(), 2).is_none());
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn boot_gives_a_session_with_ads_forced_on_and_secrets_hidden() {

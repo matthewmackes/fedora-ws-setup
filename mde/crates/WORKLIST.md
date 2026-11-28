@@ -3255,6 +3255,12 @@ Opened **2026-11-28** from the request to build a "Video Neighbourhood Applicati
 |---|---|
 | **Status** | verify — 2026-11-28. (1) **"No video"** on a 4K Dolby Vision + HDR10 file: the SDR-only player was told it could play HDR. The profile now requires `VideoRangeType=SDR`; HDR is transcoded and tone-mapped by the server (see W732, W777 for the server-side tone-mapping setting). (2) A silent-stall watchdog falls back to a transcode when "playing" never produces frames. (3) The controls no longer auto-hide while a menu or the cast picker is open. (4) After the user installed RPM Fusion `intel-media-driver`, H.264/HEVC are hardware decoded on this seat (`vah264dec`/`vah265dec`) |
 
+#### W779 — Pluto robustness: disk cache, stream health, on-screen cache report (user request, 2026-11-28)
+| | |
+|---|---|
+| **Status** | partial — 2026-11-28. **Done:** `plutocache.rs` (headless, 10 tests): disk cache of channels, categories and guide (atomic writes, 6 h / 15 min refresh ages, 14 d / 12 h max age, corrupt files ignored); stats of where each kind came from and how old; `Health` model (stalls timed, buffer goal that grows after a stall, bounded reconnects with back-off that are forgiven after 20 s of smooth playback). The Live page shows saved channels at once and refreshes in the background (a failed refresh keeps the page and says so); session boot retries 3 times. Player: playbin3 live buffer settings and hlsdemux2 watermarks/retries, `Player::live_stats()` (seconds ahead of the picture, distance behind the live edge, download rate; measured against live Pluto). On screen: a coloured cache badge on live channels and cache/session/stall lines in the `i` stats overlay. **Finding:** a live Pluto playlist only holds ~15 s, so the cushion is a few seconds; "deeper" cannot come from the demuxer. **Not done:** a local time-shift buffer for a deeper cushion, a UI check on screen, a long soak run, Jellyfin Live TV and YouTube Live use none of this |
+| **Accept** | Live page opens with saved channels when Pluto is down; a stall shows REBUFFERING and counts; five failures in a row stop with a message |
+
 ### Search, discovery and imagery (W780–W784)
 
 #### W780 — Unified search (v1-full)

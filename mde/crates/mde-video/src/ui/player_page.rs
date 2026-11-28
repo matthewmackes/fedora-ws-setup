@@ -47,6 +47,8 @@ pub struct PlayerView {
     skip: gtk::Button,
     spinner: gtk::Spinner,
     stats: gtk::Label,
+    /// Live channels: "Cache 2.1s ahead · 34 Mbps", coloured by health.
+    cache_badge: gtk::Label,
     pb: RefCell<Option<Playback>>,
     last_motion: Cell<i64>,
     /// Bumped per playback so old timers stop themselves.
@@ -184,13 +186,23 @@ impl PlayerView {
         stats.set_visible(false);
         root.add_overlay(&stats);
 
+        let cache_badge = gtk::Label::new(None);
+        cache_badge.add_css_class("nv-cache-badge");
+        cache_badge.set_halign(gtk::Align::End);
+        cache_badge.set_valign(gtk::Align::Start);
+        cache_badge.set_margin_end(24);
+        cache_badge.set_margin_top(84);
+        cache_badge.set_visible(false);
+        cache_badge.set_can_target(false);
+        root.add_overlay(&cache_badge);
+
         let page = adw::NavigationPage::new(&root, "Player");
         page.set_tag(Some("player"));
 
         let v = Rc::new(PlayerView {
             picture: picture.clone(),
             page, root: root.clone(), title, play_btn: play_btn.clone(), scrub: scrub.clone(), elapsed, remaining, volume: volume.clone(), tracks_btn,
-            controls, topbar, skip: skip.clone(), spinner, stats,
+            controls, topbar, skip: skip.clone(), spinner, stats, cache_badge,
             pb: RefCell::new(None), last_motion: Cell::new(now_ms()), generation: Cell::new(0), pip: RefCell::new(None), dragging: Cell::new(false), wd_pos: Cell::new(-1.0), wd_changed_ms: Cell::new(now_ms()),
             cast_btn: cast_btn.clone(), trick_sheets: RefCell::new(Default::default()), cast_banner, sb_ignore: RefCell::new(Vec::new()), cast: RefCell::new(None),
         });
@@ -788,9 +800,36 @@ fn tick(app: &Rc<App>, v: &Rc<PlayerView>) {
         report(app, v, ReportKind::Progress, pos as u64, false);
     }
 
+    tick_live_health(app, v, pos);
     if v.stats.is_visible() {
         v.stats.set_text(&stats_text(app, v, pos, dur));
     }
+}
+
+/// Live Pluto channels: measure the stream cache, update the badge, deepen the buffer after a stall.
+fn tick_live_health(app: &Rc<App>, v: &Rc<PlayerView>, pos: f64) {
+    let live_pluto = v.pb.borrow().as_ref().is_some_and(|p| p.item.backend_id == nv::pluto::BACKEND_ID);
+    if !live_pluto || !app.player.is_live() {
+        v.cache_badge.set_visible(false);
+        return;
+    }
+    let st = app.player.live_stats();
+    let playing = app.player.state() == PlayState::Playing;
+    let mut l = app.live.borrow_mut();
+    let h = l.health.get_or_insert_with(|| nv::plutocache::Health::new(now_ms() as u64));
+    let before = h.stalls;
+    h.sample(pos, playing, st.ahead, st.to_live, st.bandwidth_bps, now_ms() as u64);
+    if h.stalls > before {
+        // A stall deepens the next buffer (applies to the running demuxer at once).
+        app.player.set_live_target_secs(h.target_secs);
+        tracing::warn!("live stall #{}: buffer goal now {} s, {:.1} Mbps", h.stalls, h.target_secs, h.bandwidth_bps as f64 / 1e6);
+    }
+    for c in ["nv-cache-good", "nv-cache-low", "nv-cache-bad"] {
+        v.cache_badge.remove_css_class(c);
+    }
+    v.cache_badge.add_css_class(h.css_class());
+    v.cache_badge.set_text(&h.badge());
+    v.cache_badge.set_visible(true);
 }
 
 /// Casting heartbeat. Returns true when the TV is in charge (the local pipeline is idle).
@@ -826,6 +865,18 @@ fn stats_text(app: &Rc<App>, v: &Rc<PlayerView>, pos: f64, dur: f64) -> String {
     let pb = v.pb.borrow();
     let Some(p) = pb.as_ref() else { return String::new() };
     let m = &p.item.media;
+    let mut extra = String::new();
+    if p.item.backend_id == nv::pluto::BACKEND_ID {
+        let l = app.live.borrow();
+        if let Some(h) = &l.health {
+            extra.push('\n');
+            extra.push_str(&h.lines(now_ms() as u64).join("\n"));
+        }
+        let age = if l.loaded_at > 0 { chrono::Utc::now().timestamp() - l.loaded_at } else { 0 };
+        extra.push('\n');
+        extra.push_str(&l.stats.report(age).lines().join("\n"));
+        extra.push_str(&format!("\nSession       {}", l.session.as_ref().map(|s| format!("{} old", nv::plutocache::fmt_age(chrono::Utc::now().timestamp() - s.started_at))).unwrap_or_else(|| "none".into())));
+    }
     format!(
         "Method   {:?}{}\nContainer {}\nVideo    {} {}\nAudio    {} {}ch\nDecode   {}\nBuffer   {}\nTime     {:.1} / {:.1} s",
         p.plan.method,
@@ -839,7 +890,7 @@ fn stats_text(app: &Rc<App>, v: &Rc<PlayerView>, pos: f64, dur: f64) -> String {
         if app.player.is_buffering() { "buffering" } else { "ok" },
         pos,
         dur,
-    )
+    ) + &extra
 }
 
 fn on_paused(app: &Rc<App>, v: &Rc<PlayerView>) {
@@ -1345,11 +1396,9 @@ pub(super) fn leave(app: &Rc<App>, v: &Rc<PlayerView>) {
 fn on_error(app: &Rc<App>, v: &Rc<PlayerView>, err: &str) {
     tracing::warn!("playback error: {}", redact(err));
     // Pluto: a stale or rejected session is the usual cause. Re-boot once and retry.
-    let pluto_retry = v.pb.borrow().as_ref().filter(|p| p.item.backend_id == nv::pluto::BACKEND_ID && !p.retried_transcode).map(|p| p.item.clone());
-    if let Some(item) = pluto_retry {
-        if let Some(ch) = nv::pluto::channel_id(&item.id).and_then(|id| super::live::find(app, id)) {
-            app.toast("Reconnecting to Pluto TV…");
-            start_live_inner(app, &ch, true);
+    let pluto_item = v.pb.borrow().as_ref().filter(|p| p.item.backend_id == nv::pluto::BACKEND_ID).map(|p| p.item.clone());
+    if let Some(item) = pluto_item {
+        if reconnect_pluto(app, &item, "The stream failed") {
             return;
         }
     }
@@ -1384,13 +1433,35 @@ fn on_error(app: &Rc<App>, v: &Rc<PlayerView>, err: &str) {
     }
 }
 
+/// Re-tune a Pluto channel after a failure: up to `MAX_RECONNECTS` times in a row with growing waits, the first
+/// on the same session and later ones on a new session. Returns false when it gave up (the error is then shown).
+fn reconnect_pluto(app: &Rc<App>, item: &Item, why: &str) -> bool {
+    let Some(ch) = nv::pluto::channel_id(&item.id).and_then(|id| super::live::find(app, id)) else { return false };
+    let (n, delay) = {
+        let mut l = app.live.borrow_mut();
+        let h = l.health.get_or_insert_with(|| nv::plutocache::Health::new(now_ms() as u64));
+        if !h.can_reconnect() {
+            drop(l);
+            app.toast("Pluto TV keeps failing on this channel. Try another channel or check your connection.");
+            return false;
+        }
+        let n = h.reconnects;
+        h.note_reconnect(now_ms() as u64);
+        (n, nv::plutocache::reconnect_delay_ms(n))
+    };
+    app.toast(&format!("{why}: reconnecting to {} (try {}/{})…", ch.name, n + 1, nv::plutocache::MAX_RECONNECTS));
+    let app2 = app.clone();
+    // First retry reuses the session (a network blip); later ones boot a new one (a rejected session).
+    let new_session = n >= 1;
+    glib::timeout_add_local_once(Duration::from_millis(delay), move || start_live_inner(&app2, &ch, new_session));
+    true
+}
+
 fn on_eos(app: &Rc<App>, v: &Rc<PlayerView>) {
     // A live stream should never end: treat it as a hiccup and reconnect.
     let live_item = v.pb.borrow().as_ref().filter(|p| is_live(&p.item) && p.item.backend_id == nv::pluto::BACKEND_ID).map(|p| p.item.clone());
     if let Some(item) = live_item {
-        if let Some(ch) = nv::pluto::channel_id(&item.id).and_then(|id| super::live::find(app, id)) {
-            app.toast("The stream ended; reconnecting");
-            start_live_inner(app, &ch, true);
+        if reconnect_pluto(app, &item, "The stream ended") {
             return;
         }
     }
@@ -1762,6 +1833,13 @@ fn refresh_live_title(app: &Rc<App>, v: &Rc<PlayerView>) {
 
 /// Play a Pluto TV channel.
 pub fn start_live(app: &Rc<App>, ch: &nv::pluto::Channel) {
+    {
+        // A tune by the user starts a clean health record; the buffer goal learned from stalls carries over.
+        let mut l = app.live.borrow_mut();
+        let next = l.health.as_ref().map(|h| h.next_channel(now_ms() as u64)).unwrap_or_else(|| nv::plutocache::Health::new(now_ms() as u64));
+        app.player.set_live_target_secs(next.target_secs);
+        l.health = Some(next);
+    }
     start_live_inner(app, ch, false);
 }
 

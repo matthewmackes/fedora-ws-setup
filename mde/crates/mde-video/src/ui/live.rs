@@ -20,6 +20,12 @@ pub struct LiveData {
     pub guide: HashMap<String, Vec<Program>>,
     /// Channel ids in the order currently shown (for channel up/down).
     pub order: Vec<String>,
+    /// Disk cache of the channel list and guide (stale-while-revalidate) and what it did, for the on-screen report.
+    pub cache: nv::plutocache::DiskCache,
+    pub stats: nv::plutocache::Stats,
+    pub loaded_at: i64,
+    /// Playback health of the live channel on screen (buffer, stalls, reconnects).
+    pub health: Option<nv::plutocache::Health>,
 }
 
 fn now() -> i64 {
@@ -58,7 +64,7 @@ pub fn stream_url(app: &Rc<App>, channel_id: &str, force_new: bool, done: impl F
     let app2 = app.clone();
     bg(move || match existing {
         Some(s) => Ok((s.clone(), s.stream_url(&id), false)),
-        None => pluto::start_session(now()).map(|s| { let u = s.stream_url(&id); (s, u, true) }).map_err(|e| format!("{e:#}")),
+        None => pluto::start_session_retry(now()).map(|s| { let u = s.stream_url(&id); (s, u, true) }).map_err(|e| format!("{e:#}")),
     }, move |res| match res {
         Ok((session, url, is_new)) => {
             if is_new {
@@ -82,6 +88,8 @@ pub struct LivePage {
     category: RefCell<Option<String>>,
     cat_ids: RefCell<Vec<Option<String>>>,
     category_drop: gtk::DropDown,
+    /// Where the channel list and guide on screen came from, and how old they are.
+    cache_label: gtk::Label,
 }
 
 pub fn build(app: &Rc<App>) -> Rc<LivePage> {
@@ -109,6 +117,13 @@ pub fn build(app: &Rc<App>) -> Rc<LivePage> {
     note.set_wrap(true);
     col.append(&note);
 
+    let cache_label = widgets::label("", &["nv-dim"]);
+    cache_label.set_margin_start(24);
+    cache_label.set_margin_end(24);
+    cache_label.set_halign(gtk::Align::Start);
+    cache_label.set_visible(false);
+    col.append(&cache_label);
+
     let yt_row = gtk::Box::new(gtk::Orientation::Vertical, 0);
     col.append(&yt_row);
     let status = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -131,7 +146,7 @@ pub fn build(app: &Rc<App>) -> Rc<LivePage> {
 
     let page = Rc::new(LivePage {
         widget: col, loaded: Cell::new(false), app: app.clone(), grid: grid.clone(), status, yt_row, query: RefCell::new(String::new()),
-        category: RefCell::new(None), cat_ids: RefCell::new(vec![None]), category_drop: drop.clone(),
+        category: RefCell::new(None), cat_ids: RefCell::new(vec![None]), category_drop: drop.clone(), cache_label,
     });
 
     // One filter function for the whole grid: cheap to re-run, tiles are built once.
@@ -153,7 +168,7 @@ pub fn build(app: &Rc<App>) -> Rc<LivePage> {
         p.refilter();
     });
     let p = page.clone();
-    refresh.connect_clicked(move |_| p.refresh_guide());
+    refresh.connect_clicked(move |_| p.refresh_all());
 
     // Keep now-playing fresh while the tab is alive.
     let weak = Rc::downgrade(&page);
@@ -208,33 +223,86 @@ impl LivePage {
             self.show_status(Some(&widgets::state_view("network-wireless-symbolic", "Pluto TV is off", "Turn on \"Pluto TV channels\" in Settings to browse free live channels.", None)));
             return;
         }
-        self.show_status(Some(&widgets::spinner_page("Loading live channels…")));
+        // Show what is on disk at once (even if old), then bring it up to date in the background. A Pluto that
+        // is slow or down no longer leaves an empty page.
+        let (cache, stats) = {
+            let l = self.app.live.borrow();
+            (l.cache.clone(), l.stats.clone())
+        };
+        let on_disk = pluto::load_from_disk(&cache, &stats, now());
+        let all_fresh = on_disk.is_some() && stats.report(0).kinds.iter().all(|k| k.source == nv::plutocache::Source::DiskFresh);
+        let have_disk = on_disk.is_some();
+        match on_disk {
+            Some(snap) => self.apply_snapshot(snap),
+            None => self.show_status(Some(&widgets::spinner_page("Loading live channels…"))),
+        }
+        self.update_cache_label();
+        if all_fresh {
+            return; // everything is younger than its refresh age: no network needed to show the page
+        }
+        self.refresh_in_background(have_disk);
+    }
+
+    fn apply_snapshot(self: &Rc<Self>, snap: pluto::LiveSnapshot) {
+        let changed = {
+            let mut l = self.app.live.borrow_mut();
+            let changed = l.channels != snap.channels || l.categories != snap.categories;
+            l.categories = snap.categories.clone();
+            l.guide = snap.guide;
+            l.channels = snap.channels.clone();
+            l.loaded_at = now();
+            changed
+        };
+        if changed || self.grid.first_child().is_none() {
+            self.fill(&snap.channels, &snap.categories);
+        } else {
+            self.update_tiles();
+        }
+    }
+
+    fn update_cache_label(&self) {
+        let (stats, at) = {
+            let l = self.app.live.borrow();
+            (l.stats.clone(), l.loaded_at)
+        };
+        let r = stats.report(if at > 0 { now() - at } else { 0 });
+        match r.banner() {
+            Some(b) => {
+                self.cache_label.set_text(&b);
+                self.cache_label.set_visible(true);
+            }
+            None => self.cache_label.set_visible(false),
+        }
+    }
+
+    /// Fetch from Pluto, save to disk, and update the page. With `have_disk` a failure keeps what is shown.
+    fn refresh_in_background(self: &Rc<Self>, have_disk: bool) {
+        let (cache, stats) = {
+            let l = self.app.live.borrow();
+            (l.cache.clone(), l.stats.clone())
+        };
         let this = self.clone();
-        bg(|| -> Result<_, String> {
-            let t = now();
-            let s = pluto::start_session(t).map_err(|e| format!("{e:#}"))?;
-            let channels = s.channels().map_err(|e| format!("{e:#}"))?;
-            let cats = s.categories().unwrap_or_default();
-            let ids: Vec<String> = channels.iter().filter(|c| c.stitched).map(|c| c.id.clone()).collect();
-            let guide = s.guide(&ids, chrono::Utc::now(), 240);
-            Ok((s, channels, cats, guide))
-        }, move |res| match res {
-            Ok((s, channels, cats, guide)) => {
-                {
-                    let mut l = this.app.live.borrow_mut();
-                    l.session = Some(s);
-                    l.categories = cats.clone();
-                    l.guide = guide;
-                    l.channels = channels.clone();
-                }
-                this.fill(&channels, &cats);
+        bg(move || pluto::refresh(&cache, &stats, now()).map_err(|e| format!("{e:#}")), move |res| match res {
+            Ok((s, snap)) => {
+                this.app.live.borrow_mut().session = Some(s);
+                this.apply_snapshot(snap);
+                this.update_cache_label();
             }
             Err(e) => {
-                this.loaded.set(false);
-                let t = this.clone();
-                this.show_status(Some(&widgets::state_view("network-error-symbolic", "Can't reach Pluto TV", &e, Some(("Try again", Box::new(move || t.ensure_loaded()))))));
+                this.update_cache_label();
+                if !have_disk {
+                    this.loaded.set(false);
+                    let t = this.clone();
+                    this.show_status(Some(&widgets::state_view("network-error-symbolic", "Can't reach Pluto TV", &e, Some(("Try again", Box::new(move || t.ensure_loaded()))))));
+                }
             }
         });
+    }
+
+    /// The refresh button: channels, categories and guide again.
+    pub fn refresh_all(self: &Rc<Self>) {
+        let have = self.app.live.borrow().channels.len() > 0;
+        self.refresh_in_background(have);
     }
 
     fn fill(self: &Rc<Self>, channels: &[Channel], cats: &[Category]) {
@@ -344,28 +412,60 @@ impl LivePage {
         btn
     }
 
-    /// Re-fetch now/next and update the tiles in place.
+    /// Re-fetch now/next and update the tiles in place. A failed fetch keeps the guide on screen.
     pub fn refresh_guide(self: &Rc<Self>) {
-        let Some(session) = self.app.live.borrow().session.clone() else { return };
+        let Some(session) = self.app.live.borrow().session.clone() else {
+            // No session yet (Pluto was unreachable at start): a full refresh will make one.
+            self.refresh_all();
+            return;
+        };
         let ids: Vec<String> = self.app.live.borrow().channels.iter().filter(|c| c.stitched).map(|c| c.id.clone()).collect();
+        let (cache, stats) = {
+            let l = self.app.live.borrow();
+            (l.cache.clone(), l.stats.clone())
+        };
         let this = self.clone();
-        bg(move || session.guide(&ids, chrono::Utc::now(), 240), move |g| {
-            if g.is_empty() {
-                return;
+        bg(move || {
+            let (bodies, failed) = session.guide_bodies(&ids, chrono::Utc::now(), 240);
+            if bodies.is_empty() {
+                stats.note_refresh_failed(nv::plutocache::Kind::Guide, "guide unreachable");
+                return None;
             }
-            this.app.live.borrow_mut().guide = g;
-            let mut child = this.grid.first_child();
-            while let Some(c) = child {
-                child = c.next_sibling();
-                let Some(id) = c.widget_name().strip_prefix("ch:").map(str::to_string) else { continue };
-                let l = this.app.live.borrow();
-                let np = l.guide.get(&id).and_then(|p| pluto::now_next(p, now()).0);
-                if let Some(btn) = c.first_child().and_then(|b| b.first_child()) {
-                    let _ = btn;
+            if let Ok(json) = serde_json::to_string(&bodies) {
+                let _ = cache.store(nv::plutocache::Kind::Guide, &json, now());
+            }
+            if failed > 0 {
+                stats.note_refresh_failed(nv::plutocache::Kind::Guide, &format!("{failed} guide request(s) failed"));
+            } else {
+                stats.note_refreshed(nv::plutocache::Kind::Guide);
+            }
+            let mut all = std::collections::HashMap::new();
+            for b in &bodies {
+                all.extend(pluto::parse_timelines(b));
+            }
+            Some(all)
+        }, move |g| {
+            if let Some(g) = g.filter(|g| !g.is_empty()) {
+                {
+                    let mut l = this.app.live.borrow_mut();
+                    l.guide = g;
+                    l.loaded_at = now();
                 }
-                update_tile(&c, np);
+                this.update_tiles();
             }
+            this.update_cache_label();
         });
+    }
+
+    fn update_tiles(&self) {
+        let mut child = self.grid.first_child();
+        while let Some(c) = child {
+            child = c.next_sibling();
+            let Some(id) = c.widget_name().strip_prefix("ch:").map(str::to_string) else { continue };
+            let l = self.app.live.borrow();
+            let np = l.guide.get(&id).and_then(|p| pluto::now_next(p, now()).0);
+            update_tile(&c, np);
+        }
     }
 }
 

@@ -36,3 +36,9 @@ window.nv-window, .nv-bg { background: #0b0d10; color: #f3f5f7; }
 .nv-tv *:focus-visible { outline: 4px solid #e5484d; outline-offset: 3px; }
 
 .nv-live-badge { background: #e5484d; color: white; font-weight: 700; }
+
+/* Pluto stream cache badge (live channels) */
+.nv-cache-badge { background: alpha(black, 0.65); color: #e8e8e8; font-family: monospace; font-size: 0.8rem; padding: 4px 10px; border-radius: 999px; }
+.nv-cache-badge.nv-cache-good { color: #8fe08f; }
+.nv-cache-badge.nv-cache-low { color: #ffd479; }
+.nv-cache-badge.nv-cache-bad { color: #ff8a80; background: alpha(#400000, 0.8); }

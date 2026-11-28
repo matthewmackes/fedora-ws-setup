@@ -27,6 +27,14 @@ pub enum PlayState {
 /// playbin `flags`: video | audio | text | soft-volume (| native-video off so the sink gets frames).
 const FLAGS: u32 = 0x1 | 0x2 | 0x4 | 0x10;
 
+/// See [`Player::live_stats`].
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct LiveStats {
+    pub ahead: Option<f64>,
+    pub to_live: Option<f64>,
+    pub bandwidth_bps: u64,
+}
+
 pub struct Player {
     /// Legacy `playbin` for files; `playbin3` while a live HLS channel plays (see `ensure_engine`).
     playbin: parking_lot::Mutex<gst::Element>,
@@ -89,6 +97,41 @@ fn install_downmix_probe(conv: &gst::Element, caps: &gst::Element) {
         }
         gst::PadProbeReturn::Ok
     });
+}
+
+/// Seconds of live stream to hold ahead of the playhead (hlsdemux2 high watermark). Raised after stalls.
+static LIVE_TARGET_SECS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(crate::plutocache::BASE_TARGET_SECS);
+
+/// Read a numeric property whatever its width (uint / uint64 / int / int64), 0 if absent.
+fn prop_num(e: &gst::Element, name: &str) -> u64 {
+    if e.find_property(name).is_none() {
+        return 0;
+    }
+    let v = e.property_value(name);
+    v.get::<u64>().ok().or_else(|| v.get::<u32>().ok().map(u64::from)).or_else(|| v.get::<i64>().ok().map(|x| x.max(0) as u64)).or_else(|| v.get::<i32>().ok().map(|x| x.max(0) as u64)).unwrap_or(0)
+}
+
+/// Tune a live HLS demuxer: deep buffer, patient retries.
+fn tune_live_demux(e: &gst::Element) {
+    let Some(f) = e.factory() else { return };
+    if f.name() != "hlsdemux2" {
+        return;
+    }
+    let secs = LIVE_TARGET_SECS.load(std::sync::atomic::Ordering::Relaxed) as u64;
+    let ns = secs * 1_000_000_000;
+    // Keep this much downloaded ahead and pause downloading above it; resume below a third of it.
+    // Set from strings: the property types differ between GStreamer releases and a wrong Rust type aborts.
+    let set = |name: &str, val: String| {
+        if e.find_property(name).is_some() {
+            e.set_property_from_str(name, &val);
+        }
+    };
+    set("high-watermark-time", ns.to_string());
+    set("max-buffering-time", (ns * 2).to_string());
+    set("low-watermark-time", (ns / 3).to_string());
+    // Ride out short outages instead of failing the stream on the first lost fragment.
+    set("max-retries", "8".into());
+    set("retry-backoff-max", "6".into());
 }
 
 /// Linear threshold/ratio for "night mode" (audiodynamic compressor).
@@ -161,6 +204,12 @@ impl Player {
         let playbin = gst::ElementFactory::make(if v3 { "playbin3" } else { "playbin" }).name("nv-playbin").build().context("create playbin (gst-plugins-base)")?;
         if v3 {
             playbin.set_property_from_str("flags", "video+audio+text+soft-volume+buffering");
+            let secs = LIVE_TARGET_SECS.load(std::sync::atomic::Ordering::Relaxed) as i64;
+            playbin.set_property("buffer-duration", secs * 1_000_000_000);
+            playbin.set_property("buffer-size", 48 * 1024 * 1024i32);
+            if let Some(bin) = playbin.downcast_ref::<gst::Bin>() {
+                bin.connect_deep_element_added(|_, _, e| tune_live_demux(e));
+            }
         } else {
             // Keep playbin's own default flags (video+audio+text+soft-volume+deinterlace+colorbalance). Forcing the
             // narrower FLAGS set made files fail with "not-linked" and play with no audio (checked: tests/audio_path.rs).
@@ -718,6 +767,64 @@ impl Player {
             }
         }
         out
+    }
+
+    /// Set the live buffer depth for the next tune (and any demuxer already running).
+    pub fn set_live_target_secs(&self, secs: u32) {
+        LIVE_TARGET_SECS.store(secs.clamp(5, crate::plutocache::MAX_TARGET_SECS), std::sync::atomic::Ordering::Relaxed);
+        if let Some(bin) = self.pb().downcast_ref::<gst::Bin>() {
+            let mut it = bin.iterate_recurse();
+            while let Ok(Some(e)) = it.next() {
+                tune_live_demux(&e);
+            }
+        }
+    }
+
+    /// Cache numbers for the on-screen report (live HLS on playbin3):
+    /// * `ahead`: seconds already downloaded and demuxed beyond the picture on screen (decodebin3 output
+    ///   position minus the sink position);
+    /// * `to_live`: how far the playhead is behind the live edge (end of the demuxer's seekable window);
+    /// * `bandwidth_bps`: the demuxer's measured download rate.
+    pub fn live_stats(&self) -> LiveStats {
+        let root = self.root();
+        let mut st = LiveStats::default();
+        let pos = root.query_position::<gst::ClockTime>().map(|p| p.nseconds());
+        let mut level_ns = 0u64;
+        if let Some(bin) = root.downcast_ref::<gst::Bin>() {
+            let mut it = bin.iterate_recurse();
+            while let Ok(Some(e)) = it.next() {
+                let Some(f) = e.factory() else { continue };
+                match f.name().as_str() {
+                    "hlsdemux2" | "dashdemux2" => {
+                        st.bandwidth_bps = st.bandwidth_bps.max(prop_num(&e, "current-bandwidth"));
+                        let mut q = gst::query::Seeking::new(gst::Format::Time);
+                        if e.query(&mut q) {
+                            if let (_, _, gst::GenericFormattedValue::Time(Some(end))) = q.result() {
+                                if let Some(p) = pos {
+                                    st.to_live = Some(end.nseconds().saturating_sub(p) as f64 / 1e9);
+                                }
+                            }
+                        }
+                    }
+                    "decodebin3" => {
+                        if let (Some(p), Some(d)) = (pos, e.query_position::<gst::ClockTime>()) {
+                            st.ahead = Some(d.nseconds().saturating_sub(p) as f64 / 1e9);
+                        }
+                    }
+                    "multiqueue" | "queue2" | "queue" => level_ns = level_ns.max(prop_num(&e, "current-level-time")),
+                    _ => {}
+                }
+            }
+        }
+        if st.ahead.is_none() && level_ns > 0 {
+            st.ahead = Some(level_ns as f64 / 1e9);
+        }
+        st
+    }
+
+    #[doc(hidden)]
+    pub fn pipeline_for_test(&self) -> gst::Element {
+        self.root()
     }
 
     pub fn is_buffering(&self) -> bool {

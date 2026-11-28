@@ -12,6 +12,7 @@ pub mod model;
 pub mod notify;
 pub mod offline;
 pub mod places;
+pub mod plutocache;
 pub mod profiles;
 pub mod pluto;
 pub mod player;
