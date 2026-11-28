@@ -2893,7 +2893,7 @@ Opened **2026-11-28** from the request to build a "Video Neighbourhood Applicati
 #### W726 — Trickplay hover previews (v1-full)
 | | |
 |---|---|
-| **Status** | blocked — 2026-11-28. This server has **no trickplay data** (0 of 40 recent movies), so there is nothing to preview or to verify against; building it blind was judged worse than not building it. Needs trickplay image extraction enabled in the server's library settings first (a server change, so offered through the tuning feature rather than done silently) |
+| **Status** | blocked — 2026-11-28. Card hover previews need the same trickplay data as W736 (parsing, sheet fetch and cropping now exist and are tested); the server has none, and an animated card preview was not built on top. Unblocked once trickplay generation is enabled on the server |
 | **Depends** | W736, W720 |
 | **Do** | After a card is hovered or focused for 800 ms, animate through its trickplay tiles (from the item's middle third) at 2 fps inside the card thumbnail. There is no network video and no audio. Respect the reduced-motion setting (W745) and disable on metered/remote connections (`!is_lan_host`). |
 | **Accept** | Hovering a movie card animates within 1 s; CPU stays < 5% per preview. |
@@ -2965,7 +2965,7 @@ Opened **2026-11-28** from the request to build a "Video Neighbourhood Applicati
 #### W736 — Trickplay scrub previews (v1-full)
 | | |
 |---|---|
-| **Status** | blocked — 2026-11-28. Same as W726: the server has no trickplay data to show on the scrubber |
+| **Status** | verify — 2026-11-28, partial. Hovering the scrubber now shows a popover with the time under the pointer (always) and, when the server generated trickplay images, the preview frame: `trickplay.rs` parses the item's `Trickplay` field (width nearest 320), maps a moment to sheet/column/row, fetches each sheet once, and crops the frame (3 unit tests, incl. cutting exact frames out of a synthetic sheet). **Never seen working**: this server has no trickplay data, no tool here can move the pointer (no xdotool), and the hover popover was not screenshotted. Turning on trickplay image extraction in the server's library settings is a server change left to you (or the tuning feature) |
 | **Depends** | W710, W740 |
 | **Do** | Fetch trickplay manifest info from item `Trickplay` and tile sheets from `/Videos/{id}/Trickplay/{width}/{index}.jpg`; cache in `~/.cache/neighbourhood-video/trickplay`. A scrub-hover popover shows the tile + timestamp; without trickplay, only the timestamp. |
 | **Accept** | Hovering the scrubber on the fixture movie shows correct frames within 150 ms after the first sheet loads. |

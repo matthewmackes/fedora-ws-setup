@@ -19,6 +19,7 @@ pub mod sponsorblock;
 pub mod subs;
 pub mod subsearch;
 pub mod taste;
+pub mod trickplay;
 pub mod tuning;
 pub mod unify;
 pub mod youtube;

@@ -16,6 +16,7 @@ path = "src/main.rs"
 
 [dependencies]
 roxmltree = "0.20"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 mde-media-core = { path = "../mde-media-core", features = ["gst", "mpris"] }
 anyhow = { workspace = true }
 serde = { workspace = true }

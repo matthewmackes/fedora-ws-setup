@@ -57,6 +57,8 @@ pub struct PlayerView {
     wd_pos: Cell<f64>,
     wd_changed_ms: Cell<i64>,
     cast_btn: gtk::MenuButton,
+    /// Trickplay sheets fetched for the current video (JPEG bytes by sheet number); cleared per playback.
+    trick_sheets: RefCell<std::collections::HashMap<u32, Rc<Vec<u8>>>>,
     cast_banner: gtk::Label,
     /// Start times of sponsor segments the user chose to watch (after Undo): never auto-skipped again.
     sb_ignore: RefCell<Vec<i64>>,
@@ -190,7 +192,7 @@ impl PlayerView {
             page, root: root.clone(), title, play_btn: play_btn.clone(), scrub: scrub.clone(), elapsed, remaining, volume: volume.clone(), tracks_btn,
             controls, topbar, skip: skip.clone(), spinner, stats,
             pb: RefCell::new(None), last_motion: Cell::new(now_ms()), generation: Cell::new(0), pip: RefCell::new(None), dragging: Cell::new(false), wd_pos: Cell::new(-1.0), wd_changed_ms: Cell::new(now_ms()),
-            cast_btn: cast_btn.clone(), cast_banner, sb_ignore: RefCell::new(Vec::new()), cast: RefCell::new(None),
+            cast_btn: cast_btn.clone(), trick_sheets: RefCell::new(Default::default()), cast_banner, sb_ignore: RefCell::new(Vec::new()), cast: RefCell::new(None),
         });
 
         // --- wiring ---
@@ -229,6 +231,46 @@ impl PlayerView {
             vv.dragging.set(false);
             glib::Propagation::Proceed
         });
+
+        // Hovering the scrubber shows the time under the pointer, with a preview frame when the server
+        // generated trickplay images for this video.
+        {
+            let pop = gtk::Popover::new();
+            pop.set_autohide(false);
+            pop.set_has_arrow(true);
+            pop.set_position(gtk::PositionType::Top);
+            pop.add_css_class("nv-trickplay");
+            let col = gtk::Box::new(gtk::Orientation::Vertical, 4);
+            let pic = gtk::Picture::new();
+            pic.set_content_fit(gtk::ContentFit::Contain);
+            pic.set_visible(false);
+            let when = widgets::label("0:00", &["nv-dim"]);
+            when.set_halign(gtk::Align::Center);
+            col.append(&pic);
+            col.append(&when);
+            pop.set_child(Some(&col));
+            pop.set_parent(&scrub);
+            let motion = gtk::EventControllerMotion::new();
+            let (a, vv, pop2, pic2, when2) = (app.clone(), v.clone(), pop.clone(), pic.clone(), when.clone());
+            motion.connect_motion(move |_, x, _| {
+                let width = vv.scrub.width().max(1) as f64;
+                let dur = a.player.duration_secs().or_else(|| vv.pb.borrow().as_ref().and_then(|p| p.plan.runtime_secs.map(|d| d as f64))).unwrap_or(0.0);
+                if dur <= 0.0 || vv.pb.borrow().as_ref().map(|p| is_live(&p.item)).unwrap_or(true) {
+                    pop2.popdown();
+                    return;
+                }
+                let secs = (x / width).clamp(0.0, 1.0) * dur;
+                when2.set_text(&session::format_clock(secs as u64));
+                pop2.set_pointing_to(Some(&gtk::gdk::Rectangle::new(x as i32, 0, 1, 1)));
+                show_trick_frame(&a, &vv, &pic2, secs);
+                if !pop2.is_visible() {
+                    pop2.popup();
+                }
+            });
+            let pop3 = pop.clone();
+            motion.connect_leave(move |_| pop3.popdown());
+            scrub.add_controller(motion);
+        }
 
         // skip intro / credits
         let (a, vv) = (app.clone(), v.clone());
@@ -447,6 +489,7 @@ fn begin(app: &Rc<App>, item: Item, plan: PlaybackPlan, segments: Vec<Segment>, 
     view.wd_pos.set(-1.0);
     view.wd_changed_ms.set(now_ms());
     view.sb_ignore.borrow_mut().clear();
+    view.trick_sheets.borrow_mut().clear();
     let gen = view.generation.get();
     view.set_controls_visible(true);
 
@@ -531,6 +574,48 @@ fn begin(app: &Rc<App>, item: Item, plan: PlaybackPlan, segments: Vec<Segment>, 
         tick(&app2, &view2);
         glib::ControlFlow::Continue
     });
+}
+
+/// Put the trickplay frame for `secs` into `pic`, fetching its sheet first if needed.
+fn show_trick_frame(app: &Rc<App>, v: &Rc<PlayerView>, pic: &gtk::Picture, secs: f64) {
+    let (Some(tp), Some(a)) = (v.pb.borrow().as_ref().and_then(|p| p.item.trickplay.clone().map(|t| (t, p.item.id.clone()))), app.backend()) else {
+        pic.set_visible(false);
+        return;
+    };
+    let (tp, item_id) = tp;
+    let spot = nv::trickplay::locate(&tp, secs);
+    let cached = v.trick_sheets.borrow().get(&spot.sheet).cloned();
+    match cached {
+        Some(bytes) => match nv::trickplay::crop(&bytes, &tp, spot) {
+            Some((rgba, w, h)) => {
+                let tex = gtk::gdk::MemoryTexture::new(w as i32, h as i32, gtk::gdk::MemoryFormat::R8g8b8a8, &gtk::glib::Bytes::from_owned(rgba), (w * 4) as usize);
+                pic.set_paintable(Some(&tex));
+                pic.set_size_request(w as i32, h as i32);
+                pic.set_visible(true);
+            }
+            None => pic.set_visible(false),
+        },
+        None => {
+            // First time on this sheet: fetch it once; the next motion event draws the frame.
+            let c = a.be.client();
+            let url = format!("{}{}&api_key={}", c.base(), nv::trickplay::sheet_path(&item_id, &tp, spot.sheet), c.token());
+            let v2 = v.clone();
+            let marker: Rc<Vec<u8>> = Rc::new(Vec::new());
+            v.trick_sheets.borrow_mut().insert(spot.sheet, marker); // placeholder so we do not fetch twice
+            bg(move || {
+                let mut buf = Vec::new();
+                ureq::get(&url).timeout(Duration::from_secs(8)).call().ok().and_then(|r| std::io::Read::read_to_end(&mut std::io::Read::take(r.into_reader(), 8_000_000), &mut buf).ok()).map(|_| buf)
+            }, move |res| match res {
+                Some(bytes) if !bytes.is_empty() => {
+                    v2.trick_sheets.borrow_mut().insert(spot.sheet, Rc::new(bytes));
+                }
+                _ => {
+                    v2.trick_sheets.borrow_mut().remove(&spot.sheet);
+                }
+            });
+            pic.set_visible(false);
+        }
+    }
 }
 
 fn tick(app: &Rc<App>, v: &Rc<PlayerView>) {

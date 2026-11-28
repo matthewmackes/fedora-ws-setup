@@ -58,7 +58,7 @@ pub trait VideoBackend: Send + Sync {
 const TICKS: u64 = 10_000_000;
 
 /// Fields requested for list/detail views.
-const FIELDS: &str = "Overview,Genres,Studios,People,ProviderIds,MediaSources,DateCreated,ChildCount,ImageBlurHashes,OfficialRating,CommunityRating";
+const FIELDS: &str = "Overview,Genres,Studios,People,ProviderIds,MediaSources,DateCreated,ChildCount,ImageBlurHashes,OfficialRating,CommunityRating,Trickplay";
 
 // ----------------------------------------------------------------- mapping ---
 
@@ -144,6 +144,7 @@ pub fn item_from_json(v: &Value, backend_id: &str) -> Item {
         added: parse_added(v),
         child_count: number("ChildCount"),
         live: false,
+        trickplay: crate::trickplay::parse(v),
     }
 }
 

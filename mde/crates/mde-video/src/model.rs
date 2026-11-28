@@ -127,6 +127,23 @@ pub struct Item {
     pub child_count: Option<u32>,
     /// A live stream (YouTube Live): plays in live mode.
     pub live: bool,
+    /// Scrubbing preview sheets the server generated for this video, if any.
+    #[serde(default)]
+    pub trickplay: Option<Trickplay>,
+}
+
+/// One resolution of a video's trickplay thumbnails: sheets of `tile_w × tile_h` frames, one every
+/// `interval_ms`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Trickplay {
+    pub source_id: String,
+    /// Width (the server's key) and size of one frame.
+    pub width: u32,
+    pub height: u32,
+    pub tile_w: u32,
+    pub tile_h: u32,
+    pub count: u32,
+    pub interval_ms: u32,
 }
 
 impl Item {
