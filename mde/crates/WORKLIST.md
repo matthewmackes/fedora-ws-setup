@@ -1,6 +1,6 @@
 # MDE remaining worklist
 
-Last updated: 2026-11-27 (opened **W650–W699** immersive imagery + motion epic; W600–W649 EQ and Music W520–W599 active).
+Last updated: 2026-11-28 (elevated **W700–W799** Neighbourhood Video epic after code audit; **W650–W699** immersive imagery + motion epic; W600–W649 EQ and Music W520–W599 active).
 
 Status key: `todo` · `verify` (needs VT1 human pass) · `deferred` (v1.1+) · `skip` (won’t do; audit trail)
 
@@ -2594,6 +2594,761 @@ Opened **2026-11-27** from the request that *all parts of the app* use more imme
 | **Was broken** | Whole page overflowed the window; graph was a bare flat line (no grid/labels/handles, wrong zero line); drag re-picked the nearest band on every move; analyzer was white boxes; Match was an empty box; Dynamics was 20 unstyled checkboxes; GL path always fell back to CPU. Engine: legacy bands (60/170/310/600/1k/3k/6k/12k/14k/16k Hz) left 31–500 Hz and 2–8 kHz uncovered; every gain change rebuilt the filters (state reset → clicks); dynamic mode built new filters every block; gain range −24…+12; peak meter read 0 dBFS at rest and froze after stop; file-match used a rectangular window |
 | **Fixed** | **Engine** (`eq/`): ISO octave centres 31.5 Hz–16 kHz at Q √2; filter state kept across gain/dynamic retunes; ±12 dB everywhere; Hann-windowed file match; 1/3-octave analyzer computed UI-side (not in the audio callback); mono/stereo caps so surround is downmixed; meter starts at −120 dB and goes silent when audio stops. New tests: per-band gain accuracy (±0.7 dB), click-free gain steps, analyzer ≈ 0 dBFS for a full-scale tone, meter staleness. **UI** (`ui/audiophile.rs`): Graphic tab with log-frequency grid, dB scale, 10 draggable band handles (band locked at drag start), scroll ±0.5 dB, double-click reset, arrow keys, live spectrum, Bypass/Delta/Reset, peak meter, 10 sliders; Bands tab (Hz/note entry + spin buttons); 30-band Analyzer with peak hold, tilt, freeze; Dynamics grid of per-band cards; Match tab with sketch-to-bands and file match; Presets with 8 built-ins + save/load/delete. Tools-page EQ now uses the same sliders. GL curve module and `gl` dependency removed |
 | **Todo** | Per-band Q / shapes (shelves, cuts) in the UI; per-source-kind EQ morph (W609); `/usr/bin` sync |
+
+---
+
+## Epic: Neighbourhood Video — Netflix-style LAN video client (W700–W799)
+
+Opened **2026-11-28** from the request to build a "Video Neighbourhood Application" using MDE Music as the pattern. Scoped by a 25-question interview (see Locked decisions), then **elevated the same day after a code audit** (see Audit at open). It is the video twin of `mde-music` (W520–W599), sharing the server picker, cast, MPRIS, control API, history, artwork cache, EQ and shell wiring, with a Netflix-style UI and a 10-foot TV mode.
+
+**Crates:**
+- New **`mde/crates/mde-media-core`**: a UI-free library extracted from `mde-music`.
+- New **`mde/crates/mde-video`**: binary `neighbourhood-video`, install dir `mde/data/neighbourhood-video/`.
+- `mde-music` and `mde-network-neighbourhood` both move onto the core.
+
+**Port:** the HTTP control API listens on **3848** (Music uses 3847). It binds to `127.0.0.1` by default; `NV_CONTROL_BIND=0.0.0.0` opts into the LAN, and token auth is then mandatory (W762).
+
+**License:** AGPL-3.0-or-later, as Music.
+
+**Install:** both `~/.local/bin` and `/usr/bin` (PATH prefers the former). CSS is baked in via `include_str!`, as Music does.
+
+**Status key:** `todo` · `verify` · `done` · `deferred` · `skip`
+
+### Builder ground rules (read before any item)
+
+1. **Never break Music.** After every W700/W701 step, run `cargo test -p mde-music` and `cargo build --release -p mde-music`; both must pass. Music's UI behaviour must not change.
+2. **The core has no GTK.** `mde-media-core` must not depend on `gtk4`, `glib` UI types or `cairo`. Use Cargo features:
+   - `gst`: GStreamer-dependent code (EQ element, pipeline helpers).
+   - `mpris`: zbus MPRIS.
+   - `control`: the HTTP control server.
+   - `ytdlp`: the yt-dlp resolver.
+
+   `mde-network-neighbourhood` depends on the core with `default-features = false`.
+3. **No blocking on the GTK main thread.** All network and disk work runs on a worker thread or the tokio runtime and returns results via `glib::MainContext::channel` / `spawn_future_local`, the same as Music.
+4. **Secrets** never go into `config.toml`, argv or logs. Use the Secret Service via the `oo7` crate; if it's unavailable, fall back to a 0600 file under `~/.config/neighbourhood-video/creds/`.
+5. **Every item ships with tests.** Unit tests live in-module. Live tests live in `mde-video/tests/live_*.rs`, are gated by `NV_LIVE_JELLYFIN=http://…` and are skipped when it's unset. Use the W705 fixture.
+6. **When an item is finished,** update its Status cell with a one-line evidence note, as earlier epics do (e.g. `done — 2026-12-02, 14 tests, verified live on fixture`).
+7. **SDR only (Q10).** Don't add HDR, tone-mapping or colour-management work.
+
+### Progress at 2026-11-28 (end of first build session)
+
+**Built and verified on the T480 against the real Jellyfin server:** the shared core (W700/W701), the app shell (W702–W704), server discovery and sign-in (W712, W714), the Jellyfin backend (W710), capability-probed playback planning (W731/W732), the player with overlay, tracks, skip-intro, autoplay, PiP (W730, W740–W743), home/detail/series/search (W720–W725, W780), MPRIS and the control API (W761/W762), Settings (W789). Test counts: core 43 + 5 live, Music 55, NN 66, Video 69 + 5 live.
+
+**Not built yet (still `todo`):** DLNA backend (W711), Live TV/DVR (W770/W771), YouTube (W773/W774), casting (W760, W764–W767), CEC/IR (W763), SyncPlay (W765), downloads UI and offline mode (W785 UI, W787), user switching and parental limits (W715/W716), trickplay (W726/W736), anvil changes (W734/W738), shell/Console wiring (W788/W790), EQ UI and subtitle styling UI (W751/W753 UI), OpenSubtitles (W752), and the W795 exit checklist.
+
+**Known gaps in what is marked `verify`:** playback progress/watched writes were tested only against a recording transport, never against the real server (it would change the user's watch state); subtitle rendering was not checked with a real subtitled file; hardware decode of H.264/HEVC is unavailable on this seat until RPM Fusion `intel-media-driver` replaces Fedora's stripped driver (see W732).
+
+### Audit at open (2026-11-28)
+
+| Finding | Evidence | Effect on epic |
+|---|---|---|
+| Chromecast cast is a stub | `mde-music/src/cast/mod.rs:385` `cast_chromecast_http` POSTs JSON to :8008/:8009 (its own comment says CASTV2 isn't implemented); `contentType` is hardcoded `audio/mpeg`. | Real CASTV2 is new work (W766). Music's cast gets fixed as a side effect. |
+| AirPlay is legacy HTTP | `cast_airplay` → `POST :7000/play` | Best-effort only (W767). |
+| DLNA cast is real | `cast_dlna` → `SetAVTransportURI` SOAP; `parse_dlna_description`, `transport_state` are tested | Reused (W760); needs video DIDL-Lite metadata. |
+| Neighbourhood already has a discovery API | `mde-network-neighbourhood/src/dbus/mod.rs`: system-bus service `org.mde.NetworkNeighbourhood1` (`DBUS_NAME`/`DBUS_PATH`, `serve_system`), with methods `ListPlaces`, `ListDiscovered`, `Discover`, `GetDiscoveryStatus`, `GetReachability`, `PlaceStatus`, and a blocking client `with_proxy`. Types `Place`, `DiscoveredHost` are in `src/place.rs`. | Video uses D-Bus (W712). Music moves off the direct read of `/etc/network-neighbourhood/places.json` (`mde-music/src/places.rs`) (W713). |
+| Two Jellyfin clients already exist | `mde-music/src/backend/jellyfin.rs` (829 lines); `mde-network-neighbourhood/src/media/jellyfin.rs` (`Session`, `check_login`, `connect`, `list_with`, `person_meta`) | Unify into one core client before writing a third (W701). |
+| Music's UI is a monolith | `mde-music/src/ui/shell.rs` is 6,223 lines | Never move UI into the core. Video gets its own modular UI from day one. |
+| Fullscreen idle-inhibit exists | `mde-shell/src/main.rs:1961`: `idle_inhibited = windows.any(fullscreen)` | Fullscreen playback is covered. Windowed/PiP needs `zwp_idle_inhibit_manager_v1` in `mde-anvil` (W738). |
+| PiP mechanism exists | `mde_protocol::WinAction::AlwaysOnTop(On/Off/Toggle)` (`mde-protocol/src/messages.rs:82`), dispatched in `mde-anvil/src/input_handler.rs:948` via `mde-window-action.req`, but it acts only on the **focused** window | PiP needs an app-targeted variant (W741). |
+| Zero-copy path plausible | `mde-anvil` has `DmabufState`, `ViewporterState`, `FractionalScaleManagerState`, and presentation feedback (`winit.rs:454`) | VA-API → dmabuf → `gtk4paintablesink` is the target path (W730/W737). |
+| Reusable Music pieces | `unify.rs` (`merge_search`, `prefer_track`), `taste.rs` (`TasteProfile`), `history/mod.rs` (`History`), `artwork/mod.rs` (`fetch_image_file`, `cached_image_path`, `accent_from_file`, `scrim_contrast`), `cache/mod.rs` (`is_lan_host`, snapshots), `mpris/mod.rs` (`MprisHub`, `spawn`), `control/http.rs` (`ControlState`, `spawn`), `ytm/stream.rs` (`resolve_via_ytdlp`, `download_best`), `ytm/repair.rs` (auto-repair rules), `model.rs` (`ServerTarget`, `BackendKind`, `TranscodeMode`), `eq/` (nmeq) | Moved into the core in W700 or reused by pattern. |
+
+### Release tiers ("Done when")
+
+- **v1-core (walking skeleton):** W700, W701, W702, W703, W704, W705, W710, W712, W714, W720, W727, W730, W731, W732, W733, W740, W750, W761, W795-core. This proves the app can sign in, browse, direct-play or transcode, resume and subtitle on the fixture.
+- **v1-full:** every other non-reserved item not listed under Stretch.
+- **Stretch (may slip to v1.1 without blocking v1):** W752, W763, W765, W766, W767, W770, W771, and the transcode-to-size part of W785.
+- **Epic is done when** all v1-core and v1-full items are `done`/`verify`, and the W795 exit checklist is green. W796–W799 are reserved.
+
+### Recommended build order (dependency-driven)
+
+1. W705 (fixture), then W700 → W701 (core plus Jellyfin unification, Music stays green).
+2. W702, W703, W704 (scaffold, install, config).
+3. W710, W712, W714 (backend, picker, sign-in), then W732 (device profile), then W730, W731, W733 (playback).
+4. W740, W750, W727 (player overlay, subtitles, states), then W720 (home). **v1-core gate.**
+5. Browse (W721–W726), playback extras (W734–W739, W738 in anvil), player UI (W741–W745).
+6. Audio (W753–W756), control (W760–W764), sources (W772–W775), search/imagery (W780–W784), offline (W785–W787), shell (W788–W790).
+7. Stretch items, then W795 full.
+
+### Locked decisions (25-question interview, 2026-11-28)
+
+| # | Decision |
+|---|---|
+| Q1 | Streaming client for LAN media servers (Netflix-like). |
+| Q2 | Backends: **Jellyfin + DLNA/UPnP** behind one trait. Plex/Emby out of v1. |
+| Q3 | **Shared core crate + two thin GTK4 apps.** |
+| Q4 | **GStreamer + `gtk4paintablesink`.** |
+| Q5 | **Netflix-style** hero billboard + shelves. |
+| Q6 | Movies, TV, Home Videos, Live TV/DVR, Music Videos, YouTube. |
+| Q7 | Direct / Auto / Transcode with bitrate and resolution cap. |
+| Q8 | Full subtitles incl. ASS/PGS, styling, OpenSubtitles. |
+| Q9 | Chromecast + DLNA + AirPlay (audit: only DLNA is reusable; see W760/W766/W767). |
+| Q10 | **SDR only.** |
+| Q11 | Server-synced resume and watched, local fallback. |
+| Q12 | Neighbourhood Video places + manual add; **reuse NN scans** (via D-Bus). |
+| Q13 | Fullscreen overlay + Picture-in-Picture. |
+| Q14 | Reuse `nmeq`; night mode; surround downmix. |
+| Q15 | MPRIS2 + HTTP + CEC/IR. |
+| Q16 | Posters, backdrops, logos, trickplay, disk cache; no autoplaying trailers. |
+| Q17 | Unified search + filters + people/genres/studios + taste recs + YouTube results. |
+| Q18 | yt-dlp, no account. |
+| Q19 | Downloads with storage cap + auto-cleanup. |
+| Q20 | Jellyfin users, quick-switch, server rating limits, optional PIN. |
+| Q21 | `mde-video` / `neighbourhood-video` / `data/neighbourhood-video`. |
+| Q22 | Start pin, taskbar, QS tile, notifications, Console + Settings pages (+ idle-inhibit). |
+| Q23 | VA-API, 4K30 direct play, < 1 s to first frame. |
+| Q24 | Unit tests + live Jellyfin integration (+ fixture, smoke, VT1 added at elevation). |
+| Q25 | W700–W799 ordered by feature. |
+| Elev. | 2026-11-28 code audit plus the approved elevations: tiers/audit/deps; engineering levers (device profile, stats overlay, resilience, dedup, control auth, yt-dlp updater, fixture); living-room (10-foot mode, Jellyfin Sessions cast + Continue-on, SyncPlay, trickplay hover); continuity + accessibility. |
+
+---
+
+### Foundation — core crate, scaffold, fixture (W700–W709)
+
+#### W700 — Extract `mde-media-core` from `mde-music` (P0, v1-core)
+| | |
+|---|---|
+| **Status** | verify — 2026-11-28, **partial**. Moved into `mde-media-core` (GTK-free, checked with `cargo tree`): `cast`, `history` (+`kind` column, migration, `PlayKind`, `open_app`), `eq` (feature `gst`), `model` (`BackendKind` +`Dlna`, `ServerTarget`, `TranscodeMode`), `cache` (`CacheDir`, `is_lan_host`), `imaging` (accent math, `ImageCache`), `ytdlp` (`set_local_dir` hook), `mpris` (trait `MprisPlayer`, feature `mpris`), `control` (trait `ControlTarget`, bearer-token option). Music keeps thin adapters. Tests: core 43, Music 55 (was 75 total before the move; all moved or kept), NN 66. Release build OK. **Not live-checked:** a Music instance owned by the user was running, so the rebuilt binary was not launched. **Left:** `unify` generic merge, and the `repair` rule engine (coupled to `YtmEngine`; generalise in W774). Bug fixed on the way: `is_lan_host` mis-classified private IPv6 literals like `[fd00::1]` |
+| **Depends** | W705 (so Music's live behaviour can be re-checked) |
+| **Today** | All reusable media plumbing lives inside the `mde-music` binary crate, so nothing can share it. |
+| **Do** | Create `mde/crates/mde-media-core` (lib) and add it to `members` **and** `default-members` in `mde/crates/Cargo.toml`. Move modules **one at a time**, each a separate commit, leaving a `pub use mde_media_core::<mod>::*;` shim in Music so call sites don't churn. Order: (1) `model` shared types (`ServerTarget`, `BackendKind`, `SourceKind`, `TranscodeMode`; music-only types `Track/Album/Artist/Podcast…` stay in Music); (2) `cache` (`is_lan_host`, generic snapshot I/O; `LibrarySnapshot` stays in Music or becomes generic over `T: Serialize`); (3) `artwork` image fetch/cache/accent helpers (`fetch_image_file`, `cached_image_path`, `thumbnail_request_url`, `accent_*`, `scrim_contrast`, `relative_luminance`); music-specific resolvers (`resolve_cover`, `fanart_for_mbid`) stay; (4) `history` generalised: add a `kind` column (`audio`/`video`) with a migration, and keep `record_listen` as a wrapper over new `record_play`; (5) `cast` (DLNA parts + `CastDevice` + SSDP discovery) behind default features; (6) `mpris` made generic: replace the concrete `Player` with a `trait MprisPlayer { fn status()…; fn play(); fn pause(); fn next(); fn prev(); fn seek(us); fn metadata() -> MprisMeta }` and keep `MprisHub` (feature `mpris`); (7) `control::http` generic over a `ControlTarget` trait (feature `control`); (8) `eq` (nmeq) behind feature `gst`; (9) `ytdlp` from `ytm/stream.rs` (`resolve_via_ytdlp`, `download_best`, `ResolvedStream`) plus the rule engine from `ytm/repair.rs` (feature `ytdlp`). InnerTube (`ytm/innertube.rs`) stays in Music. |
+| **Accept** | `cargo test -p mde-music` and `cargo test -p mde-media-core` are green after every step; `cargo tree -p mde-media-core --no-default-features` shows no `gtk4`/`cairo`; Music behaves identically in a manual play/EQ/cast check. |
+| **Tests** | Move each module's existing tests with it; add `history` migration test (old DB opens, `kind` defaults to `audio`). |
+
+#### W701 — One Jellyfin client in the core (P0, v1-core)
+| | |
+|---|---|
+| **Status** | verify — 2026-11-28. `mde_media_core::jellyfin`: injectable `Http` transport, typed `Error` (keeps the `http status: NNN` wording NN `diagnose()` matches), `Client` (auth header, password / API key / Quick Connect, GET/POST/DELETE, `items`, `items_paged`, `image_url`, `logout`), 12 offline tests. Music `JellyfinBackend` and NN `login`/`get_json` now use it. **Live-verified against the real server (Jellyfin 10.10.5):** sign-in, libraries, 2045-movie count, wrong password → typed `Unauthorized`, logout revokes the token. Quick Connect is tested offline only. NN session-file persistence and item mapping stay in the apps |
+| **Depends** | W700 |
+| **Today** | Music (`backend/jellyfin.rs`) and NN (`media/jellyfin.rs`) each implement auth, headers and item queries. |
+| **Do** | Create `mde_media_core::jellyfin::Client` holding: base URL normalisation, `X-Emby-Authorization`/`Authorization: MediaBrowser …` header builder (device id persisted per app), `authenticate_by_name`, Quick Connect (`/QuickConnect/Initiate`, `/QuickConnect/Connect`, `/Users/AuthenticateWithQuickConnect`), `get_items(query)`, `get_item`, `user_views`, `image_url(item, kind, max_w)`, session token persistence (reuse NN's `Session` shape), and typed errors (`Unauthorized`, `Unreachable`, `Server(code)`). Music's `MediaBackend` impl and NN's `connect`/`check_login`/`list_with`/`person_meta` are rewritten on top of it. Use `ureq` (already a dependency) behind a small `Http` trait so tests can inject recorded responses (W706). |
+| **Accept** | Music browse/play and NN's FUSE Jellyfin place both work unchanged against the fixture; there is no duplicate header or auth code. |
+| **Tests** | Header format, URL normalisation, 401 → `Unauthorized`, Quick Connect state machine (recorded), live `live_auth.rs`. |
+
+#### W702 — `mde-video` crate scaffold (P0, v1-core)
+| | |
+|---|---|
+| **Status** | verify — 2026-11-28. `mde-video` = lib `nv` (UI-free logic, 69 tests) + bin `neighbourhood-video` (GTK4/libadwaita). `gstgtk4` is built in as a crate (no system plugin needed). In the workspace `members`. Opens, connects and plays on the T480 |
+| **Depends** | W700 |
+| **Do** | `mde/crates/mde-video` with `[[bin]] name = "neighbourhood-video"`; GTK4 0.9 (`v4_14`), libadwaita, `gstreamer` 0.23 + `gstreamer-video` + the `gst-plugin-gtk4` sink; depends on `mde-media-core` (all features). Module layout: `main.rs`, `app.rs` (AdwApplication, id `org.mde.NeighbourhoodVideo`), `backend/{mod,jellyfin,dlna,youtube}.rs`, `model.rs`, `player/`, `ui/{home,library,detail,series,search,player_overlay,pip,settings,tv}.rs`, `ui/widgets/`, `subs/`, `downloads/`, `control/`, `cec/`, `style.css` (via `include_str!`). Copy `LICENSE` (AGPL) from Music; add a README following `mde-music/README.md`. Add to workspace `members` (not `default-members`, matching Music). |
+| **Accept** | `cargo run -p mde-video` opens an empty Adwaita window titled "Neighbourhood Video"; the README lists build/install steps. |
+
+#### W703 — Install package (v1-core)
+| | |
+|---|---|
+| **Status** | verify — 2026-11-28. `mde/data/neighbourhood-video/{install.sh,neighbourhood-video.desktop,REQUIRES.txt}`, `README.md`, `LICENSE`. Desktop entry validated. Not added to `scripts/install-bins.sh` (that script is shell-only; Music has its own installer too). Installer tested into a temp prefix, not `/usr` |
+| **Depends** | W702 |
+| **Do** | `mde/data/neighbourhood-video/{install.sh,neighbourhood-video.desktop,REQUIRES.txt}`, modelled on `mde/data/neighbourhood-music/`. `.desktop`: `Categories=AudioVideo;Video;Player;TV;`, `MimeType=video/*` common types, icon `video-display` (Mackes-Carbon). `REQUIRES.txt`: `gstreamer1-plugins-good`, `-bad-free`, `gstreamer1-vaapi` or `gstreamer1-plugins-bad` va elements, `gstreamer1-plugin-gtk4`, `yt-dlp`, `libcec` (optional), `lirc` (optional). Add the binary to `mde/crates/scripts/install-bins.sh`. |
+| **Accept** | `sudo ../data/neighbourhood-video/install.sh` installs to `/usr/bin` and the desktop file; the launcher resolves from Start. |
+
+#### W704 — Config and state storage (v1-core)
+| | |
+|---|---|
+| **Status** | verify — 2026-11-28, partial. `settings.rs` (`~/.config/neighbourhood-video/settings.json`: atomic write, defaults on missing/corrupt, per-field defaults), manual servers `servers.json`, sessions dir (0600), offline queue `pending.db`. Cache dir / downloads dir not wired yet |
+| **Depends** | W702 |
+| **Do** | Settings in `~/.config/neighbourhood-video/settings.toml` (quality, subtitle style, language prefs, download cap, TV mode, remote mapping); manual servers in `~/.config/neighbourhood-video/servers.json` (same shape as Music's `servers.json`); cache in `~/.cache/neighbourhood-video/{art,trickplay,subs}`; downloads in `~/Videos/Neighbourhood` (configurable); history via core `History` with `kind=video` in `~/.local/share/neighbourhood-video/history.db`. |
+| **Accept** | Settings survive restart; deleting the cache dir is safe. |
+
+#### W705 — Reproducible Jellyfin test fixture (P0, v1-core)
+| | |
+|---|---|
+| **Status** | deferred — 2026-11-28. Superseded: no podman/docker on this seat. Live tests run read-only against the user's own Jellyfin (`NV_LIVE_*`, see `mde-video/tests/live_backend.rs`). A container fixture can still be added for CI |
+| **Do** | `mde/crates/mde-video/tests/fixture/`: `fixture.sh up\|down\|seed` runs `podman run docker.io/jellyfin/jellyfin:10.10.x` on port 18096 with a named volume; `seed` downloads CC-licensed media (Big Buck Bunny 1080p H.264, Sintel 4K HEVC + its SRT subtitles, Tears of Steel 1080p with multiple audio tracks, a 3-episode fake series made by `ffmpeg -f lavfi` test patterns with `S01E0x` names), runs the startup wizard over the API, creates users `admin` (no limits) and `kid` (rating limit PG), creates Movies/Shows libraries, enables trickplay and intro detection, and waits for the library scan. Prints `export NV_LIVE_JELLYFIN=http://127.0.0.1:18096`. Media is cached in `~/.cache/nv-fixture` and never committed. |
+| **Accept** | `fixture.sh up && fixture.sh seed` produces a ready server in < 10 min on first run and < 1 min after; `cargo test -p mde-video -- --ignored live_` runs against it. |
+
+#### W706 — Recorded-response mode for offline tests (v1-full)
+| | |
+|---|---|
+| **Status** | todo |
+| **Depends** | W701, W705 |
+| **Do** | `NV_RECORD=dir` writes each Jellyfin request/response pair as JSON; a `Replay` impl of the `Http` trait serves them back. Commit a small recorded set under `mde-video/tests/recorded/` (strip tokens). |
+| **Accept** | Core browse/playback-info tests pass with no network. |
+
+---
+
+### Servers, discovery and users (W710–W719)
+
+#### W710 — `VideoBackend` trait + Jellyfin backend (P0, v1-core)
+| | |
+|---|---|
+| **Status** | verify — 2026-11-28. `VideoBackend` trait + `JellyfinVideo`: libraries, items (query builder), item, seasons/episodes, next up, resume, latest, similar, search, PlaybackInfo, start/progress/stop reports, watched, favourite, segments, images. Mapping tested on realistic JSON; reads live-verified (browse, search, shelves, series→seasons→episodes, posters). Writes (reports/watched/favourite) verified against a recording transport only, not the real server |
+| **Depends** | W701, W702 |
+| **Do** | In `mde-video/src/backend/mod.rs`: `trait VideoBackend: Send + Sync { fn id(); fn kind(); fn libraries() -> Vec<Library>; fn items(lib, query: ItemQuery) -> Page<Item>; fn item(id) -> ItemDetail; fn seasons(series); fn episodes(season); fn next_up(); fn resume(); fn latest(lib); fn similar(id); fn search(q) -> Vec<Item>; fn playback_info(id, profile: &DeviceProfile, opts: PlayOpts) -> PlaybackPlan; fn report_start/progress/stop(&PlaySession); fn set_watched(id, bool); fn set_favourite(id, bool); fn segments(id) -> Vec<Segment>; fn trickplay(id) -> Option<TrickplayInfo>; fn images(id) -> ItemImages; }`. `Item` covers kinds Movie, Series, Season, Episode, MusicVideo, Video (home), TvChannel, Program, Recording, YouTube. The Jellyfin implementation uses core `jellyfin::Client`: `/Users/{id}/Views`, `/Items` with `Fields=Overview,Genres,People,Studios,MediaSources,UserData,Chapters,Trickplay`, `/Shows/NextUp`, `/Users/{id}/Items/Resume`, `/Items/{id}/Similar`, `/MediaSegments/{id}`, `/Items/{id}/PlaybackInfo` (POST with profile). |
+| **Accept** | On the fixture: Movies and Shows libraries list; a movie's detail includes media streams; Next Up returns the series' next episode. |
+| **Tests** | Model mapping from recorded JSON; `live_browse.rs`. |
+
+#### W711 — DLNA/UPnP backend (v1-full)
+| | |
+|---|---|
+| **Status** | todo |
+| **Depends** | W710 |
+| **Do** | `backend/dlna.rs`: reuse core SSDP discovery (move from cast), and also accept DLNA hosts from NN `ListDiscovered`; `ContentDirectory:1#Browse` (BrowseDirectChildren, paging via `StartingIndex/RequestedCount`); parse DIDL-Lite (`dc:title`, `upnp:class`, `res@protocolInfo`, `res@duration`, `res@resolution`, `upnp:albumArtURI`, `sec:CaptionInfoEx` subtitles). Map to `Item` (`Video`/`Movie`). Unsupported trait methods return empty or "not supported", and the UI hides those affordances. Playback is always Direct. Local history provides resume. |
+| **Accept** | Browses and plays from MiniDLNA (`dnf install minidlna` on a test box, or the fixture host). |
+| **Tests** | DIDL parse of recorded MiniDLNA and Serviio responses. |
+
+#### W712 — Server picker via Network Neighbourhood D-Bus (P0, v1-core)
+| | |
+|---|---|
+| **Status** | verify — 2026-11-28. `places.rs`: Network Neighbourhood over D-Bus (`ListPlaces`, `ListDiscovered`), file fallback, manual servers, merge/dedupe. Live: found the saved "172.20.0.2 (Video)" place through the daemon. Reading the saved credential needs root for machine scope, so the app prompts for a password. Moving this client into `mde-media-core` (as originally planned) was not done |
+| **Depends** | W700, W702 |
+| **Do** | Move `Place`, `Protocol`, `DiscoveredHost` (from `mde-network-neighbourhood/src/place.rs`) and the blocking D-Bus client (`with_proxy`, `DBUS_NAME`, `DBUS_PATH`, timeouts) into `mde_media_core::neighbourhood`. NN re-exports them (`pub use`) so its code doesn't change. Video calls `ListPlaces` (saved Video/Audio places with Jellyfin/DLNA protocols), `ListDiscovered` (unsaved hosts found by NN's background scans), and `GetReachability`. It never scans itself. On D-Bus failure (daemon down), fall back to reading `/etc/network-neighbourhood/places.json` exactly as `mde-music/src/places.rs` does. The picker UI shows saved places first, then discovered ("Found on your network"), then "Add server…" (manual URL), and remembers the last used server. Use NN's credential files / scopes for saved places (reuse `read_cred` logic). |
+| **Accept** | A Jellyfin place saved in Network Neighbourhood appears without config; a newly discovered host appears after NN's next scan (re-query on window focus and every 60 s while the picker is open); with the NN daemon stopped, saved places still appear. |
+| **Tests** | JSON parse of `ListPlaces`/`ListDiscovered` payloads; fallback path test with a temp places.json. |
+
+#### W713 — Music reads places via D-Bus too (v1-full)
+| | |
+|---|---|
+| **Status** | todo |
+| **Depends** | W712 |
+| **Do** | Replace the direct file read in `mde-music/src/places.rs` with `mde_media_core::neighbourhood`, keeping the file fallback. |
+| **Accept** | Music's server picker is unchanged for the user and shows discovered hosts. |
+
+#### W714 — Sign-in and token storage (P0, v1-core)
+| | |
+|---|---|
+| **Status** | verify — 2026-11-28, partial. `auth.rs`: password sign-in, 0600 token store, reuse, revoked token forgotten then re-prompt. Live-verified end to end. Not done: Quick Connect UI (client supports it), Secret Service (`oo7`) storage |
+| **Depends** | W701, W712 |
+| **Do** | Sign-in page with username/password and a Quick Connect tab (shows the code, polls). Tokens stored per (server, user) through `oo7` Secret Service, falling back to a 0600 file (ground rule 4). Places that carry NN credentials sign in silently. A 401 during a session returns to the sign-in page with the server preselected. |
+| **Accept** | Sign in once, restart, and land on Home with no prompt; revoking the token on the server leads back to sign-in cleanly. |
+| **Tests** | Token store round-trip with the fallback backend; live Quick Connect test is `#[ignore]` (needs approval on the server). |
+
+#### W715 — User quick-switch + app PIN (v1-full)
+| | |
+|---|---|
+| **Status** | todo |
+| **Depends** | W714 |
+| **Do** | Avatar menu lists the server's public users (`/Users/Public`) plus signed-in users; switching swaps token, history scope and recommendations. An optional 4-digit PIN per user is stored hashed (argon2 or sha256+salt) in the secret store and asked on switch. |
+| **Accept** | Switching `admin` → `kid` takes < 1 s and shows only kid-appropriate shelves. |
+
+#### W716 — Parental rating limits (v1-full)
+| | |
+|---|---|
+| **Status** | todo |
+| **Depends** | W710, W715 |
+| **Do** | Rely on server-side filtering (Jellyfin applies `MaxParentalRating`/blocked tags per user). Additionally, client-side: hide YouTube and DLNA sources when the user has any rating limit (`Policy.MaxParentalRating` set), and hide the Settings page behind the PIN for limited users. |
+| **Accept** | As `kid` on the fixture, no item above PG appears anywhere (home, search, similar, deep links via the control API). |
+
+#### W717 — Unified item model with cross-source dedup (v1-full)
+| | |
+|---|---|
+| **Status** | verify — 2026-11-28, logic only. `unify.rs` (provider-id / title+year / SxxEyy matching, LAN > resolution > bitrate ranking, user's last choice wins, furthest resume kept): 7 tests. Not wired into the UI because only one backend is connected so far |
+| **Depends** | W710, W711 |
+| **Do** | `mde-video/src/unify.rs`, patterned on `mde-music/src/unify.rs`: match key = provider ids (`Tmdb`/`Imdb`/`Tvdb` from `ProviderIds`), else normalised title + year (+ SxxEyy). Merged item keeps a `versions: Vec<(backend_id, item_id, media_summary)>`; `prefer_version` ranks LAN > remote, Direct-playable > transcode, higher resolution, then the user's last choice. The detail page shows a "Version" picker when > 1. |
+| **Accept** | The same film on Jellyfin and DLNA shows once on Home and in search, with two versions. |
+| **Tests** | Merge and ranking unit tests. |
+
+---
+
+### Home, browse and detail (W720–W729)
+
+#### W720 — Netflix-style Home (P0, v1-core)
+| | |
+|---|---|
+| **Status** | verify — 2026-11-28, partial. Hero billboard (rotates every 12 s, pauses on hover, honours reduced-motion) + Continue Watching, Next Up, My List, Recently Added per library, real posters, progress bars. Screenshot-verified on the T480 against the real library. Missing: Recommended / Because-you-watched / Genre shelves, spatial keyboard navigation |
+| **Depends** | W710, W783 (the minimal artwork part may be inlined for v1-core) |
+| **Do** | `ui/home.rs`: a full-width **hero billboard** (backdrop `Picture` with a bottom-left scrim, title logo image or large title, year · rating · runtime · genres, 3-line overview, **Play/Resume** primary button, **More info** secondary). The hero rotates through up to 5 featured items (Resume first, then Latest) every 12 s with a crossfade, and pauses on hover/focus. Below it are **horizontal shelves**: Continue Watching (progress bar on each card), Next Up, Recently Added per library, Recommended for You (W782), Because you watched X (similar), Genres, Music Videos, YouTube picks (W773). Cards: 2:3 poster for movies and series, 16:9 thumb for episodes and Continue Watching; hover/focus scales to 1.06 with a 120 ms ease and shows title + progress. Shelves lazy-load (render visible + 1 screen) and scroll with arrow buttons and the mouse wheel (shift). Layout tokens: card gap 12px, shelf gap 28px, edge gutter 48px (16px under 600px width). Reuse accent extraction (`accent_from_file`) to tint the scrim. |
+| **Accept** | Home renders on the fixture in < 1.5 s from cold cache and < 400 ms warm; keyboard alone can reach every card (arrows move within/between shelves, Enter opens). |
+| **Tests** | Shelf assembly logic (dedup across shelves, empty shelves hidden) unit-tested with fake backend. |
+
+#### W721 — Library views (v1-full)
+| | |
+|---|---|
+| **Status** | todo |
+| **Depends** | W710 |
+| **Do** | `ui/library.rs`: `GridView` with a `SignalListItemFactory` (virtualised) per library type; sort (Title, Date added, Release, Rating, Runtime), filters (W781), and an A–Z jump rail; pages of 100 fetched on demand. |
+| **Accept** | A 10k-item synthetic library (recorded) scrolls at 60 fps with no stalls > 50 ms. |
+
+#### W722 — Title detail page (v1-full)
+| | |
+|---|---|
+| **Status** | verify — 2026-11-28, partial. Backdrop header with series fallback, meta, media chips, cast/director, Play/Resume/Start over, My List, Watched toggles, More like this. Missing: trailer, version picker, people pages |
+| **Depends** | W710, W783 |
+| **Do** | Backdrop bleed with scrim; logo/title; meta line; overview; Play/Resume, Restart, Trailer (opens the trailer item if the server has one; never autoplays), Favourite, Watched, Download (W785), Cast (W760); cast & crew row (person images → people page); media info chips (resolution, codec, HDR flag shown as info only, audio format, subtitles); Versions picker (W717); Similar shelf. |
+| **Accept** | Every action works on the fixture; missing images fall back to blurhash then a gradient. |
+
+#### W723 — Series page (v1-full)
+| | |
+|---|---|
+| **Status** | verify — 2026-11-28. Series page: season dropdown, episode rows with thumbs/progress/watched, play. Live-checked via the data path (4 seasons, 7 episodes); not clicked through in the UI |
+| **Depends** | W722 |
+| **Do** | Series header like W722; season dropdown; episode list rows (16:9 thumb, `SxxEyy`, title, runtime, overview, watched check, progress bar); a "Resume S1E2" or "Play S1E1" primary button from Next Up; mark season watched. |
+| **Accept** | Watching an episode updates the list and Next Up immediately (optimistic + server confirm). |
+
+#### W724 — Collections, genres, people, studios (v1-full)
+| | |
+|---|---|
+| **Status** | todo |
+| **Depends** | W721 |
+| **Do** | Browse pages, each a filtered library grid; the people page shows photo, bio and filmography shelves. |
+| **Accept** | Navigate actor → film → director → film without dead ends. |
+
+#### W725 — Watchlist / favourites (v1-full)
+| | |
+|---|---|
+| **Status** | verify — 2026-11-28, partial. "My List" shelf + toggle on the detail page (server-side `IsFavorite`) |
+| **Depends** | W710 |
+| **Do** | Favourites (server `IsFavorite`) shown as the "My List" shelf on Home and a page; toggle from cards (context menu / long-press) and the detail page. |
+| **Accept** | Survives reinstall (server-side). |
+
+#### W726 — Trickplay hover previews (v1-full)
+| | |
+|---|---|
+| **Status** | todo |
+| **Depends** | W736, W720 |
+| **Do** | After a card is hovered or focused for 800 ms, animate through its trickplay tiles (from the item's middle third) at 2 fps inside the card thumbnail. There is no network video and no audio. Respect the reduced-motion setting (W745) and disable on metered/remote connections (`!is_lan_host`). |
+| **Accept** | Hovering a movie card animates within 1 s; CPU stays < 5% per preview. |
+
+#### W727 — Resilience: loading, empty, error, offline states (P0, v1-core)
+| | |
+|---|---|
+| **Status** | verify — 2026-11-28, partial. Loading spinner, empty and error states with Try again on Home, search and server list. Missing: offline banner with backoff |
+| **Depends** | W702 |
+| **Do** | A shared `ui/widgets/state_view.rs` with Loading (skeleton cards shimmer), Empty (icon + sentence + action), Error (human message + Retry + "Details" expander with the error chain), and Offline (banner + "Show downloads"). Every page uses it. Server unreachable mid-session shows a non-blocking banner with retry and exponential backoff (1, 2, 4… 60 s). |
+| **Accept** | Stopping the fixture container while browsing shows the banner within 5 s, with no frozen UI and no panics; restarting it recovers without restarting the app. |
+
+---
+
+### Playback core (W730–W739)
+
+#### W730 — GStreamer video pipeline (P0, v1-core)
+| | |
+|---|---|
+| **Status** | verify — 2026-11-28. `player.rs`: `playbin` + `gtk4paintablesink`, VA decoders ranked up, seek, rate, volume, mute, audio/subtitle selection, bus events. Tests plan, seek to EOS, error events. **Live:** played a real 5355 s movie through a server transcode with A/V running in real time, seek recovered after the server restarted its transcode |
+| **Depends** | W702 |
+| **Do** | `player/pipeline.rs`: `playbin3` (fall back to `playbin`, as `mde-music/src/player/mod.rs:94` does), `video-sink = gtk4paintablesink` wrapped in `glsinkbin` when GL is available; paintable shown in a `gtk::Picture` (content-fit contain, black background). Raise the rank of VA-API decoders (`va*dec`/`vaapi*dec`) so hardware decode is preferred, with automatic software fallback. Audio chain: `audio-filter` bin = core nmeq (W753) → night mode (W754) → downmix (W755). API: `load(PlaybackPlan)`, `play/pause/seek(ns, accurate)/set_rate/set_volume/mute`, `select_audio(i)/select_subtitle(i|None)`, plus a bus → `PlayerEvent` stream (`Position`, `Duration`, `Buffering(%)`, `Eos`, `Error`, `StreamsChanged`, `HwDecode(bool)`). Position ticks every 250 ms. |
+| **Accept** | Big Buck Bunny 1080p plays with A/V sync within ±40 ms (stats overlay); seek lands within 1 s; Sintel 4K HEVC uses a VA decoder on this seat (`HwDecode(true)`). |
+| **Tests** | Pipeline unit test with `videotestsrc`/`audiotestsrc` URIs (`testsrc://`-style via `uridecodebin` on a generated file) covering load/play/seek/EOS. |
+
+#### W731 — Direct / Auto / Transcode with caps (P0, v1-core)
+| | |
+|---|---|
+| **Status** | verify — 2026-11-28. Direct/Auto/Transcode + quality presets (bitrate cap) in Settings; Auto uses PlaybackInfo; on a direct-play error the player retries once as a transcode at the same position. Live: Auto → DirectPlay for H.264/mov/mkv files, forced transcode → HLS 200. **Bug fixed:** the transcode URL got a duplicate `api_key` (server already adds one) → 401. The runtime fallback path itself is not exercised live |
+| **Depends** | W710, W732 |
+| **Do** | Reuse core `TranscodeMode`. Auto: POST PlaybackInfo with the W732 profile and take `DirectPlay` → `DirectStream` → `Transcode` as the server decides. Direct: force a static stream URL. Transcode: force HLS (`master.m3u8`) with `MaxStreamingBitrate` and `MaxWidth/MaxHeight` from settings (presets: Original, 4K 40 Mbps, 1080p 20/10 Mbps, 720p 4 Mbps, 480p 1.5 Mbps). If Direct fails at runtime (GStreamer missing-plugin or decode error), retry once as Transcode at the same position and show a toast with the reason. Quality picker lives in the player menu and Settings; the choice is per server and per network class (LAN vs remote, via `is_lan_host`). |
+| **Accept** | On the fixture: Big Buck Bunny direct-plays; forcing 720p 4 Mbps transcodes (`PlayMethod=Transcode` in the server dashboard); a deliberately unsupported codec falls back automatically. |
+| **Tests** | Plan selection from recorded PlaybackInfo responses. |
+
+#### W732 — Capability-probed DeviceProfile (P0, v1-core)
+| | |
+|---|---|
+| **Status** | verify — 2026-11-28. `profile.rs`: capabilities from the GStreamer registry → Jellyfin `DeviceProfile`. **Bug fixed:** `msdk*`/`v4l2*`/`qsv*` factories exist without hardware and were counted as hardware; only `va*dec` and `nv*dec` count now. On this seat only MPEG-2 and VP9 are hardware (Fedora's stripped `libva-intel-media-driver`; fix is RPM Fusion `intel-media-driver`), so H.264/HEVC are capped at 1080p and 4K transcodes. 10 tests |
+| **Depends** | W730 |
+| **Do** | `player/profile.rs`: at startup (cached for 24 h, keyed on the GStreamer registry hash), enumerate the GStreamer registry for decoders (`Codec/Decoder/Video`, `Codec/Decoder/Audio`) and demuxers. Build a Jellyfin `DeviceProfile`: `DirectPlayProfiles` per container (mkv, mp4, webm, ts) × video codecs (h264, hevc, vp9, av1, mpeg2) × audio codecs (aac, ac3, eac3, dts, truehd, flac, opus, mp3, vorbis) that are actually decodable; `CodecProfiles` with hardware limits (max level and resolution from VA-API caps where queryable, else conservative software defaults: 4K for h264/hevc only if a hardware decoder exists); `SubtitleProfiles` (`External` srt/ass/vtt, `Embed` all, `Encode` pgs only if W750 PGS fails); `TranscodingProfiles` HLS fMP4 h264+aac. Expose it in the stats overlay and in Settings → About playback. |
+| **Accept** | On this seat, Sintel 4K HEVC direct-plays (not transcoded); removing the VA plugin (env `GST_PLUGIN_FEATURE_RANK=vah265dec:0`) makes Auto transcode it. |
+| **Tests** | Profile builder from a fake registry list → expected JSON snapshot. |
+
+#### W733 — Resume and watched sync (P0, v1-core)
+| | |
+|---|---|
+| **Status** | verify — 2026-11-28, partial. Resume prompt (2%–90%), watched at 90% or credits, start/progress(10 s)/stop reports, offline queue that coalesces progress and replays in order, local-first. 15 unit tests incl. endpoint/tick/session-id checks on a recording transport. **Not run live** (would change the user's watch state); debug `NV_DEV_NO_REPORT` guards test runs |
+| **Depends** | W730, W710 |
+| **Do** | `player/session.rs`: `report_start` on first frame; `report_progress` every 10 s and on pause/seek; `report_stop` on stop/EOS/app quit (also from a `Drop` guard). Watched threshold: ≥ 90% or credits segment reached. Always write local `History` (`kind=video`, position, duration, server, item). When offline, queue reports in SQLite and replay them in order on reconnect; on conflict, the server wins unless the local entry is newer (compare `LastPlayedDate`). Resume prompt: "Resume from 42:10 / Start over" when position is between 2% and 90%. |
+| **Accept** | Play 3 min on this app, then open Jellyfin web: resume point matches within 10 s. Quitting the app mid-play still records the position. |
+| **Tests** | Offline queue replay ordering; threshold logic. |
+
+#### W734 — Idle-inhibit while playing (v1-full)
+| | |
+|---|---|
+| **Status** | todo |
+| **Depends** | W738 |
+| **Do** | Fullscreen is already covered by `mde-shell` (`idle_inhibited = any fullscreen`). For windowed and PiP playback, create a `zwp_idle_inhibitor_v1` on the video surface while state is Playing (GTK: `gtk::Application::inhibit(window, IDLE)` maps to the portal or protocol; if that doesn't reach `mde-anvil`, use `wayland-client` directly via `gdk4-wayland` `wl_surface`). Release on pause, stop and window hide. |
+| **Accept** | With `idle_lock_seconds=60`, a 3-minute windowed playback does not lock; pausing for > 60 s does. |
+
+#### W735 — Queue, autoplay, Up Next, skip intro/credits (v1-full)
+| | |
+|---|---|
+| **Status** | verify — 2026-11-28, partial. Skip Intro/Recap/Credits button from `/MediaSegments` (+ optional auto-skip intro), autoplay next episode. Missing: Up Next countdown card, "Still watching?" prompt |
+| **Depends** | W733 |
+| **Do** | Episode queue from season order. Up Next card appears at the credits segment start (or 30 s before end): thumbnail, title, 10 s countdown, Play now / Cancel. Toggle "Autoplay next episode" (default on), with a "Still watching?" prompt after 3 autoplays without input. Skip Intro / Skip Recap / Skip Credits buttons from `/MediaSegments`, shown for the segment duration, with optional auto-skip per segment type. |
+| **Accept** | On the fixture's fake series with segments, Skip Intro appears and works; episodes chain automatically. |
+
+#### W736 — Trickplay scrub previews (v1-full)
+| | |
+|---|---|
+| **Status** | todo |
+| **Depends** | W710, W740 |
+| **Do** | Fetch trickplay manifest info from item `Trickplay` and tile sheets from `/Videos/{id}/Trickplay/{width}/{index}.jpg`; cache in `~/.cache/neighbourhood-video/trickplay`. A scrub-hover popover shows the tile + timestamp; without trickplay, only the timestamp. |
+| **Accept** | Hovering the scrubber on the fixture movie shows correct frames within 150 ms after the first sheet loads. |
+
+#### W737 — Performance target + playback stats overlay (v1-full)
+| | |
+|---|---|
+| **Status** | verify — 2026-11-28, partial. `I` toggles a stats overlay (method + transcode reasons, container, codecs, HW/software decode, buffer, time). Missing: dropped frames, `video-bench.sh`, recorded TTFF/4K30 numbers |
+| **Depends** | W730, W732 |
+| **Do** | Stats overlay (toggle with `I`, or the player menu → "Playback info"): play method and transcode reasons, container/codecs, decoder element and HW yes/no, resolution and fps, bitrate (current, avg), buffer level, dropped/rendered frames (from `qos` messages and sink `stats`), A/V offset, server/backend. Script `mde/crates/scripts/video-bench.sh` launches `neighbourhood-video --bench <item-url>` (headless timing mode: logs time-to-first-frame and the dropped-frame count after 60 s as JSON). |
+| **Accept** | Recorded in this row: TTFF < 1 s for 1080p direct on LAN; 4K30 HEVC direct with HW decode drops < 0.5% of frames over 60 s. |
+
+#### W738 — `zwp_idle_inhibit_manager_v1` in `mde-anvil` (v1-full)
+| | |
+|---|---|
+| **Status** | todo |
+| **Depends** | — |
+| **Do** | Add smithay `IdleInhibitManagerState` + `IdleInhibitHandler` in `mde-anvil` (`state.rs`). Track inhibiting surfaces that are mapped and visible; expose `idle_inhibited` in the window snapshot that `mde-shell` reads (alongside `fullscreen`), and make `mde-shell/src/main.rs:1961` OR them together. |
+| **Accept** | `wayland-info` lists the global; mpv/Firefox video in a window also stops idle-lock (bonus beyond Video). |
+
+#### W739 — Network resilience in the player (v1-full)
+| | |
+|---|---|
+| **Status** | todo |
+| **Depends** | W730 |
+| **Do** | Buffering spinner on `Buffering < 100`, with a `queue2`/`playbin3` buffer of 10 s for remote and 3 s for LAN; on a network error, auto-retry 3× with backoff, re-requesting PlaybackInfo (fresh transcode session) and resuming at the last position; then show an error state with Retry. |
+| **Accept** | Throttling the fixture link (`tc` or stopping the container for 10 s) mid-play recovers without user action. |
+
+---
+
+### Player UI (W740–W749)
+
+#### W740 — Fullscreen overlay controls (P0, v1-core)
+| | |
+|---|---|
+| **Status** | verify — 2026-11-28. Overlay: back, title, tracks menu, PiP, scrubber, play/pause, −10/+30, next, volume/mute, fullscreen; auto-hides after 3 s with the cursor; click = play/pause, double-click = fullscreen. Screenshot-verified |
+| **Depends** | W730 |
+| **Do** | `ui/player_overlay.rs`: a `gtk::Overlay` over the video `Picture`. Top bar: back, title / `SxxEyy · episode title`, cast button, PiP button, settings gear. Bottom: scrubber (chapters as tick marks, buffered range shaded, W736 preview), elapsed / remaining, play/pause, −10 s / +30 s, next episode, volume slider + mute, audio & subtitle menu (W743), speed, fullscreen toggle. Auto-hide after 3 s of no input while playing (always visible when paused); the cursor hides with it. Gradient scrims top and bottom. Double-click toggles fullscreen; a single click toggles play after 250 ms (to disambiguate from double-click). |
+| **Accept** | Every control works with mouse and keyboard; nothing clips at 1366×768 or 4K at 1.25 scale. |
+
+#### W741 — Picture-in-Picture mini window (v1-full)
+| | |
+|---|---|
+| **Status** | verify — 2026-11-28, partial. GTK PiP window shares the same paintable (no second pipeline) with play/pause, back-to-full, close; main window keeps browsing. **Not done:** always-on-top (needs a targeted `WinAction` in `mde-anvil`) |
+| **Depends** | W740 |
+| **Do** | PiP opens a second undecorated `gtk::Window` (16:9, default 400×225, bottom-right, resizable, title "Neighbourhood Video — PiP") that reparents the same paintable (no second pipeline). Minimal hover controls: play/pause, back-to-full, close. Always-on-top: extend `mde_protocol::WinAction` with a targeted variant `AlwaysOnTopFor { app_id: String, title: String, mode }` (parse form `always-on-top-for <app_id> <title-b64> on|off`), handle it in `mde-anvil/src/input_handler.rs` `dispatch_win_action` by matching the window, and send it through the existing `mde-window-action.req` / `mde-ipc` path. The main window can then browse while PiP plays. |
+| **Accept** | PiP stays above other windows while focus moves; closing PiP stops playback or returns to full per the setting. |
+
+#### W742 — Keyboard and mouse map (v1-full)
+| | |
+|---|---|
+| **Status** | verify — 2026-11-28, partial. Keyboard map implemented (see README). Not exercised by an automated run; no shortcuts window yet |
+| **Depends** | W740 |
+| **Do** | Space/K play-pause; ←/→ −10/+10 s (Shift ±60 s); J/L −10/+10 s; ↑/↓ volume; M mute; F fullscreen; Esc exit fullscreen, then back; C cycle subtitles; A cycle audio; N next; P PiP; I stats; `,`/`.` frame step when paused; `[`/`]` speed. Mouse wheel over video = volume. Shown in a Help shortcuts window (`gtk::ShortcutsWindow`). |
+| **Accept** | All shortcuts work and are listed. |
+
+#### W743 — Track, chapter and speed menus (v1-full)
+| | |
+|---|---|
+| **Status** | verify — 2026-11-28, partial. Audio and subtitle popover. Missing: chapters, speed, quality; embedded-subtitle index mapping is best-effort |
+| **Depends** | W740, W750 |
+| **Do** | A popover with tabs Audio (language, codec, channels, "Default" tag), Subtitles (Off, each track, "Search online…" → W752, "Style…" → W751, delay ±), Chapters (thumbnail list if available), Speed (0.5–2×, pitch-corrected via `scaletempo`), Quality (W731). |
+| **Accept** | Switching audio/subtitle tracks takes < 500 ms with no position jump. |
+
+#### W744 — 10-foot TV mode (v1-full)
+| | |
+|---|---|
+| **Status** | verify — 2026-11-28, partial. TV mode toggle (large type, focus rings). Missing: spatial d-pad navigation and auto-enter |
+| **Depends** | W720, W740 |
+| **Do** | `ui/tv.rs`: an alternate CSS class `.tv` (base font 150%, cards 1.6× size, focus ring 4px accent with glow, overscan-safe 5% margins) and a **focus-first navigation model**: every interactive widget is focusable, D-pad arrows move focus spatially (nearest focusable in direction, a custom focus handler on shelves/grids), OK = activate, Back = up one level. No hover-only affordances. Entered automatically when fullscreen on a display ≥ 40" (EDID physical size via `mde-comp outputs`) or when CEC/IR/gamepad input is detected, and toggled manually in Settings. The player overlay in TV mode shows larger controls and "Back" exits to the detail page. |
+| **Accept** | Using only arrow keys + Enter + Backspace (and later CEC W763), a user can pick a server, browse, play, switch subtitles and return Home. |
+
+#### W745 — Accessibility pass (v1-full)
+| | |
+|---|---|
+| **Status** | todo |
+| **Depends** | W720, W740 |
+| **Do** | `gtk::Accessible` labels and roles on every card and control (e.g. "Sintel, 2010, movie, 52% watched"); full keyboard reach (W742/W744); honour `gtk-enable-animations=false` and a "Reduce motion" setting (disables hero rotation, card scaling, W726, W784); high-contrast focus ring; subtitle size presets in W751; minimum 4.5:1 text contrast on scrims (use core `scrim_contrast`). |
+| **Accept** | Orca reads Home shelves and player controls meaningfully; with reduced motion on, nothing animates except the video. |
+
+---
+
+### Subtitles and audio (W750–W759)
+
+#### W750 — Subtitle rendering (P0, v1-core)
+| | |
+|---|---|
+| **Status** | verify — 2026-11-28, partial. Default track selection (Off / forced / always, language aliases, text over image) is tested; sidecar URL handed to `playbin`. **Rendering was not checked** against a real subtitled file |
+| **Depends** | W730 |
+| **Do** | Embedded text and image subtitles via playbin3's `text-sink` / `subtitleoverlay` (ASS via `assrender`, PGS/VobSub via `dvdspu`/`pgsdec`). External server subtitles: add the delivery URL from PlaybackInfo (`DeliveryMethod=External`) as `suburi`; local sidecars (`.srt/.ass/.vtt` next to the file, for DLNA/downloads) are auto-detected. Default track chosen by: user preferred subtitle language → forced tracks for the audio language → off. The setting "Subtitles: Off / Only forced / Always" is per user. |
+| **Accept** | On the fixture, Sintel's external SRT and an embedded ASS (styled) both render correctly; PGS renders from a test MKV. |
+| **Tests** | Track-selection logic unit tests. |
+
+#### W751 — Subtitle styling (v1-full)
+| | |
+|---|---|
+| **Status** | todo |
+| **Depends** | W750 |
+| **Do** | For text subtitles: font family, size presets (S/M/L/XL + %), colour, outline width/colour, background box opacity, vertical position, plus delay ±0.1 s steps. Apply via `subtitleoverlay` properties / a custom Pango overlay; ASS styles are left intact unless "Override ASS styles" is on. Live preview in Settings. Saved per user. |
+| **Accept** | Changes apply live in the player without restart. |
+
+#### W752 — OpenSubtitles search and download (Stretch)
+| | |
+|---|---|
+| **Status** | todo |
+| **Depends** | W750 |
+| **Do** | OpenSubtitles.com REST API v1: user API key (onboarding link + Test button; stored per ground rule 4), search by moviehash (local/downloaded files) or IMDb/TMDb id + language, list results with ratings/downloads, download to `~/.cache/neighbourhood-video/subs/<item>/` and attach as `suburi`. For Jellyfin items, first offer server-side remote subtitle search (`/Items/{id}/RemoteSearch/Subtitles/{lang}`) if the server has a provider configured. Handle 429 with backoff. |
+| **Accept** | Searching "Sintel" in a second language attaches and displays a downloaded subtitle. |
+
+#### W753 — EQ via core nmeq (v1-full)
+| | |
+|---|---|
+| **Status** | verify — 2026-11-28, partial. `nmeq` is in the audio filter chain (shared with Music). No EQ UI for Video yet |
+| **Depends** | W700, W730 |
+| **Do** | Insert the core nmeq element in the audio filter bin; a compact EQ page in Settings → Audio reusing Music's preset model (bands, presets, Bypass). Presets are stored separately from Music's (`video` scope), with an optional "Use Music's EQ" link. |
+| **Accept** | Boosting 125 Hz is audible and visible in Music's analyzer method; Bypass is click-free. |
+
+#### W754 — Night mode and dialogue boost (v1-full)
+| | |
+|---|---|
+| **Status** | verify — 2026-11-28, partial. Night mode = `audiodynamic` compressor, toggle in Settings; element and property round-trip tested, audible effect not measured |
+| **Depends** | W753 |
+| **Do** | Night mode: `audiodynamic` compressor (ratio 4:1, threshold −24 dBFS, makeup gain) after the EQ. Dialogue boost: when the source is ≥ 3 channels, raise the centre channel +6 dB before downmix (`audiomixmatrix`); on stereo, a gentle 1–4 kHz presence boost through nmeq. Both are toggles in the player audio menu and QS tile. |
+| **Accept** | Explosions vs dialogue loudness gap narrows measurably (peak meter) with night mode on. |
+
+#### W755 — Surround downmix (v1-full)
+| | |
+|---|---|
+| **Status** | todo |
+| **Depends** | W730 |
+| **Do** | Detect the output channel count from the PipeWire sink caps; when the output is stereo and the source has 5.1/7.1, apply `audiomixmatrix` with a selectable matrix (ITU-R BS.775 default, "Dialogue-forward", "Lo/Ro"). When the output supports surround, pass channels through untouched. |
+| **Accept** | Tears of Steel 5.1 on a stereo headset has audible dialogue and no clipping. |
+
+#### W756 — Audio description preference (v1-full)
+| | |
+|---|---|
+| **Status** | verify — 2026-11-28. Audio-description preference: detection + selection tested, setting in the UI |
+| **Depends** | W743 |
+| **Do** | Per-user setting "Prefer audio description tracks"; auto-select tracks flagged `IsHearingImpaired`/visual-impaired or titled "AD"/"Descriptive" when present. |
+| **Accept** | With the preference on, an MKV with an AD track starts on that track. |
+
+---
+
+### Cast, remotes and control (W760–W769)
+
+#### W760 — DLNA render casting, video-ready (v1-full)
+| | |
+|---|---|
+| **Status** | todo |
+| **Depends** | W700 |
+| **Do** | Extend core `cast::cast_dlna` to send proper DIDL-Lite metadata (`upnp:class object.item.videoItem.movie`, `res protocolInfo="http-get:*:video/mp4:*"` from the actual MIME type, `sec:CaptionInfoEx` for external SRT) and the static or transcoded stream URL (prefer a transcode profile the renderer supports: h264/aac in mp4/ts). Cast picker in the player top bar lists DLNA renderers (SSDP + NN discovered). Hand-off: pause local, start remote at the current position (`Seek` REL_TIME), poll `GetPositionInfo` for progress reports to Jellyfin; "Stop casting" resumes locally at the remote position. |
+| **Accept** | Casting Big Buck Bunny to a DLNA TV/renderer (or `gmrender-resurrect` on a test box) plays from the current position, and progress syncs to the server. |
+| **Tests** | DIDL builder snapshot; existing `parse_dlna_description` tests stay green. |
+
+#### W761 — MPRIS2 (P0, v1-core)
+| | |
+|---|---|
+| **Status** | verify — 2026-11-28. MPRIS2 on `org.mpris.MediaPlayer2.NeighbourhoodVideo`; live: `PlaybackStatus` and metadata (title, length, track id) read back over D-Bus; next/previous/raise/quit go through a UI-thread command queue |
+| **Depends** | W700 |
+| **Do** | Implement core `MprisPlayer` for the video player; bus name `org.mpris.MediaPlayer2.neighbourhood_video`. Metadata: `xesam:title` (episode: "Show — SxxEyy Title"), `mpris:artUrl` (local cached poster `file://`), `mpris:length`, `xesam:url`. Seek and SetPosition supported; `CanGoNext` when a queue exists. |
+| **Accept** | Media keys work; the MDE taskbar now-playing shows the title and art; `playerctl -p neighbourhood_video status` reports correctly. |
+
+#### W762 — HTTP control API on 3848 with auth (v1-full)
+| | |
+|---|---|
+| **Status** | verify — 2026-11-28. Control API on 127.0.0.1:3848 via the shared core; live: status, pause, seek, play, volume all worked. Bearer token required off-loopback (`NV_CONTROL_TOKEN`, tested). No token UI/QR yet |
+| **Depends** | W700 |
+| **Do** | Reuse core `control::http::spawn` with a Video `ControlTarget`. Endpoints: `GET /status` (state, item, position, duration, volume, subtitle/audio track), `POST /play|/pause|/toggle|/next|/prev|/stop`, `POST /seek?pos=sec`, `POST /volume?v=0-100`, `POST /open?item=<id>` (respects parental limits). Bind 127.0.0.1 by default. With `NV_CONTROL_BIND` ≠ loopback, require `Authorization: Bearer <token>`; the token is generated on first run, shown in Settings → Remote with a QR code, and stored per ground rule 4. Unauthenticated LAN requests get 401. |
+| **Accept** | `curl localhost:3848/status` works without a token; from another host it fails without the token and works with it. |
+| **Tests** | Auth middleware unit tests; route tests with a fake target. |
+
+#### W763 — CEC / IR remote input (Stretch)
+| | |
+|---|---|
+| **Status** | todo |
+| **Depends** | W744 |
+| **Do** | `cec/`: an optional runtime dependency on `libcec` via `cec-rs` (feature `cec`). Map CEC user-control codes (Select, Up/Down/Left/Right, Exit/Back, Play, Pause, Stop, Rewind, FastForward, Skip-forward/back, numbers) to app actions; announce as a playback device; optionally power the TV on and switch input on play. IR: read evdev key events from LIRC/kernel `rc` devices (`KEY_PLAY`, `KEY_OK`, arrows, `KEY_BACK`…), only devices whose name matches a configurable pattern (never keyboards). Detecting either switches into TV mode (W744). With no hardware this is a silent no-op. Settings → Remote shows detected devices and a key-learning screen. |
+| **Accept** | With a Pulse-Eight adapter or an HDMI-CEC capable GPU, the TV remote navigates the UI and controls playback. Without hardware, no errors in logs beyond one info line. |
+
+#### W764 — Jellyfin Sessions casting + "Continue on…" (v1-full)
+| | |
+|---|---|
+| **Status** | todo |
+| **Depends** | W733 |
+| **Do** | List controllable sessions (`/Sessions?ControllableByUserId=`); the cast picker shows them first ("Living Room TV — Jellyfin Android TV"). Cast = `POST /Sessions/{id}/Playing?ItemIds=&StartPositionTicks=` and then remote-control via `/Sessions/{id}/Playing/{command}`. "Continue on…" from the player hands off at the current position and stops local playback. Also register this app as a controllable session (WebSocket `/socket`, `SupportsMediaControl=true`, `PlayableMediaTypes=Video`), so other Jellyfin clients can cast **to** MDE. |
+| **Accept** | Casting from this app to Jellyfin web in a browser tab starts at the same position; casting from the Jellyfin phone app to this app plays here. |
+
+#### W765 — SyncPlay watch-together (Stretch)
+| | |
+|---|---|
+| **Status** | todo |
+| **Depends** | W764 |
+| **Do** | Jellyfin SyncPlay API: list/create/join groups (`/SyncPlay/List`, `/SyncPlay/New`, `/SyncPlay/Join`), handle WebSocket `SyncPlayCommand` (Pause/Unpause/Seek/Stop) and `SyncPlayGroupUpdate`, report buffering/ready, and correct drift by rate nudging (±5%) under 1 s offset, seeking above. UI: "Watch together" button on the detail page and in the player; member list chip. |
+| **Accept** | Two instances (or this app + Jellyfin web) stay within 250 ms over 10 minutes and follow each other's pause/seek. |
+
+#### W766 — Real Chromecast (CASTV2) (Stretch)
+| | |
+|---|---|
+| **Status** | todo |
+| **Depends** | W700 |
+| **Do** | Implement CASTV2 in core `cast::chromecast`: TLS (self-signed accepted) to :8009, length-prefixed protobuf `CastMessage` (vendor the small proto; `prost`), namespaces connection/heartbeat/receiver/media; launch the Default Media Receiver (`CC1AD845`), `LOAD` with the correct `contentType` (video/mp4 or application/x-mpegURL for transcodes) and `tracks` for WebVTT subtitles (convert SRT → VTT via the server's `/Videos/{id}/{sourceId}/Subtitles/{index}/Stream.vtt`), `PLAY/PAUSE/SEEK/STOP`, and `MEDIA_STATUS` polling for progress. Discovery via mDNS `_googlecast._tcp` (reuse NN's avahi results where present). **Replace Music's stub `cast_chromecast_http`** with the same implementation (audio contentType). |
+| **Accept** | Casts a movie with subtitles to a Chromecast/Google TV; Music's Chromecast cast now actually works. |
+| **Tests** | Protobuf framing round-trip; recorded `MEDIA_STATUS` parsing. |
+
+#### W767 — AirPlay video, best-effort (Stretch)
+| | |
+|---|---|
+| **Status** | todo |
+| **Depends** | W760 |
+| **Do** | Keep the legacy AirPlay 1 HTTP `/play` + `/scrub` + `/rate` flow (works with many receivers such as older Apple TV and UxPlay/RPiPlay-style receivers); discovery via `_airplay._tcp`. Label it "AirPlay (legacy)" in the picker, and fail with a clear message on AirPlay-2-only receivers. Don't implement FairPlay. |
+| **Accept** | Plays to a legacy-capable receiver; on failure the message names the limitation. |
+
+---
+
+### Live TV, YouTube and other sources (W770–W779)
+
+#### W770 — Jellyfin Live TV + EPG (Stretch)
+| | |
+|---|---|
+| **Status** | todo |
+| **Depends** | W730 |
+| **Do** | Channels (`/LiveTv/Channels`), guide (`/LiveTv/Programs` windowed 3 h × visible channels), now/next on channel cards; a guide grid with a time ruler, a now-line and virtual scrolling; tune = PlaybackInfo for the channel (always via server; HLS). Time-shift (pause/rewind) where the server provides it. A Live TV shelf on Home when the server has tuners. |
+| **Accept** | With an M3U tuner configured on the fixture (any public test M3U), channels tune and the guide renders. |
+
+#### W771 — DVR recordings (Stretch)
+| | |
+|---|---|
+| **Status** | todo |
+| **Depends** | W770 |
+| **Do** | Record program/series from the guide (`/LiveTv/Timers`, `/LiveTv/SeriesTimers`), a Recordings library, scheduled list with cancel. |
+| **Accept** | A scheduled recording appears and plays afterwards. |
+
+#### W772 — Music Videos library (v1-full)
+| | |
+|---|---|
+| **Status** | todo |
+| **Depends** | W721 |
+| **Do** | Music Videos library type: grid by artist, artist pages, a Home shelf. |
+| **Accept** | A fixture music-videos library browses and plays. |
+
+#### W773 — YouTube search and playback (v1-full)
+| | |
+|---|---|
+| **Status** | todo |
+| **Depends** | W700 (ytdlp feature), W730 |
+| **Do** | `backend/youtube.rs`: search via `yt-dlp "ytsearch20:<q>" --flat-playlist -J` (no account), mapping to `Item{kind: YouTube}` (thumbnail, channel, duration, views). Playback: core `resolve_via_ytdlp` with a format selector honouring W731 caps (`bv*[height<=H][vcodec^=avc1]+ba/b[height<=H]`), separate video and audio URLs fed to playbin3 (`uri` + `suburi`-style via `uridecodebin` combiner, or let yt-dlp provide a muxed format ≤ 720p as fallback). A "YouTube" section in search results (W780) and a YouTube picks shelf (trending via `ytsearch` on the user's top genres from W782). |
+| **Accept** | Searching "big buck bunny" shows YouTube results that play in the same player at the capped quality; with `yt-dlp` missing, a clear "Install yt-dlp" state and no crash. |
+
+#### W774 — yt-dlp health, updates and caching (v1-full)
+| | |
+|---|---|
+| **Status** | todo |
+| **Depends** | W773 |
+| **Do** | Cache resolved URLs until their `expire` query param minus 5 min. Detect breakage (HTTP 403 / extractor errors) and reuse the core repair engine (from `ytm/repair.rs`: `note_ytm_failure` → `spawn_auto_repair`) generalised for video. Weekly version check (`yt-dlp --version` vs the GitHub latest tag); offer "Update yt-dlp" (user-local `pip install --user -U yt-dlp` or a `~/.local/bin/yt-dlp` binary download, verified with SHA256 from the release). |
+| **Accept** | A forced extractor failure triggers repair; the update path upgrades a stale yt-dlp without root. |
+
+#### W775 — Music ↔ Video continuity (v1-full)
+| | |
+|---|---|
+| **Status** | todo |
+| **Depends** | W772, W761 |
+| **Do** | In Music's artist page (`mde-music/src/ui/performer_page.rs`), add a "Music videos" shelf when Video's server has music videos for that artist, opening `neighbourhood-video --open <item>` (add a CLI flag plus a single-instance GApplication `open` action). Both apps register with MPRIS; when one starts playing, it asks the other to pause via their localhost control APIs (`POST 127.0.0.1:3847/pause` / `:3848/pause`), behind a setting "Pause the other app when playing" (default on). |
+| **Accept** | Starting a movie pauses Music; the artist page links to their videos. |
+
+---
+
+### Search, discovery and imagery (W780–W784)
+
+#### W780 — Unified search (v1-full)
+| | |
+|---|---|
+| **Status** | verify — 2026-11-28, partial. Debounced search with grouped results (Movies, Shows, Episodes, Music videos); Jellyfin only (no DLNA/YouTube yet) |
+| **Depends** | W710, W717 |
+| **Do** | Header search box (`/` or Ctrl+F to focus), type-ahead debounced 250 ms; query all connected backends in parallel (Jellyfin `/Items?searchTerm=` + `/Persons`, DLNA `Search` if supported or a cached title index, YouTube W773). Results are grouped: Top result, Movies, Shows, Episodes, People, Music Videos, Live TV, YouTube. Merged via W717. Recent searches are kept locally. |
+| **Accept** | Typing "sin" shows Sintel from Jellyfin first, plus YouTube results, within 800 ms on LAN. |
+
+#### W781 — Filters (v1-full)
+| | |
+|---|---|
+| **Status** | todo |
+| **Depends** | W721 |
+| **Do** | A filter sheet for library and search: Genre (multi), Year range, Official rating, Community rating ≥, Resolution (SD/HD/4K), Watched/Unwatched/In progress, Studio, Person, Has subtitles (lang). Map to Jellyfin query params; client-side for DLNA. Active filters are shown as removable chips. |
+| **Accept** | "Unwatched 4K sci-fi after 2010" returns the right fixture items. |
+
+#### W782 — Taste-based recommendations (local) (v1-full)
+| | |
+|---|---|
+| **Status** | verify — 2026-11-28, logic only. `taste.rs` (genres, studios, directors, cast, decade; completed/favourite/abandoned weights; 60-day half-life; unseen only; rating prior) 5 tests. Not wired: no history feed or shelf yet |
+| **Depends** | W733 |
+| **Do** | `taste.rs` patterned on `mde-music/src/taste.rs` (`TasteProfile`): weight genres, people, studios and decades from completed plays (×1), favourites (×2) and abandoned-early plays (×−0.5), with exponential decay (half-life 60 days). Score candidate items (unwatched, from the server's library) by cosine similarity over those features plus a small popularity and recency prior. Produces "Recommended for You" and "Because you watched X" (seeded by Jellyfin `/Similar`, re-ranked). All local; nothing leaves the machine. Per user. |
+| **Accept** | After watching two sci-fi films on the fixture, the Recommended shelf leads with the sci-fi title. |
+| **Tests** | Scoring unit tests with synthetic history. |
+
+#### W783 — Artwork pipeline (v1-full; minimal subset in v1-core)
+| | |
+|---|---|
+| **Status** | verify — 2026-11-28, partial. Disk-cached artwork off the UI thread (shared `ImageCache`), series fallback for episodes. Missing: blurhash placeholders, LRU cap |
+| **Depends** | W700 |
+| **Do** | `ui/widgets/art.rs` on top of core `fetch_image_file`/`cached_image_path`: request server images at exact display size (`maxWidth`, `quality=90`, `tag` for cache busting); blurhash placeholder from the item's `ImageBlurHashes` (decode with the `blurhash` crate into a tiny texture); disk cache with an LRU cap (default 1 GB, Settings), one in-flight request per URL, and a decode off the main thread into `gdk::MemoryTexture`. Image kinds: Primary (poster), Backdrop (multiple), Logo, Thumb, Banner. **v1-core subset:** poster + backdrop + cache, without blurhash or LRU. |
+| **Accept** | Scrolling Home never shows blank cards (blurhash first); the cache respects its cap. |
+
+#### W784 — Hero backdrop motion (v1-full)
+| | |
+|---|---|
+| **Status** | todo |
+| **Depends** | W720, W745 |
+| **Do** | Slow Ken Burns pan/zoom (1.0 → 1.06 over 20 s, alternating direction) on hero and detail backdrops, reusing the approach from the W650–W699 motion work in Music; crossfade between hero items; disabled by reduced motion. |
+| **Accept** | Smooth at 60 fps with < 3% CPU. |
+
+---
+
+### Offline downloads (W785–W787)
+
+#### W785 — Download manager (v1-full; transcode-to-size is Stretch)
+| | |
+|---|---|
+| **Status** | verify — 2026-11-28, partial. `downloads.rs::fetch_resumable` (Range resume from `.part`, cancel keeps it, 416 promotes a complete part) tested against a local server. No UI, queue or transcode-to-size |
+| **Depends** | W710, W704 |
+| **Do** | Download a movie, episode, season or series: original file via `/Items/{id}/Download` (resumable with HTTP Range; `.part` files), or **transcode-to-size** (Stretch) via a server HLS transcode at a chosen quality, remuxed with `hlsdemux`/`mp4mux` locally. Also fetch subtitles (external), a poster and metadata JSON beside the media. A queue with pause/resume/cancel, 2 parallel downloads, and progress in a Downloads page plus notifications (W788). YouTube downloads use core `download_best`. Respect parental limits. |
+| **Accept** | Downloading a fixture movie survives an app restart mid-way and resumes. |
+
+#### W786 — Storage cap and auto-cleanup (v1-full)
+| | |
+|---|---|
+| **Status** | verify — 2026-11-28, logic only. `plan_eviction` (watched oldest first, then never-played; never in-progress or pinned; reports shortfall). 5 tests. Not wired to a UI |
+| **Depends** | W785 |
+| **Do** | A user cap (GB, or % of free space); before each download, ensure space by evicting watched downloads oldest-first, then never-played oldest-first. Never evict in-progress (resume point set) or pinned ("Keep") items. Optional "Delete after watching" setting. |
+| **Accept** | Filling to the cap evicts the correct items, and a pinned item survives. |
+
+#### W787 — Offline mode (v1-full)
+| | |
+|---|---|
+| **Status** | todo |
+| **Depends** | W785, W727, W733 |
+| **Do** | When no server is reachable, Home becomes a Downloads shelf plus local history; downloaded items play from disk with sidecar subtitles; progress is queued (W733) and synced on reconnect. |
+| **Accept** | With the network off, a downloaded episode plays and its progress reaches the server later. |
+
+---
+
+### MDE shell, Settings and Console integration (W788–W790)
+
+#### W788 — Shell wiring (v1-full)
+| | |
+|---|---|
+| **Status** | todo |
+| **Depends** | W761, W703 |
+| **Do** | Start pin (add to the default pins config alongside Music); taskbar now-playing comes via MPRIS (W761, already consumed by the shell); a Quick Settings tile "Video" (play/pause, night mode toggle, opens the app), following how Music's QS integration is wired in `mde-shell`; notifications through `org.freedesktop.Notifications` for "Download complete", "New episode of <show>" (polled every 6 h from Next Up/Latest), and "Casting to <device>". |
+| **Accept** | All four surfaces work on VT1. |
+
+#### W789 — Settings page and `mde-control` entry (v1-full)
+| | |
+|---|---|
+| **Status** | verify — 2026-11-28, partial. In-app Settings dialog (play method, quality, autoplay, auto-skip, subtitles, language, audio description, night mode, TV mode, reduce motion). No `mde-control` entry yet |
+| **Depends** | W704 |
+| **Do** | In-app Settings: Servers & users, Playback (quality per network class, autoplay, skip segments), Subtitles (W751), Audio (EQ, night mode, downmix, AD), Downloads (location, cap), Remote (control API, token/QR, CEC/IR), Display (TV mode, reduced motion), About playback (W732 profile, decoders). Add a "Video" page in `mde-control` / `mde-settings` that shows the key toggles and deep-links to the app (pattern: `launch_control(page)` in `mde-shell`). |
+| **Accept** | Every setting persists and applies without restart (except the bind address, which states that a restart is needed). |
+
+#### W790 — Console (`mde-mmc`) visibility (v1-full)
+| | |
+|---|---|
+| **Status** | todo |
+| **Depends** | W762 |
+| **Do** | An `mde-mmc` snap-in node "Neighbourhood Video": running state, current playback (via `GET 127.0.0.1:3848/status`), connected servers and reachability, cache and download usage, yt-dlp version/health (W774), last errors (from the app log at `~/.local/state/neighbourhood-video/log`). Actions: Clear cache, Restart app. |
+| **Accept** | The MMC node shows live status while a video plays. |
+
+---
+
+### Verification and release (W795–W799)
+
+#### W795 — Exit checklist (P0; "core" subset gates v1-core)
+| | |
+|---|---|
+| **Status** | todo |
+| **Depends** | all items in the relevant tier |
+| **Do / Accept** | **Core subset:** (1) `cargo test -p mde-media-core -p mde-music -p mde-video` green; (2) `NV_LIVE_JELLYFIN` live suite green on the W705 fixture (auth, browse, PlaybackInfo, direct + transcode playback start, progress report, watched, subtitles); (3) `scripts/smoke.sh` extended with `neighbourhood-video --selftest` (pipeline with test sources, profile build, D-Bus places query with fallback); (4) VT1 human pass: pick server → Home → play → seek → subtitle → resume after restart. **Full:** core subset plus (5) W737 perf numbers recorded in its row; (6) VT1 pass of PiP, cast (DLNA + Jellyfin Sessions), TV mode with keyboard, downloads offline, kid user restrictions; (7) `/usr/bin` synced via `install-bins.sh`; (8) README and `REQUIRES.txt` complete. |
+
+#### W796–W799 — Reserved (deferred)
+| | |
+|---|---|
+| **Status** | deferred |
+| **Candidates (not v1)** | Plex/Emby backends; HDR passthrough/tone-mapping (blocked by Q10 and compositor colour management); autoplaying trailers; Trakt scrobbling; app-local profiles beyond server users; locked-down Kids shell; phone web remote page; display refresh-rate matching (24p). |
+
+---
 
 ---
 
