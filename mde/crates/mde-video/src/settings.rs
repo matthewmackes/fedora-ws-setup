@@ -71,6 +71,8 @@ pub struct Settings {
     pub youtube_enabled: bool,
     /// Tallest YouTube stream to ask for (0 = whatever this machine decodes in hardware).
     pub youtube_cap: u32,
+    /// Skip sponsor segments on YouTube (and offer Skip for intros etc.), via SponsorBlock.
+    pub sponsorblock: bool,
 }
 
 impl Default for Settings {
@@ -96,6 +98,7 @@ impl Default for Settings {
             tuning_nudge: true,
             youtube_enabled: true,
             youtube_cap: 0,
+            sponsorblock: true,
         }
     }
 }

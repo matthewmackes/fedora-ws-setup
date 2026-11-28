@@ -11,6 +11,7 @@ pub mod profile;
 pub mod session;
 pub mod sessions;
 pub mod settings;
+pub mod sponsorblock;
 pub mod subs;
 pub mod taste;
 pub mod tuning;

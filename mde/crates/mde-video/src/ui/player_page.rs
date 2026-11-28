@@ -58,6 +58,8 @@ pub struct PlayerView {
     wd_changed_ms: Cell<i64>,
     cast_btn: gtk::MenuButton,
     cast_banner: gtk::Label,
+    /// Start times of sponsor segments the user chose to watch (after Undo): never auto-skipped again.
+    sb_ignore: RefCell<Vec<i64>>,
     /// Active cast to a TV. While set, the controls drive the TV and local playback is paused.
     cast: RefCell<Option<CastLink>>,
 }
@@ -188,7 +190,7 @@ impl PlayerView {
             page, root: root.clone(), title, play_btn: play_btn.clone(), scrub: scrub.clone(), elapsed, remaining, volume: volume.clone(), tracks_btn,
             controls, topbar, skip: skip.clone(), spinner, stats,
             pb: RefCell::new(None), last_motion: Cell::new(now_ms()), generation: Cell::new(0), pip: RefCell::new(None), dragging: Cell::new(false), wd_pos: Cell::new(-1.0), wd_changed_ms: Cell::new(now_ms()),
-            cast_btn: cast_btn.clone(), cast_banner, cast: RefCell::new(None),
+            cast_btn: cast_btn.clone(), cast_banner, sb_ignore: RefCell::new(Vec::new()), cast: RefCell::new(None),
         });
 
         // --- wiring ---
@@ -310,7 +312,19 @@ impl PlayerView {
 }
 
 fn current_segment(p: &Playback, pos: f64) -> Option<Segment> {
-    p.segments.iter().copied().find(|s| matches!(s.kind, SegmentKind::Intro | SegmentKind::Outro | SegmentKind::Recap) && pos >= s.start_secs && pos < s.end_secs - 1.0)
+    p.segments.iter().copied().find(|s| !matches!(s.kind, SegmentKind::Commercial | SegmentKind::Preview) && pos >= s.start_secs && pos < s.end_secs - 1.0)
+}
+
+fn skip_label(k: SegmentKind) -> &'static str {
+    match k {
+        SegmentKind::Intro => "Skip Intro",
+        SegmentKind::Recap | SegmentKind::Preview => "Skip Recap",
+        SegmentKind::Sponsor => "Skip Sponsor",
+        SegmentKind::SelfPromo => "Skip Self-promotion",
+        SegmentKind::Interaction => "Skip Reminder",
+        SegmentKind::OffTopic => "Skip Non-music",
+        _ => "Skip Credits",
+    }
 }
 
 /// While casting, play/pause and seek go to the TV.
@@ -418,6 +432,7 @@ fn begin(app: &Rc<App>, item: Item, plan: PlaybackPlan, segments: Vec<Segment>, 
     view.generation.set(view.generation.get() + 1);
     view.wd_pos.set(-1.0);
     view.wd_changed_ms.set(now_ms());
+    view.sb_ignore.borrow_mut().clear();
     let gen = view.generation.get();
     view.set_controls_visible(true);
 
@@ -551,10 +566,19 @@ fn tick(app: &Rc<App>, v: &Rc<PlayerView>) {
     };
     match seg {
         Some(s) => {
-            v.skip.set_label(match s.kind { SegmentKind::Intro => "Skip Intro", SegmentKind::Recap => "Skip Recap", _ => "Skip Credits" });
+            v.skip.set_label(skip_label(s.kind));
             v.skip.set_visible(true);
             if autoskip && s.kind == SegmentKind::Intro {
                 let _ = app.player.seek_secs(s.end_secs);
+            }
+            // SponsorBlock sponsors skip by themselves, with an Undo (and never again once undone).
+            if s.kind == SegmentKind::Sponsor && !v.sb_ignore.borrow().contains(&(s.start_secs as i64)) && app.settings.borrow().sponsorblock {
+                let _ = app.player.seek_secs(s.end_secs);
+                let (a2, v2, start) = (app.clone(), v.clone(), s.start_secs);
+                app.toast_action("Skipped a sponsor segment", "Undo", move || {
+                    v2.sb_ignore.borrow_mut().push(start as i64);
+                    let _ = a2.player.seek_secs(start);
+                });
             }
         }
         None => v.skip.set_visible(false),
@@ -1137,10 +1161,20 @@ fn stop_cast(app: &Rc<App>, v: &Rc<PlayerView>, resume_local: bool) {
 pub fn start_youtube(app: &Rc<App>, item: &Item) {
     let policy = nv::youtube::HwPolicy::from_caps(&app.caps, app.settings.borrow().youtube_cap);
     let (cache, it) = (app.yt_cache.clone(), item.clone());
+    let sponsorblock = app.settings.borrow().sponsorblock;
     app.toast("Getting the video from YouTube…");
     let (app2, item2) = (app.clone(), item.clone());
-    bg(move || nv::youtube::plan(&cache, &it, &PlayOpts::default(), &policy).map_err(|e| format!("{e:#}")), move |res| match res {
-        Ok(plan) => begin(&app2, item2, plan, vec![], 0, false),
+    bg(move || {
+        let plan = nv::youtube::plan(&cache, &it, &PlayOpts::default(), &policy).map_err(|e| format!("{e:#}"))?;
+        // SponsorBlock is best-effort: a failure just means no skips.
+        let segs = if sponsorblock && !plan.container.as_deref().is_some_and(|c| c == "hls") {
+            nv::youtube::video_id(&it.id).and_then(|id| nv::sponsorblock::fetch(id).ok()).map(|s| nv::sponsorblock::to_segments(&s)).unwrap_or_default()
+        } else {
+            vec![]
+        };
+        Ok::<_, String>((plan, segs))
+    }, move |res| match res {
+        Ok((plan, segs)) => begin(&app2, item2, plan, segs, 0, false),
         Err(e) => app2.toast(&e),
     });
 }
@@ -1347,6 +1381,12 @@ pub fn settings_dialog(app: &Rc<App>) {
     server_g.add(&tune);
     server_g.add(&sw("Suggest server improvements when they would help", "For example, offering tone-mapping the first time an HDR video is converted", app.settings.borrow().tuning_nudge, Box::new(|a, v| a.settings.borrow_mut().tuning_nudge = v)));
     page.add(&server_g);
+
+    let yt_g = adw::PreferencesGroup::new();
+    yt_g.set_title("YouTube");
+    yt_g.add(&sw("Show the YouTube tab", "Contacts YouTube only when you open the tab or search. Restart to apply", app.settings.borrow().youtube_enabled, Box::new(|a, v| a.settings.borrow_mut().youtube_enabled = v)));
+    yt_g.add(&sw("SponsorBlock", "Skip sponsor segments automatically (with Undo) and offer Skip for intros and outros. Only a 4-character hash of the video id is sent", app.settings.borrow().sponsorblock, Box::new(|a, v| a.settings.borrow_mut().sponsorblock = v)));
+    page.add(&yt_g);
 
     let live_g = adw::PreferencesGroup::new();
     live_g.set_title("Live");

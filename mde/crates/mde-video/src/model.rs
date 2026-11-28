@@ -258,6 +258,11 @@ pub enum SegmentKind {
     Recap,
     Preview,
     Commercial,
+    /// SponsorBlock categories (YouTube).
+    Sponsor,
+    SelfPromo,
+    Interaction,
+    OffTopic,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]

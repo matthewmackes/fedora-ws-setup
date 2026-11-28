@@ -453,3 +453,18 @@ fn jellyfin_session_commands_reach_the_client() {
     tv.logout().unwrap();
     done(be);
 }
+
+/// Needs the network: opt in with NV_LIVE_YOUTUBE=1. Asks the real SponsorBlock service (hash-prefix query).
+#[test]
+fn sponsorblock_answers_a_hash_prefix_query() {
+    if std::env::var("NV_LIVE_YOUTUBE").is_err() {
+        return eprintln!("skipped: NV_LIVE_YOUTUBE not set");
+    }
+    let segs = nv::sponsorblock::fetch("dQw4w9WgXcQ").expect("SponsorBlock reachable (a 404 means no segments, which is fine)");
+    eprintln!("sponsorblock: {} segment(s) for the test video: {:?}", segs.len(), segs.iter().map(|s| (s.category.api_name(), s.start as u32, s.end as u32)).collect::<Vec<_>>());
+    assert!(segs.windows(2).all(|w| w[0].end <= w[1].start), "sorted and non-overlapping");
+    // A video that is known to have segments (a music video with a non-music intro): real data through the parser.
+    let real = nv::sponsorblock::fetch("kJQP7kiw5Fk").expect("fetch");
+    eprintln!("sponsorblock: real video has {:?}", real.iter().map(|s| (s.category.api_name(), s.start as u32, s.end as u32)).collect::<Vec<_>>());
+    assert!(real.iter().any(|s| s.category == nv::sponsorblock::Category::OffTopic && s.start == 0.0), "expected the non-music intro segment");
+}

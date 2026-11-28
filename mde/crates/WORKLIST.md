@@ -3412,14 +3412,14 @@ Opened **2026-11-28** from a 25-question interview. Builds on W773/W774 (yt-dlp 
 
 | ID | Item | Status |
 |---|---|---|
-| W800 | YouTube tab shell (Home \| Live \| YouTube), lazy-loaded | todo |
+| W800 | YouTube tab shell (Home \| Live \| YouTube), lazy-loaded | verify — 2026-11-28, partial. Home \| Live \| YouTube tab (search + thumbnail grid; lazy: YouTube is contacted only when the tab is opened or searched). Screenshot-verified. The subscriptions landing is W808/W809 |
 | W801 | Two-source pipeline in `Player` (`uridecodebin3` ×2 → `playsink`; seek, volume, EQ, night mode) | verify — 2026-11-28. `Player::enable_split` / `set_av_uris`: two `uridecodebin` → explicit video chain (`vapostproc`, `videoconvert`, sink) and audio chain (`audioconvert`, `audioresample`, EQ/night bin, `volume`). Seek, volume, mute, night mode and the event loop drive whichever pipeline is active; buffering is combined across both sources. Found by running it: `playsink` drops the audio link when its second pad appears, so the chains are built explicitly. 3 tests incl. switching back to a normal file |
 | W802 | Hardware-aware format choice + HDR-only skip | verify — 2026-11-28. `youtube::choose` is a pure function over yt-dlp's full format list: codecs from the hardware probe (VP9 to 4K here, software H.264 capped at 1080p, software AV1 never), user cap, SDR only, equal height prefers H.264, AAC audio first, muxed fallback, live → muxed HLS ≤ 1080p, HDR-only → `Skip::HdrOnly` with a reason. 12 tests on tables shaped like real YouTube lists. **Live:** a real video resolved to H.264 818p + AAC, 157 caption tracks found, and it played through the two-source pipeline (time advanced 6.0 s in 6 s) with the VA decoder in the chain |
-| W803 | YouTube playback in the shared player (resume, local history) | todo |
-| W804 | SponsorBlock (privacy-preserving hash-prefix lookups) | todo |
+| W803 | YouTube playback in the shared player (resume, local history) | verify — 2026-11-28, partial. `start_youtube` resolves under the machine's decoder policy and plays through the two-source pipeline with its own paintable; never reported to a Jellyfin server. **Live in the app:** a real video played with time advancing in step and the VA decoder in use. Not done: local resume, captions, SponsorBlock |
+| W804 | SponsorBlock (privacy-preserving hash-prefix lookups) | verify — 2026-11-28. `sponsorblock.rs`: hash-prefix lookup (only the first 4 hex chars of SHA-256 are sent, tested that the id never appears in the request), pure parser (own video only, skip actions, no down-voted, sub-second or overlapping entries), mapped onto the player's existing skip-button logic. Sponsors auto-skip with a toast Undo (an undone sponsor is not skipped again); intro/outro/self-promo/etc. show a Skip button. Switch in Settings → YouTube. **Live:** real service answered, and real data for a known video parsed (non-music intro 0–21 s). Not exercised in the GUI on a video that has a sponsor segment |
 | W805 | Captions (uploaded, auto fallback) | todo |
 | W806 | YouTube Live listing in the Live tab | todo |
-| W807 | Search: unified shelf + in-tab search with filters | todo |
+| W807 | Search: unified shelf + in-tab search with filters | verify — 2026-11-28, partial. YouTube shelf in unified search and search inside the tab. Not done: duration/date/live filters |
 | W808 | Account link: one-time Firefox-cookie sync of subscriptions and history; Unlink | todo |
 | W809 | Subscriptions feed from the local list (no cookies) + background pre-load + off switch | todo |
 | W810 | Opt-in writes: like, subscribe, mark watched (off by default) | todo |
