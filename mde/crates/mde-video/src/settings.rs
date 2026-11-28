@@ -138,6 +138,8 @@ pub struct Settings {
     pub last_server: Option<String>,
     /// Show Pluto TV channels in the Live tab (contacts pluto.tv only when that tab is opened).
     pub pluto_enabled: bool,
+    /// Live recording buffer for Pluto: seconds behind live that playback runs (0 = off, play the channel directly).
+    pub pluto_buffer_secs: u32,
     /// Offer server improvements at the moment they would help (e.g. tone-mapping on first HDR playback).
     pub tuning_nudge: bool,
     /// Show the YouTube tab (it contacts YouTube only when opened or searched).
@@ -175,6 +177,7 @@ impl Default for Settings {
             control_port: 3848,
             last_server: None,
             pluto_enabled: true,
+            pluto_buffer_secs: 20,
             tuning_nudge: true,
             youtube_enabled: true,
             youtube_cap: 0,

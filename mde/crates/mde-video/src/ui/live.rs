@@ -26,6 +26,8 @@ pub struct LiveData {
     pub loaded_at: i64,
     /// Playback health of the live channel on screen (buffer, stalls, reconnects).
     pub health: Option<nv::plutocache::Health>,
+    /// The recording buffer in front of the channel that is playing (stops when dropped).
+    pub recorder: Option<nv::timeshift::Recorder>,
 }
 
 fn now() -> i64 {

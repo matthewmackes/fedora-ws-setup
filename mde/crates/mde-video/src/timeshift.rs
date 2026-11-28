@@ -261,6 +261,8 @@ pub struct Ring {
     next_seq: u64,
     /// Discontinuity tags on segments that were evicted (the playlist's DISCONTINUITY-SEQUENCE).
     evicted_disc: u64,
+    /// Total duration of segments evicted so far, so every segment has an absolute start time.
+    evicted_secs: f64,
     pub bytes: usize,
     pub target: f64,
     last_up_seq: Option<u64>,
@@ -309,6 +311,7 @@ impl Ring {
             }
             let s = self.segs.pop_front().unwrap();
             self.bytes -= s.data.len();
+            self.evicted_secs += s.dur;
             if s.disc {
                 self.evicted_disc += 1;
             }
@@ -329,6 +332,16 @@ impl Ring {
         }
         let start = end.saturating_sub(show.max(1));
         self.segs.range(start..end).collect()
+    }
+
+    /// Seconds from the start of the recording to the start of segment `seq`.
+    pub fn abs_start(&self, seq: u64) -> f64 {
+        self.evicted_secs + self.segs.iter().take_while(|s| s.seq < seq).map(|s| s.dur).sum::<f64>()
+    }
+
+    /// Seconds from the start of the recording to the end of the newest segment.
+    pub fn newest_end_abs(&self) -> f64 {
+        self.evicted_secs + self.total_secs()
     }
 
     pub fn disc_before(&self, first_seq: u64) -> u64 {
@@ -408,6 +421,8 @@ struct Shared {
     /// Key URI (upstream, absolute) -> local id, and the key bytes by id.
     key_ids: Mutex<std::collections::HashMap<String, u32>>,
     key_bytes: Mutex<std::collections::HashMap<u32, Vec<u8>>>,
+    /// The first video segment the player asked for and its absolute start time (the playhead origin).
+    first_req: Mutex<Option<(u64, f64)>>,
     stop: AtomicBool,
     ok: AtomicU64,
     fail: AtomicU64,
@@ -450,6 +465,7 @@ impl Recorder {
             audio: audio.as_ref().map(|_| Track { name: "a", ring: Mutex::new(Ring::default()) }),
             key_ids: Mutex::new(Default::default()),
             key_bytes: Mutex::new(Default::default()),
+            first_req: Mutex::new(None),
             stop: AtomicBool::new(false),
             ok: AtomicU64::new(0),
             fail: AtomicU64::new(0),
@@ -524,6 +540,16 @@ impl Recorder {
             running_secs: self.shared.started.elapsed().as_secs_f64(),
             last_error: self.shared.last_error.lock().unwrap().clone(),
         }
+    }
+
+    /// Seconds recorded beyond the picture on screen: everything downloaded after the playhead, including the
+    /// part held back from the player. This is the real cushion against a network outage. `pos` is the player's
+    /// position in seconds. None until the player has asked for its first segment.
+    pub fn ahead_secs(&self, pos: f64) -> Option<f64> {
+        let (seq, origin) = (*self.shared.first_req.lock().unwrap())?;
+        let _ = seq;
+        let r = self.shared.video.ring.lock().unwrap();
+        Some((r.newest_end_abs() - (origin + pos)).max(0.0))
     }
 
     /// Seconds between the newest recorded segment's end and the start of what the player plays: the real delay
@@ -720,6 +746,12 @@ fn route(path: &str, s: &Shared) -> (&'static str, &'static str, Vec<u8>) {
     if let Some((name, file)) = path.strip_prefix('/').and_then(|p| p.split_once('/')) {
         let (Some(t), Some(seq)) = (track(name), file.strip_suffix(".ts").and_then(|n| n.parse::<u64>().ok())) else { return not_found() };
         let r = t.ring.lock().unwrap();
+        if name == "v" && r.segs.iter().any(|x| x.seq == seq) {
+            let mut f = s.first_req.lock().unwrap();
+            if f.is_none() {
+                *f = Some((seq, r.abs_start(seq)));
+            }
+        }
         return match r.segs.iter().find(|x| x.seq == seq) {
             Some(seg) => ("200 OK", "video/mp2t", seg.data.as_ref().clone()),
             None => not_found(),
@@ -852,6 +884,20 @@ mod tests {
         assert_eq!(txt.matches("#EXT-X-DISCONTINUITY\n").count(), 1);
         assert!(txt.contains("v/3.ts") && !txt.contains("v/4.ts"), "the newest segment is held back: {txt}");
         assert!(!txt.contains("http"), "only local paths");
+    }
+
+    #[test]
+    fn absolute_time_survives_eviction() {
+        let mut r = Ring::default();
+        for i in 0..10 {
+            seg(&mut r, i, false);
+        }
+        assert_eq!((r.abs_start(3), r.newest_end_abs()), (15.0, 50.0));
+        r.evict(10.0, usize::MAX, 8);
+        assert!(r.segs.front().unwrap().seq > 0);
+        assert_eq!(r.abs_start(3.max(r.segs.front().unwrap().seq)), r.abs_start(r.segs.front().unwrap().seq));
+        assert_eq!(r.newest_end_abs(), 50.0, "eviction does not move the end of the recording");
+        assert_eq!(r.abs_start(8), 40.0);
     }
 
     #[test]

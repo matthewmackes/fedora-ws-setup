@@ -558,6 +558,10 @@ fn maybe_nudge_tuning(app: &Rc<App>, item: &Item, plan: &PlaybackPlan) {
 }
 
 fn begin(app: &Rc<App>, item: Item, plan: PlaybackPlan, segments: Vec<Segment>, start_secs: u64, retried: bool) {
+    // The recording buffer belongs to a Pluto channel; any other playback releases it.
+    if item.backend_id != nv::pluto::BACKEND_ID {
+        app.live.borrow_mut().recorder = None;
+    }
     // A previous playback (e.g. autoplay) must be reported before this one replaces it.
     finish_playback(app, false);
 
@@ -814,7 +818,11 @@ fn tick_live_health(app: &Rc<App>, v: &Rc<PlayerView>, pos: f64) {
         v.cache_badge.set_visible(false);
         return;
     };
-    let st = app.player.live_stats();
+    let mut st = app.player.live_stats();
+    // With the recording buffer the real cushion is everything recorded beyond the playhead.
+    if let Some(a) = app.live.borrow().recorder.as_ref().and_then(|r| r.ahead_secs(pos)) {
+        st.ahead = Some(a);
+    }
     let playing = app.player.state() == PlayState::Playing;
     let now = now_ms() as u64;
     let mut give_up_stall = false;
@@ -896,6 +904,12 @@ fn stats_text(app: &Rc<App>, v: &Rc<PlayerView>, pos: f64, dur: f64) -> String {
         if let Some(h) = &l.health {
             extra.push('\n');
             extra.push_str(&h.lines(now_ms() as u64).join("\n"));
+        }
+        if let Some(r) = &l.recorder {
+            let st = r.stats();
+            extra.push_str(&format!("\nRecording     {:.0}s kept · {:.0}s held back · {:.1} MB · upstream {} ok / {} failed · gaps {}", st.recorded_secs, st.held_back_secs, st.bytes as f64 / 1e6, st.upstream_ok, st.upstream_fail, st.gaps));
+        } else {
+            extra.push_str("\nRecording     off (playing the channel directly)");
         }
         let age = if l.loaded_at > 0 { chrono::Utc::now().timestamp() - l.loaded_at } else { 0 };
         extra.push('\n');
@@ -1410,6 +1424,7 @@ pub(super) fn leave(app: &Rc<App>, v: &Rc<PlayerView>) {
         return;
     }
     finish_playback(app, true);
+    app.live.borrow_mut().recorder = None;
     // Lean Back stays fullscreen between videos; the desktop UI leaves it.
     if !super::LEAN.load(std::sync::atomic::Ordering::Relaxed) {
         app.window.set_fullscreened(false);
@@ -1881,12 +1896,35 @@ fn start_live_inner(app: &Rc<App>, ch: &nv::pluto::Channel, force_new_session: b
     let app2 = app.clone();
     super::live::stream_url(app, &ch.id, force_new_session, move |res| match res {
         Ok(url) => {
-            let plan = PlaybackPlan {
-                item_id: item.id.clone(), media_source_id: String::new(), method: PlayMethod::DirectPlay, url, audio_url: None,
-                container: Some("hls".into()), play_session_id: String::new(), audio: vec![], subtitles: vec![], runtime_secs: None, transcode_reasons: vec![],
+            let secs = app2.settings.borrow().pluto_buffer_secs;
+            let finish = move |app2: Rc<App>, item: Item, url: String| {
+                let plan = PlaybackPlan {
+                    item_id: item.id.clone(), media_source_id: String::new(), method: PlayMethod::DirectPlay, url, audio_url: None,
+                    container: Some("hls".into()), play_session_id: String::new(), audio: vec![], subtitles: vec![], runtime_secs: None, transcode_reasons: vec![],
+                };
+                // `retried` is set after a forced re-boot so a second failure is reported, not looped.
+                begin(&app2, item, plan, vec![], 0, force_new_session);
             };
-            // `retried` is set after a forced re-boot so a second failure is reported, not looped.
-            begin(&app2, item, plan, vec![], 0, force_new_session);
+            if secs == 0 {
+                app2.live.borrow_mut().recorder = None;
+                finish(app2, item, url);
+                return;
+            }
+            // Start the recording buffer (a few seconds of network work), then play from it. Anything it cannot
+            // record (or a failure) falls back to the channel itself.
+            let direct = url.clone();
+            bg(move || nv::timeshift::Recorder::start(&url, nv::timeshift::Config { delay_secs: secs, ..Default::default() }).map_err(|e| format!("{e:#}")), move |res| match res {
+                Ok(rec) => {
+                    let local = rec.url().to_string();
+                    app2.live.borrow_mut().recorder = Some(rec);
+                    finish(app2, item, local);
+                }
+                Err(e) => {
+                    tracing::warn!("recording buffer unavailable, playing directly: {e}");
+                    app2.live.borrow_mut().recorder = None;
+                    finish(app2, item, direct);
+                }
+            });
         }
         Err(e) => app2.toast(&format!("Can't reach Pluto TV: {e}")),
     });
@@ -2149,6 +2187,22 @@ pub fn settings_dialog(app: &Rc<App>) {
         a.settings.borrow_mut().pluto_enabled = v;
         a.toast("Reopen the Live tab to apply");
     })));
+    // Live recording buffer: how far behind live Pluto plays so a network hiccup is absorbed.
+    let bufrow = adw::ComboRow::new();
+    bufrow.set_title("Live recording buffer");
+    bufrow.set_subtitle("Records the channel a little ahead of what you watch and plays that many seconds behind live, so short network drops do not freeze the picture. Off plays the channel directly");
+    const BUF_CHOICES: [(u32, &str); 4] = [(0, "Off"), (10, "10 seconds"), (20, "20 seconds (recommended)"), (25, "25 seconds (the most Pluto allows)")];
+    bufrow.set_model(Some(&gtk::StringList::new(&BUF_CHOICES.iter().map(|c| c.1).collect::<Vec<_>>())));
+    let cur = app.settings.borrow().pluto_buffer_secs;
+    bufrow.set_selected(BUF_CHOICES.iter().position(|c| c.0 == cur).unwrap_or(2) as u32);
+    let a = app.clone();
+    bufrow.connect_selected_notify(move |r| {
+        if let Some(c) = BUF_CHOICES.get(r.selected() as usize) {
+            a.settings.borrow_mut().pluto_buffer_secs = c.0;
+            a.save_settings();
+        }
+    });
+    live_g.add(&bufrow);
     if allow_external { page.add(&live_g); }
 
     let disp = adw::PreferencesGroup::new();
