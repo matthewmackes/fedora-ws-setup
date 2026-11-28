@@ -2,7 +2,7 @@
 //! ask it for its pairing "screen id" on YouTube's own Cast channel. Controlling playback is YouTube's
 //! Lounge service (see the Video app's `ytlounge`), which needs that screen id.
 
-use super::chromecast::{connect_msg, decode_message, encode_frame, take_frames, CastMessage, NS_RECEIVER, PORT};
+use super::chromecast::{connect_msg, decode_message, encode_frame, take_frames, CastMessage, HANDSHAKE_TIMEOUT, NS_RECEIVER, PORT};
 use anyhow::{bail, Context, Result};
 use native_tls::{TlsConnector, TlsStream};
 use serde_json::{json, Value};
@@ -47,9 +47,10 @@ pub fn parse_screen_id(payload: &str) -> Option<String> {
 pub fn launch_and_get_screen_id(host: &str) -> Result<String> {
     let addr = (host, PORT).to_socket_addrs()?.next().context("bad Chromecast address")?;
     let tcp = TcpStream::connect_timeout(&addr, Duration::from_secs(5)).with_context(|| format!("could not reach the Chromecast at {host}"))?;
-    tcp.set_read_timeout(Some(Duration::from_millis(250)))?;
+    tcp.set_read_timeout(Some(HANDSHAKE_TIMEOUT))?;
     let connector = TlsConnector::builder().danger_accept_invalid_certs(true).danger_accept_invalid_hostnames(true).build()?;
     let mut tls = connector.connect(host, tcp).map_err(|e| anyhow::anyhow!("TLS handshake failed: {e}"))?;
+    tls.get_ref().set_read_timeout(Some(Duration::from_millis(250)))?;
     send(&mut tls, &connect_msg("receiver-0"))?;
     send(&mut tls, &msg(NS_RECEIVER, "receiver-0", json!({"type": "LAUNCH", "appId": YOUTUBE_APP, "requestId": 1})))?;
 
@@ -100,9 +101,10 @@ pub fn parse_youtube_session(payload: &str) -> Option<String> {
 pub fn stop_app(host: &str) -> Result<()> {
     let addr = (host, PORT).to_socket_addrs()?.next().context("bad Chromecast address")?;
     let tcp = TcpStream::connect_timeout(&addr, Duration::from_secs(5))?;
-    tcp.set_read_timeout(Some(Duration::from_millis(250)))?;
+    tcp.set_read_timeout(Some(HANDSHAKE_TIMEOUT))?;
     let connector = TlsConnector::builder().danger_accept_invalid_certs(true).danger_accept_invalid_hostnames(true).build()?;
     let mut tls = connector.connect(host, tcp).map_err(|e| anyhow::anyhow!("TLS handshake failed: {e}"))?;
+    tls.get_ref().set_read_timeout(Some(Duration::from_millis(250)))?;
     send(&mut tls, &connect_msg("receiver-0"))?;
     send(&mut tls, &msg(NS_RECEIVER, "receiver-0", json!({"type": "GET_STATUS", "requestId": 1})))?;
     let end = Instant::now() + Duration::from_secs(8);

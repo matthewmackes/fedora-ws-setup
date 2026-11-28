@@ -24,6 +24,9 @@ pub const NS_HEARTBEAT: &str = "urn:x-cast:com.google.cast.tp.heartbeat";
 pub const NS_RECEIVER: &str = "urn:x-cast:com.google.cast.receiver";
 pub const NS_MEDIA: &str = "urn:x-cast:com.google.cast.media";
 
+/// Time allowed for the TLS handshake with a (possibly slow) device.
+pub const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// Refuse frames larger than this (a corrupt length must not allocate gigabytes).
 const MAX_FRAME: usize = 1 << 20;
 
@@ -276,10 +279,13 @@ impl Session {
     pub fn start(host: &str, url: &str, content_type: &str, title: &str, start_secs: f64) -> Result<Session> {
         let addr = (host, PORT).to_socket_addrs()?.next().context("bad Chromecast address")?;
         let tcp = TcpStream::connect_timeout(&addr, Duration::from_secs(5)).with_context(|| format!("could not reach the Chromecast at {host}"))?;
-        tcp.set_read_timeout(Some(Duration::from_millis(250)))?;
+        // A generous timeout for the TLS handshake (slow Chromecasts on Wi-Fi need several round trips),
+        // then a short one so the session loop stays responsive.
+        tcp.set_read_timeout(Some(HANDSHAKE_TIMEOUT))?;
         tcp.set_nodelay(true).ok();
         let connector = TlsConnector::builder().danger_accept_invalid_certs(true).danger_accept_invalid_hostnames(true).build()?;
         let mut tls = connector.connect(host, tcp).map_err(|e| anyhow::anyhow!("TLS handshake with the Chromecast failed: {e}"))?;
+        tls.get_ref().set_read_timeout(Some(Duration::from_millis(250)))?;
 
         write_all(&mut tls, &connect_msg("receiver-0"))?;
         write_all(&mut tls, &launch_msg(1))?;
