@@ -73,3 +73,9 @@ stock `libva-intel-media-driver` omits H.264/HEVC; install `intel-media-driver` 
 `vainfo | grep -E "H264|HEVC"`. Until then those codecs decode in software and 4K files transcode on the server.
 
 Licensed under the GNU Affero General Public License v3 or later.
+
+## Lean Back (remote-first 10-foot UI)
+
+Press `Ctrl+L`, the remote's Home key or the gamepad Guide button, or start with `--leanback`. Back goes up one
+level; at the top it asks before returning to the desktop view (the app never quits). The remote cheat-sheet,
+gamepad map, key-remap file and Home Assistant notes are in `../mde-leanback/README.md`.

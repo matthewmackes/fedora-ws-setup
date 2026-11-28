@@ -25,3 +25,9 @@ Binary: `neighbourhood-music`
 Neighbourhood Music is licensed under the GNU Affero General Public License v3 or later.
 Source for this build is the git tree that produced the binary (`mde/crates/mde-music`), including `LICENSE`.
 The EQ engine is a derivative of OpenFilter EQ at the revision in `OPENFILTER.md`. The JUCE UI is not shipped.
+
+## Lean Back (remote-first 10-foot UI)
+
+Press `Ctrl+L`, the remote's Home key or the gamepad Guide button, or start with `--leanback`. Back goes up one
+level; at the top it asks before returning to the desktop view (the app never quits). The remote cheat-sheet,
+gamepad map, key-remap file and Home Assistant notes are in `../mde-leanback/README.md`.
