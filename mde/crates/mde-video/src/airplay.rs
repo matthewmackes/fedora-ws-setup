@@ -116,9 +116,25 @@ mod tests {
         std::thread::spawn(move || {
             for stream in l.incoming().flatten() {
                 let mut s = stream;
-                let mut buf = vec![0u8; 4096];
-                let n = s.read(&mut buf).unwrap_or(0);
-                let text = String::from_utf8_lossy(&buf[..n]).to_string();
+                // A request can arrive in several segments (headers, then body): read until it is complete.
+                let mut raw = Vec::new();
+                let mut chunk = [0u8; 2048];
+                loop {
+                    let n = s.read(&mut chunk).unwrap_or(0);
+                    raw.extend_from_slice(&chunk[..n]);
+                    let text = String::from_utf8_lossy(&raw).to_string();
+                    let done = match text.split_once("\r\n\r\n") {
+                        Some((head, body)) => {
+                            let want = head.lines().find_map(|l| l.to_lowercase().strip_prefix("content-length:").and_then(|v| v.trim().parse::<usize>().ok())).unwrap_or(0);
+                            body.len() >= want
+                        }
+                        None => false,
+                    };
+                    if done || n == 0 {
+                        break;
+                    }
+                }
+                let text = String::from_utf8_lossy(&raw).to_string();
                 let line = text.lines().next().unwrap_or("").to_string();
                 let body = text.split("\r\n\r\n").nth(1).unwrap_or("").to_string();
                 l2.lock().unwrap().push(format!("{line} | {body}"));
@@ -138,7 +154,6 @@ mod tests {
         ctl.play();
         ctl.seek(75.5);
         Box::new(ctl).stop();
-        std::thread::sleep(Duration::from_millis(200));
         let l = log.lock().unwrap().clone();
         assert!(l[0].starts_with("POST /play") && l[0].contains("Content-Location: http://server/v.mp4") && l[0].contains("Start-Position: 0.100000"), "{l:?}");
         for want in ["GET /playback-info", "POST /rate?value=0.000000", "POST /rate?value=1.000000", "POST /scrub?position=75.500", "POST /stop"] {
