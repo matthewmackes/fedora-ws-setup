@@ -73,6 +73,8 @@ pub struct Settings {
     pub youtube_cap: u32,
     /// Skip sponsor segments on YouTube (and offer Skip for intros etc.), via SponsorBlock.
     pub sponsorblock: bool,
+    /// Refresh the subscriptions feed in the background at startup (public RSS only; no cookies).
+    pub youtube_preload: bool,
 }
 
 impl Default for Settings {
@@ -99,6 +101,7 @@ impl Default for Settings {
             youtube_enabled: true,
             youtube_cap: 0,
             sponsorblock: true,
+            youtube_preload: true,
         }
     }
 }

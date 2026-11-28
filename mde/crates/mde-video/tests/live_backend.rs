@@ -468,3 +468,32 @@ fn sponsorblock_answers_a_hash_prefix_query() {
     eprintln!("sponsorblock: real video has {:?}", real.iter().map(|s| (s.category.api_name(), s.start as u32, s.end as u32)).collect::<Vec<_>>());
     assert!(real.iter().any(|s| s.category == nv::sponsorblock::Category::OffTopic && s.start == 0.0), "expected the non-music intro segment");
 }
+
+/// Needs the network: opt in with NV_LIVE_YOUTUBE=1. A PUBLIC channel's RSS feed: no account, no cookies.
+#[test]
+fn channel_rss_feed_works_for_a_public_channel() {
+    if std::env::var("NV_LIVE_YOUTUBE").is_err() {
+        return eprintln!("skipped: NV_LIVE_YOUTUBE not set");
+    }
+    // The Blender Foundation's channel and another public one; the second also proves one failure does not sink the feed.
+    let ids = vec!["UCSMOQeBJ2RAnuFungnQOxLg".to_string(), "UC_this_channel_does_not_exist_xx".to_string()];
+    let feed = nv::ytfeed::build_feed(&ids, 20);
+    eprintln!("feed: {} videos; newest: {:?}", feed.len(), feed.first().map(|e| (&e.channel, &e.title, e.published)));
+    assert!(!feed.is_empty(), "the real channel should have videos");
+    assert!(feed.windows(2).all(|w| w[0].published >= w[1].published), "newest first");
+    assert!(feed.iter().all(|e| !e.video_id.is_empty() && !e.title.is_empty()));
+}
+
+/// Needs the network and yt-dlp: opt in with NV_LIVE_YOUTUBE=1. No account: resolves a public @handle.
+#[test]
+fn a_channel_handle_resolves_to_a_channel_id() {
+    if std::env::var("NV_LIVE_YOUTUBE").is_err() {
+        return eprintln!("skipped: NV_LIVE_YOUTUBE not set");
+    }
+    let c = nv::ytaccount::resolve_channel("@BlenderOfficial").expect("resolve a public channel");
+    eprintln!("channel: {:?} -> {}", c.name, c.id);
+    assert_eq!(c.id, "UCSMOQeBJ2RAnuFungnQOxLg", "the Blender Foundation channel");
+    assert!(nv::ytaccount::resolve_channel("@definitely-not-a-real-channel-zzzqqq").is_err(), "an unknown channel is an error, not a made-up id");
+    let entries = nv::ytfeed::fetch_channel(&c.id).expect("its public feed");
+    assert!(!entries.is_empty(), "the resolved id works with the RSS feed");
+}

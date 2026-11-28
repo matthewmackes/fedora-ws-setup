@@ -17,3 +17,5 @@ pub mod taste;
 pub mod tuning;
 pub mod unify;
 pub mod youtube;
+pub mod ytaccount;
+pub mod ytfeed;

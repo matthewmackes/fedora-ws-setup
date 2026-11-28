@@ -95,6 +95,14 @@ pub fn card(app: &Rc<App>, it: &Item) -> gtk::Button {
     let overlay = gtk::Overlay::new();
     overlay.set_child(Some(&spacer));
     overlay.add_overlay(&art);
+    if it.played && it.kind == ItemKind::YouTube {
+        let badge = chip("✓ Watched");
+        badge.set_halign(gtk::Align::End);
+        badge.set_valign(gtk::Align::Start);
+        badge.set_margin_end(6);
+        badge.set_margin_top(6);
+        overlay.add_overlay(&badge);
+    }
     if it.live {
         let badge = chip("● LIVE");
         badge.add_css_class("nv-live-badge");

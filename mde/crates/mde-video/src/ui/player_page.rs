@@ -1417,6 +1417,7 @@ pub fn settings_dialog(app: &Rc<App>) {
     let yt_g = adw::PreferencesGroup::new();
     yt_g.set_title("YouTube");
     yt_g.add(&sw("Show the YouTube tab", "Contacts YouTube only when you open the tab or search. Restart to apply", app.settings.borrow().youtube_enabled, Box::new(|a, v| a.settings.borrow_mut().youtube_enabled = v)));
+    yt_g.add(&sw("Refresh subscriptions in the background", "Fetches your channels' public feeds at startup so the feed is ready. Uses no cookies and no account", app.settings.borrow().youtube_preload, Box::new(|a, v| a.settings.borrow_mut().youtube_preload = v)));
     yt_g.add(&sw("SponsorBlock", "Skip sponsor segments automatically (with Undo) and offer Skip for intros and outros. Only a 4-character hash of the video id is sent", app.settings.borrow().sponsorblock, Box::new(|a, v| a.settings.borrow_mut().sponsorblock = v)));
     page.add(&yt_g);
 

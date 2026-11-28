@@ -58,12 +58,22 @@ pub fn push_home(app: &Rc<App>) {
     if app.settings.borrow().youtube_enabled {
         stack.add_titled_with_icon(&yt.widget, Some("youtube"), "YouTube", "video-x-generic-symbolic");
     }
+    // Background pre-load of the subscriptions feed (from the local list; no cookies), so it is fresh when opened.
+    if app.settings.borrow().youtube_enabled && app.settings.borrow().youtube_preload {
+        yt.preload_feed();
+    }
     let (l2, y2) = (live.clone(), yt.clone());
     stack.connect_visible_child_name_notify(move |st| match st.visible_child_name().as_deref() {
         Some("live") => l2.ensure_loaded(),
         Some("youtube") => y2.ensure_loaded(),
         _ => {}
     });
+    // Developer hook (debug builds only): NV_DEV_YT_TAB=1 opens the YouTube tab on its landing.
+    #[cfg(debug_assertions)]
+    if std::env::var("NV_DEV_YT_TAB").is_ok() {
+        stack.set_visible_child_name("youtube");
+        yt.ensure_loaded();
+    }
     // Developer hook (debug builds only): NV_DEV_YT="query" opens the YouTube tab and searches.
     #[cfg(debug_assertions)]
     if let Ok(q) = std::env::var("NV_DEV_YT") {
