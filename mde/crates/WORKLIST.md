@@ -3193,7 +3193,7 @@ Opened **2026-11-28** from the request to build a "Video Neighbourhood Applicati
 #### W771 — DVR recordings (Stretch)
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | verify — 2026-11-28, partial. `dvr.rs`: list scheduled recordings (soonest first), cancel, record a programme or a whole series (server defaults → create timer), list finished recordings; Browse now offers Recordings and Scheduled recordings pages (cancel button). Parsing unit-tested; the list calls answer on your server (Live TV enabled). **No tuner or channels on this server, so scheduling, cancelling and playing a recording were never run**, and there is no "Record" button in a guide yet (there is no guide UI, W770) |
 | **Depends** | W770 |
 | **Do** | Record program/series from the guide (`/LiveTv/Timers`, `/LiveTv/SeriesTimers`), a Recordings library, scheduled list with cancel. |
 | **Accept** | A scheduled recording appears and plays afterwards. |

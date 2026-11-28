@@ -770,3 +770,13 @@ fn online_subtitle_search_returns_ranked_results() {
     assert!(first_forced.map(|f| ranked[..f].iter().all(|r| !r.forced)).unwrap_or(true), "forced-only tracks never lead");
     done(be);
 }
+
+/// READ-ONLY: the DVR calls answer on a server that has Live TV enabled (no tuner here, so empty lists).
+#[test]
+fn dvr_lists_answer() {
+    let Some(be) = signed_in() else { return eprintln!("skipped: NV_LIVE_* not set") };
+    let timers = nv::dvr::timers(be.client()).expect("timers");
+    let recs = nv::dvr::recordings(be.client()).expect("recordings");
+    eprintln!("dvr: {} scheduled, {} recorded", timers.len(), recs.len());
+    done(be);
+}

@@ -3,6 +3,7 @@
 mod detail;
 mod dlna_page;
 mod downloads_page;
+mod dvr_page;
 mod home;
 mod library;
 mod live;

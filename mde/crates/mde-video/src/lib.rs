@@ -4,6 +4,7 @@ pub mod backend;
 pub mod castctl;
 pub mod dlna;
 pub mod downloads;
+pub mod dvr;
 pub mod model;
 pub mod notify;
 pub mod offline;

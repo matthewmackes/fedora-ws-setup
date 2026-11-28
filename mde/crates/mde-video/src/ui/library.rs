@@ -246,6 +246,16 @@ pub fn push_browse_menu(app: &Rc<App>, anchor: &gtk::Widget) {
             });
             col.append(&b);
         }
+        // Live TV extras: shown for every server; they explain themselves when there is no tuner.
+        for (label, scheduled) in [("Recordings", false), ("Scheduled recordings", true)] {
+            let b = gtk::Button::with_label(label);
+            let (a3, dlg) = (app2.clone(), d.clone());
+            b.connect_clicked(move |_| {
+                dlg.close();
+                if scheduled { super::dvr_page::push_scheduled(&a3) } else { super::dvr_page::push_recordings(&a3) }
+            });
+            col.append(&b);
+        }
         d.set_extra_child(Some(&col));
         d.add_response("close", "Close");
         d.present(Some(&app2.window));
