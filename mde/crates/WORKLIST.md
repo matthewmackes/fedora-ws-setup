@@ -2759,7 +2759,7 @@ Opened **2026-11-28** from the request to build a "Video Neighbourhood Applicati
 #### W706 — Recorded-response mode for offline tests (v1-full)
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | verify — 2026-11-28. `jellyfin_replay.rs`: `Recorder` wraps any `Http` transport and saves each exchange with tokens/api keys/passwords redacted from URLs and JSON bodies; `Replay` serves them back (repeats in order, unrecorded requests fail loudly). 3 tests incl. a record→replay round trip with a different token and a check that no secret reaches disk. Not done: `NV_RECORD` env switch in the app and a committed recorded set under `mde-video/tests/recorded/` |
 | **Depends** | W701, W705 |
 | **Do** | `NV_RECORD=dir` writes each Jellyfin request/response pair as JSON; a `Replay` impl of the `Http` trait serves them back. Commit a small recorded set under `mde-video/tests/recorded/` (strip tokens). |
 | **Accept** | Core browse/playback-info tests pass with no network. |
