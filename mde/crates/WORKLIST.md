@@ -1,6 +1,6 @@
 # MDE remaining worklist
 
-Last updated: 2026-11-28 (elevated **W700–W799** Neighbourhood Video epic after code audit; **W650–W699** immersive imagery + motion epic; W600–W649 EQ and Music W520–W599 active).
+Last updated: 2026-11-28 (**W830–W899** Lean Back remote-first UI epic; elevated **W700–W799** Neighbourhood Video epic after code audit; **W650–W699** immersive imagery + motion epic; W600–W649 EQ and Music W520–W599 active).
 
 Status key: `todo` · `verify` (needs VT1 human pass) · `deferred` (v1.1+) · `skip` (won’t do; audit trail)
 
@@ -3033,7 +3033,7 @@ Opened **2026-11-28** from the request to build a "Video Neighbourhood Applicati
 #### W744 — 10-foot TV mode (v1-full)
 | | |
 |---|---|
-| **Status** | verify — 2026-11-28, partial. TV mode toggle (large type, focus rings). Missing: spatial d-pad navigation and auto-enter |
+| **Status** | superseded — 2026-11-28 by the Lean Back epic (W830–W899: spatial navigation W833, mode toggle and `tv_mode` migration W837). Was: verify, partial. TV mode toggle (large type, focus rings). Missing: spatial d-pad navigation and auto-enter |
 | **Depends** | W720, W740 |
 | **Do** | `ui/tv.rs`: an alternate CSS class `.tv` (base font 150%, cards 1.6× size, focus ring 4px accent with glow, overscan-safe 5% margins) and a **focus-first navigation model**: every interactive widget is focusable, D-pad arrows move focus spatially (nearest focusable in direction, a custom focus handler on shelves/grids), OK = activate, Back = up one level. No hover-only affordances. Entered automatically when fullscreen on a display ≥ 40" (EDID physical size via `mde-comp outputs`) or when CEC/IR/gamepad input is detected, and toggled manually in Settings. The player overlay in TV mode shows larger controls and "Back" exits to the detail page. |
 | **Accept** | Using only arrow keys + Enter + Backspace (and later CEC W763), a user can pick a server, browse, play, switch subtitles and return Home. |
@@ -3427,6 +3427,184 @@ Opened **2026-11-28** from a 25-question interview. Builds on W773/W774 (yt-dlp 
 | W812 | Downloads | verify — 2026-11-28, partial. `ytdownload.rs`: downloads exactly the streams the player would choose (hardware-decodable, SDR) and joins them into one MP4 via yt-dlp + ffmpeg, with progress, cancel (partial files kept), and safe, bounded file names. **Live:** a real video became one MP4 with video and audio (ffprobe-checked), progress reached 100%. **UI added 2026-11-28:** the player's tracks menu has "Download this video" for YouTube videos (saved under the downloads folder in `YouTube/`, progress toasts every 25 %, a notification when done); not run end to end from the button here, and still not connected to the storage cap/eviction |
 | W813 | yt-dlp upkeep: breakage detection and one-click user-level update | verify — 2026-11-28. `ytupkeep.rs`: finds the latest yt-dlp release asset for this CPU, verifies the release's published SHA-256 before anything becomes executable, installs user-level (no root) into the app's data dir, which `ytdlp::set_local_dir` prefers over the system copy. **Live (temp dir only):** downloaded the real latest release (2026.11.23, newer than the installed 2026.10.21), checksum verified, ran it. UI: an "Update now" toast the moment YouTube breaks yt-dlp, and Settings → YouTube → "Check and update". The click-through of the update in the GUI was not run (it would install into your data dir) |
 | W814 | Exit checklist | todo |
+
+---
+
+## Epic: Lean Back — remote-first 10-foot UI for Video, Music and Home (W830–W899)
+
+Opened **2026-11-28** from a 40-question interview; **refined the same day after a code audit** (see "Audit findings"). Supersedes **W744** (TV mode, partial). Builds on W763 (IR/CEC input, partial), W770/W776 (Jellyfin Live TV + Pluto Live tab), W726 (trickplay), W745 (accessibility), W715/W716 (profiles + parental limits), W808/W809 (YouTube account + feed), W530 (Music Stage lyrics).
+
+**Status key:** `todo` · `verify` · `done` · `deferred` · `skip`
+
+### Locked decisions (40 questions)
+
+| # | Decision |
+|---|---|
+| Q1 | Lean Back is a **mode toggled inside the app**, not a separate binary. The same window switches between the desktop UI and the 10-foot UI. |
+| Q2 | Inputs: **keyboard-style remotes** (USB/BT/RF, CEC and IR remapped to keys) **and gamepad**. |
+| Q3 | Scope: **Video, Music and a shared Lean Back Home** that launches either. |
+| Q4 | Numbered and colour-key shortcuts, **layered on D-pad focus movement** (see rule R2). |
+| Q5 | Colour keys are **context-sensitive**; a legend bar always shows their current meaning. |
+| Q6 | Number keys: **direct selection** — item N in lists/grids; channel-number entry in live TV with a timeout and OK to confirm. |
+| Q7 | Pluto **Channel Up/Down** = next/previous channel in guide order, wraps, skips unstreamable channels, channel banner. |
+| Q8 | YouTube bookmarks **Channel Up/Down** = next/previous bookmark in saved order, wraps, plays at once, title/channel banner. |
+| Q9 | Volume keys change **system volume** (PipeWire), with an on-screen bar. |
+| Q10 | **Left/Right seek** 10 s with acceleration (10 s → 30 s → 1 min → 5 min) and a time/thumbnail overlay. |
+| Q11 | **Up/Down in playback = previous/next channel, episode or bookmark.** |
+| Q12 | **OK toggles pause** and shows controls; long-press OK opens the options panel. |
+| Q13 | **Back** goes up one level; at Lean Back Home it asks "Press Back again to leave Lean Back". In playback it stops and returns to the list. |
+| Q14–15 | Home = **Kodi Estuary** layout: vertical section menu on the left, widget rows on the right. |
+| Q16 | Fanart of the focused item behind the UI, with poster and summary. |
+| Q17 | **10-foot scale**: ~28 px base at 1080p, tiles ≥ 200×300, thick focus ring, 5 % safe margin. |
+| Q18 | **Dark only.** |
+| Q19 | Live TV = **full EPG grid** with a focused-channel preview. |
+| Q20 | Playback OSD = **bottom info bar** (~4 s); missing Pluto data **enriched from the web**. |
+| Q21–22 | Metadata: **TVmaze → Wikipedia/Wikidata**. TMDB deferred (needs a key). |
+| Q23 | Metadata/artwork cache **30 days**, ~500 MB cap, oldest removed first. |
+| Q24–25 | YouTube subscriptions via **yt-dlp with browser cookies**, browser **auto-detected** (Firefox, then Chrome/Chromium), overridable. Cookies read at link/sync time only (W808 rule). |
+| Q26 | YouTube subscriptions shown **channel-guide style**, sharing the guide component with Pluto. |
+| Q27 | Guide features: **all** (grid, rich focus panel, live preview, progress/badges, filters + search, reminders / Watch Later, mini guide). |
+| Q28 | Typography: **Selawik** (Microsoft's open Segoe UI-compatible face, SIL OFL), tabular numerals for times. |
+| Q29 | Audio/subtitles via an **options panel with live preview**. |
+| Q30 | Text entry: **on-screen grid keyboard with suggestions**, plus phone typing through a QR code. |
+| Q31 | Music: Artists/Albums/Playlists/Genres and a **full-screen Now Playing** (lyrics, visualiser); Channel Up/Down skips tracks. |
+| Q32 | **Unified sources** in the same rows and search, with a source badge. |
+| Q33 | Idle: overlays fade after 5 s in playback; menus return to a fanart screensaver after 10 min. |
+| Q34 | No sleep timer — **"Still watching?" prompts only**. |
+| Q35–36 | **No new parental controls; single profile** in Lean Back (see rule R7 for what already exists). |
+| Q37 | **Existing standards** for phone/home control (MPRIS, KDE Connect, Home Assistant); no new remote app. |
+| Q38 | Quality **auto-adapts** with a manual override. |
+| Q39 | **Automated input-flow tests only.** |
+| Q40 | **Parallel build**, after the contract (W831) is frozen. |
+
+### Audit findings (what already exists, 2026-11-28)
+
+| Found in the code | Consequence for this epic |
+|---|---|
+| `settings.tv_mode` + `.nv-tv` CSS class (W744, partial): larger text and focus rings, no spatial navigation | Lean Back **replaces** TV mode. W837 migrates `tv_mode = true` to "start in Lean Back"; W744 closes as superseded. |
+| `ir.rs` `RemoteKey` (15 keys) reads remote-looking `/dev/input` devices; `handle_remote_key` in the player maps Up/Down to **app** volume, Menu to subtitle cycling | `RemoteKey` grows into `Action` (W831/W832). Lean Back playback uses the new map (Up/Down = channel); the desktop UI keeps today's map. |
+| USB/RF remotes are **also keyboards** to GTK, and the desktop (xfce4-pulseaudio-plugin) already acts on volume keys | Risk of **double actions** (one press = two steps). W832 de-duplicates; W842 shows the OSD for desktop-handled volume instead of stepping again. |
+| Pluto channel up/down already works on **PageUp/PageDown** and Next/Previous (`play_adjacent`, `live::adjacent`) | W862 adds the remote keys, the banner, number entry and the skip-unstreamable rule on top; it does not rewrite adjacency. |
+| Jellyfin **Live TV + DVR** exist (W770/W771) | The guide gets a third source (W859) so server tuner channels appear beside Pluto. DVR stays a Jellyfin feature; Lean Back adds a "Record" colour-key action where a server supports it. |
+| **No YouTube bookmark concept** exists (subscriptions, history and Watch-Later-like lists are not stored as bookmarks) | New W863a: a local, ordered **Bookmarks** list (= "Watch Later" from Q27). Channel Up/Down (Q8) walks this list. |
+| YouTube videos have **no broadcast schedule** | The guide has two layouts behind one component: **Timeline** (Pluto, Jellyfin Live TV) and **Shelf** (YouTube: channel rows, newest videos left→right by publish date). |
+| Music Stage already has **synced lyrics** (W530); **no visualiser** exists | W871 reuses Stage lyrics; the visualiser is new (W871a, GStreamer `spectrum`). |
+| Selawik ships in `mde/assets/fonts/Selawik` and is installed per-user | W835 is packaging + registration only, not a font addition. |
+| Profiles, app PIN and server parental limits exist (W715/W716) | Rule R7: Lean Back must **honour** them (hidden sources stay hidden). It adds none of its own. |
+| W808 reads **Firefox** cookies only | W858a extends link/sync to Chrome/Chromium (keyring decrypt via yt-dlp) and auto-detection (Q25). |
+| Video and Music are both **GTK4 0.9** | One shared GTK crate is viable; it must pin the same gtk4/libadwaita versions as the workspace. |
+
+### Contract and conflict rules (best-practice resolutions)
+
+- **R1 — One input model.** Every source (GTK keys, evdev remotes/CEC/IR, gamepad, MPRIS) maps to a closed `Action` set: Up, Down, Left, Right, Ok, OkLong, Back, Home, Menu, Info, Guide, ChannelUp, ChannelDown, VolumeUp, VolumeDown, Mute, PlayPause, Play, Pause, Stop, SeekBack, SeekForward, Next, Previous, Digit(0–9), Red, Green, Yellow, Blue, Search, Subtitles, Audio, PageUp, PageDown. Screens never see key codes. Default key codes: arrows 103/108/105/106, OK 28/352/353, Back 158/174, Home 172 (`KEY_HOMEPAGE`), Info 358, Guide 365 (`KEY_EPG`), Ch± 402/403, Vol± 115/114, Mute 113, colours 398–401, digits 2–11 and 512–521, Subtitles 370, Audio 392, Page± 104/109. Keyboard toggle for Lean Back: **Ctrl+L** (keyboard `Home` stays "jump to first item"). All remappable in one JSON file.
+- **R2 — Focus is the base; shortcuts accelerate.** Every screen is fully usable with D-pad + OK + Back. Colour keys and digits are never the only route to an action, and every colour-key action also appears in the options panel.
+- **R3 — Nothing is unreachable in playback.** Up/Down switch channel/episode/bookmark (Q11). Controls open with OK (pause), Info or Menu; options with OK-long, Menu or Info→Options (CEC remotes often cannot long-press).
+- **R4 — One press, one action.** A physical key handled by the evdev reader is ignored when the same press also arrives through GTK (dedupe by key + timestamp window). Keys the desktop already acts on globally (volume, mute) are not acted on again: the app only shows the resulting level.
+- **R5 — Model/view split.** Each Lean Back screen is a pure-Rust model (focus position, data, pending action → effects) with a thin GTK view. Models are what the Q39 automated tests drive; no test needs a display.
+- **R6 — No new network surface beyond one page.** The phone text-entry page lives on the existing control API (127.0.0.1 by default; LAN only with `NV_CONTROL_TOKEN`), accepts text only, and is off until a text field asks for it.
+- **R7 — Honour existing restrictions.** Server parental limits and the "hide YouTube/Pluto for restricted users" rule (W716) apply in Lean Back; Lean Back adds no profiles or PINs (Q35–36).
+- **R8 — Privacy.** Metadata lookups send only title, year and kind (show/film). No account, token or cookie value leaves the machine except to YouTube through yt-dlp.
+- **R9 — Performance budgets (T480, UHD 620, 1080p).** Home and guide scrolling ≤ 16 ms/frame median, ≤ 33 ms p99; guide opens < 1 s from cache, < 3 s cold; one extra decoder at most (the preview); idle CPU < 3 % with overlays hidden. Grids are virtualised (only visible rows/cells exist as widgets).
+- **R10 — Motion and accessibility.** Animations honour Reduce motion and the desktop animation setting; every focusable has a screen-reader label (W745 pattern); focus ring contrast ≥ 3:1 against any fanart (dark scrim under the ring).
+
+### Shared toolkit (`mde-leanback` crate, GTK4)
+
+| ID | Item | Status | Accept |
+|----|------|--------|--------|
+| W830 | Crate scaffolding: `mde-leanback` (library), workspace wiring with the same gtk4/libadwaita pins, README with decisions and rules | todo | Builds in the workspace; both apps depend on it |
+| W831 | **Interface contract (freeze first):** `Action` (R1), `Screen` model trait (R5: `handle(Action) -> Effects`, `focus()`), `FocusGraph`, `GuideSource` (Timeline and Shelf layouts, paging by time window or by page), `OsdModel`, `Legend` (colour-key labels per screen), `VolumeBackend`. Reviewed and frozen before parallel work | todo | Doc-commented API merged; no `todo!()` in signatures; stub impls compile for both apps |
+| W832 | Input layer: GTK keys, evdev remotes (extends `ir.rs`), gamepad (evdev `BTN_*`/`ABS_HAT*`, no SDL), MPRIS → `Action`; key repeat; long-press (≥ 500 ms or repeat burst); dedupe per R4; JSON remap file | todo | Table tests per key code; a duplicated GTK+evdev press yields one `Action` |
+| W833 | Focus engine: spatial navigation (nearest focusable in direction, row-aware), remembered focus per screen, wrap rules, no traps, focus ring with scrim (R10) | todo | Model tests: every screen fixture reachable from any start with ≤ N presses; no dead ends |
+| W834 | 10-foot theme: dark only, ~28 px base scaled by output height, 5 % safe margin, tile/ring metrics, CSS shared by both apps | todo | Same metrics in Video and Music (single CSS source) |
+| W835 | Selawik packaging and registration from `mde/assets/fonts/Selawik` (licence shipped, tabular numerals, system-sans fallback); add to both installers | todo | App renders Selawik with no user-installed fonts |
+| W836 | Legend bar (context-sensitive colour keys) and key-hint toasts | todo | Legend always matches the active screen's `Legend` |
+| W837 | Mode toggle: Home key / Ctrl+L / gamepad Guide; remembers last mode; migrates `tv_mode`; desktop entry action "Lean Back" (`--leanback` starts in the mode); W744 marked superseded | todo | Toggle round-trips without losing playback; old `tv_mode = true` users start in Lean Back |
+| W838 | Back-stack and exit prompt (leaving Lean Back returns to the desktop UI, never quits the app) | todo | Back from any depth reaches Home, then the prompt |
+| W839 | Number-key entry: item-N jump in lists; channel-number entry (Pluto numbers; YouTube/bookmarks get list positions) with 1.5 s timeout and OK confirm | todo | "1","2","OK" tunes channel 12; invalid numbers show "No channel 12" |
+| W840 | On-screen grid keyboard: D-pad entry, shift/symbols, recent and predictive suggestions (from local history and result titles only) | todo | Search "news" in ≤ 12 presses using suggestions |
+| W841 | Phone text entry (R6): QR code → text-only page on the control API; closes when the field loses focus | todo | Page refuses when no text field is open; token required off-loopback |
+| W842 | System volume `VolumeBackend`: `wpctl` get/set/mute on the default sink, 5 % steps, large bar, follows external changes; R4 for desktop-handled keys; player soft-volume pinned to 100 % in Lean Back | todo | One remote press = one 5 % step, with or without the desktop volume plugin |
+| W843 | Idle: overlays/ring fade after 5 s in playback; fanart screensaver after 10 min on menus; any key wakes without acting | todo | First key after idle only wakes |
+| W844 | "Still watching?" after 3 h with no input (live and autoplay); 60 s countdown, then pause (on-demand) or stop (live, to save bandwidth) | todo | Countdown, then the action; any key dismisses |
+| W845 | Test harness (R5): drive screen models with `Action` scripts, assert focus, screen, OSD and effects; fixtures for every screen | todo | Used by W883/W884; runs in `cargo test` without a display |
+
+### Metadata and artwork
+
+| ID | Item | Status | Accept |
+|----|------|--------|--------|
+| W846 | Resolver: TVmaze for shows, Wikidata/Wikipedia for films and fallback; query by title + year + kind only (R8); match confidence threshold (never show a wrong poster: low confidence = keep Pluto's own art); strict parsers with fixtures | todo | Fixture tests incl. ambiguous titles; failures never block playback |
+| W847 | Disk cache `~/.cache/neighbourhood-video/meta`: 30-day TTL for hits, 3-day TTL for misses, ~500 MB cap, LRU eviction, refresh when the programme changes | todo | TTL/eviction tests; a miss is not re-queried within 3 days |
+| W848 | Artwork loader: decode and downscale off the UI thread to display size, memory ceiling, blurred fallback when art is missing | todo | Guide scroll stays within R9 with art loading |
+| W849 | Enrich Pluto (and Jellyfin Live TV where empty) programmes: description, poster, fanart, genre, rating; never overwrite provider data | todo | Provider fields always win; enrichment marked as such in the focus panel |
+
+### World-class channel guide (Pluto, Jellyfin Live TV, YouTube)
+
+| ID | Item | Status | Accept |
+|----|------|--------|--------|
+| W850 | **Timeline layout**: sticky channel column, time header, "now" line, 30-min columns, virtualised rows and cells (R9), ±24 h day jump on Page±, Guide key opens it from anywhere | todo | 400 channels × 24 h within R9 |
+| W851 | Programme cells: elapsed-progress fill, New/Live/HD/Repeat badges, "starting soon" tint, legible truncation at 10 ft | todo | Badge rules tested against fixtures |
+| W852 | Rich focus panel: poster, fanart, description, rating, genre, runtime, cast (W846), skeleton while loading | todo | Panel updates ≤ 150 ms after focus settles (debounced) |
+| W853 | Live preview: focused channel plays muted in a corner after 800 ms of stable focus; single preview decoder, torn down on move; still image when hardware decode is busy; Settings switch | todo | Fast scrolling starts no streams; one preview pipeline max |
+| W854 | Filters and search: category chips, favourites, title search (W840) | todo | Filters combine; search across all guide sources |
+| W855 | Reminders (Timeline sources): "starting now" prompt with Watch/Dismiss, persistent | todo | Reminder fires within 30 s of start, survives restart |
+| W856 | Mini guide during playback (Guide key or Info→Guide): slim strip, Ch± and OK tune without leaving playback | todo | Playback never stops while browsing the strip |
+| W857 | `GuideSource` Pluto: channels + programmes from W770/W776 data, lazy time-window loading for visible rows only | todo | No full 24 h fetch for all channels at once |
+| W858 | **Shelf layout** + `GuideSource` YouTube subscriptions: channel rows (left), newest videos by publish date (right), watched marks (W809), OK plays newest unwatched | todo | Ch± moves between channels; OK on a row plays its newest unwatched video |
+| W858a | Cookie browser auto-detect (Firefox → Chrome/Chromium) and override in Settings, extending W808 (still read at link/sync time only) | todo | Sync works from Chrome on a test profile; no cookie values stored |
+| W859 | `GuideSource` Jellyfin Live TV (W770): server tuner channels in the same Timeline; "Record" colour-key where the server has DVR (W771) | todo | Server channels sort beside Pluto with a source badge |
+
+### Video
+
+| ID | Item | Status | Accept |
+|----|------|--------|--------|
+| W860 | Lean Back Home (Estuary): left section menu (Home, Movies, TV, Live TV, YouTube, Music, Search, Settings), widget rows (Continue Watching, Live now, YouTube new, Bookmarks, Recently Added), fanart backdrop with poster and summary | todo | Every row reachable by D-pad; backdrop follows focus |
+| W861 | Unified rows and search across Jellyfin, local, Neighbourhood, Pluto and YouTube with source badges (reuses `unify.rs`); R7 applied | todo | Restricted user sees no YouTube/Pluto rows |
+| W862 | **Pluto Channel Up/Down** on the remote keys (Ch±, Up/Down per Q11, PageUp/PageDown kept): guide order, wrap, skip unstreamable, channel banner (logo, number, now/next) | todo | Ch+ from the last channel wraps to the first; unstreamable channels never tuned |
+| W863 | **Bookmarks Channel Up/Down**: walks the W863a list in saved order, wraps, plays at once, title/channel banner | todo | Ch± during a bookmarked video plays the neighbour |
+| W863a | Bookmarks store (= Watch Later): add/remove from any YouTube tile or the player (Yellow by default), reorder, persisted, shown as a Home row and a Shelf | todo | Order survives restart; duplicates refused |
+| W864 | Lean Back playback map: Up/Down = channel/episode/bookmark; OK = pause (+controls); OK-long/Menu = options; Left/Right seek with acceleration; digits = channel entry (live) or nothing (on-demand) | todo | Model tests for each key in live, episode, bookmark and film contexts |
+| W864a | Seek preview: Jellyfin trickplay (W726), YouTube storyboards (via yt-dlp), time-only for Pluto/live; accelerating steps reset after 1.5 s of no presses | todo | 5 rapid Right presses reach +5 min; preview shows when the source has thumbnails |
+| W865 | Bottom info bar OSD (logo, number, title, now/next, progress, enrichment), ~4 s, any key brings it back | todo | Appears on tune/start and on any key |
+| W866 | Options panel: audio, subtitles (size, delay) with live preview, speed, quality (W867), Bookmark, Download (W812), Record (W859) | todo | Each action also reachable without colour keys (R2) |
+| W867 | Auto quality: capability probe + VA-API, bitrate/resolution caps from probe and measured throughput, manual override | todo | No sustained frame drops on the T480 at the auto choice |
+| W868 | Lean Back search screen (W840) with unified results | todo | Results grouped by source, D-pad navigable |
+
+### Music
+
+| ID | Item | Status | Accept |
+|----|------|--------|--------|
+| W870 | Lean Back Music home: Artists / Albums / Playlists / Genres, large album-art tiles, fanart backdrop, Estuary menu (shared W860 components) | todo | Same navigation rules as Video |
+| W871 | Full-screen Now Playing: art, **synced lyrics from Stage (W530)**, queue peek, up-next | todo | Lyrics follow playback position |
+| W871a | Visualiser: GStreamer `spectrum` bars, off with Reduce motion, CPU-bounded (≤ 30 fps) | todo | Within R9 idle-plus-visualiser budget |
+| W872 | Music keys: Ch± = next/previous track, Left/Right seek, OK pause, digits jump in lists | todo | Model tests mirror W864 |
+| W873 | Music uses the shared focus engine, legend, volume bar and idle behaviour (no private copies) | todo | No duplicated Lean Back code in `mde-music` |
+
+### Integration, tests and docs
+
+| ID | Item | Status | Accept |
+|----|------|--------|--------|
+| W880 | Shared Lean Back Home launches Video or Music (the other app opens in Lean Back via `--leanback`); same toggle/back rules in both | todo | Switching apps keeps the 10-foot mode |
+| W881 | Standards: MPRIS for KDE Connect and desktop media keys (verify both apps); Home Assistant via the control API (documented `rest_command` examples) | todo | KDE Connect play/pause/seek/next/volume work against Lean Back playback |
+| W882 | Gamepad map: D-pad/left stick = arrows, A = OK, B = Back, X = Info, Y = Search, LB/RB = Ch±, LT/RT = seek, Start = Menu, Guide = Lean Back toggle | todo | Table tests on evdev codes |
+| W883 | Input-flow tests per screen (W845): Home, Timeline guide, Shelf guide, playback (live/episode/bookmark/film), options, Music, keyboard, exit prompt | todo | All pass in CI without a display |
+| W884 | Rule tests: R2 (every action reachable by D-pad + OK + Back), R3 (no trap in playback), R4 (dedupe), R7 (restrictions) | todo | A new screen without a D-pad route fails CI |
+| W885 | Metadata tests: fixtures, confidence threshold, TTL/eviction, request contents contain only title/year/kind (R8) | todo | Request-capture test |
+| W886 | Automated performance benchmark on the T480 (R9): scripted guide scroll and Home scroll, frame-time capture, preview decode, memory ceiling; result logged, regressions fail | todo | Budgets met and recorded |
+| W887 | Docs: remote cheat-sheet, gamepad map, key-remap file, Home Assistant examples, how to enter/leave Lean Back | todo | README section in both apps |
+| W888 | Epic exit checklist: all items `verify` or better, W744 closed as superseded, rules R1–R10 each covered by a test | todo | |
+
+### Build order (parallel after the contract)
+
+1. **Serial:** W830 → W831 (contract frozen, stubs compiling in both apps) → W845 (harness).
+2. **Parallel tracks**, each against the frozen contract and its own tests:
+   - **A — Toolkit:** W832–W844.
+   - **B — Metadata:** W846–W849.
+   - **C — Guide:** W850–W859 (W858a can start any time).
+   - **D — Video:** W860–W868 (W863a first: bookmarks are new data).
+   - **E — Music:** W870–W873.
+3. **Integrate:** W880–W882, then W883–W886, docs W887, exit W888.
+
+**Risks to watch:** double key handling (R4) on USB remotes; Pluto preview cost on the UHD 620 (R9, W853 switch); metadata false matches (W846 threshold); yt-dlp cookie access for Chrome needs the desktop keyring unlocked; YouTube storyboard availability varies by video.
 
 ---
 
