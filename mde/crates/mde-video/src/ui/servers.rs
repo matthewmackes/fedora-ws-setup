@@ -44,6 +44,12 @@ pub fn push_servers(app: &Rc<App>) {
     let refresh = gtk::Button::from_icon_name("view-refresh-symbolic");
     refresh.set_tooltip_text(Some("Look again"));
     header.pack_end(&refresh);
+    // Offline: the downloads are playable without any server.
+    let offline_btn = gtk::Button::with_label("Downloads");
+    offline_btn.set_tooltip_text(Some("Watch what you downloaded, no server needed"));
+    let a = app.clone();
+    offline_btn.connect_clicked(move |_| super::downloads_page::push_downloads(&a));
+    header.pack_end(&offline_btn);
     let tv = adw::ToolbarView::new();
     tv.add_top_bar(&header);
     tv.set_content(Some(&scroller));

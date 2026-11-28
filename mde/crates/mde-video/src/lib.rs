@@ -4,6 +4,7 @@ pub mod backend;
 pub mod castctl;
 pub mod downloads;
 pub mod model;
+pub mod offline;
 pub mod places;
 pub mod profiles;
 pub mod pluto;

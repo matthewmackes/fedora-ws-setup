@@ -181,6 +181,11 @@ impl Settings {
     }
 
     pub fn download_path(&self) -> PathBuf {
+        // Debug builds only: point the app at a scratch folder for testing.
+        #[cfg(debug_assertions)]
+        if let Ok(d) = std::env::var("NV_DEV_DL_DIR") {
+            return PathBuf::from(d);
+        }
         self.download_dir.clone().unwrap_or_else(|| dirs::video_dir().unwrap_or_else(|| PathBuf::from(".")).join("Neighbourhood"))
     }
 

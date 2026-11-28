@@ -366,7 +366,21 @@ pub fn start(app: &Rc<App>, item: &Item, start_secs: u64) {
     start_inner(app, item, start_secs, false);
 }
 
+/// Play a downloaded file: direct play from disk, nothing reported to any server.
+pub fn begin_local(app: &Rc<App>, item: Item, plan: PlaybackPlan, start_secs: u64) {
+    begin(app, item, plan, vec![], start_secs, true);
+}
+
 fn start_inner(app: &Rc<App>, item: &Item, start_secs: u64, force_transcode: bool) {
+    // A downloaded item plays from its file, signed in or not.
+    if item.backend_id == nv::offline::BACKEND_ID {
+        if let Some(d) = nv::offline::scan_one(&app.settings.borrow().download_path(), &item.id) {
+            begin_local(app, nv::offline::offline_item(&d), nv::offline::plan_for(&d), start_secs);
+        } else {
+            app.toast("That download is no longer on disk");
+        }
+        return;
+    }
     let Some(a) = app.backend() else { return };
     let st = app.settings.borrow().clone();
     let opts = PlayOpts {

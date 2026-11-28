@@ -3305,7 +3305,7 @@ Opened **2026-11-28** from the request to build a "Video Neighbourhood Applicati
 #### W785 — Download manager (v1-full; transcode-to-size is Stretch)
 | | |
 |---|---|
-| **Status** | verify — 2026-11-28, partial. `downloads.rs::fetch_resumable` (Range resume from `.part`, cancel keeps it, 416 promotes a complete part) tested against a local server. No UI, queue or transcode-to-size |
+| **Status** | verify — 2026-11-28, partial. Download button on movie/episode/video detail pages: original file via `/Items/{id}/Download`, resumable (`.part` + Range), click to pause, metadata saved beside it, Downloads page (play, delete, usage) and a Downloaded shelf on Home. **Live-verified on the real server:** interrupted a download at 2 MB, resumed, and the finished file matched the server's size byte for byte. Not done: transcode-to-size, season/series batch download, subtitles/poster beside the media, 2-parallel queue, notifications |
 | **Depends** | W710, W704 |
 | **Do** | Download a movie, episode, season or series: original file via `/Items/{id}/Download` (resumable with HTTP Range; `.part` files), or **transcode-to-size** (Stretch) via a server HLS transcode at a chosen quality, remuxed with `hlsdemux`/`mp4mux` locally. Also fetch subtitles (external), a poster and metadata JSON beside the media. A queue with pause/resume/cancel, 2 parallel downloads, and progress in a Downloads page plus notifications (W788). YouTube downloads use core `download_best`. Respect parental limits. |
 | **Accept** | Downloading a fixture movie survives an app restart mid-way and resumes. |
@@ -3313,7 +3313,7 @@ Opened **2026-11-28** from the request to build a "Video Neighbourhood Applicati
 #### W786 — Storage cap and auto-cleanup (v1-full)
 | | |
 |---|---|
-| **Status** | verify — 2026-11-28, logic only. `plan_eviction` (watched oldest first, then never-played; never in-progress or pinned; reports shortfall). 5 tests. Not wired to a UI |
+| **Status** | verify — 2026-11-28, partial. Before each download, old downloads are evicted to fit the cap in Settings (watched first, then oldest; in-progress and pinned never), with a message when it cannot fit; planner unit-tested earlier. Not done: a "Keep" pin button in the UI, "delete after watching" |
 | **Depends** | W785 |
 | **Do** | A user cap (GB, or % of free space); before each download, ensure space by evicting watched downloads oldest-first, then never-played oldest-first. Never evict in-progress (resume point set) or pinned ("Keep") items. Optional "Delete after watching" setting. |
 | **Accept** | Filling to the cap evicts the correct items, and a pinned item survives. |
@@ -3321,7 +3321,7 @@ Opened **2026-11-28** from the request to build a "Video Neighbourhood Applicati
 #### W787 — Offline mode (v1-full)
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | verify — 2026-11-28, partial. The server picker has a Downloads button, so the app is usable with no server: the Downloads page lists everything on disk and plays it as direct play from the file (screenshot-run: a downloaded clip played, position advancing). Offline items never report to a server. Not done: queuing progress for later sync, sidecar subtitles, automatic switch to offline when the server is unreachable |
 | **Depends** | W785, W727, W733 |
 | **Do** | When no server is reachable, Home becomes a Downloads shelf plus local history; downloaded items play from disk with sidecar subtitles; progress is queued (W733) and synced on reconnect. |
 | **Accept** | With the network off, a downloaded episode plays and its progress reaches the server later. |

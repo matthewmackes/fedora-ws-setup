@@ -672,3 +672,43 @@ fn library_filters_really_filter() {
     eprintln!("library: {} movies; genre {:?} -> {}; 8+ -> {}; unwatched {} + watched {}", all.total, g, by_genre.total, good.total, unplayed.total, played.total);
     done(be);
 }
+
+/// READ-ONLY on the server (a GET of the original file); writes only into a temp folder. Downloads the
+/// smallest short title, interrupts it, resumes it, and checks the finished file is byte-exact.
+#[test]
+fn download_interrupt_resume_and_list_offline() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let Some(be) = signed_in() else { return eprintln!("skipped: NV_LIVE_* not set") };
+    let c = be.client();
+    let v = c.get(&format!("/Users/{}/Items?Recursive=true&IncludeItemTypes=Movie&SortBy=Runtime&SortOrder=Ascending&Limit=30&Fields=MediaSources,Overview", c.user_id())).unwrap();
+    let pick = v["Items"].as_array().unwrap().iter().find(|i| i["RunTimeTicks"].as_i64().unwrap_or(0) > 0 && i["MediaSources"][0]["Size"].as_u64().unwrap_or(u64::MAX) < 400_000_000).expect("a small title");
+    let id = pick["Id"].as_str().unwrap().to_string();
+    let size = pick["MediaSources"][0]["Size"].as_u64().unwrap();
+    let item = be.item(&id).unwrap();
+    // NV_LIVE_KEEP_DIR keeps the result in a folder of your choice (for looking at it in the app).
+    let keep = std::env::var("NV_LIVE_KEEP_DIR").ok();
+    let tmp = tempfile::tempdir().unwrap();
+    let dir_path = keep.as_deref().map(std::path::Path::new).unwrap_or(tmp.path());
+    struct P<'a>(&'a std::path::Path);
+    impl<'a> P<'a> { fn path(&self) -> &std::path::Path { self.0 } }
+    let dir = P(dir_path);
+    nv::offline::save_meta(dir.path(), &item).unwrap();
+    let dest = nv::offline::media_path(dir.path(), &id, item.media.container.as_deref());
+    let url = format!("{}/Items/{}/Download?api_key={}", c.base(), id, c.token());
+    // 1) interrupt after ~2 MB
+    let stop = AtomicBool::new(false);
+    let first = nv::downloads::fetch_resumable(&url, &dest, |got, _| if got > 2_000_000 { stop.store(true, Ordering::Relaxed) }, || stop.load(Ordering::Relaxed)).unwrap();
+    let got = match first { nv::downloads::Fetch::Cancelled { bytes } => bytes, other => panic!("expected an interruption, got {other:?}") };
+    assert!(got > 0 && got < size && dest.with_extension("part").exists());
+    assert!(nv::offline::scan(dir.path()).is_empty(), "half a file is not listed");
+    // 2) resume to the end
+    let finished = nv::downloads::fetch_resumable(&url, &dest, |_, _| {}, || false).unwrap();
+    assert_eq!(finished, nv::downloads::Fetch::Done { bytes: size }, "byte-exact size after resuming");
+    assert_eq!(std::fs::metadata(&dest).unwrap().len(), size);
+    let listed = nv::offline::scan(dir.path());
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].item.id, id);
+    assert!(nv::offline::plan_for(&listed[0]).url.starts_with("file://"));
+    eprintln!("download: {} MB, interrupted at {} KB, resumed to the exact size", size / 1_000_000, got / 1000);
+    done(be);
+}

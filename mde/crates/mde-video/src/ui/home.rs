@@ -72,6 +72,16 @@ pub fn push_home(app: &Rc<App>) {
         Some("youtube") => y2.ensure_loaded(),
         _ => {}
     });
+    // Developer hook (debug builds only): NV_DEV_DOWNLOADS=1 opens the Downloads page; =play plays the first one.
+    #[cfg(debug_assertions)]
+    if let Ok(mode) = std::env::var("NV_DEV_DOWNLOADS") {
+        super::downloads_page::push_downloads(app);
+        if mode == "play" {
+            if let Some(d) = nv::offline::scan(&app.settings.borrow().download_path()).first() {
+                super::downloads_page::play_offline(app, d);
+            }
+        }
+    }
     // Developer hook (debug builds only): NV_DEV_LIBRARY="Movies" opens that library's grid.
     #[cfg(debug_assertions)]
     if let Ok(name) = std::env::var("NV_DEV_LIBRARY") {
@@ -127,6 +137,11 @@ pub fn push_home(app: &Rc<App>) {
     let header = adw::HeaderBar::new();
     header.set_title_widget(Some(&switcher));
     header.set_show_back_button(true);
+    let dl = gtk::Button::from_icon_name("folder-download-symbolic");
+    dl.set_tooltip_text(Some("Downloads"));
+    let a = app.clone();
+    dl.connect_clicked(move |_| super::downloads_page::push_downloads(&a));
+    header.pack_end(&dl);
     let browse = gtk::Button::from_icon_name("view-grid-symbolic");
     browse.set_tooltip_text(Some("Browse libraries"));
     let a = app.clone();
@@ -195,6 +210,9 @@ fn load(app: &Rc<App>, body: &gtk::Box) {
             if let Some(s) = widgets::shelf(&app, &t, items) {
                 col.append(&s);
             }
+        }
+        if let Some(s) = super::downloads_page::shelf(&app) {
+            col.append(&s);
         }
         for (t, items) in &d.latest {
             if let Some(s) = widgets::shelf(&app, t, items) {

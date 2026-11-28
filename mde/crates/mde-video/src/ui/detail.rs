@@ -145,6 +145,9 @@ fn build_detail(app: &Rc<App>, col: &gtk::Box, it: &Item) {
         bg(move || be.set_favourite(&id, on).is_ok(), |_| {});
     });
     buttons.append(&fav);
+    if matches!(it.kind, ItemKind::Movie | ItemKind::Episode | ItemKind::MusicVideo | ItemKind::Video) {
+        buttons.append(&super::downloads_page::download_button(app, it));
+    }
     if it.kind.is_playable() {
         let watched = gtk::ToggleButton::with_label(if it.played { "✓  Watched" } else { "Mark watched" });
         watched.set_active(it.played);
