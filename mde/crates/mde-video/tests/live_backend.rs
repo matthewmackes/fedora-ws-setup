@@ -753,3 +753,20 @@ fn dlna_servers_are_found_and_browsable() {
         }
     }
 }
+
+/// READ-ONLY: the server's subtitle provider returns ranked results for a real title (search only; the
+/// save step writes to the server and is not exercised here).
+#[test]
+fn online_subtitle_search_returns_ranked_results() {
+    let Some(be) = signed_in() else { return eprintln!("skipped: NV_LIVE_* not set") };
+    let c = be.client();
+    let v = c.get(&format!("/Users/{}/Items?Recursive=true&IncludeItemTypes=Movie&Limit=1&SortBy=Random", c.user_id())).unwrap();
+    let id = v["Items"][0]["Id"].as_str().unwrap();
+    let raw = c.get(&nv::subsearch::search_path(id, "en")).unwrap();
+    let ranked = nv::subsearch::rank(nv::subsearch::parse_results(&raw));
+    eprintln!("subsearch: {} results; best: {:?} (hash match {}, rating {})", ranked.len(), ranked.first().map(|r| r.name.chars().take(50).collect::<String>()), ranked.first().map(|r| r.hash_match).unwrap_or(false), ranked.first().map(|r| r.rating).unwrap_or(0.0));
+    assert!(!ranked.is_empty());
+    let first_forced = ranked.iter().position(|r| r.forced);
+    assert!(first_forced.map(|f| ranked[..f].iter().all(|r| !r.forced)).unwrap_or(true), "forced-only tracks never lead");
+    done(be);
+}

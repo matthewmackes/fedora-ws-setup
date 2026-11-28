@@ -16,6 +16,7 @@ pub mod sessions;
 pub mod settings;
 pub mod sponsorblock;
 pub mod subs;
+pub mod subsearch;
 pub mod taste;
 pub mod tuning;
 pub mod unify;

@@ -845,8 +845,88 @@ fn build_tracks_menu(app: &Rc<App>, v: &Rc<PlayerView>, plan: &PlaybackPlan, aud
         });
         col.append(&b);
     }
+    // Online subtitles through the server's own provider (only for the signed-in server's items).
+    if let Some(item) = v.pb.borrow().as_ref().map(|p| p.item.clone()).filter(|i| reports_to_server(app, i) && !is_live(i)) {
+        let find = gtk::Button::with_label("Search subtitles online…");
+        find.add_css_class("flat");
+        let (a, p2) = (app.clone(), pop.clone());
+        find.connect_clicked(move |_| {
+            p2.popdown();
+            subtitle_search_dialog(&a, &item);
+        });
+        col.append(&find);
+    }
     pop.set_child(Some(&col));
     v.tracks_btn.set_popover(Some(&pop));
+}
+
+/// List subtitles the server's provider offers, best first; choosing one has the server save it, then
+/// playback restarts at the same position so the new track is available.
+fn subtitle_search_dialog(app: &Rc<App>, item: &Item) {
+    let Some(a) = app.backend() else { return };
+    let lang = app.settings.borrow().subtitle_lang.clone();
+    let d = adw::Dialog::new();
+    d.set_title("Subtitles online");
+    d.set_content_width(560);
+    d.set_content_height(460);
+    let list = gtk::ListBox::new();
+    list.add_css_class("boxed-list");
+    list.set_selection_mode(gtk::SelectionMode::None);
+    list.set_margin_start(12);
+    list.set_margin_end(12);
+    list.set_margin_bottom(12);
+    let status = gtk::Label::new(Some("Searching…"));
+    status.add_css_class("nv-dim");
+    status.set_margin_top(12);
+    let col = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    col.append(&status);
+    col.append(&list);
+    let scroller = gtk::ScrolledWindow::new();
+    scroller.set_child(Some(&col));
+    let tv = adw::ToolbarView::new();
+    tv.add_top_bar(&adw::HeaderBar::new());
+    tv.set_content(Some(&scroller));
+    d.set_child(Some(&tv));
+    d.present(Some(&app.window));
+
+    let (client, id) = (a.be.client().clone(), item.id.clone());
+    let (app2, item2, d2, lang2) = (app.clone(), item.clone(), d.clone(), lang.clone());
+    bg(move || client.get(&nv::subsearch::search_path(&id, &lang2)).map(|v| nv::subsearch::rank(nv::subsearch::parse_results(&v))).map_err(|e| format!("{e:#}")), move |res| match res {
+        Err(e) => status.set_text(&format!("The server could not search: {e}")),
+        Ok(results) if results.is_empty() => status.set_text("No subtitles found for this language. Set another under Settings → Subtitles"),
+        Ok(results) => {
+            status.set_text(&format!("{} found. The best match is first. Choosing one saves it on your server", results.len()));
+            for r in results.into_iter().take(15) {
+                let row = adw::ActionRow::new();
+                row.set_title(&gtk::glib::markup_escape_text(&r.name));
+                let mut tags = vec![format!("{} · ★ {:.1} · {} downloads", r.provider, r.rating, r.downloads)];
+                if r.hash_match { tags.push("exact match".into()); }
+                if r.hearing_impaired { tags.push("SDH".into()); }
+                if r.machine_translated { tags.push("machine translated".into()); }
+                if r.forced { tags.push("forced only".into()); }
+                row.set_subtitle(&tags.join(" · "));
+                row.set_activatable(true);
+                let (a3, it3, d3, sid) = (app2.clone(), item2.clone(), d2.clone(), r.id.clone());
+                row.connect_activated(move |_| {
+                    d3.close();
+                    let Some(b) = a3.backend() else { return };
+                    let (client, path) = (b.be.client().clone(), nv::subsearch::download_path(&it3.id, &sid));
+                    let pos = a3.player.position_secs() as u64;
+                    a3.toast("Saving the subtitle on your server…");
+                    let (a4, it4) = (a3.clone(), it3.clone());
+                    bg(move || client.post_empty(&path).map_err(|e| format!("{e:#}")), move |res| match res {
+                        Ok(()) => {
+                            a4.toast("Subtitle added. Restarting at the same place");
+                            finish_playback(&a4, true);
+                            start_inner(&a4, &it4, pos, false);
+                        }
+                        Err(e) => a4.toast(&format!("The server could not save it: {e}")),
+                    });
+                });
+                list.append(&row);
+            }
+        }
+    });
 }
 
 // ------------------------------------------------------------- reporting ---

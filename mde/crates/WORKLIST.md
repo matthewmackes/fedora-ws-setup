@@ -3070,7 +3070,7 @@ Opened **2026-11-28** from the request to build a "Video Neighbourhood Applicati
 #### W752 — OpenSubtitles search and download (Stretch)
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | verify — 2026-11-28, partial. Player track menu → "Search subtitles online…" uses the Jellyfin server's own subtitle provider (your server has one: 22 English results for a random film), so no key or account is kept in this app. Results ranked (exact hash match, human over machine translation, rating, downloads; forced-only last), shown in a dialog; picking one asks the server to save it, then playback restarts at the same position. Search live-verified read-only; **the save step is a server write and was not run**, and the dialog was not seen on screen. Not done: direct OpenSubtitles.com (own API key), local/sidecar subtitle attach for downloads and DLNA |
 | **Depends** | W750 |
 | **Do** | OpenSubtitles.com REST API v1: user API key (onboarding link + Test button; stored per ground rule 4), search by moviehash (local/downloaded files) or IMDb/TMDb id + language, list results with ratings/downloads, download to `~/.cache/neighbourhood-video/subs/<item>/` and attach as `suburi`. For Jellyfin items, first offer server-side remote subtitle search (`/Items/{id}/RemoteSearch/Subtitles/{lang}`) if the server has a provider configured. Handle 429 with backoff. |
 | **Accept** | Searching "Sintel" in a second language attaches and displays a downloaded subtitle. |
