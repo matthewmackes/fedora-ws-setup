@@ -28,8 +28,10 @@ pub enum PlayState {
 const FLAGS: u32 = 0x1 | 0x2 | 0x4 | 0x10;
 
 pub struct Player {
-    playbin: gst::Element,
-    dynamics: Option<gst::Element>,
+    /// Legacy `playbin` for files; `playbin3` while a live HLS channel plays (see `ensure_engine`).
+    playbin: parking_lot::Mutex<gst::Element>,
+    dynamics: parking_lot::Mutex<Option<gst::Element>>,
+    sinks: (Option<gst::Element>, Option<gst::Element>),
     /// Two-source pipeline for services that serve video and audio separately (YouTube).
     split: parking_lot::Mutex<Option<Split>>,
     split_active: std::sync::atomic::AtomicBool,
@@ -124,16 +126,72 @@ impl Player {
     pub fn new(video_sink: Option<gst::Element>, audio_sink: Option<gst::Element>) -> Result<Self> {
         gst::init().context("gstreamer init")?;
         prefer_hw_decoders();
-        let playbin = gst::ElementFactory::make("playbin").name("nv-playbin").build().context("create playbin (gst-plugins-base)")?;
-        playbin.set_property_from_value("flags", &glib_flags(&playbin, FLAGS));
+        let (playbin, dynamics) = Self::make_playbin(false, &video_sink, &audio_sink)?;
+        Ok(Self { playbin: playbin.into(), dynamics: dynamics.into(), sinks: (video_sink, audio_sink), split: Default::default(), split_active: Default::default(), buffers: Default::default(), buffering: Default::default(), live: Default::default() })
+    }
+
+    /// Build a playbin wired to the sinks and the audio filter. Legacy `playbin` cannot play HLS channels that
+    /// carry alternate renditions (Pluto TV: audio drops after seconds, "not-linked"); `playbin3` can, but has
+    /// no `n-text`/`current-audio` style track properties, so it is used for live channels only.
+    fn make_playbin(v3: bool, video_sink: &Option<gst::Element>, audio_sink: &Option<gst::Element>) -> Result<(gst::Element, Option<gst::Element>)> {
+        let playbin = gst::ElementFactory::make(if v3 { "playbin3" } else { "playbin" }).name("nv-playbin").build().context("create playbin (gst-plugins-base)")?;
+        if v3 {
+            playbin.set_property_from_str("flags", "video+audio+text+soft-volume+buffering");
+        } else {
+            playbin.set_property_from_value("flags", &glib_flags(&playbin, FLAGS));
+        }
         if let Some(v) = video_sink {
-            playbin.set_property("video-sink", &v);
+            playbin.set_property("video-sink", v);
         }
         if let Some(a) = audio_sink {
-            playbin.set_property("audio-sink", &a);
+            playbin.set_property("audio-sink", a);
         }
-        let dynamics = Self::build_audio_filter(&playbin);
-        Ok(Self { playbin, dynamics, split: Default::default(), split_active: Default::default(), buffers: Default::default(), buffering: Default::default(), live: Default::default() })
+        let dynamics = Self::make_audio_filter().map(|(bin, d)| {
+            playbin.set_property("audio-filter", &bin);
+            Self::apply_night(&d, false);
+            d
+        });
+        Ok((playbin, dynamics))
+    }
+
+    fn apply_night(d: &gst::Element, on: bool) {
+        d.set_property("threshold", if on { NIGHT_THRESHOLD } else { 0.0f32 });
+        d.set_property("ratio", if on { NIGHT_RATIO } else { 1.0f32 });
+    }
+
+    fn pb(&self) -> gst::Element {
+        self.playbin.lock().clone()
+    }
+
+    fn is_legacy(&self) -> bool {
+        self.pb().find_property("n-text").is_some()
+    }
+
+    /// Live channels need `playbin3`, files need legacy `playbin`: swap when the kind changes.
+    fn ensure_engine(&self) {
+        let want_v3 = self.is_live();
+        if want_v3 != self.is_legacy() {
+            return;
+        }
+        let night = self.night_mode();
+        let old = self.pb();
+        let _ = old.set_state(gst::State::Null);
+        // A GTK paintable sink can live in one pipeline only: release it before reusing it.
+        let none: Option<gst::Element> = None;
+        old.set_property("video-sink", none.clone());
+        old.set_property("audio-sink", none);
+        match Self::make_playbin(want_v3, &self.sinks.0, &self.sinks.1) {
+            Ok((pb, dyn_)) => {
+                *self.playbin.lock() = pb;
+                *self.dynamics.lock() = dyn_;
+                self.set_night_mode(night);
+            }
+            Err(e) => {
+                tracing::warn!("could not switch playback engine: {e:#}");
+                let _ = old.set_property("video-sink", self.sinks.0.clone());
+                let _ = old.set_property("audio-sink", self.sinks.1.clone());
+            }
+        }
     }
 
     /// Fake sinks: no window, no sound. For tests and headless benchmarking.
@@ -169,14 +227,6 @@ impl Player {
         Some((bin, dynamics))
     }
 
-    fn build_audio_filter(playbin: &gst::Element) -> Option<gst::Element> {
-        let (bin, dynamics) = Self::make_audio_filter()?;
-        playbin.set_property("audio-filter", &bin);
-        let p = Self { playbin: playbin.clone(), dynamics: Some(dynamics.clone()), split: Default::default(), split_active: Default::default(), buffers: Default::default(), buffering: Default::default(), live: Default::default() };
-        p.set_night_mode(false);
-        Some(dynamics)
-    }
-
     /// The pipeline that is currently in charge.
     fn root(&self) -> gst::Element {
         if self.split_active.load(std::sync::atomic::Ordering::Relaxed) {
@@ -184,7 +234,7 @@ impl Player {
                 return sp.pipeline.clone();
             }
         }
-        self.playbin.clone()
+        self.pb()
     }
 
     /// The element that owns `volume` / `mute` for the active pipeline.
@@ -194,7 +244,7 @@ impl Player {
                 return sp.volume.clone();
             }
         }
-        self.playbin.clone()
+        self.pb()
     }
 
     pub fn is_split(&self) -> bool {
@@ -287,7 +337,7 @@ impl Player {
 
     /// Play a video-only URL together with an audio-only URL (needs `enable_split` first).
     pub fn set_av_uris(&self, video: &str, audio: &str) -> Result<()> {
-        let _ = self.playbin.set_state(gst::State::Null);
+        let _ = self.pb().set_state(gst::State::Null);
         let g = self.split.lock();
         let sp = g.as_ref().context("the two-source pipeline is not enabled")?;
         let _ = sp.pipeline.set_state(gst::State::Null);
@@ -360,8 +410,10 @@ impl Player {
     pub fn apply_subtitle_style(&self, st: &crate::settings::SubtitleStyle) {
         let desc = st.font_desc();
         self.set_caption_font(&desc);
-        self.playbin.set_property("subtitle-font-desc", &desc);
-        self.playbin.set_property("text-offset", st.delay_ns());
+        if self.is_legacy() {
+            self.pb().set_property("subtitle-font-desc", &desc);
+            self.pb().set_property("text-offset", st.delay_ns());
+        }
         if let Some(sp) = self.split.lock().as_ref() {
             if sp.overlay.find_property("subtitle-ts-offset").is_some() {
                 sp.overlay.set_property("subtitle-ts-offset", st.delay_ns());
@@ -406,8 +458,9 @@ impl Player {
         }
         self.split_active.store(false, std::sync::atomic::Ordering::Relaxed);
         self.buffers.lock().clear();
-        let _ = self.playbin.set_state(gst::State::Null);
-        self.playbin.set_property("uri", uri);
+        let _ = self.pb().set_state(gst::State::Null);
+        self.ensure_engine();
+        self.pb().set_property("uri", uri);
     }
 
     /// Add an external subtitle file/URL (must be called before PLAYING).
@@ -415,7 +468,7 @@ impl Player {
         if self.is_split() {
             return;
         }
-        self.playbin.set_property("suburi", uri);
+        self.pb().set_property("suburi", uri);
     }
 
     pub fn play(&self) -> Result<()> {
@@ -505,11 +558,8 @@ impl Player {
 
     /// Night mode: compress loud passages so dialogue stays audible at low volume.
     pub fn set_night_mode(&self, on: bool) {
-        let apply = |d: &gst::Element| {
-            d.set_property("threshold", if on { NIGHT_THRESHOLD } else { 0.0f32 });
-            d.set_property("ratio", if on { NIGHT_RATIO } else { 1.0f32 });
-        };
-        if let Some(d) = &self.dynamics {
+        let apply = |d: &gst::Element| Self::apply_night(d, on);
+        if let Some(d) = &*self.dynamics.lock() {
             apply(d);
         }
         if let Some(d) = self.split.lock().as_ref().and_then(|s| s.dynamics.as_ref()) {
@@ -518,21 +568,27 @@ impl Player {
     }
 
     pub fn night_mode(&self) -> bool {
-        self.dynamics.as_ref().map(|d| d.property::<f32>("ratio") < 1.0).unwrap_or(false)
+        self.dynamics.lock().as_ref().map(|d| d.property::<f32>("ratio") < 1.0).unwrap_or(false)
     }
 
     pub fn n_audio(&self) -> i32 {
         if self.is_split() {
             return 1;
         }
-        self.playbin.property::<i32>("n-audio")
+        if !self.is_legacy() {
+            return 1;
+        }
+        self.pb().property::<i32>("n-audio")
     }
 
     pub fn n_text(&self) -> i32 {
         if self.is_split() {
             return 0;
         }
-        self.playbin.property::<i32>("n-text")
+        if !self.is_legacy() {
+            return 0;
+        }
+        self.pb().property::<i32>("n-text")
     }
 
     /// Index of the active subtitle stream, or `None` when subtitles are off.
@@ -540,34 +596,40 @@ impl Player {
         if self.is_split() {
             return None;
         }
-        let flags = self.playbin.property_value("flags");
+        if !self.is_legacy() {
+            return None;
+        }
+        let flags = self.pb().property_value("flags");
         let on = glib_flags_value(&flags).map(|f| f & 0x4 != 0).unwrap_or(true);
-        let i = self.playbin.property::<i32>("current-text");
+        let i = self.pb().property::<i32>("current-text");
         (on && i >= 0).then_some(i)
     }
 
     pub fn current_audio(&self) -> i32 {
-        self.playbin.property::<i32>("current-audio")
+        if !self.is_legacy() {
+            return 0;
+        }
+        self.pb().property::<i32>("current-audio")
     }
 
     pub fn select_audio(&self, i: i32) {
-        if self.is_split() {
+        if self.is_split() || !self.is_legacy() {
             return;
         }
-        self.playbin.set_property("current-audio", i);
+        self.pb().set_property("current-audio", i);
     }
 
     /// `None` turns subtitles off.
     pub fn select_text(&self, i: Option<i32>) {
-        if self.is_split() {
+        if self.is_split() || !self.is_legacy() {
             return;
         }
-        let flags = self.playbin.property_value("flags");
+        let flags = self.pb().property_value("flags");
         let cur: u32 = flags.get::<u32>().ok().or_else(|| glib_flags_value(&flags)).unwrap_or(FLAGS);
         let want = if i.is_some() { cur | 0x4 } else { cur & !0x4 };
-        self.playbin.set_property_from_value("flags", &glib_flags(&self.playbin, want));
+        self.pb().set_property_from_value("flags", &glib_flags(&self.pb(), want));
         if let Some(i) = i {
-            self.playbin.set_property("current-text", i);
+            self.pb().set_property("current-text", i);
         }
     }
 
@@ -640,7 +702,7 @@ impl Drop for Player {
         if let Some(sp) = self.split.lock().as_ref() {
             let _ = sp.pipeline.set_state(gst::State::Null);
         }
-        let _ = self.playbin.set_state(gst::State::Null);
+        let _ = self.pb().set_state(gst::State::Null);
     }
 }
 
@@ -665,7 +727,7 @@ mod tests {
         gst::init().unwrap();
         let p = Player::headless().unwrap();
         p.set_downmix(crate::settings::Downmix::DialogueForward);
-        let bin = p.playbin.property::<Option<gst::Element>>("audio-filter").unwrap().downcast::<gst::Bin>().unwrap();
+        let bin = p.pb().property::<Option<gst::Element>>("audio-filter").unwrap().downcast::<gst::Bin>().unwrap();
         // Drive the filter bin directly: 6 channels in, observe the channel count coming out.
         let pipe = gst::Pipeline::new();
         let src = gst::ElementFactory::make("audiotestsrc").property("num-buffers", 20i32).build().unwrap();
@@ -690,7 +752,7 @@ mod tests {
         st.delay_ms = -1500;
         p.apply_subtitle_style(&st);
         // The font property is write-only on playbin; the offset can be read back.
-        let off: i64 = p.playbin.property("text-offset");
+        let off: i64 = p.pb().property("text-offset");
         assert_eq!(off, -1_500_000_000);
     }
 

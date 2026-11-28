@@ -15,6 +15,7 @@ pub mod profiles;
 pub mod pluto;
 pub mod player;
 pub mod profile;
+pub mod selftest;
 pub mod session;
 pub mod sessions;
 pub mod settings;
