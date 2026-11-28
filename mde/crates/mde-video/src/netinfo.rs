@@ -269,6 +269,13 @@ impl Monitor {
         }
     }
 
+    /// Stop probing (nothing is playing): the thread idles without touching the network.
+    pub fn clear_target(&self) {
+        let mut g = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        g.target = None;
+        g.snap = Snapshot::default();
+    }
+
     pub fn snapshot(&self) -> Snapshot {
         self.0.lock().unwrap_or_else(|e| e.into_inner()).snap.clone()
     }
@@ -376,7 +383,11 @@ fn sample_loop(weak: std::sync::Weak<Mutex<Shared>>) {
             s.loss_pct = loss.min(100);
         }
         if let Some(arc) = weak.upgrade() {
-            arc.lock().unwrap_or_else(|e| e.into_inner()).snap = s;
+            let mut g = arc.lock().unwrap_or_else(|e| e.into_inner());
+            // Cleared while we were measuring: the sample belongs to a stream that is gone.
+            if g.target.as_ref().map(|(h, p)| (h.as_str(), *p)) == Some((host.as_str(), port)) {
+                g.snap = s;
+            }
         } else {
             return;
         }
@@ -462,6 +473,30 @@ mod tests {
         assert_eq!(host_port("https://rr3---sn.googlevideo.com/videoplayback?x=1"), Some(("rr3---sn.googlevideo.com".into(), 443)));
         assert_eq!(host_port("http://user:pw@host.example/p"), Some(("host.example".into(), 80)));
         assert_eq!(host_port("not a url"), None);
+    }
+
+    #[test]
+    fn clearing_the_target_empties_the_snapshot_and_stops_probing() {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || for _ in l.incoming().take(40) {});
+        let m = Monitor::default();
+        m.set_target("127.0.0.1", port);
+        let t0 = Instant::now();
+        while !m.snapshot().valid && t0.elapsed() < Duration::from_secs(6) {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert!(m.snapshot().valid);
+        m.clear_target();
+        assert!(!m.snapshot().valid);
+        std::thread::sleep(Duration::from_millis(2500));
+        assert!(!m.snapshot().valid, "no new sample appears while there is no target");
+        m.set_target("127.0.0.1", port); // and it can be pointed again
+        let t1 = Instant::now();
+        while !m.snapshot().valid && t1.elapsed() < Duration::from_secs(6) {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert!(m.snapshot().valid);
     }
 
     #[test]

@@ -517,6 +517,9 @@ pub(super) fn toggle_play(app: &Rc<App>) {
 }
 
 pub(super) fn seek_by(app: &Rc<App>, delta: f64) {
+    if let Some(v) = app.player_view.borrow().as_ref() {
+        v.wd_changed_ms.set(now_ms() + RESUME_GRACE_MS); // a seek is not a network wait either
+    }
     if group_request(app, {
         let target = (app.player.position_secs() + delta).max(0.0);
         move |c| nv::syncplay::request_seek(c, target)
@@ -768,6 +771,9 @@ fn show_trick_frame(app: &Rc<App>, v: &Rc<PlayerView>, pic: &gtk::Picture, secs:
     }
 }
 
+/// After play resumes or a seek lands, the cover waits this much longer for the picture to move.
+const RESUME_GRACE_MS: i64 = 800;
+
 fn tick(app: &Rc<App>, v: &Rc<PlayerView>) {
     if tick_cast(app, v) {
         v.buf_waiting.set(false); // the TV is in charge: never leave the buffering cover up over a cast
@@ -778,7 +784,12 @@ fn tick(app: &Rc<App>, v: &Rc<PlayerView>) {
     for ev in app.player.poll_events() {
         match ev {
             PlayerEvent::State(PlayState::Paused) => on_paused(app, v),
-            PlayerEvent::State(PlayState::Playing) => on_playing(app, v),
+            PlayerEvent::State(PlayState::Playing) => {
+                // Pressing play after a pause (or a seek landing) is not a network wait: give the position a
+                // moment to start moving before the buffering cover may appear.
+                v.wd_changed_ms.set(v.wd_changed_ms.get().max(now_ms() + RESUME_GRACE_MS));
+                on_playing(app, v)
+            }
             // Live streams report partial buffers forever: only show the spinner until they play.
             PlayerEvent::Buffering(p) => v.spinner.set_spinning(p < 100 && !(app.player.is_live() && app.player.state() == PlayState::Playing)),
             PlayerEvent::Error(e) => {
@@ -902,6 +913,7 @@ fn tick_live_health(app: &Rc<App>, v: &Rc<PlayerView>, pos: f64) {
         let root = l.cache.root().to_path_buf();
         let net = l.net.snapshot();
         let h = l.health.get_or_insert_with(|| nv::plutocache::Health::new(now));
+        h.set_on_demand(!live);
         let before = h.stalls;
         h.sample(pos, playing, st.ahead, st.to_live, st.bandwidth_bps, now);
         let decoders = if app.player.hw_decode() { "VA-API" } else { "software" };
@@ -1643,7 +1655,11 @@ pub(super) fn leave(app: &Rc<App>, v: &Rc<PlayerView>) {
         return;
     }
     finish_playback(app, true);
-    app.live.borrow_mut().recorder = None;
+    {
+        let mut l = app.live.borrow_mut();
+        l.recorder = None;
+        l.net.clear_target(); // no playback, no probing
+    }
     // Lean Back stays fullscreen between videos; the desktop UI leaves it.
     if !super::LEAN.load(std::sync::atomic::Ordering::Relaxed) {
         app.window.set_fullscreened(false);

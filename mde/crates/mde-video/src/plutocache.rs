@@ -323,6 +323,7 @@ pub struct Health {
     started_ms: u64,
     smooth_since_ms: u64,
     last_summary_ms: u64,
+    on_demand: bool,
 }
 
 /// A reconnect is forgiven after this long of smooth playback.
@@ -403,6 +404,11 @@ impl Health {
         self.smooth_since_ms = now_ms;
     }
 
+    /// A file or YouTube video (not a live channel): the decoder queues hold less, so the cut-offs are lower.
+    pub fn set_on_demand(&mut self, on_demand: bool) {
+        self.on_demand = on_demand;
+    }
+
     pub fn level(&self) -> Level {
         if self.stalled_since.is_some() {
             return Level::Stalled;
@@ -410,8 +416,8 @@ impl Health {
         match self.buffered_secs {
             None => Level::Unknown,
             // A live HLS channel holds only a few seconds; these cut-offs fit that, not a movie file.
-            Some(b) if b < 0.4 => Level::Critical,
-            Some(b) if b < 1.2 => Level::Low,
+            Some(b) if b < if self.on_demand { 0.15 } else { 0.4 } => Level::Critical,
+            Some(b) if b < if self.on_demand { 0.5 } else { 1.2 } => Level::Low,
             Some(_) => Level::Good,
         }
     }
@@ -664,6 +670,19 @@ mod tests {
         h.sample(1.0, true, Some(0.0), None, 0, 3000);
         let (t, c) = bar_text("Jellyfin", &h, None, &net);
         assert!(t.contains("REBUFFERING") && c == "nv-cache-bad", "{t}");
+    }
+
+    #[test]
+    fn on_demand_video_is_not_flagged_for_a_normal_decoder_queue() {
+        let mut h = Health::new(0);
+        h.sample(1.0, true, Some(0.9), None, 0, 10);
+        assert_eq!(h.level(), Level::Low, "live: 0.9 s is thin");
+        h.set_on_demand(true);
+        assert_eq!(h.level(), Level::Good, "a file with 0.9 s queued is healthy");
+        h.sample(2.0, true, Some(0.3), None, 0, 20);
+        assert_eq!(h.level(), Level::Low);
+        h.sample(3.0, true, Some(0.05), None, 0, 30);
+        assert_eq!(h.level(), Level::Critical);
     }
 
     #[test]
