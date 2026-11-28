@@ -11,6 +11,7 @@
 pub mod core;
 pub mod home;
 pub mod keys;
+pub mod launcher;
 pub mod list;
 pub mod lyrics;
 pub mod now_playing;

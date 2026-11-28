@@ -21,6 +21,14 @@ pub trait MediaBackend: Send + Sync {
     }
     fn artist_albums(&self, artist_id: &str) -> Result<Vec<Album>>;
     fn album_tracks(&self, album_id: &str) -> Result<Vec<Track>>;
+    /// Genre list (Lean Back Genres section). Servers with no genre API return none.
+    fn genres(&self) -> Result<Vec<Genre>> {
+        Ok(Vec::new())
+    }
+    /// Albums of one genre, `genre_id` as given by `genres`.
+    fn genre_albums(&self, _genre_id: &str) -> Result<Vec<Album>> {
+        Ok(Vec::new())
+    }
     fn playlists(&self) -> Result<Vec<Playlist>>;
     fn playlist_tracks(&self, playlist_id: &str) -> Result<Vec<Track>>;
     fn create_playlist(&self, name: &str) -> Result<Playlist>;

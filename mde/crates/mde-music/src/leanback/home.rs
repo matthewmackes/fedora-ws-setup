@@ -152,6 +152,7 @@ impl MusicHome {
 
     pub fn options(&self) -> Vec<OptionItem> {
         let mut v = self.keys.all();
+        v.push(OptionItem::new("Open Neighbourhood Video", Effect::Custom(super::launcher::Target::Video.effect_key().into())));
         v.push(OptionItem::new("Back to the desktop", Effect::LeaveLeanBack));
         v
     }

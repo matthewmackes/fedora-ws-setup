@@ -42,44 +42,25 @@ fn now_ms() -> u64 {
 /// are handled before this.
 pub fn key_to_action(key: gdk::Key, ctrl: bool) -> Option<Action> {
     use gdk::Key as K;
-    if ctrl {
-        return (key == K::l || key == K::L).then_some(Action::ToggleLeanBack);
-    }
-    if let Some(c) = key.to_unicode() {
-        if let Some(d) = c.to_digit(10) {
-            return Some(Action::Digit(d as u8));
+    // Music-specific differences from the shared map: Page keys page lists (the shared map makes
+    // them Channel), `[`/`]` stand in for Channel Down/Up, Space pauses, remote colour keysyms.
+    // The window handles the keyboard Home key itself before it gets here.
+    if !ctrl {
+        match key {
+            K::Home => return None,
+            K::Page_Up => return Some(Action::PageUp),
+            K::Page_Down => return Some(Action::PageDown),
+            K::bracketright => return Some(Action::ChannelUp),
+            K::bracketleft => return Some(Action::ChannelDown),
+            K::space => return Some(Action::PlayPause),
+            K::Red => return Some(Action::Red),
+            K::Green => return Some(Action::Green),
+            K::Yellow => return Some(Action::Yellow),
+            K::Blue => return Some(Action::Blue),
+            _ => {}
         }
     }
-    Some(match key {
-        K::Up | K::KP_Up => Action::Up,
-        K::Down | K::KP_Down => Action::Down,
-        K::Left | K::KP_Left => Action::Left,
-        K::Right | K::KP_Right => Action::Right,
-        K::Return | K::KP_Enter | K::ISO_Enter => Action::Ok,
-        K::Escape | K::BackSpace | K::Back => Action::Back,
-        K::HomePage => Action::Home,
-        K::Menu | K::F10 | K::m => Action::Menu,
-        K::i => Action::Info,
-        K::F1 | K::Red => Action::Red,
-        K::F2 | K::Green => Action::Green,
-        K::F3 | K::Yellow => Action::Yellow,
-        K::F4 | K::Blue => Action::Blue,
-        K::Page_Up => Action::PageUp,
-        K::Page_Down => Action::PageDown,
-        K::bracketright => Action::ChannelUp,
-        K::bracketleft => Action::ChannelDown,
-        K::space | K::AudioPlay => Action::PlayPause,
-        K::AudioNext => Action::Next,
-        K::AudioPrev => Action::Previous,
-        K::AudioStop => Action::Stop,
-        K::AudioRaiseVolume => Action::VolumeUp,
-        K::AudioLowerVolume => Action::VolumeDown,
-        K::AudioMute => Action::Mute,
-        K::AudioRewind => Action::SeekBack,
-        K::AudioForward => Action::SeekForward,
-        K::slash | K::Search => Action::Search,
-        _ => return None,
-    })
+    ::leanback::view::key_to_action(key, ctrl, false)
 }
 
 /// Messages from worker threads (network) to the UI thread.
@@ -89,6 +70,14 @@ enum Msg {
     Lyrics(String, Option<String>),
     Play(Vec<Track>, usize),
     Toast(String),
+}
+
+fn genre_subtitle(albums: Option<u32>, songs: Option<u32>) -> String {
+    match (albums, songs) {
+        (Some(a), _) => format!("{a} albums"),
+        (None, Some(s)) => format!("{s} songs"),
+        _ => String::new(),
+    }
 }
 
 fn tile_of_track(t: &Track) -> Tile {
@@ -119,6 +108,76 @@ fn bind_art(pic: &gtk::Picture, url: Option<&str>) {
             pic.set_filename(Some(path));
         }
         IN_FLIGHT.with(|s| s.borrow_mut().remove(&url));
+    });
+}
+
+/// Largest side, in pixels, tile and row art is decoded to (W848). Full-size covers are never
+/// decoded on the UI thread for a tile.
+const THUMB_PX: i32 = 320;
+
+/// A decoded, downscaled picture, ready to become a texture on the UI thread.
+struct Thumb {
+    bytes: gtk::glib::Bytes,
+    width: i32,
+    height: i32,
+    stride: usize,
+    alpha: bool,
+}
+
+/// Decode `path` scaled to fit `max_px` (aspect kept, never enlarged). Runs off the UI thread.
+fn decode_thumb(path: &std::path::Path, max_px: i32) -> Option<Thumb> {
+    let (_, w, h) = gtk::gdk_pixbuf::Pixbuf::file_info(path)?;
+    // `from_file_at_scale` would enlarge small art; only scale down.
+    let pb = if w > max_px || h > max_px {
+        gtk::gdk_pixbuf::Pixbuf::from_file_at_scale(path, max_px, max_px, true).ok()?
+    } else {
+        gtk::gdk_pixbuf::Pixbuf::from_file(path).ok()?
+    };
+    Some(Thumb { bytes: pb.read_pixel_bytes(), width: pb.width(), height: pb.height(), stride: pb.rowstride() as usize, alpha: pb.has_alpha() })
+}
+
+impl Thumb {
+    fn texture(&self) -> gtk::gdk::Texture {
+        let fmt = if self.alpha { gtk::gdk::MemoryFormat::R8g8b8a8 } else { gtk::gdk::MemoryFormat::R8g8b8 };
+        gtk::gdk::MemoryTexture::new(self.width, self.height, fmt, &self.bytes, self.stride).upcast()
+    }
+}
+
+thread_local! {
+    static THUMBS: RefCell<std::collections::HashMap<String, gtk::gdk::Texture>> = RefCell::default();
+    static THUMBS_IN_FLIGHT: RefCell<std::collections::HashSet<String>> = RefCell::default();
+}
+
+/// Like `bind_art` for tiles and list rows: the picture is a downscaled texture. Fetching and
+/// decoding both happen off the UI thread; only the cheap texture upload is on it.
+fn bind_thumb(pic: &gtk::Picture, url: Option<&str>) {
+    let Some(url) = url.map(str::trim).filter(|u| !u.is_empty()) else {
+        pic.set_paintable(None::<&gtk::gdk::Texture>);
+        return;
+    };
+    if let Some(t) = THUMBS.with(|m| m.borrow().get(url).cloned()) {
+        pic.set_paintable(Some(&t));
+        return;
+    }
+    if !THUMBS_IN_FLIGHT.with(|s| s.borrow_mut().insert(url.to_string())) {
+        return;
+    }
+    let (pic, url) = (pic.clone(), url.to_string());
+    gtk::glib::spawn_future_local(async move {
+        let u = url.clone();
+        let thumb = gtk::gio::spawn_blocking(move || crate::artwork::fetch_image_file(&u).ok().and_then(|p| decode_thumb(&p, THUMB_PX))).await.ok().flatten();
+        if let Some(t) = thumb {
+            let tex = t.texture();
+            pic.set_paintable(Some(&tex));
+            THUMBS.with(|m| {
+                let mut m = m.borrow_mut();
+                if m.len() >= 600 {
+                    m.clear();
+                }
+                m.insert(url.clone(), tex);
+            });
+        }
+        THUMBS_IN_FLIGHT.with(|s| s.borrow_mut().remove(&url));
     });
 }
 
@@ -467,8 +526,8 @@ impl Inner {
             let artists = be.artists().unwrap_or_default().into_iter().map(|a| Tile { id: a.id, title: a.name, subtitle: a.album_count.map(|n| format!("{n} albums")).unwrap_or_default(), art_url: a.cover_url, badge: None }).collect();
             let albums = be.albums().unwrap_or_default().into_iter().map(|a| Tile { id: a.id, title: a.name, subtitle: a.artist, art_url: a.cover_url, badge: Some(a.source.badge().into()) }).collect();
             let playlists = be.playlists().unwrap_or_default().into_iter().map(|p| Tile { id: p.id, title: p.name, subtitle: p.song_count.map(|n| format!("{n} songs")).unwrap_or_default(), art_url: p.cover_url, badge: None }).collect();
-            // The backends expose no genre list yet (see the report): the section stays empty.
-            let _ = tx.send(Msg::Home(HomeData { artists, albums, playlists, genres: vec![] }));
+            let genres = be.genres().unwrap_or_default().into_iter().map(|g| Tile { id: g.id, title: g.name, subtitle: genre_subtitle(g.album_count, g.song_count), art_url: None, badge: None }).collect();
+            let _ = tx.send(Msg::Home(HomeData { artists, albums, playlists, genres }));
         });
     }
 
@@ -484,6 +543,13 @@ impl Inner {
                     title: "Albums".into(),
                     kind: ListKind::Albums,
                     tiles: albums.into_iter().map(|a| Tile { id: a.id, title: a.name, subtitle: a.year.map(|y| y.to_string()).unwrap_or_default(), art_url: a.cover_url, badge: Some(a.source.badge().into()) }).collect(),
+                    tracks: vec![],
+                }),
+                "genre" => be.genre_albums(&id).map(|albums| Msg::List {
+                    key: key.clone(),
+                    title: "Genre".into(),
+                    kind: ListKind::Albums,
+                    tiles: albums.into_iter().map(|a| Tile { id: a.id, title: a.name, subtitle: a.artist, art_url: a.cover_url, badge: Some(a.source.badge().into()) }).collect(),
                     tracks: vec![],
                 }),
                 "album" => be.album_tracks(&id).map(|t| Msg::List { key: key.clone(), title: "Album".into(), kind: ListKind::Tracks, tiles: t.iter().map(tile_of_track).collect(), tracks: t }),
@@ -537,6 +603,12 @@ impl Inner {
             self.play_queue(self.top_list_tracks(), n);
         } else if let Some(n) = c.strip_prefix("play-index:").and_then(|n| n.parse::<usize>().ok()) {
             self.play_queue(p.queue(), n);
+        } else if let Some(t) = super::launcher::Target::from_effect_key(c) {
+            let msg = match super::launcher::launch(t) {
+                Ok(()) => format!("Opening {}", t.label()),
+                Err(e) => e,
+            };
+            self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(msg), now_ms());
         } else if c == "play-all" {
             self.play_queue(self.top_list_tracks(), 0);
         } else if c == "shuffle-all" {
@@ -817,7 +889,7 @@ impl Inner {
         pic.set_content_fit(gtk::ContentFit::Cover);
         pic.set_can_shrink(true);
         pic.set_size_request(m.tile_w, m.tile_w);
-        bind_art(&pic, t.art_url.as_deref());
+        bind_thumb(&pic, t.art_url.as_deref());
         tile.append(&pic);
         tile.append(&label(&t.title, "lb-tile-caption"));
         tile.append(&label(&t.subtitle, "lb-small"));
@@ -883,7 +955,7 @@ impl Inner {
             pic.set_size_request(m.row_h, m.row_h);
             pic.set_content_fit(gtk::ContentFit::Cover);
             pic.set_can_shrink(true);
-            bind_art(&pic, t.art_url.as_deref());
+            bind_thumb(&pic, t.art_url.as_deref());
             let num = label(&format!("{}", i + 1), "lb-dim");
             num.set_width_chars(3);
             let col = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -938,6 +1010,9 @@ impl Inner {
         let lines: Vec<ShownLine> = n.lyric_lines(2, 3);
         if lines.is_empty() && n.lyrics_visible() {
             w.lyrics.append(&label(if n.lyrics().is_empty() { "" } else { "" }, "lb-dim"));
+        }
+        if n.lyrics_estimated() && n.lyrics_visible() {
+            w.lyrics.append(&label("Lyrics timing is estimated", "lb-dim"));
         }
         for l in lines {
             let lab = label(&l.text, if l.current { "lb-title" } else { "lb-heading" });
@@ -1108,6 +1183,23 @@ mod tests {
     use ::leanback::view::on_gtk;
 
     #[test]
+    fn thumbs_are_downscaled_and_never_enlarged() {
+        let dir = std::env::temp_dir().join(format!("mde-music-thumb-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let big = dir.join("big.png");
+        let pb = gtk::gdk_pixbuf::Pixbuf::new(gtk::gdk_pixbuf::Colorspace::Rgb, false, 8, 1200, 900).unwrap();
+        pb.savev(&big, "png", &[]).unwrap();
+        let t = decode_thumb(&big, 320).unwrap();
+        assert_eq!((t.width, t.height), (320, 240));
+        let small = dir.join("small.png");
+        gtk::gdk_pixbuf::Pixbuf::new(gtk::gdk_pixbuf::Colorspace::Rgb, true, 8, 100, 100).unwrap().savev(&small, "png", &[]).unwrap();
+        let t = decode_thumb(&small, 320).unwrap();
+        assert_eq!((t.width, t.height), (100, 100), "small art is not blown up");
+        assert!(decode_thumb(&dir.join("missing.png"), 320).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn keys_map_to_actions() {
         use gdk::Key as K;
         assert_eq!(key_to_action(K::Up, false), Some(Action::Up));
@@ -1119,6 +1211,16 @@ mod tests {
         assert_eq!(key_to_action(K::l, true), Some(Action::ToggleLeanBack));
         assert_eq!(key_to_action(K::Home, false), None, "Home toggles the mode before it gets here");
         assert_eq!(key_to_action(K::z, false), None);
+        // Music differences from the shared map, and the shared map still reaching through.
+        assert_eq!(key_to_action(K::Page_Down, false), Some(Action::PageDown));
+        assert_eq!(key_to_action(K::bracketleft, false), Some(Action::ChannelDown));
+        assert_eq!(key_to_action(K::space, false), Some(Action::PlayPause));
+        assert_eq!(key_to_action(K::F3, false), Some(Action::Yellow));
+        assert_eq!(key_to_action(K::AudioNext, false), Some(Action::Next));
+        assert_eq!(key_to_action(K::slash, false), Some(Action::Search));
+        assert_eq!(key_to_action(K::minus, false), Some(Action::VolumeDown), "from the shared map");
+        assert_eq!(key_to_action(K::l, true), Some(Action::ToggleLeanBack));
+        assert_eq!(key_to_action(K::x, true), None);
     }
 
     /// Builds every widget under the real display, parses the theme CSS and renders each screen.

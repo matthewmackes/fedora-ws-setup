@@ -10,7 +10,8 @@ use std::sync::Arc;
 pub const BANDS: usize = 32;
 pub const MAX_FPS: u64 = 30;
 /// Minimum milliseconds between redraws.
-pub const MIN_FRAME_MS: u64 = 1000 / MAX_FPS;
+/// Rounded up so the rate never exceeds `MAX_FPS` (1000 / 30 = 33 ms would allow 31 frames a second).
+pub const MIN_FRAME_MS: u64 = 1000_u64.div_ceil(MAX_FPS);
 const FLOOR_DB: f32 = -80.0;
 
 /// dB (FLOOR..0) to 0.0..1.0.
@@ -177,6 +178,28 @@ mod tests {
         assert!(b.ingest(&db, MIN_FRAME_MS));
         let drawn = (0..1000u64).filter(|t| b.ingest(&db, 1000 + t)).count();
         assert!(drawn <= 31, "{drawn} frames in one second");
+    }
+
+    #[test]
+    fn a_message_flood_never_exceeds_the_cap_in_any_second() {
+        // 1 kHz of spectrum messages for 10 s (far above the element's 30/s): every one-second
+        // window must hold at most MAX_FPS redraws, and throttled messages must not touch the bars.
+        let mut b = Bars::new(16);
+        let loud = vec![-10.0; 64];
+        let mut drawn_at = Vec::new();
+        for t in 0..10_000u64 {
+            if b.ingest(&loud, t) {
+                drawn_at.push(t);
+            }
+        }
+        for (i, start) in drawn_at.iter().enumerate() {
+            let in_window = drawn_at[i..].iter().take_while(|t| **t < start + 1000).count() as u64;
+            assert!(in_window <= MAX_FPS, "{in_window} redraws within 1 s of {start} ms");
+        }
+        assert!(drawn_at.len() as u64 >= 10 * MAX_FPS - 20, "still ~30 fps, not starved: {}", drawn_at.len());
+        let before = b.levels().to_vec();
+        assert!(!b.ingest(&[-80.0; 64], 10_000 - 1), "throttled");
+        assert_eq!(b.levels(), &before[..], "a throttled message does no work");
     }
 
     #[test]

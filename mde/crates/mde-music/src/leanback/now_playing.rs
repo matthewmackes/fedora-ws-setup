@@ -83,6 +83,7 @@ impl NowPlaying {
             self.cursor = snap.index + 1;
         }
         self.snap = snap;
+        self.estimate_lyrics();
         if self.zone == Zone::Transport {
             self.cursor = self.snap.index + 1;
         }
@@ -100,6 +101,19 @@ impl NowPlaying {
         }
         self.lyrics = raw.map(Lyrics::parse).unwrap_or_default();
         self.lyrics_for = Some(track_id.to_string());
+        self.estimate_lyrics();
+    }
+
+    /// Plain lyrics get estimated timings once the track length is known (W871).
+    fn estimate_lyrics(&mut self) {
+        if let Some(d) = self.snap.duration_secs.filter(|d| *d > 0) {
+            self.lyrics.estimate(d * 1000);
+        }
+    }
+
+    /// True when the lines being followed are timed by a guess, not by the server.
+    pub fn lyrics_estimated(&self) -> bool {
+        self.lyrics.is_estimated()
     }
 
     pub fn lyrics(&self) -> &Lyrics {
@@ -427,6 +441,20 @@ mod tests {
         s.set_lyrics("t0", None);
         assert_eq!(s.needs_lyrics(), None);
         assert!(s.lyric_lines(2, 2).is_empty());
+    }
+
+    #[test]
+    fn plain_lyrics_follow_by_estimate_and_say_so() {
+        let (_, s) = np(5, 0);
+        let mut s = s.borrow_mut();
+        s.set_lyrics("t0", Some("aaaa aaaa\nbbbb bbbb\ncccc cccc\ndddd dddd"));
+        assert!(s.lyrics_estimated(), "duration 240 s is known");
+        let mut sn = snap(5, 0);
+        sn.position_secs = 230;
+        s.set_snapshot(sn);
+        assert_eq!(s.lyric_lines(0, 0)[0].text, "dddd dddd");
+        s.set_lyrics("t0", Some("[00:10.00]x"));
+        assert!(!s.lyrics_estimated());
     }
 
     #[test]

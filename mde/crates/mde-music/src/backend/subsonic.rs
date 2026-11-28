@@ -456,6 +456,27 @@ impl MediaBackend for SubsonicBackend {
             .collect())
     }
 
+    fn genres(&self) -> Result<Vec<Genre>> {
+        let v = self.get("getGenres.view", "")?;
+        Ok(parse_genres(&v))
+    }
+
+    fn genre_albums(&self, genre_id: &str) -> Result<Vec<Album>> {
+        const PAGE: u32 = 500;
+        let extra = format!("genre={}", urlencoding::encode(genre_id));
+        let mut out = Vec::new();
+        loop {
+            let v = self.get("getAlbumList2.view", &format!("type=byGenre&{extra}&size={PAGE}&offset={}", out.len()))?;
+            let page: Vec<Album> = json_vec(v.pointer("/subsonic-response/albumList2/album")).iter().map(|a| self.parse_album(a)).collect();
+            let n = page.len() as u32;
+            out.extend(page);
+            if n < PAGE || out.len() > 20_000 {
+                break;
+            }
+        }
+        Ok(out)
+    }
+
     fn playlists(&self) -> Result<Vec<Playlist>> {
         let v = self.get("getPlaylists.view", "")?;
         let arr = json_vec(v.pointer("/subsonic-response/playlists/playlist"));
@@ -868,6 +889,19 @@ impl MediaBackend for SubsonicBackend {
     }
 }
 
+/// `getGenres` response to genres, sorted by name; the Subsonic genre name is its id.
+fn parse_genres(v: &Value) -> Vec<Genre> {
+    let mut g: Vec<Genre> = json_vec(v.pointer("/subsonic-response/genres/genre"))
+        .iter()
+        .filter_map(|x| {
+            let name = x.get("value").and_then(|v| v.as_str())?.trim();
+            (!name.is_empty()).then(|| Genre { id: name.into(), name: name.into(), album_count: x.get("albumCount").and_then(|v| v.as_u64()).map(|n| n as u32), song_count: x.get("songCount").and_then(|v| v.as_u64()).map(|n| n as u32) })
+        })
+        .collect();
+    g.sort_by_key(|x| x.name.to_lowercase());
+    g
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -887,6 +921,15 @@ mod tests {
         assert_eq!(json_vec(Some(&one)).len(), 1);
         assert!(json_vec(None).is_empty());
         assert!(json_vec(Some(&serde_json::json!(null))).is_empty());
+    }
+
+    #[test]
+    fn parses_genres_sorted() {
+        let v = serde_json::json!({"subsonic-response":{"genres":{"genre":[{"value":"rock","albumCount":3,"songCount":30},{"value":"Blues"},{"value":""}]}}});
+        let g = parse_genres(&v);
+        assert_eq!(g.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), ["Blues", "rock"]);
+        assert_eq!(g[1].album_count, Some(3));
+        assert!(parse_genres(&serde_json::json!({"subsonic-response":{"genres":{}}})).is_empty());
     }
 
     #[test]

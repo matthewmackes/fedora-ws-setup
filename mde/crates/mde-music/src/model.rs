@@ -32,6 +32,15 @@ pub struct Artist {
     pub album_count: Option<u32>,
 }
 
+/// A music genre. `id` is what `genre_albums` takes (Jellyfin item id, Subsonic genre name).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Genre {
+    pub id: String,
+    pub name: String,
+    pub album_count: Option<u32>,
+    pub song_count: Option<u32>,
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Album {
     pub id: String,

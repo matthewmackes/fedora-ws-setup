@@ -17,6 +17,8 @@ pub struct ShownLine {
 pub struct Lyrics {
     lines: Vec<Line>,
     synced: bool,
+    /// Timings were guessed from the track length (plain text from the server).
+    estimated: bool,
 }
 
 /// `[mm:ss]`, `[mm:ss.x]`, `[mm:ss.xx]`, `[mm:ss.xxx]` or `[mm:ss:xx]` to milliseconds.
@@ -75,13 +77,39 @@ impl Lyrics {
             }
         }
         if lines.is_empty() {
-            return Self { lines: plain.into_iter().map(|text| Line { ms: 0, text }).collect(), synced: false };
+            return Self { lines: plain.into_iter().map(|text| Line { ms: 0, text }).collect(), synced: false, estimated: false };
         }
         for l in &mut lines {
             l.ms = (l.ms as i64 - offset).max(0) as u64;
         }
         lines.sort_by_key(|l| l.ms);
-        Self { lines, synced: true }
+        Self { lines, synced: true, estimated: false }
+    }
+
+    /// Plain text only: guess when each line is sung by spreading the lines over the track in
+    /// proportion to their length, after a short intro and before a short outro (at most 12 s
+    /// each, 8 % of a short track). Real LRC is never touched. Safe to call again when the
+    /// duration changes.
+    pub fn estimate(&mut self, duration_ms: u64) {
+        if (self.synced && !self.estimated) || self.lines.is_empty() || duration_ms < 10_000 {
+            return;
+        }
+        let pad = (duration_ms / 12).min(12_000);
+        let span = duration_ms.saturating_sub(2 * pad);
+        let weights: Vec<u64> = self.lines.iter().map(|l| l.text.chars().count().max(8) as u64).collect();
+        let total: u64 = weights.iter().sum();
+        let mut acc = 0u64;
+        for (l, w) in self.lines.iter_mut().zip(weights) {
+            l.ms = pad + span * acc / total;
+            acc += w;
+        }
+        self.synced = true;
+        self.estimated = true;
+    }
+
+    /// The timings come from `estimate`, not the server.
+    pub fn is_estimated(&self) -> bool {
+        self.estimated
     }
 
     pub fn is_empty(&self) -> bool {
@@ -157,6 +185,35 @@ mod tests {
         assert_eq!(l.len(), 3);
         assert_eq!(l.current(10_000), None);
         assert_eq!(l.window(10_000, 1, 1).len(), 3);
+    }
+
+    #[test]
+    fn plain_lyrics_are_followed_by_an_estimate_and_marked() {
+        let mut l = Lyrics::parse("one one one\ntwo two two\nthree three\nfour four four");
+        l.estimate(240_000);
+        assert!(l.is_synced() && l.is_estimated());
+        assert_eq!(l.current(5_000), None, "intro before the first line");
+        assert_eq!(l.current(12_000), Some(0));
+        assert!(l.current(120_000).unwrap() >= 1);
+        assert_eq!(l.current(239_000), Some(3), "the last line is reached before the end");
+        let mut prev = 0;
+        for i in 0..4 {
+            assert!(l.lines[i].ms >= prev);
+            prev = l.lines[i].ms;
+        }
+        l.estimate(120_000);
+        assert_eq!(l.current(120_000), Some(3), "re-estimate when the duration changes");
+    }
+
+    #[test]
+    fn estimate_leaves_real_lrc_and_unknown_lengths_alone() {
+        let mut l = Lyrics::parse(LRC);
+        l.estimate(240_000);
+        assert!(!l.is_estimated());
+        assert_eq!(l.current(5_000), Some(1));
+        let mut p = Lyrics::parse("a\nb");
+        p.estimate(0);
+        assert!(!p.is_synced() && !p.is_estimated());
     }
 
     #[test]
