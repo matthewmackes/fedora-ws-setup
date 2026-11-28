@@ -1096,8 +1096,55 @@ fn build_tracks_menu(app: &Rc<App>, v: &Rc<PlayerView>, plan: &PlaybackPlan, aud
         });
         col.append(&find);
     }
+    // YouTube videos can be saved as one MP4 (the same streams the player would pick).
+    if let Some(item) = v.pb.borrow().as_ref().map(|p| p.item.clone()).filter(|i| i.backend_id == nv::youtube::BACKEND_ID && !i.live) {
+        let dl = gtk::Button::with_label("Download this video");
+        dl.add_css_class("flat");
+        let (a, p2) = (app.clone(), pop.clone());
+        dl.connect_clicked(move |b| {
+            p2.popdown();
+            b.set_sensitive(false);
+            download_youtube(&a, &item);
+        });
+        col.append(&dl);
+    }
     pop.set_child(Some(&col));
     v.tracks_btn.set_popover(Some(&pop));
+}
+
+/// Save a YouTube video into the downloads folder; progress as toasts, a notification at the end.
+fn download_youtube(app: &Rc<App>, item: &Item) {
+    let Some(video_id) = nv::youtube::video_id(&item.id).map(str::to_string) else { return };
+    let policy = nv::youtube::HwPolicy::from_caps(&app.caps, app.settings.borrow().youtube_cap);
+    let (cache, title, dir) = (app.yt_cache.clone(), item.title.clone(), app.settings.borrow().download_path().join("YouTube"));
+    app.toast(&format!("Downloading “{title}”…"));
+    let (app2, title2) = (app.clone(), item.title.clone());
+    let progress = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let p2 = progress.clone();
+    // Report progress at most every 25 %, so toasts do not pile up.
+    let (app3, last) = (app.clone(), Rc::new(Cell::new(0u32)));
+    glib::timeout_add_local(Duration::from_secs(2), move || {
+        let p = progress.load(std::sync::atomic::Ordering::Relaxed);
+        if p >= 100 || last.get() >= 100 {
+            return glib::ControlFlow::Break;
+        }
+        if p / 25 > last.get() / 25 {
+            app3.toast(&format!("Download {p}%"));
+            last.set(p);
+        }
+        glib::ControlFlow::Continue
+    });
+    bg(move || -> Result<std::path::PathBuf, String> {
+        let r = nv::youtube::resolve(&cache, &video_id, &policy).map_err(|e| e.message())?;
+        let path = nv::ytdownload::download(&video_id, &r.choice, &title, &dir, move |p| p2.store(p as u32, std::sync::atomic::Ordering::Relaxed), || false).map_err(|e| format!("{e:#}"))?;
+        Ok(path)
+    }, move |res| match res {
+        Ok(path) => {
+            app2.toast(&format!("Saved {}", path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()));
+            nv::notify::send("Download finished", &title2);
+        }
+        Err(e) => app2.toast(&format!("Download failed: {e}")),
+    });
 }
 
 /// List subtitles the server's provider offers, best first; choosing one has the server save it, then
