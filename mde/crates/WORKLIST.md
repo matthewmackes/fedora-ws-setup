@@ -3375,6 +3375,61 @@ Opened **2026-11-28** from the request to build a "Video Neighbourhood Applicati
 
 ---
 
+## Epic: YouTube as a full source (W800–W829)
+
+Opened **2026-11-28** from a 25-question interview. Builds on W773/W774 (yt-dlp search + stream resolving, already live-verified). Depends on W730 (player), W740 (overlay), W776 (Live tab pattern), W785 (downloads), W760/W766 (casting).
+
+**Status key:** `todo` · `verify` · `done` · `deferred` · `skip`
+
+### Locked decisions (25 questions + 3 follow-ups)
+
+| # | Decision |
+|---|---|
+| Q1–2 | A full source beside Jellyfin and Pluto, in its own tab: **Home \| Live \| YouTube**. |
+| Q3 | Landing = the user's **subscriptions**. |
+| Q4–6 | Real subscriptions via the user's **Firefox cookies** (`yt-dlp --cookies-from-browser firefox`). |
+| Q7–8 | Account use may include like and subscribe, **off by default** behind a warning switch. Add-to-playlist dropped (Q18). |
+| Follow-up 2 | **Sync once.** Cookies are read at link time (and on an explicit "Sync again") to import subscriptions and watch history. After that the app does not use the cookies at launch or in the background. The feed is built from the imported list through public sources. |
+| Q9 | Playback = **two sources in one GStreamer pipeline** (video and audio URLs, synced there). |
+| Q10–11 | Prefer codecs the **hardware decoder** handles (H.264, VP9; AV1 is software here); resolution ceiling follows what the decoder allows, automatically. |
+| Q12 | **Skip HDR-only** videos (player is SDR-only). |
+| Q13–14 | Streams play as served. **SponsorBlock:** auto-skip sponsors, Skip button for intro/outro/self-promo etc. |
+| Q15 | Uploaded captions, auto-captions as a labelled fallback. |
+| Q16 | Live streams play and are **listed in the Live tab**. |
+| Q17–18 | **Just videos:** flat lists, no channel or playlist pages. |
+| Q19 | YouTube shelf in unified search **and** search inside the tab. |
+| Q20 | Local resume; mark watched on YouTube only when linked **and** the writes switch is on. |
+| Q21 + follow-up 1 | **Casting the modern way:** hand the TV the video id so its own YouTube app plays it (YouTube Lounge pairing). No relay, best quality. The resolved-stream route is not used: YouTube no longer serves muxed files, and joining them would make this machine a hop. |
+| Q22 | Offline downloads with the existing cap and cleanup. |
+| Q23 | Detect breakage; one-click **user-level** yt-dlp update (checksum-verified, no root). |
+| Q24 | Pre-load the feed in the background (from the local list, no cookies) with a Settings switch to turn YouTube off. |
+| Q25 | One big wave. Built and verified in stages, committed per stage. |
+| Follow-up 3 | Terms-of-service concerns acknowledged by the user; not pursued further. |
+
+**Safety rules:** cookies are read only at link/"Sync again", never written to logs, config or the worklist; a one-click "Unlink" deletes the imported data; the first live use of the real account is confirmed with the user; write actions are tried first on a harmless action.
+
+### Items
+
+| ID | Item | Status |
+|---|---|---|
+| W800 | YouTube tab shell (Home \| Live \| YouTube), lazy-loaded | todo |
+| W801 | Two-source pipeline in `Player` (`uridecodebin3` ×2 → `playsink`; seek, volume, EQ, night mode) | todo |
+| W802 | Hardware-aware format choice + HDR-only skip | todo |
+| W803 | YouTube playback in the shared player (resume, local history) | todo |
+| W804 | SponsorBlock (privacy-preserving hash-prefix lookups) | todo |
+| W805 | Captions (uploaded, auto fallback) | todo |
+| W806 | YouTube Live listing in the Live tab | todo |
+| W807 | Search: unified shelf + in-tab search with filters | todo |
+| W808 | Account link: one-time Firefox-cookie sync of subscriptions and history; Unlink | todo |
+| W809 | Subscriptions feed from the local list (no cookies) + background pre-load + off switch | todo |
+| W810 | Opt-in writes: like, subscribe, mark watched (off by default) | todo |
+| W811 | Cast to a TV via its YouTube app (Lounge pairing) | todo |
+| W812 | Downloads | todo |
+| W813 | yt-dlp upkeep: breakage detection and one-click user-level update | todo |
+| W814 | Exit checklist | todo |
+
+---
+
 ## Explicitly out of scope for this worklist
 
 - Reintroducing labwc / LightDM / Python Regedit as default.
