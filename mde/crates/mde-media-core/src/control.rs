@@ -28,6 +28,16 @@ pub trait ControlTarget: Send + Sync + 'static {
 
 const JSON: &str = "application/json";
 
+/// Ask the sibling app listening on `127.0.0.1:port` to pause, but only if its `/status` says it is
+/// playing (so an app that is not running or already paused costs one failed connect and no noise).
+/// Returns true when a pause was sent. Never blocks longer than about a second.
+pub fn pause_sibling(port: u16) -> bool {
+    use std::time::Duration;
+    let base = format!("http://127.0.0.1:{port}");
+    let playing = ureq::get(&format!("{base}/status")).timeout(Duration::from_millis(400)).call().ok().and_then(|r| r.into_json::<serde_json::Value>().ok()).map(|v| v["playing"].as_bool().unwrap_or(false)).unwrap_or(false);
+    playing && ureq::post(&format!("{base}/pause")).timeout(Duration::from_millis(600)).send_string("").is_ok()
+}
+
 fn ok() -> (u16, String, &'static str) {
     (200, "{\"ok\":true}".into(), JSON)
 }
@@ -169,6 +179,40 @@ fn handle(mut stream: TcpStream, target: &dyn ControlTarget, token: Option<&str>
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    /// A one-shot fake sibling app: serves `/status` and records whether `/pause` arrived.
+    fn fake_sibling(playing: bool) -> (u16, Arc<std::sync::atomic::AtomicBool>) {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let paused = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let p2 = paused.clone();
+        thread::spawn(move || {
+            for stream in l.incoming().flatten().take(2) {
+                let mut s = stream;
+                let mut buf = [0u8; 1024];
+                let n = s.read(&mut buf).unwrap_or(0);
+                let req = String::from_utf8_lossy(&buf[..n]).to_string();
+                let body = if req.starts_with("GET /status") { format!("{{\"playing\":{playing}}}") } else { p2.store(req.starts_with("POST /pause"), std::sync::atomic::Ordering::SeqCst); "{}".into() };
+                let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+            }
+        });
+        (port, paused)
+    }
+
+    #[test]
+    fn a_playing_sibling_is_paused_and_an_idle_or_absent_one_is_left_alone() {
+        let (port, paused) = fake_sibling(true);
+        assert!(pause_sibling(port));
+        thread::sleep(std::time::Duration::from_millis(100));
+        assert!(paused.load(std::sync::atomic::Ordering::SeqCst), "the pause request reached it");
+        let (port2, paused2) = fake_sibling(false);
+        assert!(!pause_sibling(port2), "already paused: nothing sent");
+        assert!(!paused2.load(std::sync::atomic::Ordering::SeqCst));
+        let unused = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        assert!(!pause_sibling(unused), "not running: quietly false");
+    }
+
     use super::*;
     use std::sync::atomic::{AtomicU64, Ordering};
     use std::sync::Mutex;

@@ -143,6 +143,8 @@ pub struct Settings {
     pub sponsorblock: bool,
     /// Refresh the subscriptions feed in the background at startup (public RSS only; no cookies).
     pub youtube_preload: bool,
+    /// When a video starts, pause Neighbourhood Music if it is playing.
+    pub pause_other_app: bool,
 }
 
 impl Default for Settings {
@@ -171,6 +173,7 @@ impl Default for Settings {
             youtube_cap: 0,
             sponsorblock: true,
             youtube_preload: true,
+            pause_other_app: true,
         }
     }
 }

@@ -209,6 +209,13 @@ impl Player {
     }
 
     pub fn play(&self) -> Result<()> {
+        // Neighbourhood Video listens on 3848: do not talk over a playing video.
+        // Set NEIGHBOURHOOD_PAUSE_OTHER=0 to turn this off.
+        if std::env::var("NEIGHBOURHOOD_PAUSE_OTHER").map(|v| v != "0").unwrap_or(true) {
+            std::thread::spawn(|| {
+                mde_media_core::control::pause_sibling(3848);
+            });
+        }
         self.inner
             .lock()
             .pipeline

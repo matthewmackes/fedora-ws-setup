@@ -711,6 +711,12 @@ fn on_playing(app: &Rc<App>, v: &Rc<PlayerView>) {
         }
     };
     if first {
+        // Neighbourhood Music listens on 3847: hand the speakers over to the video.
+        if app.settings.borrow().pause_other_app {
+            std::thread::spawn(|| {
+                mde_media_core::control::pause_sibling(3847);
+            });
+        }
         report(app, v, ReportKind::Start, app.player.position_secs() as u64, false);
         // Select defaults now that streams exist.
         apply_default_tracks(app, v);
@@ -1594,6 +1600,7 @@ pub fn settings_dialog(app: &Rc<App>) {
         }
     });
     subs_g.add(&dm);
+    play.add(&sw("Pause Music when a video starts", "Neighbourhood Music is paused if it is playing", app.settings.borrow().pause_other_app, Box::new(|a, v| a.settings.borrow_mut().pause_other_app = v)));
     // Style: font, size preset, delay. Applies live to the running video.
     let font = adw::EntryRow::new();
     font.set_title("Subtitle font (e.g. Sans Bold)");

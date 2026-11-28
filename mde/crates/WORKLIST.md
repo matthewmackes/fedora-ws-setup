@@ -2798,7 +2798,7 @@ Opened **2026-11-28** from the request to build a "Video Neighbourhood Applicati
 #### W713 — Music reads places via D-Bus too (v1-full)
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | verify — 2026-11-28. Music now asks the Network Neighbourhood daemon (`ListPlaces` on the system bus) for its saved places and falls back to the places file when the daemon is not running; accepts both the daemon's array and the file's object form (unit-tested). Music: 56 tests pass and the release build succeeds. Not seen in the Music UI; Music still does not list "discovered" (unsaved) hosts |
 | **Depends** | W712 |
 | **Do** | Replace the direct file read in `mde-music/src/places.rs` with `mde_media_core::neighbourhood`, keeping the file fallback. |
 | **Accept** | Music's server picker is unchanged for the user and shows discovered hosts. |
@@ -3225,7 +3225,7 @@ Opened **2026-11-28** from the request to build a "Video Neighbourhood Applicati
 #### W775 — Music ↔ Video continuity (v1-full)
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | verify — 2026-11-28, partial. Pause-the-other-app: starting a video pauses Neighbourhood Music if it is playing (checks its `/status` first), and Music's play pauses a playing video, over the localhost control APIs (3847 / 3848). Setting "Pause Music when a video starts" (on by default); Music side is switchable with `NEIGHBOURHOOD_PAUSE_OTHER=0`. Unit-tested against a fake sibling app; not run with both real apps. **Not done:** Music's artist page "Music videos" shelf and `neighbourhood-video --open <item>` |
 | **Depends** | W772, W761 |
 | **Do** | In Music's artist page (`mde-music/src/ui/performer_page.rs`), add a "Music videos" shelf when Video's server has music videos for that artist, opening `neighbourhood-video --open <item>` (add a CLI flag plus a single-instance GApplication `open` action). Both apps register with MPRIS; when one starts playing, it asks the other to pause via their localhost control APIs (`POST 127.0.0.1:3847/pause` / `:3848/pause`), behind a setting "Pause the other app when playing" (default on). |
 | **Accept** | Starting a movie pauses Music; the artist page links to their videos. |

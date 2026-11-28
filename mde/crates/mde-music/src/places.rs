@@ -80,22 +80,51 @@ fn base_url(place: &RawPlace, default_port: u16) -> String {
     crate::urlfix::normalize_http_url(&format!("http://{}:{port}", place.host))
 }
 
+const DBUS_NAME: &str = "org.mde.NetworkNeighbourhood1";
+const DBUS_PATH: &str = "/org/mde/NetworkNeighbourhood1";
+
+/// `ListPlaces` on the system bus: the saved places as JSON.
+fn places_via_dbus() -> Result<String> {
+    let conn = zbus::blocking::connection::Builder::system()?
+        .method_timeout(std::time::Duration::from_secs(6))
+        .build()
+        .context("connect to the system bus")?;
+    let proxy = zbus::blocking::Proxy::new(&conn, DBUS_NAME, DBUS_PATH, DBUS_NAME)?;
+    proxy.call::<_, _, String>("ListPlaces", &()).context("ListPlaces")
+}
+
+/// Accepts the daemon's bare array and the file's `{"places": [...]}` form; empty text is no places.
+fn parse_places(text: &str) -> Result<PlacesFile> {
+    if text.trim().is_empty() {
+        return Ok(PlacesFile { places: Vec::new() });
+    }
+    let v: serde_json::Value = serde_json::from_str(text)?;
+    let arr = if v.is_array() { v } else { v.get("places").cloned().unwrap_or(serde_json::Value::Array(vec![])) };
+    Ok(PlacesFile { places: serde_json::from_value(arr)? })
+}
+
 pub fn list_servers() -> Result<Vec<ServerTarget>> {
     let mut out = Vec::new();
 
-    if Path::new(SYSTEM_PLACES).exists() {
-        let text = match fs::read_to_string(SYSTEM_PLACES) {
-            Ok(text) => text,
-            Err(err) => {
-                tracing::warn!("skipping {SYSTEM_PLACES}: {err}");
-                String::new()
+    // Ask the Network Neighbourhood daemon first (the same call Neighbourhood Video uses); if it is not
+    // running, read the places file it maintains.
+    let text = match places_via_dbus() {
+        Ok(json) => json,
+        Err(err) => {
+            tracing::info!("Network Neighbourhood daemon unavailable ({err:#}); reading {SYSTEM_PLACES}");
+            match fs::read_to_string(SYSTEM_PLACES) {
+                Ok(text) => text,
+                Err(err) => {
+                    if Path::new(SYSTEM_PLACES).exists() {
+                        tracing::warn!("skipping {SYSTEM_PLACES}: {err}");
+                    }
+                    String::new()
+                }
             }
-        };
-        let file: PlacesFile = if text.is_empty() {
-            PlacesFile { places: Vec::new() }
-        } else {
-            serde_json::from_str(&text).context("parse places.json")?
-        };
+        }
+    };
+    {
+        let file: PlacesFile = parse_places(&text).context("parse places")?;
         for p in file.places {
             let kind = match p.protocol.as_str() {
                 "video" | "jellyfin" => BackendKind::Jellyfin,
@@ -159,6 +188,17 @@ fn startup_rank(server: &ServerTarget) -> u8 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn places_parse_from_the_daemons_array_and_the_files_object() {
+        let arr = r#"[{"id":"a","name":"A","protocol":"video","host":"h","port":8096}]"#;
+        let obj = r#"{"places":[{"id":"a","name":"A","protocol":"video","host":"h","port":8096}]}"#;
+        assert_eq!(super::parse_places(arr).unwrap().places.len(), 1);
+        assert_eq!(super::parse_places(obj).unwrap().places.len(), 1);
+        assert!(super::parse_places("").unwrap().places.is_empty());
+        assert!(super::parse_places("{}").unwrap().places.is_empty());
+        assert!(super::parse_places("nonsense").is_err());
+    }
+
     use super::*;
 
     fn server(id: &str, url: &str) -> ServerTarget {
