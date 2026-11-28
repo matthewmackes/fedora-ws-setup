@@ -473,6 +473,7 @@ fn begin(app: &Rc<App>, item: Item, plan: PlaybackPlan, segments: Vec<Segment>, 
         app.player.set_suburi(&url);
     }
     app.player.apply_subtitle_style(&st.subtitle_style);
+    app.player.set_downmix(st.downmix);
     app.player.set_night_mode(st.night_mode);
     let _ = app.player.pause();
 
@@ -1484,6 +1485,21 @@ pub fn settings_dialog(app: &Rc<App>) {
         a.save_settings();
     });
     subs_g.add(&lang);
+    let dm = adw::ComboRow::new();
+    dm.set_title("Surround to stereo");
+    dm.set_subtitle("Fold 5.1 / 7.1 down for headphones or stereo speakers. Applies from the next video");
+    dm.set_model(Some(&gtk::StringList::new(&nv::settings::Downmix::ALL.iter().map(|d| d.1).collect::<Vec<_>>())));
+    let cur = app.settings.borrow().downmix;
+    dm.set_selected(nv::settings::Downmix::ALL.iter().position(|d| d.0 == cur).unwrap_or(0) as u32);
+    let a = app.clone();
+    dm.connect_selected_notify(move |r| {
+        if let Some(d) = nv::settings::Downmix::ALL.get(r.selected() as usize) {
+            a.settings.borrow_mut().downmix = d.0;
+            a.player.set_downmix(d.0);
+            a.save_settings();
+        }
+    });
+    subs_g.add(&dm);
     // Style: font, size preset, delay. Applies live to the running video.
     let font = adw::EntryRow::new();
     font.set_title("Subtitle font (e.g. Sans Bold)");

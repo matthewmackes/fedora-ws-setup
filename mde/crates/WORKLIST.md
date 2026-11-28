@@ -3094,7 +3094,7 @@ Opened **2026-11-28** from the request to build a "Video Neighbourhood Applicati
 #### W755 — Surround downmix (v1-full)
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | verify — 2026-11-28, partial. Settings → "Surround to stereo": Off (system mixes) / Standard (ITU BS.775) / Dialogue forward; matrices for 5.1 and 7.1 (LFE dropped, rows sum to 1 so nothing clips), applied per stream on its caps event via the filter bin's `audioconvert mix-matrix` (32-bit floats; doubles are rejected). Tested: matrix maths and a real 6-channel stream coming out as 2 channels. **Not done:** automatic detection of a stereo output (so it is opt-in), and not listened to on real 5.1 content |
 | **Depends** | W730 |
 | **Do** | Detect the output channel count from the PipeWire sink caps; when the output is stereo and the source has 5.1/7.1, apply `audiomixmatrix` with a selectable matrix (ITU-R BS.775 default, "Dialogue-forward", "Lo/Ro"). When the output supports surround, pass channels through untouched. |
 | **Accept** | Tears of Steel 5.1 on a stereo headset has audible dialogue and no clipping. |

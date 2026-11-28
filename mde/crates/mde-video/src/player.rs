@@ -40,6 +40,44 @@ pub struct Player {
     live: std::sync::atomic::AtomicBool,
 }
 
+/// The chosen downmix mode, read by every audio filter bin when a stream's channel count is known.
+static DOWNMIX: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+fn current_downmix() -> crate::settings::Downmix {
+    use crate::settings::Downmix;
+    match DOWNMIX.load(std::sync::atomic::Ordering::Relaxed) {
+        1 => Downmix::Standard,
+        2 => Downmix::DialogueForward,
+        _ => Downmix::Off,
+    }
+}
+
+/// On a stream's caps event, configure the downmix element for its channel count.
+fn install_downmix_probe(conv: &gst::Element, caps: &gst::Element) {
+    let (conv2, caps2) = (conv.clone(), caps.clone());
+    let Some(pad) = conv.static_pad("sink") else { return };
+    pad.add_probe(gst::PadProbeType::EVENT_DOWNSTREAM, move |_, info| {
+        if let Some(gst::PadProbeData::Event(ev)) = &info.data {
+            if let gst::EventView::Caps(c) = ev.view() {
+                let n = c.caps().structure(0).and_then(|s| s.get::<i32>("channels").ok()).unwrap_or(0) as u32;
+                match current_downmix().matrix(n) {
+                    Some(m) => {
+                        // The property is an array of arrays of 32-bit floats (doubles are rejected).
+                        let rows: Vec<gst::glib::SendValue> = m.iter().map(|r| gst::Array::new(r.iter().map(|x| *x as f32)).to_send_value()).collect();
+                        conv2.set_property("mix-matrix", gst::Array::new(rows));
+                        caps2.set_property("caps", gst::Caps::builder("audio/x-raw").field("channels", 2i32).build());
+                    }
+                    None => {
+                        conv2.set_property("mix-matrix", gst::Array::new(Vec::<gst::glib::SendValue>::new()));
+                        caps2.set_property("caps", gst::Caps::new_any());
+                    }
+                }
+            }
+        }
+        gst::PadProbeReturn::Ok
+    });
+}
+
 /// Linear threshold/ratio for "night mode" (audiodynamic compressor).
 const NIGHT_THRESHOLD: f32 = 0.12;
 const NIGHT_RATIO: f32 = 0.25;
@@ -112,8 +150,12 @@ impl Player {
         mde_media_core::eq::ensure_registered();
         let mk = |name: &str| gst::ElementFactory::make(name).build().ok();
         let (c1, eq, dynamics, c2) = (mk("audioconvert")?, mk("nmeq"), mk("audiodynamic")?, mk("audioconvert")?);
+        c1.set_property("name", "nv-downmix");
+        let caps = mk("capsfilter")?;
+        caps.set_property("name", "nv-downmix-caps");
+        install_downmix_probe(&c1, &caps);
         let bin = gst::Bin::new();
-        let mut chain = vec![c1];
+        let mut chain = vec![c1, caps];
         chain.extend(eq);
         chain.push(dynamics.clone());
         chain.push(c2);
@@ -456,6 +498,11 @@ impl Player {
         self.vol().property::<bool>("mute")
     }
 
+    /// Fold 5.1/7.1 down to stereo (or stop doing so). Takes effect at the next stream.
+    pub fn set_downmix(&self, mode: crate::settings::Downmix) {
+        DOWNMIX.store(mode as u8, std::sync::atomic::Ordering::Relaxed);
+    }
+
     /// Night mode: compress loud passages so dialogue stays audible at low volume.
     pub fn set_night_mode(&self, on: bool) {
         let apply = |d: &gst::Element| {
@@ -613,6 +660,28 @@ fn glib_flags_value(v: &glib::Value) -> Option<u32> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_5_1_stream_is_folded_to_stereo_when_asked() {
+        gst::init().unwrap();
+        let p = Player::headless().unwrap();
+        p.set_downmix(crate::settings::Downmix::DialogueForward);
+        let bin = p.playbin.property::<Option<gst::Element>>("audio-filter").unwrap().downcast::<gst::Bin>().unwrap();
+        // Drive the filter bin directly: 6 channels in, observe the channel count coming out.
+        let pipe = gst::Pipeline::new();
+        let src = gst::ElementFactory::make("audiotestsrc").property("num-buffers", 20i32).build().unwrap();
+        let cf = gst::ElementFactory::make("capsfilter").property("caps", gst::Caps::builder("audio/x-raw").field("channels", 6i32).field("channel-mask", gst::Bitmask::new(0x3f)).build()).build().unwrap();
+        let sink = gst::ElementFactory::make("fakesink").property("sync", false).build().unwrap();
+        pipe.add_many([&src, &cf, bin.upcast_ref(), &sink]).unwrap();
+        gst::Element::link_many([&src, &cf, bin.upcast_ref(), &sink]).unwrap();
+        pipe.set_state(gst::State::Playing).unwrap();
+        let bus = pipe.bus().unwrap();
+        let msg = bus.timed_pop_filtered(gst::ClockTime::from_seconds(5), &[gst::MessageType::Eos, gst::MessageType::Error]);
+        assert!(matches!(msg.as_ref().map(|m| m.view()), Some(gst::MessageView::Eos(_))), "stream ran to the end: {msg:?}");
+        let ch = sink.static_pad("sink").unwrap().current_caps().and_then(|c| c.structure(0).and_then(|s| s.get::<i32>("channels").ok()));
+        pipe.set_state(gst::State::Null).unwrap();
+        assert_eq!(ch, Some(2), "5.1 in, stereo out");
+    }
+
     #[test]
     fn subtitle_style_reaches_both_pipelines_without_error() {
         let p = Player::headless().unwrap();

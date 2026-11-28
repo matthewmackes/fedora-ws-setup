@@ -46,6 +46,48 @@ impl Default for SubtitleStyle {
     }
 }
 
+/// How multichannel (5.1 / 7.1) sound is folded down to two speakers.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+pub enum Downmix {
+    /// Leave channels alone; the sound server mixes if the output is stereo.
+    #[default]
+    Off,
+    /// ITU-R BS.775: centre and rears at −3 dB.
+    Standard,
+    /// Louder centre, quieter rears: easier to follow speech on headphones.
+    DialogueForward,
+}
+
+impl Downmix {
+    pub const ALL: [(Downmix, &'static str); 3] = [(Downmix::Off, "Off (let the system mix)"), (Downmix::Standard, "Standard (ITU)"), (Downmix::DialogueForward, "Dialogue forward")];
+
+    /// Rows are the output channels [L, R]; columns follow GStreamer's order for the source:
+    /// 5.1 = FL FR FC LFE RL RR, 7.1 = FL FR FC LFE RL RR SL SR. Rows are scaled so full-scale input
+    /// in every channel cannot exceed full scale. `None` for layouts that need no folding.
+    pub fn matrix(self, channels: u32) -> Option<Vec<Vec<f64>>> {
+        if self == Downmix::Off || !(channels == 6 || channels == 8) {
+            return None;
+        }
+        let (front, centre, rear) = match self {
+            Downmix::Standard => (1.0, 0.7071, 0.7071),
+            _ => (0.8, 1.0, 0.5),
+        };
+        let norm = front + centre + rear * if channels == 8 { 2.0 } else { 1.0 };
+        let row = |left: bool| {
+            let mut r = vec![0.0; channels as usize];
+            r[if left { 0 } else { 1 }] = front / norm;
+            r[2] = centre / norm;
+            // LFE (index 3) is dropped: it is for the subwoofer and muddies headphones.
+            r[if left { 4 } else { 5 }] = rear / norm;
+            if channels == 8 {
+                r[if left { 6 } else { 7 }] = rear / norm;
+            }
+            r
+        };
+        Some(vec![row(true), row(false)])
+    }
+}
+
 /// Size presets: label and percent of the default.
 pub const SIZE_PRESETS: &[(&str, u32)] = &[("Small", 75), ("Medium", 100), ("Large", 140), ("Extra large", 190)];
 /// Delay is clamped so a slip of the finger cannot push captions out of the film.
@@ -81,6 +123,7 @@ pub struct Settings {
     pub audio_lang: String,
     pub prefer_audio_description: bool,
     pub subtitle_style: SubtitleStyle,
+    pub downmix: Downmix,
     pub night_mode: bool,
     pub reduced_motion: bool,
     pub tv_mode: bool,
@@ -114,6 +157,7 @@ impl Default for Settings {
             audio_lang: "eng".into(),
             prefer_audio_description: false,
             subtitle_style: SubtitleStyle::default(),
+            downmix: Downmix::Off,
             night_mode: false,
             reduced_motion: false,
             tv_mode: false,
@@ -172,6 +216,24 @@ impl Settings {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn downmix_matrices_fold_5_1_and_7_1_without_clipping() {
+        assert!(Downmix::Off.matrix(6).is_none() && Downmix::Standard.matrix(2).is_none() && Downmix::Standard.matrix(1).is_none());
+        for mode in [Downmix::Standard, Downmix::DialogueForward] {
+            for ch in [6u32, 8] {
+                let m = mode.matrix(ch).unwrap();
+                assert_eq!((m.len(), m[0].len()), (2, ch as usize));
+                for row in &m {
+                    assert!((row.iter().sum::<f64>() - 1.0).abs() < 1e-9, "{mode:?} {ch}: every row sums to 1 so nothing clips");
+                    assert_eq!(row[3], 0.0, "LFE is dropped");
+                }
+                assert!(m[0][1] == 0.0 && m[1][0] == 0.0, "left stays left, right stays right");
+            }
+        }
+        let (std, dia) = (Downmix::Standard.matrix(6).unwrap(), Downmix::DialogueForward.matrix(6).unwrap());
+        assert!(dia[0][2] / dia[0][4] > std[0][2] / std[0][4], "dialogue mode favours the centre over the rears");
+    }
 
     #[test]
     fn subtitle_style_maps_to_pango_and_offsets() {
