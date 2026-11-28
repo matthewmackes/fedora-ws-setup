@@ -58,11 +58,22 @@ fn current_downmix() -> crate::settings::Downmix {
 fn install_downmix_probe(conv: &gst::Element, caps: &gst::Element) {
     let (conv2, caps2) = (conv.clone(), caps.clone());
     let Some(pad) = conv.static_pad("sink") else { return };
+    // Re-setting a property inside the caps event makes audioconvert/capsfilter renegotiate mid-stream, which
+    // surfaced as "streaming stopped, reason not-linked" and silent playback. Touch them only on a real change.
+    let applied = std::sync::Mutex::new(false);
     pad.add_probe(gst::PadProbeType::EVENT_DOWNSTREAM, move |_, info| {
         if let Some(gst::PadProbeData::Event(ev)) = &info.data {
             if let gst::EventView::Caps(c) = ev.view() {
                 let n = c.caps().structure(0).and_then(|s| s.get::<i32>("channels").ok()).unwrap_or(0) as u32;
-                match current_downmix().matrix(n) {
+                let matrix = current_downmix().matrix(n);
+                {
+                    let mut on = applied.lock().unwrap();
+                    if matrix.is_none() && !*on {
+                        return gst::PadProbeReturn::Ok;
+                    }
+                    *on = matrix.is_some();
+                }
+                match matrix {
                     Some(m) => {
                         // The property is an array of arrays of 32-bit floats (doubles are rejected).
                         let rows: Vec<gst::glib::SendValue> = m.iter().map(|r| gst::Array::new(r.iter().map(|x| *x as f32)).to_send_value()).collect();
@@ -138,7 +149,9 @@ impl Player {
         if v3 {
             playbin.set_property_from_str("flags", "video+audio+text+soft-volume+buffering");
         } else {
-            playbin.set_property_from_value("flags", &glib_flags(&playbin, FLAGS));
+            // Keep playbin's own default flags (video+audio+text+soft-volume+deinterlace+colorbalance). Forcing the
+            // narrower FLAGS set made files fail with "not-linked" and play with no audio (checked: tests/audio_path.rs).
+            let _ = FLAGS;
         }
         if let Some(v) = video_sink {
             playbin.set_property("video-sink", v);
