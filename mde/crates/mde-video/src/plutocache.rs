@@ -190,7 +190,7 @@ pub struct Report {
 
 impl Stats {
     pub fn note_served(&self, kind: Kind, c: &Cached) {
-        let mut g = self.0.lock().unwrap();
+        let mut g = self.0.lock().unwrap_or_else(|e| e.into_inner());
         if c.fresh {
             g.hits += 1;
         } else {
@@ -202,11 +202,11 @@ impl Stats {
     }
 
     pub fn note_miss(&self, _kind: Kind) {
-        self.0.lock().unwrap().misses += 1;
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).misses += 1;
     }
 
     pub fn note_refreshed(&self, kind: Kind) {
-        let mut g = self.0.lock().unwrap();
+        let mut g = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let k = g.kinds.entry(kind).or_default();
         k.source = Some(Source::Network);
         k.age_secs = Some(0);
@@ -215,7 +215,7 @@ impl Stats {
     }
 
     pub fn note_refresh_failed(&self, kind: Kind, err: &str) {
-        let mut g = self.0.lock().unwrap();
+        let mut g = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let k = g.kinds.entry(kind).or_default();
         k.refresh_fail += 1;
         k.last_error = Some(err.chars().take(120).collect());
@@ -223,7 +223,7 @@ impl Stats {
 
     /// Age of what is on screen, moved forward to `elapsed` seconds after it was loaded.
     pub fn report(&self, since_load_secs: i64) -> Report {
-        let g = self.0.lock().unwrap();
+        let g = self.0.lock().unwrap_or_else(|e| e.into_inner());
         let kinds = Kind::ALL
             .iter()
             .map(|&kind| {

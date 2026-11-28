@@ -53,6 +53,8 @@ pub struct PlayerView {
     buf: Rc<super::bufview::BufView>,
     /// Set each tick: playback is waiting on the network (drives the cover).
     buf_waiting: Cell<bool>,
+    /// A reconnect is re-beginning the same wait: keep the cover and its 12 s countdown instead of starting over.
+    keep_wait: Cell<bool>,
     pb: RefCell<Option<Playback>>,
     last_motion: Cell<i64>,
     /// Bumped per playback so old timers stop themselves.
@@ -213,7 +215,7 @@ impl PlayerView {
         let v = Rc::new(PlayerView {
             picture: picture.clone(),
             page, root: root.clone(), title, play_btn: play_btn.clone(), scrub: scrub.clone(), elapsed, remaining, volume: volume.clone(), tracks_btn,
-            controls, topbar, skip: skip.clone(), spinner, stats, cache_badge, buf, buf_waiting: Cell::new(true),
+            controls, topbar, skip: skip.clone(), spinner, stats, cache_badge, buf, buf_waiting: Cell::new(true), keep_wait: Cell::new(false),
             pb: RefCell::new(None), last_motion: Cell::new(now_ms()), generation: Cell::new(0), pip: RefCell::new(None), dragging: Cell::new(false), wd_pos: Cell::new(-1.0), wd_changed_ms: Cell::new(now_ms()),
             cast_btn: cast_btn.clone(), trick_sheets: RefCell::new(Default::default()), cast_banner, sb_ignore: RefCell::new(Vec::new()), cast: RefCell::new(None),
         });
@@ -624,6 +626,12 @@ fn begin(app: &Rc<App>, item: Item, plan: PlaybackPlan, segments: Vec<Segment>, 
     if app.nav.visible_page().as_ref() != Some(&view.page) {
         app.nav.push(&view.page);
     }
+    if !view.keep_wait.replace(false) {
+        // A new playback is a new wait: fresh cover, fresh countdown (the page was hidden while the old one faded).
+        *view.buf.model.borrow_mut() = nv::bufscreen::BufferScreen::default();
+        view.buf.reconnect.set(None);
+        view.buf_waiting.set(true);
+    }
     view.title.set_text(&item.display_title());
     view.spinner.set_spinning(true);
     view.generation.set(view.generation.get() + 1);
@@ -762,6 +770,7 @@ fn show_trick_frame(app: &Rc<App>, v: &Rc<PlayerView>, pic: &gtk::Picture, secs:
 
 fn tick(app: &Rc<App>, v: &Rc<PlayerView>) {
     if tick_cast(app, v) {
+        v.buf_waiting.set(false); // the TV is in charge: never leave the buffering cover up over a cast
         return;
     }
     // Awake while (and only while) playing locally.
@@ -943,7 +952,10 @@ fn tick_live_health(app: &Rc<App>, v: &Rc<PlayerView>, pos: f64) {
 fn update_buffer_signals(app: &Rc<App>, v: &Rc<PlayerView>) {
     let (started, prerolled, item) = match v.pb.borrow().as_ref() {
         Some(p) => (p.started, p.prerolled, p.item.clone()),
-        None => return,
+        None => {
+            v.buf_waiting.set(false); // nothing is loaded: nothing to wait for
+            return;
+        }
     };
     let state = app.player.state();
     let playing = state == PlayState::Playing;
@@ -1022,6 +1034,7 @@ fn buf_retry(app: &Rc<App>, v: &Rc<PlayerView>) {
     let Some((item, pos)) = item else { return };
     v.buf.model.borrow_mut().retry(buf_now(v));
     v.buf.reconnect.set(None);
+    v.keep_wait.set(true);
     if item.backend_id == nv::pluto::BACKEND_ID {
         if let Some(ch) = nv::pluto::channel_id(&item.id).and_then(|id| super::live::find(app, id)) {
             start_live_inner(app, &ch, true);
@@ -1035,6 +1048,7 @@ fn buf_retry(app: &Rc<App>, v: &Rc<PlayerView>) {
 fn buf_switch(app: &Rc<App>, v: &Rc<PlayerView>, delta: i32) {
     v.buf.model.borrow_mut().retry(buf_now(v));
     v.buf.reconnect.set(None);
+    v.keep_wait.set(true);
     play_adjacent(app, delta);
 }
 
@@ -1696,6 +1710,7 @@ fn reconnect_pluto(app: &Rc<App>, item: &Item, why: &str) -> bool {
     };
     if let Some(v) = app.player_view.borrow().as_ref() {
         v.buf.reconnect.set(Some((n + 1, nv::plutocache::MAX_RECONNECTS)));
+        v.keep_wait.set(true);
     }
     tracing::info!("{why}: reconnecting to {} (try {}/{})", ch.name, n + 1, nv::plutocache::MAX_RECONNECTS);
     let app2 = app.clone();

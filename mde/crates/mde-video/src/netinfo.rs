@@ -256,7 +256,7 @@ impl Monitor {
     /// Point the monitor at the stream's host. Starts the thread on first use.
     pub fn set_target(&self, host: &str, port: u16) {
         let start = {
-            let mut g = self.0.lock().unwrap();
+            let mut g = self.0.lock().unwrap_or_else(|e| e.into_inner());
             if g.target.as_ref().map(|(h, p)| (h.as_str(), *p)) == Some((host, port)) {
                 return;
             }
@@ -270,7 +270,7 @@ impl Monitor {
     }
 
     pub fn snapshot(&self) -> Snapshot {
-        self.0.lock().unwrap().snap.clone()
+        self.0.lock().unwrap_or_else(|e| e.into_inner()).snap.clone()
     }
 }
 
@@ -316,7 +316,7 @@ fn sample_loop(weak: std::sync::Weak<Mutex<Shared>>) {
     let mut prev_st: Option<(Station, Instant)> = None;
     loop {
         let Some(arc) = weak.upgrade() else { return };
-        let Some((host, port)) = arc.lock().unwrap().target.clone() else {
+        let Some((host, port)) = arc.lock().unwrap_or_else(|e| e.into_inner()).target.clone() else {
             drop(arc);
             std::thread::sleep(Duration::from_millis(500));
             continue;
@@ -376,7 +376,7 @@ fn sample_loop(weak: std::sync::Weak<Mutex<Shared>>) {
             s.loss_pct = loss.min(100);
         }
         if let Some(arc) = weak.upgrade() {
-            arc.lock().unwrap().snap = s;
+            arc.lock().unwrap_or_else(|e| e.into_inner()).snap = s;
         } else {
             return;
         }

@@ -499,13 +499,13 @@ impl Recorder {
         let want = rec.start_segments();
         let t0 = Instant::now();
         while t0.elapsed() < Duration::from_secs(10) {
-            let ready = |t: &Track| t.ring.lock().unwrap().segs.len() >= want;
+            let ready = |t: &Track| t.ring.lock().unwrap_or_else(|e| e.into_inner()).segs.len() >= want;
             if ready(&rec.shared.video) && rec.shared.audio.as_ref().map(ready).unwrap_or(true) {
                 return Ok(rec);
             }
             std::thread::sleep(Duration::from_millis(100));
         }
-        let ok = rec.shared.video.ring.lock().unwrap().segs.len() >= 1;
+        let ok = rec.shared.video.ring.lock().unwrap_or_else(|e| e.into_inner()).segs.len() >= 1;
         if ok {
             return Ok(rec); // slow upstream: start with what there is
         }
@@ -513,7 +513,7 @@ impl Recorder {
     }
 
     fn start_segments(&self) -> usize {
-        let t = self.shared.video.ring.lock().unwrap().target.max(1.0);
+        let t = self.shared.video.ring.lock().unwrap_or_else(|e| e.into_inner()).target.max(1.0);
         // hold-back segments plus what the player needs to start, capped by what upstream shows (about five)
         (((self.shared.cfg.delay_secs as f64) / t).ceil() as usize).clamp(2, 5)
     }
@@ -523,12 +523,12 @@ impl Recorder {
     }
 
     pub fn stats(&self) -> RecStats {
-        let r = self.shared.video.ring.lock().unwrap();
+        let r = self.shared.video.ring.lock().unwrap_or_else(|e| e.into_inner());
         let target = r.target.max(1.0);
         let hold = hold_secs(&self.shared.cfg, target);
         let window = r.window(hold, 6);
         let served_end: f64 = window.last().map(|s| r.segs.iter().skip_while(|x| x.seq <= s.seq).map(|x| x.dur).sum()).unwrap_or(0.0);
-        let bytes = r.bytes + self.shared.audio.as_ref().map(|a| a.ring.lock().unwrap().bytes).unwrap_or(0);
+        let bytes = r.bytes + self.shared.audio.as_ref().map(|a| a.ring.lock().unwrap_or_else(|e| e.into_inner()).bytes).unwrap_or(0);
         RecStats {
             recorded_secs: r.total_secs(),
             held_back_secs: served_end,
@@ -538,7 +538,7 @@ impl Recorder {
             upstream_fail: self.shared.fail.load(Ordering::Relaxed),
             gaps: r.gaps,
             running_secs: self.shared.started.elapsed().as_secs_f64(),
-            last_error: self.shared.last_error.lock().unwrap().clone(),
+            last_error: self.shared.last_error.lock().unwrap_or_else(|e| e.into_inner()).clone(),
         }
     }
 
@@ -546,16 +546,16 @@ impl Recorder {
     /// part held back from the player. This is the real cushion against a network outage. `pos` is the player's
     /// position in seconds. None until the player has asked for its first segment.
     pub fn ahead_secs(&self, pos: f64) -> Option<f64> {
-        let (seq, origin) = (*self.shared.first_req.lock().unwrap())?;
+        let (seq, origin) = (*self.shared.first_req.lock().unwrap_or_else(|e| e.into_inner()))?;
         let _ = seq;
-        let r = self.shared.video.ring.lock().unwrap();
+        let r = self.shared.video.ring.lock().unwrap_or_else(|e| e.into_inner());
         Some((r.newest_end_abs() - (origin + pos)).max(0.0))
     }
 
     /// Seconds between the newest recorded segment's end and the start of what the player plays: the real delay
     /// behind live, assuming the player starts three target durations before the end of the window.
     pub fn behind_live_secs(&self) -> f64 {
-        let r = self.shared.video.ring.lock().unwrap();
+        let r = self.shared.video.ring.lock().unwrap_or_else(|e| e.into_inner());
         let target = r.target.max(1.0);
         self.stats_hold_unlocked(&r) + PLAYER_LIVE_START_SEGS * target
     }
@@ -580,7 +580,7 @@ fn hold_secs(cfg: &Config, target: f64) -> f64 {
 
 fn note_error(s: &Shared, e: &str) {
     s.fail.fetch_add(1, Ordering::Relaxed);
-    *s.last_error.lock().unwrap() = Some(e.chars().take(100).collect());
+    *s.last_error.lock().unwrap_or_else(|e| e.into_inner()) = Some(e.chars().take(100).collect());
 }
 
 fn record(s: Arc<Shared>, audio: bool, playlist_url: String) {
@@ -591,7 +591,7 @@ fn record(s: Arc<Shared>, audio: bool, playlist_url: String) {
             Ok(media) => {
                 s.ok.fetch_add(1, Ordering::Relaxed);
                 {
-                    let mut r = track.ring.lock().unwrap();
+                    let mut r = track.ring.lock().unwrap_or_else(|e| e.into_inner());
                     if r.target < media.target {
                         r.target = media.target;
                     }
@@ -601,7 +601,7 @@ fn record(s: Arc<Shared>, audio: bool, playlist_url: String) {
                     if s.stop.load(Ordering::Relaxed) {
                         return;
                     }
-                    if track.ring.lock().unwrap().has(seg.seq) {
+                    if track.ring.lock().unwrap_or_else(|e| e.into_inner()).has(seg.seq) {
                         continue;
                     }
                     let url = resolve(&playlist_url, &seg.uri);
@@ -613,7 +613,7 @@ fn record(s: Arc<Shared>, audio: bool, playlist_url: String) {
                             Ok(id) => key = Some((id, k.iv.clone().unwrap_or_else(|| format!("0x{:032x}", seg.seq)))),
                             Err(e) => {
                                 note_error(&s, &format!("key: {e:#}"));
-                                track.ring.lock().unwrap().skip_to(seg.seq);
+                                track.ring.lock().unwrap_or_else(|e| e.into_inner()).skip_to(seg.seq);
                                 continue;
                             }
                         }
@@ -633,7 +633,7 @@ fn record(s: Arc<Shared>, audio: bool, playlist_url: String) {
                             return;
                         }
                     }
-                    let mut r = track.ring.lock().unwrap();
+                    let mut r = track.ring.lock().unwrap_or_else(|e| e.into_inner());
                     match got {
                         Some(d) => {
                             s.ok.fetch_add(1, Ordering::Relaxed);
@@ -660,17 +660,17 @@ fn record(s: Arc<Shared>, audio: bool, playlist_url: String) {
 }
 
 fn ensure_key(s: &Shared, kurl: &str) -> Result<u32> {
-    if let Some(id) = s.key_ids.lock().unwrap().get(kurl) {
+    if let Some(id) = s.key_ids.lock().unwrap_or_else(|e| e.into_inner()).get(kurl) {
         return Ok(*id);
     }
     let bytes = fetch(kurl, Duration::from_secs(10))?;
     if bytes.len() != 16 {
         bail!("a key of {} bytes", bytes.len());
     }
-    let mut ids = s.key_ids.lock().unwrap();
+    let mut ids = s.key_ids.lock().unwrap_or_else(|e| e.into_inner());
     let id = ids.len() as u32;
     ids.insert(kurl.to_string(), id);
-    s.key_bytes.lock().unwrap().insert(id, bytes);
+    s.key_bytes.lock().unwrap_or_else(|e| e.into_inner()).insert(id, bytes);
     Ok(id)
 }
 
@@ -725,7 +725,7 @@ fn route(path: &str, s: &Shared) -> (&'static str, &'static str, Vec<u8>) {
     };
     if let Some(name) = path.strip_prefix('/').and_then(|p| p.strip_suffix(".m3u8")) {
         let Some(t) = track(name) else { return not_found() };
-        let r = t.ring.lock().unwrap();
+        let r = t.ring.lock().unwrap_or_else(|e| e.into_inner());
         if r.segs.is_empty() {
             return ("503 Service Unavailable", "text/plain", b"warming up".to_vec());
         }
@@ -733,16 +733,16 @@ fn route(path: &str, s: &Shared) -> (&'static str, &'static str, Vec<u8>) {
         return ("200 OK", M3U8, render_media(&r, &window, t.name).into_bytes());
     }
     if let Some(id) = path.strip_prefix("/k/").and_then(|p| p.strip_suffix(".key")).and_then(|n| n.parse::<u32>().ok()) {
-        return match s.key_bytes.lock().unwrap().get(&id) {
+        return match s.key_bytes.lock().unwrap_or_else(|e| e.into_inner()).get(&id) {
             Some(k) => ("200 OK", "application/octet-stream", k.clone()),
             None => not_found(),
         };
     }
     if let Some((name, file)) = path.strip_prefix('/').and_then(|p| p.split_once('/')) {
         let (Some(t), Some(seq)) = (track(name), file.strip_suffix(".ts").and_then(|n| n.parse::<u64>().ok())) else { return not_found() };
-        let r = t.ring.lock().unwrap();
+        let r = t.ring.lock().unwrap_or_else(|e| e.into_inner());
         if name == "v" && r.segs.iter().any(|x| x.seq == seq) {
-            let mut f = s.first_req.lock().unwrap();
+            let mut f = s.first_req.lock().unwrap_or_else(|e| e.into_inner());
             if f.is_none() {
                 *f = Some((seq, r.abs_start(seq)));
             }
