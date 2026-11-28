@@ -201,26 +201,63 @@ fn transcode_playlist_is_actually_fetchable() {
     done(be);
 }
 
-/// Needs the network and yt-dlp: opt in with NV_LIVE_YOUTUBE=1.
+/// Needs the network and yt-dlp: opt in with NV_LIVE_YOUTUBE=1. No account involved.
+/// Resolves a Creative-Commons video with this machine's decoder policy, then PLAYS it through the
+/// two-source pipeline (fake sinks) and checks that time advances and the hardware decoder is used.
 #[test]
-fn youtube_search_and_resolve_work_live() {
+fn youtube_resolves_and_plays_through_the_two_source_pipeline() {
     if std::env::var("NV_LIVE_YOUTUBE").is_err() {
         return eprintln!("skipped: NV_LIVE_YOUTUBE not set");
     }
+    use gstreamer as gst;
+    use gst::prelude::*;
+    use nv::player::{PlayState, Player, PlayerEvent};
     use nv::youtube::*;
     let hits = search("blender sintel trailer", 3).expect("search");
-    eprintln!("youtube: {} results, first {:?}", hits.len(), hits.first().map(|h| (&h.id, &h.title)));
     assert!(!hits.is_empty() && hits[0].id.starts_with("yt:"));
+    let caps = nv::profile::Capabilities::probe();
+    let policy = HwPolicy::from_caps(&caps, 0);
     let cache = ResolveCache::default();
-    let url = resolve(&cache, video_id(&hits[0].id).unwrap(), 480).expect("resolve");
-    assert!(url.video.starts_with("http") && url.audio.as_deref().is_some_and(|a| a.starts_with("http")), "video and audio URLs: {url:?}");
-    assert_eq!(resolve(&cache, video_id(&hits[0].id).unwrap(), 480).unwrap(), url, "second call is served from the cache");
-    // both URLs really serve bytes
-    for u in [&url.video, url.audio.as_ref().unwrap()] {
-        let r = ureq::get(u).set("Range", "bytes=0-255").call().expect("fetch");
-        assert!(r.status() == 206 || r.status() == 200);
+    let id = video_id(&hits[0].id).unwrap();
+    let r = resolve(&cache, id, &policy).unwrap_or_else(|e| panic!("resolve: {}", e.message()));
+    eprintln!("youtube: {:?} -> format {} {} {}p, audio {:?}, {} captions, live={}", r.info.title, r.choice.video_id, r.choice.family, r.choice.height, r.choice.audio_id, r.info.captions.len(), r.info.is_live);
+    assert!(r.choice.streams.audio.is_some(), "separate audio stream");
+    assert!(policy.allow.iter().any(|(f, _)| *f == r.choice.family), "only a codec this machine decodes well");
+    assert_eq!(resolve(&cache, id, &policy).unwrap(), r, "second call is served from the cache");
+
+    let p = Player::headless().unwrap();
+    let v = gst::ElementFactory::make("fakesink").property("sync", true).build().unwrap();
+    let a = gst::ElementFactory::make("fakesink").property("sync", true).build().unwrap();
+    p.enable_split(v, Some(a)).unwrap();
+    p.set_av_uris(&r.choice.streams.video, r.choice.streams.audio.as_deref().unwrap()).unwrap();
+    p.pause().unwrap();
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(25);
+    let mut paused = false;
+    while std::time::Instant::now() < end && !paused {
+        for e in p.poll_events() {
+            match e {
+                PlayerEvent::State(PlayState::Paused) => paused = true,
+                PlayerEvent::Error(e) => panic!("playback error: {e}"),
+                _ => {}
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
     }
-    assert!(version().is_some());
+    assert!(paused, "never prerolled");
+    p.play().unwrap();
+    std::thread::sleep(std::time::Duration::from_secs(6));
+    for e in p.poll_events() {
+        if let PlayerEvent::Error(e) = e {
+            panic!("playback error: {e}");
+        }
+    }
+    let pos = p.position_secs();
+    eprintln!("youtube: position after ~6 s of playing = {pos:.1}, hardware decode = {}", p.hw_decode());
+    assert!(pos > 3.0, "time did not advance: {pos}");
+    if r.choice.family == "h264" || r.choice.family == "vp9" {
+        assert!(p.hw_decode(), "expected a VA decoder in the pipeline: {:?}", p.element_names());
+    }
+    p.stop();
 }
 
 /// Needs the network: opt in with NV_LIVE_PLUTO=1. Read-only; prints no session data.

@@ -3413,8 +3413,8 @@ Opened **2026-11-28** from a 25-question interview. Builds on W773/W774 (yt-dlp 
 | ID | Item | Status |
 |---|---|---|
 | W800 | YouTube tab shell (Home \| Live \| YouTube), lazy-loaded | todo |
-| W801 | Two-source pipeline in `Player` (`uridecodebin3` ×2 → `playsink`; seek, volume, EQ, night mode) | todo |
-| W802 | Hardware-aware format choice + HDR-only skip | todo |
+| W801 | Two-source pipeline in `Player` (`uridecodebin3` ×2 → `playsink`; seek, volume, EQ, night mode) | verify — 2026-11-28. `Player::enable_split` / `set_av_uris`: two `uridecodebin` → explicit video chain (`vapostproc`, `videoconvert`, sink) and audio chain (`audioconvert`, `audioresample`, EQ/night bin, `volume`). Seek, volume, mute, night mode and the event loop drive whichever pipeline is active; buffering is combined across both sources. Found by running it: `playsink` drops the audio link when its second pad appears, so the chains are built explicitly. 3 tests incl. switching back to a normal file |
+| W802 | Hardware-aware format choice + HDR-only skip | verify — 2026-11-28. `youtube::choose` is a pure function over yt-dlp's full format list: codecs from the hardware probe (VP9 to 4K here, software H.264 capped at 1080p, software AV1 never), user cap, SDR only, equal height prefers H.264, AAC audio first, muxed fallback, live → muxed HLS ≤ 1080p, HDR-only → `Skip::HdrOnly` with a reason. 12 tests on tables shaped like real YouTube lists. **Live:** a real video resolved to H.264 818p + AAC, 157 caption tracks found, and it played through the two-source pipeline (time advanced 6.0 s in 6 s) with the VA decoder in the chain |
 | W803 | YouTube playback in the shared player (resume, local history) | todo |
 | W804 | SponsorBlock (privacy-preserving hash-prefix lookups) | todo |
 | W805 | Captions (uploaded, auto fallback) | todo |

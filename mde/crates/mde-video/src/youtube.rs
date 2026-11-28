@@ -55,13 +55,6 @@ pub fn expiry_of(url: &str) -> Option<u64> {
     url.split(['?', '&']).find_map(|kv| kv.strip_prefix("expire=")).and_then(|v| v.parse().ok())
 }
 
-/// yt-dlp format selector. YouTube no longer offers muxed files, so this asks for a video-only
-/// stream plus an audio-only stream (two URLs), preferring H.264 + AAC, capped by height.
-pub fn format_selector(max_height: u32) -> String {
-    let h = if max_height == 0 { 720 } else { max_height.min(1080) };
-    format!("bv*[height<={h}][vcodec^=avc1]+ba[ext=m4a]/bv*[height<={h}]+ba/b[height<={h}]/b")
-}
-
 /// Stream URLs for one video. `audio` is `None` when YouTube served a single muxed file.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Streams {
@@ -69,17 +62,17 @@ pub struct Streams {
     pub audio: Option<String>,
 }
 
-/// `yt-dlp -g` prints one URL per selected format: video first, then audio.
-pub fn parse_stream_urls(out: &str) -> Option<Streams> {
-    let mut urls = out.lines().map(str::trim).filter(|l| l.starts_with("http"));
-    let video = urls.next()?.to_string();
-    Some(Streams { video, audio: urls.next().map(str::to_string) })
+/// Everything resolved for one video under one policy.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Resolved {
+    pub info: VideoInfo,
+    pub choice: Choice,
 }
 
 /// Resolved URLs are cached until shortly before they expire.
 #[derive(Default)]
 pub struct ResolveCache {
-    map: parking_lot::Mutex<HashMap<(String, u32), (Streams, u64)>>,
+    map: parking_lot::Mutex<HashMap<(String, u64), (Resolved, u64)>>,
 }
 
 /// Margin before expiry at which a cached URL is no longer reused.
@@ -89,17 +82,27 @@ fn now_secs() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
+/// Two policies that would choose differently must not share a cache entry.
+pub fn policy_key(p: &HwPolicy) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    p.allow.hash(&mut h);
+    p.user_cap.hash(&mut h);
+    h.finish()
+}
+
 impl ResolveCache {
-    pub fn get(&self, video_id: &str, height: u32, now: u64) -> Option<Streams> {
+    pub fn get(&self, video_id: &str, key: u64, now: u64) -> Option<Resolved> {
         let map = self.map.lock();
-        let (s, exp) = map.get(&(video_id.to_string(), height))?;
-        (*exp > now + EXPIRY_MARGIN_SECS).then(|| s.clone())
+        let (r, exp) = map.get(&(video_id.to_string(), key))?;
+        (*exp > now + EXPIRY_MARGIN_SECS).then(|| r.clone())
     }
 
-    pub fn put(&self, video_id: &str, height: u32, s: &Streams) {
-        // The earlier of the two expiries wins. None in the URL: assume a short life, not forever.
+    pub fn put(&self, video_id: &str, key: u64, r: &Resolved) {
+        // The earliest expiry among the chosen URLs governs. None in any URL: a short life, not forever.
+        let s = &r.choice.streams;
         let exp = [expiry_of(&s.video), s.audio.as_deref().and_then(expiry_of)].into_iter().flatten().min().unwrap_or_else(|| now_secs() + 600);
-        self.map.lock().insert((video_id.to_string(), height), (s.clone(), exp));
+        self.map.lock().insert((video_id.to_string(), key), (r.clone(), exp));
     }
 
     pub fn forget(&self, video_id: &str) {
@@ -108,7 +111,7 @@ impl ResolveCache {
 }
 
 /// Why yt-dlp failed, in words a person can act on.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Failure {
     NotInstalled,
     /// Extractor broke: update yt-dlp.
@@ -156,34 +159,51 @@ pub fn search(query: &str, limit: usize) -> std::result::Result<Vec<Item>, Failu
     Ok(parse_search(&out))
 }
 
-/// Resolve stream URLs for `video_id` no taller than `max_height`.
-pub fn resolve(cache: &ResolveCache, video_id: &str, max_height: u32) -> std::result::Result<Streams, Failure> {
-    if let Some(u) = cache.get(video_id, max_height, now_secs()) {
-        return Ok(u);
+/// Why a video could not be resolved.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ResolveError {
+    Failed(Failure),
+    Skipped(Skip),
+}
+
+impl ResolveError {
+    pub fn message(&self) -> String {
+        match self {
+            ResolveError::Failed(f) => f.message(),
+            ResolveError::Skipped(s) => s.message().to_string(),
+        }
     }
-    let url = format!("https://www.youtube.com/watch?v={video_id}");
-    let out = run(&["-f", &format_selector(max_height), "-g", "--no-warnings", "--no-playlist", "--", &url])?;
-    let streams = parse_stream_urls(&out).ok_or_else(|| Failure::Other("yt-dlp returned no URL".into()))?;
-    cache.put(video_id, max_height, &streams);
-    Ok(streams)
+}
+
+/// Resolve a video under `policy` (cached).
+pub fn resolve(cache: &ResolveCache, video_id: &str, policy: &HwPolicy) -> std::result::Result<Resolved, ResolveError> {
+    let key = policy_key(policy);
+    if let Some(r) = cache.get(video_id, key, now_secs()) {
+        return Ok(r);
+    }
+    let info = fetch_info(video_id).map_err(ResolveError::Failed)?;
+    let choice = choose(&info.formats, policy, info.is_live).map_err(ResolveError::Skipped)?;
+    let r = Resolved { info, choice };
+    cache.put(video_id, key, &r);
+    Ok(r)
 }
 
 /// A playback plan for the shared player.
-pub fn plan(cache: &ResolveCache, item: &Item, opts: &PlayOpts, max_height: u32) -> Result<PlaybackPlan> {
+pub fn plan(cache: &ResolveCache, item: &Item, opts: &PlayOpts, policy: &HwPolicy) -> Result<PlaybackPlan> {
     let id = video_id(&item.id).context("not a YouTube item")?;
     let _ = opts;
-    let streams = resolve(cache, id, max_height).map_err(|f| anyhow::anyhow!(f.message()))?;
+    let r = resolve(cache, id, policy).map_err(|e| anyhow::anyhow!(e.message()))?;
     Ok(PlaybackPlan {
         item_id: item.id.clone(),
         media_source_id: id.to_string(),
         method: PlayMethod::DirectPlay,
-        url: streams.video,
-        audio_url: streams.audio,
-        container: None,
+        url: r.choice.streams.video.clone(),
+        audio_url: r.choice.streams.audio.clone(),
+        container: if r.info.is_live { Some("hls".into()) } else { None },
         play_session_id: String::new(),
         audio: vec![],
         subtitles: vec![],
-        runtime_secs: item.runtime_secs,
+        runtime_secs: r.info.duration_secs.or(item.runtime_secs),
         transcode_reasons: vec![],
     })
 }
@@ -199,6 +219,275 @@ pub fn is_stale(version: &str, today_ymd: (i32, u32, u32), days: i64) -> bool {
     let (Some(&y), Some(&m), Some(&d)) = (p.first(), p.get(1), p.get(2)) else { return false };
     let (Some(a), Some(b)) = (chrono::NaiveDate::from_ymd_opt(y, m as u32, d as u32), chrono::NaiveDate::from_ymd_opt(today_ymd.0, today_ymd.1, today_ymd.2)) else { return false };
     (b - a).num_days() > days
+}
+
+
+// ------------------------------------------------------------ format choice ---
+
+use crate::profile::Capabilities;
+
+/// One entry of yt-dlp's `formats` array (the parts we choose on).
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Fmt {
+    pub id: String,
+    pub url: String,
+    /// `none` in yt-dlp's JSON becomes `None`.
+    pub vcodec: Option<String>,
+    pub acodec: Option<String>,
+    pub height: u32,
+    pub fps: f32,
+    /// "SDR", "HDR10", "HLG", ... (absent on audio-only formats).
+    pub dynamic_range: Option<String>,
+    pub abr: f32,
+    pub tbr: f32,
+    pub protocol: String,
+}
+
+impl Fmt {
+    fn has_video(&self) -> bool {
+        self.vcodec.is_some()
+    }
+    fn has_audio(&self) -> bool {
+        self.acodec.is_some()
+    }
+    fn is_sdr(&self) -> bool {
+        self.dynamic_range.as_deref().map_or(true, |d| d.eq_ignore_ascii_case("SDR"))
+    }
+    /// Normalised codec family: "h264", "vp9", "av1", "hevc".
+    fn family(&self) -> Option<&'static str> {
+        let c = self.vcodec.as_deref()?.to_ascii_lowercase();
+        Some(if c.starts_with("avc1") || c.starts_with("h264") {
+            "h264"
+        } else if c.starts_with("vp09") || c.starts_with("vp9") || c.starts_with("vp8") && false {
+            "vp9"
+        } else if c.starts_with("av01") || c.starts_with("av1") {
+            "av1"
+        } else if c.starts_with("hvc1") || c.starts_with("hev1") || c.starts_with("hevc") {
+            "hevc"
+        } else {
+            return None;
+        })
+    }
+}
+
+fn some_codec(v: &Value) -> Option<String> {
+    v.as_str().filter(|c| !c.is_empty() && *c != "none").map(str::to_string)
+}
+
+pub fn parse_formats(info: &Value) -> Vec<Fmt> {
+    info["formats"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|f| {
+                    let url = f["url"].as_str().filter(|u| u.starts_with("http"))?.to_string();
+                    Some(Fmt {
+                        id: f["format_id"].as_str().unwrap_or("").to_string(),
+                        url,
+                        vcodec: some_codec(&f["vcodec"]),
+                        acodec: some_codec(&f["acodec"]),
+                        height: f["height"].as_u64().unwrap_or(0) as u32,
+                        fps: f["fps"].as_f64().unwrap_or(0.0) as f32,
+                        dynamic_range: f["dynamic_range"].as_str().map(str::to_string),
+                        abr: f["abr"].as_f64().unwrap_or(0.0) as f32,
+                        tbr: f["tbr"].as_f64().unwrap_or(0.0) as f32,
+                        protocol: f["protocol"].as_str().unwrap_or("").to_string(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// What this machine can decode well, and how tall.
+#[derive(Debug, Clone, PartialEq)]
+pub struct HwPolicy {
+    /// Codec families to consider, with the tallest resolution worth asking for.
+    pub allow: Vec<(&'static str, u32)>,
+    /// The user's own cap (0 = none).
+    pub user_cap: u32,
+}
+
+impl HwPolicy {
+    /// From the probed decoders. Hardware decoders get 4K; software H.264 stays at 1080p so a laptop
+    /// does not stutter; software VP9/AV1/HEVC are not offered at all.
+    pub fn from_caps(caps: &Capabilities, user_cap: u32) -> HwPolicy {
+        let mut allow: Vec<(&'static str, u32)> = Vec::new();
+        for (name, fam) in [("vp9", "vp9"), ("hevc", "hevc"), ("av1", "av1")] {
+            if caps.video_hw.contains(name) {
+                allow.push((fam, 2160));
+            }
+        }
+        // YouTube's H.264 tops out at 1080p, hardware or not.
+        if caps.video.contains("h264") {
+            allow.push(("h264", 1080));
+        }
+        if allow.is_empty() {
+            allow.push(("h264", 720));
+        }
+        HwPolicy { allow, user_cap }
+    }
+
+    fn ceiling(&self, family: &str) -> Option<u32> {
+        let c = self.allow.iter().find(|(f, _)| *f == family)?.1;
+        Some(if self.user_cap > 0 { c.min(self.user_cap) } else { c })
+    }
+}
+
+/// Why a video cannot be played with the current policy.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Skip {
+    /// Only HDR versions exist and the player is SDR-only.
+    HdrOnly,
+    /// No stream this machine is willing to decode.
+    NoPlayableVideo,
+    NoFormats,
+}
+
+impl Skip {
+    pub fn message(&self) -> &'static str {
+        match self {
+            Skip::HdrOnly => "This video is HDR only, and the player shows SDR, so it was skipped.",
+            Skip::NoPlayableVideo => "This video has no stream this computer can decode well.",
+            Skip::NoFormats => "YouTube returned no playable streams for this video.",
+        }
+    }
+}
+
+/// What was chosen, for the stats overlay and tests.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Choice {
+    pub streams: Streams,
+    pub video_id: String,
+    pub audio_id: Option<String>,
+    pub height: u32,
+    pub family: String,
+}
+
+fn better_audio(a: &Fmt, b: &Fmt) -> bool {
+    // AAC (mp4a) first: smaller, and every decoder has it; then by bitrate.
+    let aac = |f: &Fmt| f.acodec.as_deref().is_some_and(|c| c.starts_with("mp4a"));
+    (aac(a), a.abr as i64) > (aac(b), b.abr as i64)
+}
+
+/// Pure choice of streams. `live` picks a muxed HLS stream instead.
+pub fn choose(formats: &[Fmt], policy: &HwPolicy, live: bool) -> std::result::Result<Choice, Skip> {
+    if formats.is_empty() {
+        return Err(Skip::NoFormats);
+    }
+    if live {
+        // Live streams arrive as muxed HLS: the tallest one the policy allows.
+        let ceil = policy.allow.iter().map(|(f, c)| policy.ceiling(f).unwrap_or(*c)).max().unwrap_or(1080).min(1080);
+        let pick = formats
+            .iter()
+            .filter(|f| f.has_video() && f.has_audio() && f.protocol.starts_with("m3u8") && f.is_sdr())
+            .filter(|f| f.height <= ceil)
+            .max_by_key(|f| (f.height, f.tbr as i64));
+        return pick.map(|f| Choice { streams: Streams { video: f.url.clone(), audio: None }, video_id: f.id.clone(), audio_id: None, height: f.height, family: f.family().unwrap_or("h264").into() }).ok_or(Skip::NoPlayableVideo);
+    }
+
+    let videos: Vec<&Fmt> = formats.iter().filter(|f| f.has_video() && !f.has_audio() && f.protocol.starts_with("http")).collect();
+    let muxed: Vec<&Fmt> = formats.iter().filter(|f| f.has_video() && f.has_audio() && f.protocol.starts_with("http")).collect();
+    let any_video = !videos.is_empty() || !muxed.is_empty();
+    // Candidates: an allowed codec, within its ceiling, SDR.
+    let ok_fmt = |f: &Fmt| f.family().and_then(|fam| policy.ceiling(fam)).is_some_and(|c| f.height <= c) && f.is_sdr();
+    let best_video = videos.iter().copied().filter(|f| ok_fmt(f)).max_by_key(|f| {
+        // Tallest first. At equal height prefer H.264 (cheapest to decode), then frame rate, then bitrate.
+        (f.height, (f.family() == Some("h264")) as u8, f.fps as i64, f.tbr as i64)
+    });
+    match best_video {
+        Some(v) => {
+            let audio = formats.iter().filter(|f| f.has_audio() && !f.has_video() && f.protocol.starts_with("http")).fold(None::<&Fmt>, |best, f| match best {
+                Some(b) if !better_audio(f, b) => Some(b),
+                _ => Some(f),
+            });
+            Ok(Choice {
+                streams: Streams { video: v.url.clone(), audio: audio.map(|a| a.url.clone()) },
+                video_id: v.id.clone(),
+                audio_id: audio.map(|a| a.id.clone()),
+                height: v.height,
+                family: v.family().unwrap_or("").into(),
+            })
+        }
+        None => {
+            // A muxed file is a fine fallback when nothing separate fits.
+            if let Some(m) = muxed.iter().copied().filter(|f| ok_fmt(f)).max_by_key(|f| f.height) {
+                return Ok(Choice { streams: Streams { video: m.url.clone(), audio: None }, video_id: m.id.clone(), audio_id: None, height: m.height, family: m.family().unwrap_or("").into() });
+            }
+            // Nothing fits. Say why: HDR-only is a deliberate skip, anything else is a decoder limit.
+            let any_sdr_allowed = videos.iter().chain(muxed.iter()).any(|f| f.family().and_then(|fam| policy.ceiling(fam)).is_some_and(|c| f.height <= c));
+            let only_hdr_blocks = videos.iter().chain(muxed.iter()).filter(|f| f.family().and_then(|fam| policy.ceiling(fam)).is_some_and(|c| f.height <= c)).all(|f| !f.is_sdr());
+            if any_video && any_sdr_allowed && only_hdr_blocks {
+                Err(Skip::HdrOnly)
+            } else {
+                Err(Skip::NoPlayableVideo)
+            }
+        }
+    }
+}
+
+/// A caption track.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Caption {
+    pub lang: String,
+    pub name: String,
+    /// WebVTT URL.
+    pub url: String,
+    /// Machine-generated.
+    pub auto: bool,
+}
+
+/// What `yt-dlp -J` tells us about one video.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct VideoInfo {
+    pub id: String,
+    pub title: String,
+    pub channel: String,
+    pub duration_secs: Option<u64>,
+    pub is_live: bool,
+    pub formats: Vec<Fmt>,
+    pub captions: Vec<Caption>,
+}
+
+pub fn parse_info(json: &str) -> Option<VideoInfo> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    v["id"].as_str()?;
+    let mut captions = Vec::new();
+    for (key, auto) in [("subtitles", false), ("automatic_captions", true)] {
+        if let Some(map) = v[key].as_object() {
+            for (lang, tracks) in map {
+                // Prefer the WebVTT rendition of each track.
+                let t = tracks.as_array().and_then(|a| a.iter().find(|t| t["ext"] == "vtt").or_else(|| a.first()));
+                if let Some(t) = t {
+                    if let Some(url) = t["url"].as_str().filter(|u| u.starts_with("http")) {
+                        captions.push(Caption { lang: lang.clone(), name: t["name"].as_str().unwrap_or(lang).to_string(), url: url.to_string(), auto });
+                    }
+                }
+            }
+        }
+    }
+    Some(VideoInfo {
+        id: v["id"].as_str()?.to_string(),
+        title: v["title"].as_str().unwrap_or("").to_string(),
+        channel: v["channel"].as_str().or_else(|| v["uploader"].as_str()).unwrap_or("").to_string(),
+        duration_secs: v["duration"].as_f64().filter(|d| *d > 0.0).map(|d| d as u64),
+        is_live: v["is_live"].as_bool().unwrap_or(false) || v["live_status"].as_str() == Some("is_live"),
+        formats: parse_formats(&v),
+        captions,
+    })
+}
+
+/// Pick the caption to show: the user's language (uploaded before auto), else none.
+pub fn pick_caption<'a>(captions: &'a [Caption], lang: &str) -> Option<&'a Caption> {
+    let want = |c: &&Caption| crate::subs::lang_matches(Some(c.lang.split('-').next().unwrap_or(&c.lang)), lang);
+    captions.iter().filter(want).find(|c| !c.auto).or_else(|| captions.iter().filter(want).find(|c| c.auto))
+}
+
+/// Full extraction for one video: formats, captions, live status.
+pub fn fetch_info(video_id: &str) -> std::result::Result<VideoInfo, Failure> {
+    let url = format!("https://www.youtube.com/watch?v={video_id}");
+    let out = run(&["-J", "--no-playlist", "--no-warnings", "--", &url])?;
+    parse_info(&out).ok_or_else(|| Failure::Other("yt-dlp returned unreadable video information".into()))
 }
 
 #[allow(dead_code)]
@@ -246,52 +535,150 @@ mod tests {
         assert_eq!(expiry_of("https://x/y?expire=abc"), None);
     }
 
+    fn fmt(id: &str, v: Option<&str>, a: Option<&str>, h: u32, dr: Option<&str>, abr: f32) -> Fmt {
+        Fmt { id: id.into(), url: format!("https://gv.example/{id}?expire=9000000000"), vcodec: v.map(str::to_string), acodec: a.map(str::to_string), height: h, fps: 30.0, dynamic_range: dr.map(str::to_string), abr, tbr: h as f32, protocol: "https".into() }
+    }
+
+    /// A table shaped like a real YouTube video: separate streams, H.264 to 1080p, VP9 to 4K, an HDR 4K, audio.
+    fn table() -> Vec<Fmt> {
+        vec![
+            fmt("160", Some("avc1.4d400c"), None, 144, Some("SDR"), 0.0),
+            fmt("137", Some("avc1.640028"), None, 1080, Some("SDR"), 0.0),
+            fmt("248", Some("vp09.00.40.08"), None, 1080, Some("SDR"), 0.0),
+            fmt("271", Some("vp09.00.50.08"), None, 1440, Some("SDR"), 0.0),
+            fmt("313", Some("vp09.00.51.08"), None, 2160, Some("SDR"), 0.0),
+            fmt("337", Some("vp09.02.51.10"), None, 2160, Some("HDR10"), 0.0),
+            fmt("401", Some("av01.0.12M.08"), None, 2160, Some("SDR"), 0.0),
+            fmt("139", None, Some("mp4a.40.5"), 0, None, 49.0),
+            fmt("140", None, Some("mp4a.40.2"), 0, None, 130.0),
+            fmt("251", None, Some("opus"), 0, None, 135.0),
+        ]
+    }
+
+    fn caps(names: &[&str]) -> Capabilities {
+        Capabilities::from_factories(names)
+    }
+
     #[test]
-    fn cache_reuses_until_five_minutes_before_expiry() {
+    fn hardware_vp9_gets_4k_and_av1_in_software_is_never_chosen() {
+        // This seat: VA decode for H.264, HEVC, VP9; AV1 only in software.
+        let c = caps(&["vah264dec", "vah265dec", "vavp9dec", "dav1d", "avdec_aac"]);
+        let policy = HwPolicy::from_caps(&c, 0);
+        let ch = choose(&table(), &policy, false).unwrap();
+        assert_eq!((ch.video_id.as_str(), ch.height, ch.family.as_str()), ("313", 2160, "vp9"), "4K SDR VP9, not the HDR one and not AV1");
+        assert_eq!(ch.audio_id.as_deref(), Some("140"), "AAC beats opus even at a similar bitrate");
+    }
+
+    #[test]
+    fn software_only_machines_stay_on_1080p_h264() {
+        let policy = HwPolicy::from_caps(&caps(&["avdec_h264", "avdec_aac", "dav1d", "libde265dec"]), 0);
+        let ch = choose(&table(), &policy, false).unwrap();
+        assert_eq!((ch.video_id.as_str(), ch.height, ch.family.as_str()), ("137", 1080, "h264"));
+    }
+
+    #[test]
+    fn the_users_cap_lowers_the_ceiling() {
+        let c = caps(&["vah264dec", "vavp9dec"]);
+        assert_eq!(choose(&table(), &HwPolicy::from_caps(&c, 1440), false).unwrap().height, 1440);
+        assert_eq!(choose(&table(), &HwPolicy::from_caps(&c, 720), false).unwrap().height, 144, "no 720p in this table: the best that fits");
+    }
+
+    #[test]
+    fn equal_height_prefers_h264_the_cheapest_to_decode() {
+        let c = caps(&["vah264dec", "vavp9dec"]);
+        let t: Vec<Fmt> = table().into_iter().filter(|f| matches!(f.id.as_str(), "137" | "248" | "140")).collect();
+        assert_eq!(choose(&t, &HwPolicy::from_caps(&c, 0), false).unwrap().video_id, "137");
+    }
+
+    #[test]
+    fn hdr_only_videos_are_skipped_with_a_clear_reason() {
+        let c = caps(&["vah264dec", "vavp9dec"]);
+        let hdr_only: Vec<Fmt> = table().into_iter().filter(|f| matches!(f.id.as_str(), "337" | "140")).collect();
+        assert_eq!(choose(&hdr_only, &HwPolicy::from_caps(&c, 0), false), Err(Skip::HdrOnly));
+        assert!(Skip::HdrOnly.message().contains("HDR"));
+        let hdr_plus_software_av1: Vec<Fmt> = table().into_iter().filter(|f| matches!(f.id.as_str(), "337" | "401" | "140")).collect();
+        assert_eq!(choose(&hdr_plus_software_av1, &HwPolicy::from_caps(&c, 0), false), Err(Skip::HdrOnly), "AV1 is not allowed here, so HDR VP9 is the only candidate");
+    }
+
+    #[test]
+    fn audio_only_or_empty_tables_fail_cleanly() {
+        let c = caps(&["vah264dec"]);
+        let audio: Vec<Fmt> = table().into_iter().filter(|f| f.vcodec.is_none()).collect();
+        assert_eq!(choose(&audio, &HwPolicy::from_caps(&c, 0), false), Err(Skip::NoPlayableVideo));
+        assert_eq!(choose(&[], &HwPolicy::from_caps(&c, 0), false), Err(Skip::NoFormats));
+    }
+
+    #[test]
+    fn a_muxed_file_is_used_when_nothing_separate_fits() {
+        let c = caps(&["vah264dec"]);
+        let muxed = vec![fmt("18", Some("avc1.42001e"), Some("mp4a.40.2"), 360, Some("SDR"), 96.0)];
+        let ch = choose(&muxed, &HwPolicy::from_caps(&c, 0), false).unwrap();
+        assert_eq!((ch.video_id.as_str(), ch.streams.audio), ("18", None));
+    }
+
+    #[test]
+    fn live_streams_pick_muxed_hls_within_the_ceiling() {
+        let c = caps(&["vah264dec"]);
+        let hls = |id: &str, h: u32| Fmt { protocol: "m3u8_native".into(), ..fmt(id, Some("avc1.64001f"), Some("mp4a.40.2"), h, Some("SDR"), 128.0) };
+        let t = vec![hls("91", 144), hls("95", 720), hls("96", 1080), hls("300", 2160)];
+        let ch = choose(&t, &HwPolicy::from_caps(&c, 0), true).unwrap();
+        assert_eq!((ch.video_id.as_str(), ch.height, ch.streams.audio), ("96", 1080, None), "live is capped at 1080p");
+        assert_eq!(choose(&table(), &HwPolicy::from_caps(&c, 0), true), Err(Skip::NoPlayableVideo), "no HLS in a normal video's table");
+    }
+
+    #[test]
+    fn formats_parse_from_ytdlp_json_and_none_codecs_are_absent() {
+        let v: Value = serde_json::json!({"formats": [
+            {"format_id": "137", "url": "https://a/b", "vcodec": "avc1.640028", "acodec": "none", "height": 1080, "fps": 24, "dynamic_range": "SDR", "tbr": 3000.5, "protocol": "https"},
+            {"format_id": "sb0", "url": "https://a/c", "vcodec": "none", "acodec": "none", "protocol": "mhtml"},
+            {"format_id": "140", "url": "https://a/d", "vcodec": "none", "acodec": "mp4a.40.2", "abr": 129.5, "protocol": "https"},
+            {"format_id": "bad", "url": "ftp://nope", "vcodec": "avc1"},
+        ]});
+        let f = parse_formats(&v);
+        assert_eq!(f.len(), 3, "non-http URLs are dropped");
+        assert_eq!((f[0].vcodec.as_deref(), f[0].acodec.as_deref(), f[0].height), (Some("avc1.640028"), None, 1080));
+        assert!(!f[1].has_video() && !f[1].has_audio(), "storyboards have neither");
+        assert_eq!(f[2].abr, 129.5);
+    }
+
+    #[test]
+    fn info_parses_live_flag_and_captions_with_uploaded_before_auto() {
+        let j = serde_json::json!({
+            "id": "abc", "title": "T", "channel": "C", "duration": 61.0, "live_status": "not_live", "formats": [],
+            "subtitles": {"en": [{"ext": "json3", "url": "https://s/en.json3"}, {"ext": "vtt", "url": "https://s/en.vtt", "name": "English"}], "fr": [{"ext": "vtt", "url": "https://s/fr.vtt"}]},
+            "automatic_captions": {"en": [{"ext": "vtt", "url": "https://s/auto-en.vtt"}], "de": [{"ext": "vtt", "url": "https://s/auto-de.vtt"}]},
+        }).to_string();
+        let i = parse_info(&j).unwrap();
+        assert_eq!((i.id.as_str(), i.channel.as_str(), i.duration_secs, i.is_live), ("abc", "C", Some(61), false));
+        assert_eq!(i.captions.len(), 4);
+        assert_eq!(pick_caption(&i.captions, "eng").unwrap().url, "https://s/en.vtt", "uploaded English beats auto English, and the VTT rendition is chosen");
+        assert!(pick_caption(&i.captions, "deu").unwrap().auto, "German only exists as auto");
+        assert!(pick_caption(&i.captions, "jpn").is_none());
+        assert!(parse_info("{}").is_none() && parse_info("junk").is_none());
+        assert!(parse_info(r#"{"id":"x","live_status":"is_live"}"#).unwrap().is_live);
+    }
+
+    #[test]
+    fn cache_reuses_until_five_minutes_before_expiry_and_keys_on_policy() {
         let c = ResolveCache::default();
-        let st = |u: &str, a: Option<&str>| Streams { video: u.into(), audio: a.map(str::to_string) };
-        c.put("v", 720, &st("https://h/p?expire=10000", Some("https://h/a?expire=20000")));
-        assert!(c.get("v", 720, 9000).is_some(), "plenty of time left");
-        assert!(c.get("v", 720, 9701).is_none(), "inside the 5-minute margin: resolve again");
-        assert!(c.get("v", 480, 9000).is_none(), "a different quality is a different entry");
-        assert!(c.get("other", 720, 9000).is_none());
-        c.put("v", 720, &st("https://h/p?expire=10000", None));
+        let mk = |v: &str, a: &str| Resolved {
+            info: VideoInfo::default(),
+            choice: Choice { streams: Streams { video: v.into(), audio: Some(a.into()) }, video_id: "v".into(), audio_id: None, height: 1080, family: "h264".into() },
+        };
+        let pol_a = HwPolicy { allow: vec![("h264", 1080)], user_cap: 0 };
+        let pol_b = HwPolicy { allow: vec![("h264", 1080)], user_cap: 720 };
+        let (ka, kb) = (policy_key(&pol_a), policy_key(&pol_b));
+        assert_ne!(ka, kb, "different policies, different entries");
+        c.put("v", ka, &mk("https://h/p?expire=10000", "https://h/a?expire=20000"));
+        assert!(c.get("v", ka, 9000).is_some(), "plenty of time left");
+        assert!(c.get("v", ka, 9701).is_none(), "inside the 5-minute margin: resolve again");
+        assert!(c.get("v", kb, 9000).is_none(), "another policy misses");
+        c.put("v", ka, &mk("https://h/p?expire=20000", "https://h/a?expire=10000"));
+        assert!(c.get("v", ka, 9701).is_none(), "the earlier of the two expiries governs");
         c.forget("v");
-        assert!(c.get("v", 720, 0).is_none(), "forget drops every quality");
-    }
-
-    #[test]
-    fn urls_without_an_expiry_get_a_short_life() {
-        let c = ResolveCache::default();
-        c.put("v", 720, &Streams { video: "https://h/p".into(), audio: None });
-        assert!(c.get("v", 720, now_secs()).is_some());
-        assert!(c.get("v", 720, now_secs() + 3600).is_none(), "not cached forever");
-    }
-
-    #[test]
-    fn selector_asks_for_separate_video_and_audio_capped_by_height() {
-        let s = format_selector(480);
-        assert!(s.starts_with("bv*[height<=480][vcodec^=avc1]+ba[ext=m4a]"), "{s}");
-        assert!(s.ends_with("/b"), "falls back to any single file");
-        assert!(format_selector(0).contains("<=720"), "default cap");
-        assert!(format_selector(4000).contains("<=1080"), "never above 1080 for a muxed stream");
-    }
-
-    #[test]
-    fn stream_urls_are_parsed_video_first() {
-        let two = "https://v.example/video?expire=1\nhttps://a.example/audio?expire=2\n";
-        assert_eq!(parse_stream_urls(two), Some(Streams { video: "https://v.example/video?expire=1".into(), audio: Some("https://a.example/audio?expire=2".into()) }));
-        assert_eq!(parse_stream_urls("https://one/muxed\n").unwrap().audio, None);
-        assert_eq!(parse_stream_urls("WARNING: something\n"), None);
-        assert_eq!(parse_stream_urls(""), None);
-    }
-
-    #[test]
-    fn the_earlier_expiry_of_the_two_streams_governs_the_cache() {
-        let c = ResolveCache::default();
-        c.put("v", 720, &Streams { video: "https://v?expire=20000".into(), audio: Some("https://a?expire=10000".into()) });
-        assert!(c.get("v", 720, 9000).is_some());
-        assert!(c.get("v", 720, 9701).is_none(), "audio expires first, so the pair is stale");
+        assert!(c.get("v", ka, 0).is_none());
+        c.put("w", ka, &mk("https://h/p", "https://h/a"));
+        assert!(c.get("w", ka, now_secs()).is_some() && c.get("w", ka, now_secs() + 3600).is_none(), "no expiry in the URL: a short life, not forever");
     }
 
     #[test]
@@ -314,6 +701,6 @@ mod tests {
     #[test]
     fn a_non_youtube_item_cannot_make_a_plan() {
         let it = Item { id: "serverid".into(), ..Default::default() };
-        assert!(plan(&ResolveCache::default(), &it, &PlayOpts::default(), 720).is_err());
+        assert!(plan(&ResolveCache::default(), &it, &PlayOpts::default(), &HwPolicy { allow: vec![("h264", 1080)], user_cap: 0 }).is_err());
     }
 }

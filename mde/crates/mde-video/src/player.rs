@@ -30,6 +30,11 @@ const FLAGS: u32 = 0x1 | 0x2 | 0x4 | 0x10;
 pub struct Player {
     playbin: gst::Element,
     dynamics: Option<gst::Element>,
+    /// Two-source pipeline for services that serve video and audio separately (YouTube).
+    split: parking_lot::Mutex<Option<Split>>,
+    split_active: std::sync::atomic::AtomicBool,
+    /// Latest buffering percent per source: playback holds while ANY source is still filling.
+    buffers: parking_lot::Mutex<std::collections::HashMap<String, i32>>,
     buffering: std::sync::atomic::AtomicBool,
     /// Live stream: never pause to refill the buffer (a live source never reports 100%).
     live: std::sync::atomic::AtomicBool,
@@ -38,6 +43,18 @@ pub struct Player {
 /// Linear threshold/ratio for "night mode" (audiodynamic compressor).
 const NIGHT_THRESHOLD: f32 = 0.12;
 const NIGHT_RATIO: f32 = 0.25;
+
+struct Split {
+    pipeline: gst::Element,
+    /// Owns `volume` / `mute` for the two-source pipeline.
+    volume: gst::Element,
+    video_dec: gst::Element,
+    audio_dec: gst::Element,
+    dynamics: Option<gst::Element>,
+}
+
+/// A browser-like User-Agent: googlevideo rejects unfamiliar clients.
+const STREAM_UA: &str = "Mozilla/5.0 (X11; Linux x86_64; rv:128.0) Gecko/20100101 Firefox/128.0";
 
 /// Make hardware decoders (VA-API, NVDEC) win over software ones in decodebin.
 /// If one fails to start, decodebin falls back to the next candidate as usual.
@@ -72,7 +89,7 @@ impl Player {
             playbin.set_property("audio-sink", &a);
         }
         let dynamics = Self::build_audio_filter(&playbin);
-        Ok(Self { playbin, dynamics, buffering: Default::default(), live: Default::default() })
+        Ok(Self { playbin, dynamics, split: Default::default(), split_active: Default::default(), buffers: Default::default(), buffering: Default::default(), live: Default::default() })
     }
 
     /// Fake sinks: no window, no sound. For tests and headless benchmarking.
@@ -85,11 +102,11 @@ impl Player {
 
     /// `audioconvert ! nmeq ! audiodynamic ! audioconvert`. The EQ is the shared Music `nmeq`;
     /// the compressor is a pass-through until night mode is switched on.
-    fn build_audio_filter(playbin: &gst::Element) -> Option<gst::Element> {
+    fn make_audio_filter() -> Option<(gst::Bin, gst::Element)> {
         mde_media_core::eq::ensure_registered();
         let mk = |name: &str| gst::ElementFactory::make(name).build().ok();
         let (c1, eq, dynamics, c2) = (mk("audioconvert")?, mk("nmeq"), mk("audiodynamic")?, mk("audioconvert")?);
-        let bin = gst::Bin::with_name("nv-audio-filter");
+        let bin = gst::Bin::new();
         let mut chain = vec![c1];
         chain.extend(eq);
         chain.push(dynamics.clone());
@@ -100,15 +117,132 @@ impl Player {
         let src = gst::GhostPad::with_target(&chain.last()?.static_pad("src")?).ok()?;
         bin.add_pad(&sink).ok()?;
         bin.add_pad(&src).ok()?;
-        playbin.set_property("audio-filter", &bin);
         dynamics.set_property_from_str("mode", "compressor");
-        let p = Self { playbin: playbin.clone(), dynamics: Some(dynamics.clone()), buffering: Default::default(), live: Default::default() };
+        Some((bin, dynamics))
+    }
+
+    fn build_audio_filter(playbin: &gst::Element) -> Option<gst::Element> {
+        let (bin, dynamics) = Self::make_audio_filter()?;
+        playbin.set_property("audio-filter", &bin);
+        let p = Self { playbin: playbin.clone(), dynamics: Some(dynamics.clone()), split: Default::default(), split_active: Default::default(), buffers: Default::default(), buffering: Default::default(), live: Default::default() };
         p.set_night_mode(false);
         Some(dynamics)
     }
 
+    /// The pipeline that is currently in charge.
+    fn root(&self) -> gst::Element {
+        if self.split_active.load(std::sync::atomic::Ordering::Relaxed) {
+            if let Some(sp) = self.split.lock().as_ref() {
+                return sp.pipeline.clone();
+            }
+        }
+        self.playbin.clone()
+    }
+
+    /// The element that owns `volume` / `mute` for the active pipeline.
+    fn vol(&self) -> gst::Element {
+        if self.split_active.load(std::sync::atomic::Ordering::Relaxed) {
+            if let Some(sp) = self.split.lock().as_ref() {
+                return sp.volume.clone();
+            }
+        }
+        self.playbin.clone()
+    }
+
+    pub fn is_split(&self) -> bool {
+        self.split_active.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// Build the two-source pipeline once. It gets its own video sink (a second paintable), because a
+    /// sink element can only live in one pipeline. The chains are explicit (not `playsink`): video goes
+    /// through an optional `vapostproc` (downloads GPU frames) and `videoconvert`; audio through
+    /// `audioconvert ! audioresample ! <EQ/night bin> ! volume`.
+    pub fn enable_split(&self, video_sink: gst::Element, audio_sink: Option<gst::Element>) -> Result<()> {
+        use gst::prelude::*;
+        let pipeline = gst::Pipeline::with_name("nv-split");
+        let mk = |factory: &str| gst::ElementFactory::make(factory).build().with_context(|| format!("create {factory}"));
+
+        let make_dec = |name: &str| -> Result<gst::Element> {
+            let d = gst::ElementFactory::make("uridecodebin").name(name).build().context("create uridecodebin")?;
+            d.connect("source-setup", false, |values| {
+                if let Ok(src) = values[1].get::<gst::Element>() {
+                    if src.find_property("user-agent").is_some() {
+                        src.set_property("user-agent", STREAM_UA);
+                    }
+                }
+                None
+            });
+            Ok(d)
+        };
+        let (video_dec, audio_dec) = (make_dec("nv-vdec")?, make_dec("nv-adec")?);
+
+        // video chain
+        let mut vchain: Vec<gst::Element> = Vec::new();
+        if let Ok(va) = mk("vapostproc") {
+            vchain.push(va);
+        }
+        vchain.push(mk("videoconvert")?);
+        vchain.push(video_sink);
+
+        // audio chain
+        let volume = mk("volume")?;
+        let asink = match audio_sink {
+            Some(a) => a,
+            None => mk("autoaudiosink")?,
+        };
+        let (filter_bin, dynamics) = match Self::make_audio_filter() {
+            Some((b, d)) => (Some(b), Some(d)),
+            None => (None, None),
+        };
+        let mut achain: Vec<gst::Element> = vec![mk("audioconvert")?, mk("audioresample")?];
+        if let Some(b) = filter_bin {
+            achain.push(b.upcast());
+        }
+        achain.push(volume.clone());
+        achain.push(asink);
+
+        pipeline.add_many([&video_dec, &audio_dec])?;
+        pipeline.add_many(vchain.iter().chain(achain.iter()))?;
+        gst::Element::link_many(&vchain)?;
+        gst::Element::link_many(&achain)?;
+        let vpad = vchain[0].static_pad("sink").context("video chain has no input")?;
+        let apad = achain[0].static_pad("sink").context("audio chain has no input")?;
+
+        for dec in [&video_dec, &audio_dec] {
+            let (vp, ap) = (vpad.clone(), apad.clone());
+            dec.connect_pad_added(move |_, pad| {
+                let caps = pad.current_caps().unwrap_or_else(|| pad.query_caps(None));
+                let kind = caps.structure(0).map(|s| s.name().to_string()).unwrap_or_default();
+                let target = if kind.starts_with("video/") { &vp } else if kind.starts_with("audio/") { &ap } else { return };
+                // A new source replaces the old one: drop any stale link first.
+                if let Some(old) = target.peer() {
+                    let _ = old.unlink(target);
+                }
+                if let Err(e) = pad.link(target) {
+                    tracing::warn!("could not link a {kind} stream into the player: {e:?}");
+                }
+            });
+        }
+        *self.split.lock() = Some(Split { pipeline: pipeline.upcast(), volume, video_dec, audio_dec, dynamics });
+        Ok(())
+    }
+
+    /// Play a video-only URL together with an audio-only URL (needs `enable_split` first).
+    pub fn set_av_uris(&self, video: &str, audio: &str) -> Result<()> {
+        let _ = self.playbin.set_state(gst::State::Null);
+        let g = self.split.lock();
+        let sp = g.as_ref().context("the two-source pipeline is not enabled")?;
+        let _ = sp.pipeline.set_state(gst::State::Null);
+        sp.video_dec.set_property("uri", video);
+        sp.audio_dec.set_property("uri", audio);
+        drop(g);
+        self.buffers.lock().clear();
+        self.split_active.store(true, std::sync::atomic::Ordering::Relaxed);
+        Ok(())
+    }
+
     pub fn bus(&self) -> gst::Bus {
-        self.playbin.bus().expect("playbin has a bus")
+        self.root().bus().expect("the pipeline has a bus")
     }
 
     /// Mark the next stream as live (HLS channels): buffering messages then never pause playback.
@@ -121,31 +255,39 @@ impl Player {
     }
 
     pub fn set_uri(&self, uri: &str) {
+        if let Some(sp) = self.split.lock().as_ref() {
+            let _ = sp.pipeline.set_state(gst::State::Null);
+        }
+        self.split_active.store(false, std::sync::atomic::Ordering::Relaxed);
+        self.buffers.lock().clear();
         let _ = self.playbin.set_state(gst::State::Null);
         self.playbin.set_property("uri", uri);
     }
 
     /// Add an external subtitle file/URL (must be called before PLAYING).
     pub fn set_suburi(&self, uri: &str) {
+        if self.is_split() {
+            return;
+        }
         self.playbin.set_property("suburi", uri);
     }
 
     pub fn play(&self) -> Result<()> {
-        self.playbin.set_state(gst::State::Playing).context("play")?;
+        self.root().set_state(gst::State::Playing).context("play")?;
         Ok(())
     }
 
     pub fn pause(&self) -> Result<()> {
-        self.playbin.set_state(gst::State::Paused).context("pause")?;
+        self.root().set_state(gst::State::Paused).context("pause")?;
         Ok(())
     }
 
     pub fn stop(&self) {
-        let _ = self.playbin.set_state(gst::State::Null);
+        let _ = self.root().set_state(gst::State::Null);
     }
 
     pub fn state(&self) -> PlayState {
-        match self.playbin.current_state() {
+        match self.root().current_state() {
             gst::State::Playing => PlayState::Playing,
             gst::State::Paused => PlayState::Paused,
             _ => PlayState::Stopped,
@@ -153,50 +295,74 @@ impl Player {
     }
 
     pub fn position_secs(&self) -> f64 {
-        self.playbin.query_position::<gst::ClockTime>().map(|t| t.nseconds() as f64 / 1e9).unwrap_or(0.0)
+        if let Some(t) = self.root().query_position::<gst::ClockTime>() {
+            return t.nseconds() as f64 / 1e9;
+        }
+        // The two-source pipeline: the sinks may not answer, the decoders do. The slower one is "now".
+        self.split_query(|e| e.query_position::<gst::ClockTime>()).into_iter().fold(None, |a: Option<f64>, t| Some(a.map_or(t, |a| a.min(t)))).unwrap_or(0.0)
     }
 
     pub fn duration_secs(&self) -> Option<f64> {
-        self.playbin.query_duration::<gst::ClockTime>().map(|t| t.nseconds() as f64 / 1e9)
+        if let Some(t) = self.root().query_duration::<gst::ClockTime>() {
+            return Some(t.nseconds() as f64 / 1e9);
+        }
+        // Use the shorter of the two so playback never waits for a stream that has ended.
+        self.split_query(|e| e.query_duration::<gst::ClockTime>()).into_iter().fold(None, |a: Option<f64>, t| Some(a.map_or(t, |a| a.min(t))))
+    }
+
+    /// Ask each decoder of the two-source pipeline (empty when not in split mode).
+    fn split_query(&self, f: impl Fn(&gst::Element) -> Option<gst::ClockTime>) -> Vec<f64> {
+        if !self.is_split() {
+            return vec![];
+        }
+        let g = self.split.lock();
+        let Some(sp) = g.as_ref() else { return vec![] };
+        [&sp.video_dec, &sp.audio_dec].into_iter().filter_map(|e| f(e)).map(|t| t.nseconds() as f64 / 1e9).collect()
     }
 
     /// Accurate seek (lands on the requested frame, not the previous keyframe).
     pub fn seek_secs(&self, secs: f64) -> Result<()> {
         let t = gst::ClockTime::from_nseconds((secs.max(0.0) * 1e9) as u64);
-        self.playbin.seek_simple(gst::SeekFlags::FLUSH | gst::SeekFlags::ACCURATE, t).context("seek")?;
+        self.root().seek_simple(gst::SeekFlags::FLUSH | gst::SeekFlags::ACCURATE, t).context("seek")?;
         Ok(())
     }
 
     /// Change playback speed, pitch-corrected by `scaletempo` inside playbin.
     pub fn set_rate(&self, rate: f64) -> Result<()> {
-        let pos = self.playbin.query_position::<gst::ClockTime>().unwrap_or(gst::ClockTime::ZERO);
-        self.playbin
+        let pos = self.root().query_position::<gst::ClockTime>().unwrap_or(gst::ClockTime::ZERO);
+        self.root()
             .seek(rate, gst::SeekFlags::FLUSH | gst::SeekFlags::ACCURATE, gst::SeekType::Set, pos, gst::SeekType::None, gst::ClockTime::NONE)
             .context("set rate")?;
         Ok(())
     }
 
     pub fn set_volume(&self, v: f64) {
-        self.playbin.set_property("volume", v.clamp(0.0, 2.0));
+        self.vol().set_property("volume", v.clamp(0.0, 2.0));
     }
 
     pub fn volume(&self) -> f64 {
-        self.playbin.property::<f64>("volume")
+        self.vol().property::<f64>("volume")
     }
 
     pub fn set_mute(&self, m: bool) {
-        self.playbin.set_property("mute", m);
+        self.vol().set_property("mute", m);
     }
 
     pub fn is_muted(&self) -> bool {
-        self.playbin.property::<bool>("mute")
+        self.vol().property::<bool>("mute")
     }
 
     /// Night mode: compress loud passages so dialogue stays audible at low volume.
     pub fn set_night_mode(&self, on: bool) {
-        if let Some(d) = &self.dynamics {
+        let apply = |d: &gst::Element| {
             d.set_property("threshold", if on { NIGHT_THRESHOLD } else { 0.0f32 });
             d.set_property("ratio", if on { NIGHT_RATIO } else { 1.0f32 });
+        };
+        if let Some(d) = &self.dynamics {
+            apply(d);
+        }
+        if let Some(d) = self.split.lock().as_ref().and_then(|s| s.dynamics.as_ref()) {
+            apply(d);
         }
     }
 
@@ -205,15 +371,24 @@ impl Player {
     }
 
     pub fn n_audio(&self) -> i32 {
+        if self.is_split() {
+            return 1;
+        }
         self.playbin.property::<i32>("n-audio")
     }
 
     pub fn n_text(&self) -> i32 {
+        if self.is_split() {
+            return 0;
+        }
         self.playbin.property::<i32>("n-text")
     }
 
     /// Index of the active subtitle stream, or `None` when subtitles are off.
     pub fn current_text_index(&self) -> Option<i32> {
+        if self.is_split() {
+            return None;
+        }
         let flags = self.playbin.property_value("flags");
         let on = glib_flags_value(&flags).map(|f| f & 0x4 != 0).unwrap_or(true);
         let i = self.playbin.property::<i32>("current-text");
@@ -225,11 +400,17 @@ impl Player {
     }
 
     pub fn select_audio(&self, i: i32) {
+        if self.is_split() {
+            return;
+        }
         self.playbin.set_property("current-audio", i);
     }
 
     /// `None` turns subtitles off.
     pub fn select_text(&self, i: Option<i32>) {
+        if self.is_split() {
+            return;
+        }
         let flags = self.playbin.property_value("flags");
         let cur: u32 = flags.get::<u32>().ok().or_else(|| glib_flags_value(&flags)).unwrap_or(FLAGS);
         let want = if i.is_some() { cur | 0x4 } else { cur & !0x4 };
@@ -242,7 +423,7 @@ impl Player {
     /// Names of the elements in the pipeline (for the stats overlay / HW-decode detection).
     pub fn element_names(&self) -> Vec<String> {
         let mut out = Vec::new();
-        if let Some(bin) = self.playbin.downcast_ref::<gst::Bin>() {
+        if let Some(bin) = self.root().downcast_ref::<gst::Bin>() {
             let mut it = bin.iterate_recurse();
             while let Ok(Some(e)) = it.next() {
                 if let Some(f) = e.factory() {
@@ -268,15 +449,22 @@ impl Player {
                 M::Eos(_) => out.push(PlayerEvent::Eos),
                 M::Error(e) => out.push(PlayerEvent::Error(format!("{} ({})", e.error(), e.debug().unwrap_or_default()))),
                 M::Buffering(b) => {
-                    let p = b.percent();
+                    // Two sources each report their own fill level: hold until ALL are full.
+                    let key = msg.src().map(|x| x.name().to_string()).unwrap_or_default();
+                    let p = {
+                        let mut m = self.buffers.lock();
+                        m.insert(key, b.percent());
+                        m.values().copied().min().unwrap_or(100)
+                    };
                     self.buffering.store(p < 100, std::sync::atomic::Ordering::Relaxed);
                     // Hold playback while the buffer refills, resume at 100%. Not for live streams.
-                    if !self.is_live() && self.playbin.current_state() != gst::State::Null {
-                        let _ = self.playbin.set_state(if p < 100 { gst::State::Paused } else { gst::State::Playing });
+                    let root = self.root();
+                    if !self.is_live() && root.current_state() != gst::State::Null {
+                        let _ = root.set_state(if p < 100 { gst::State::Paused } else { gst::State::Playing });
                     }
                     out.push(PlayerEvent::Buffering(p));
                 }
-                M::StateChanged(s) if msg.src().map(|x| x == self.playbin.upcast_ref::<gst::Object>()).unwrap_or(false) => {
+                M::StateChanged(s) if msg.src().map(|x| x == self.root().upcast_ref::<gst::Object>()).unwrap_or(false) => {
                     out.push(PlayerEvent::State(match s.current() {
                         gst::State::Playing => PlayState::Playing,
                         gst::State::Paused => PlayState::Paused,
@@ -298,6 +486,9 @@ impl Player {
 
 impl Drop for Player {
     fn drop(&mut self) {
+        if let Some(sp) = self.split.lock().as_ref() {
+            let _ = sp.pipeline.set_state(gst::State::Null);
+        }
         let _ = self.playbin.set_state(gst::State::Null);
     }
 }
@@ -360,6 +551,71 @@ mod tests {
         p.play().unwrap();
         assert!(wait_for(&p, |e| e.contains(&PlayerEvent::Eos), 10), "reaches EOS");
         assert!(p.position_secs() >= 2.5, "position after EOS: {}", p.position_secs());
+    }
+
+    /// Video-only and audio-only files, like the separate streams YouTube serves.
+    fn split_files(dir: &std::path::Path) -> Option<(std::path::PathBuf, std::path::PathBuf)> {
+        let (v, a) = (dir.join("v.mp4"), dir.join("a.m4a"));
+        let ok = |args: &[&str]| Command::new("ffmpeg").args(["-v", "error", "-y"]).args(args).status().map(|s| s.success()).unwrap_or(false);
+        let v_ok = ok(&["-f", "lavfi", "-i", "testsrc=size=320x180:rate=25:duration=4", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-an", v.to_str()?]);
+        let a_ok = ok(&["-f", "lavfi", "-i", "sine=frequency=440:duration=4", "-c:a", "aac", "-vn", a.to_str()?]);
+        (v_ok && a_ok).then_some((v, a))
+    }
+
+    fn headless_split() -> Player {
+        let p = Player::headless().unwrap();
+        let v = gst::ElementFactory::make("fakesink").property("sync", true).build().unwrap();
+        let a = gst::ElementFactory::make("fakesink").property("sync", true).build().unwrap();
+        p.enable_split(v, Some(a)).unwrap();
+        p
+    }
+
+    #[test]
+    fn two_separate_streams_play_together_to_eos_with_seek() {
+        let d = tempfile::tempdir().unwrap();
+        let Some((v, a)) = split_files(d.path()) else { return eprintln!("skipped: no ffmpeg") };
+        let p = headless_split();
+        p.set_av_uris(&format!("file://{}", v.display()), &format!("file://{}", a.display())).unwrap();
+        assert!(p.is_split());
+        p.pause().unwrap();
+        assert!(wait_for(&p, |e| e.contains(&PlayerEvent::State(PlayState::Paused)), 10), "prerolls both sources");
+        let dur = p.duration_secs().expect("duration");
+        assert!((dur - 4.0).abs() < 0.4, "duration {dur}");
+        p.seek_secs(2.0).unwrap();
+        wait_for(&p, |_| false, 1);
+        p.play().unwrap();
+        assert!(wait_for(&p, |e| e.contains(&PlayerEvent::Eos), 12), "reaches EOS (needs both streams linked)");
+        let names = p.element_names();
+        assert!(names.iter().filter(|n| *n == "uridecodebin").count() == 2 && names.iter().any(|n| n == "volume"), "two sources and a volume stage: {names:?}");
+        assert!(p.volume() > 0.0);
+        p.set_volume(0.5);
+        assert!((p.volume() - 0.5).abs() < 1e-6, "volume reaches the active pipeline's playsink");
+    }
+
+    #[test]
+    fn switching_between_single_and_split_pipelines_works_both_ways() {
+        let d = tempfile::tempdir().unwrap();
+        let Some((v, a)) = split_files(d.path()) else { return eprintln!("skipped: no ffmpeg") };
+        let Some(mux) = sample(d.path()) else { return };
+        let p = headless_split();
+        p.set_av_uris(&format!("file://{}", v.display()), &format!("file://{}", a.display())).unwrap();
+        p.pause().unwrap();
+        assert!(wait_for(&p, |e| e.contains(&PlayerEvent::State(PlayState::Paused)), 10));
+        // Back to a normal single file: must work and report as not split.
+        p.set_uri(&format!("file://{}", mux.display()));
+        assert!(!p.is_split());
+        p.pause().unwrap();
+        assert!(wait_for(&p, |e| e.contains(&PlayerEvent::State(PlayState::Paused)), 10), "playbin works again");
+        p.play().unwrap();
+        assert!(wait_for(&p, |e| e.contains(&PlayerEvent::Eos), 10));
+    }
+
+    #[test]
+    fn split_without_enabling_is_a_clear_error() {
+        let p = Player::headless().unwrap();
+        let err = p.set_av_uris("file:///a", "file:///b").unwrap_err();
+        assert!(format!("{err}").contains("not enabled"));
+        assert!(!p.is_split(), "a failed switch must not leave the player pointing at nothing");
     }
 
     #[test]
