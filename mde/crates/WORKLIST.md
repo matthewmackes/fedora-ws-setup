@@ -3140,7 +3140,7 @@ Opened **2026-11-28** from the request to build a "Video Neighbourhood Applicati
 #### W763 — CEC / IR remote input (Stretch)
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | verify — 2026-11-28, partial. `ir.rs`: opens only remote-looking kernel input devices (CEC adapters, IR receivers, MCE/Flirc; never keyboards or mice) from `/proc/bus/input/devices`, decodes key events, and maps remote keys; in the player they control play/pause, seek, volume, next/previous, stop/back, subtitles; elsewhere arrows move focus, OK activates, Back goes up. 4 unit tests. **No remote hardware here, so the app side was never driven by a real remote**; libcec (`cec-rs`) for announcing as a playback device / powering the TV, a key-learning screen, and auto-entering TV mode on detection are not built |
 | **Depends** | W744 |
 | **Do** | `cec/`: an optional runtime dependency on `libcec` via `cec-rs` (feature `cec`). Map CEC user-control codes (Select, Up/Down/Left/Right, Exit/Back, Play, Pause, Stop, Rewind, FastForward, Skip-forward/back, numbers) to app actions; announce as a playback device; optionally power the TV on and switch input on play. IR: read evdev key events from LIRC/kernel `rc` devices (`KEY_PLAY`, `KEY_OK`, arrows, `KEY_BACK`…), only devices whose name matches a configurable pattern (never keyboards). Detecting either switches into TV mode (W744). With no hardware this is a silent no-op. Settings → Remote shows detected devices and a key-learning screen. |
 | **Accept** | With a Pulse-Eight adapter or an HDMI-CEC capable GPU, the TV remote navigates the UI and controls playback. Without hardware, no errors in logs beyond one info line. |

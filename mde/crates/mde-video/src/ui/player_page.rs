@@ -353,6 +353,49 @@ impl PlayerView {
     }
 }
 
+/// A key from an IR / CEC remote. In the player it controls playback; elsewhere it moves focus, activates
+/// the focused item, or goes back.
+pub fn handle_remote_key(app: &Rc<App>, key: nv::ir::RemoteKey) {
+    use nv::ir::RemoteKey as K;
+    let view = app.player_view.borrow().clone();
+    let in_player = view.as_ref().is_some_and(|v| app.nav.visible_page().as_ref() == Some(&v.page));
+    if in_player {
+        let v = view.unwrap();
+        v.last_motion.set(now_ms());
+        v.set_controls_visible(true);
+        match key {
+            K::Play | K::Pause | K::PlayPause | K::Select => toggle_play(app),
+            K::Left | K::Rewind => seek_by(app, -10.0),
+            K::Right | K::FastForward => seek_by(app, 30.0),
+            K::Up => app.player.set_volume(app.player.volume() + 0.05),
+            K::Down => app.player.set_volume(app.player.volume() - 0.05),
+            K::Next => play_adjacent(app, 1),
+            K::Previous => play_adjacent(app, -1),
+            K::Stop | K::Back => leave(app, &v),
+            K::Menu => cycle_subtitles(app, &v),
+        }
+        return;
+    }
+    let dir = |d: gtk::DirectionType| {
+        app.window.child_focus(d);
+    };
+    match key {
+        K::Up => dir(gtk::DirectionType::Up),
+        K::Down => dir(gtk::DirectionType::Down),
+        K::Left => dir(gtk::DirectionType::Left),
+        K::Right => dir(gtk::DirectionType::Right),
+        K::Select | K::Play | K::PlayPause => {
+            if let Some(f) = gtk::prelude::GtkWindowExt::focus(&app.window) {
+                f.activate();
+            }
+        }
+        K::Back | K::Stop => {
+            app.nav.pop();
+        }
+        _ => {}
+    }
+}
+
 fn current_segment(p: &Playback, pos: f64) -> Option<Segment> {
     p.segments.iter().copied().find(|s| !matches!(s.kind, SegmentKind::Commercial | SegmentKind::Preview) && pos >= s.start_secs && pos < s.end_secs - 1.0)
 }

@@ -209,6 +209,18 @@ fn build(app: &adw::Application) {
     });
 
     remote::start(&state);
+    // IR / CEC remotes: only devices that look like remotes are opened; none is fine.
+    let (ir_tx, ir_rx) = std::sync::mpsc::channel();
+    if nv::ir::start(ir_tx) > 0 {
+        tracing::info!("remote control input enabled");
+        let app_ir = state.clone();
+        glib::timeout_add_local(std::time::Duration::from_millis(80), move || {
+            while let Ok(k) = ir_rx.try_recv() {
+                player_page::handle_remote_key(&app_ir, k);
+            }
+            glib::ControlFlow::Continue
+        });
+    }
     servers::push_servers(&state);
     window.present();
 }
