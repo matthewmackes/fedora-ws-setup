@@ -1,0 +1,40 @@
+[package]
+name = "mde-media-core"
+version.workspace = true
+edition.workspace = true
+license = "AGPL-3.0-or-later"
+description = "Shared, UI-free media plumbing for Neighbourhood Music and Neighbourhood Video"
+authors.workspace = true
+
+[features]
+default = []
+# MPRIS2 over D-Bus (zbus).
+mpris = ["dep:zbus", "dep:zvariant", "dep:tokio"]
+# GStreamer-dependent code (nmeq EQ element).
+gst = ["dep:gstreamer", "dep:gstreamer-base", "dep:gstreamer-audio", "dep:glib"]
+
+[dependencies]
+anyhow = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+dirs = { workspace = true }
+ureq = { version = "2", features = ["json"] }
+rusqlite = { version = "0.32", features = ["bundled"] }
+parking_lot = "0.12"
+glib = { version = "0.20", optional = true }
+tracing = "0.1"
+zbus = { version = "5", optional = true }
+zvariant = { version = "5", optional = true }
+tokio = { version = "1", features = ["rt", "time"], optional = true }
+url = "2"
+urlencoding = "2"
+md-5 = "0.10"
+hex = "0.4"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "gif", "webp"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
+gstreamer = { version = "0.23", optional = true }
+gstreamer-base = { version = "0.23", optional = true }
+gstreamer-audio = { version = "0.23", optional = true }
+
+[dev-dependencies]
+tempfile = "3"

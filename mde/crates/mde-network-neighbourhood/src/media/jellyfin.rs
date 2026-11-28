@@ -3,6 +3,7 @@
 use super::views::Entry;
 use crate::place::Place;
 use anyhow::{bail, Context, Result};
+use mde_media_core::jellyfin::{Client, ClientInfo};
 use serde_json::Value;
 
 /// Saved Jellyfin session: the access token from the first successful login.
@@ -145,25 +146,18 @@ pub fn person_meta(c: &Conn, item_id: &str) -> Result<super::meta::Meta> {
 }
 
 /// POST /Users/AuthenticateByName → (access token, user id).
-fn login(base: &str, user: &str, password: &str) -> Result<(String, String)> {
-    let resp = ureq::post(&format!("{base}/Users/AuthenticateByName"))
-        .timeout(std::time::Duration::from_secs(20))
-        .set("X-Emby-Authorization", &client_header(""))
-        .send_json(serde_json::json!({ "Username": user, "Pw": password }))
-        .context("Jellyfin login failed")?;
-    let v: Value = resp.into_json()?;
-    let token = v.get("AccessToken").and_then(|t| t.as_str());
-    let uid = v.pointer("/User/Id").and_then(|t| t.as_str());
-    match (token, uid) {
-        (Some(t), Some(u)) => Ok((t.to_string(), u.to_string())),
-        _ => bail!("Jellyfin login failed: unexpected reply"),
-    }
+/// How this app identifies itself to Jellyfin.
+fn client_for(token: &str, user: &str) -> Client {
+    let info = ClientInfo::new("NetworkNeighbourhood", "mde-nethood");
+    let c = Client::new("", info).with_user_hint(user);
+    if token.is_empty() { c } else { c.with_session(token, "") }
 }
 
-fn client_header(user: &str) -> String {
-    format!(
-        "MediaBrowser Client=\"NetworkNeighbourhood\", Device=\"MDE\", DeviceId=\"mde-nethood\", Version=\"2026.0\", UserId=\"{user}\""
-    )
+fn login(base: &str, user: &str, password: &str) -> Result<(String, String)> {
+    let mut c = Client::new(base, ClientInfo::new("NetworkNeighbourhood", "mde-nethood"))
+        .with_user_hint("");
+    let auth = c.authenticate_by_name(user, password).context("Jellyfin login failed")?;
+    Ok((auth.token, auth.user_id))
 }
 
 /// `token` is the login access token (or API key); it rides in the URL as `api_key`
@@ -216,16 +210,7 @@ fn base_url(place: &Place) -> String {
 }
 
 fn get_json(url: &str, token: &str, user: &str) -> Result<Value> {
-    let mut req = ureq::get(url)
-        .timeout(std::time::Duration::from_secs(20))
-        .set("X-Emby-Authorization", &client_header(user));
-    if !token.is_empty() {
-        req = req
-            .set("X-Emby-Token", token)
-            .set("Authorization", &format!("MediaBrowser Token=\"{token}\""));
-    }
-    let resp = req.call().context("Jellyfin request failed")?;
-    Ok(resp.into_json()?)
+    client_for(token, user).get_url(url).context("Jellyfin request failed")
 }
 
 #[cfg(test)]
@@ -242,6 +227,14 @@ mod tests {
         assert_eq!((e.title.as_str(), e.genre.as_str(), e.ext.as_str(), e.size), ("Alien", "Horror", "mkv", 1234));
         assert_eq!(e.url, "http://h:8096/Items/abc/Download?api_key=tok");
         assert!(e.added > 0);
+    }
+
+    #[test]
+    fn auth_failure_text_still_classifies_as_a_credentials_problem() {
+        // diagnose() matches on this wording; the shared client must keep it.
+        let err = anyhow::Error::new(mde_media_core::jellyfin::Error::Unauthorized).context("Jellyfin request failed");
+        let kind = crate::diagnose::classify(&format!("{err:#}")).kind;
+        assert_eq!(kind, crate::diagnose::ErrorKind::Auth);
     }
 
     #[test]

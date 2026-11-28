@@ -73,6 +73,7 @@ pub fn connect(server: &ServerTarget) -> Result<Arc<dyn MediaBackend>> {
         BackendKind::Jellyfin => Ok(Arc::new(jellyfin::JellyfinBackend::connect(server)?)),
         BackendKind::Subsonic => Ok(Arc::new(subsonic::SubsonicBackend::connect(server)?)),
         BackendKind::YoutubeMusic => youtube_music::as_arc(),
+        BackendKind::Dlna => anyhow::bail!("DLNA servers are only supported by Neighbourhood Video"),
     }
 }
 

@@ -18,10 +18,20 @@ pub struct ResolvedStream {
     pub needs_android_ua: bool,
 }
 
+static LOCAL_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+/// Directory holding an app-managed `yt-dlp` that is preferred over the system one
+/// (set once at startup by each app; later calls are ignored).
+pub fn set_local_dir(dir: PathBuf) {
+    let _ = LOCAL_DIR.set(dir);
+}
+
 fn ytdlp_bin() -> PathBuf {
-    let local = crate::ytm::repair_dir().join("yt-dlp");
-    if local.exists() {
-        return local;
+    if let Some(dir) = LOCAL_DIR.get() {
+        let local = dir.join("yt-dlp");
+        if local.exists() {
+            return local;
+        }
     }
     PathBuf::from("yt-dlp")
 }
@@ -151,7 +161,7 @@ pub fn native_probe_accepted(url: &str, probe_ok: bool) -> bool {
     probe_ok && !url.is_empty()
 }
 
-pub(crate) fn url_is_playable(url: &str, android_ua: bool) -> bool {
+pub fn url_is_playable(url: &str, android_ua: bool) -> bool {
     let mut req = ureq::get(url).set("Range", "bytes=0-2047");
     if android_ua {
         req = req.set("User-Agent", ANDROID_YT_UA);

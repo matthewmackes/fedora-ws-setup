@@ -102,11 +102,7 @@ pub fn list_servers() -> Result<Vec<ServerTarget>> {
                 "audio" | "airsonic" | "navidrome" => BackendKind::Subsonic,
                 _ => continue,
             };
-            let default_port = match kind {
-                BackendKind::Jellyfin => 8096,
-                BackendKind::Subsonic => 4040,
-                BackendKind::YoutubeMusic => 443,
-            };
+            let default_port = kind.default_port();
             out.push(ServerTarget {
                 id: p.id.clone(),
                 name: p.name.clone(),

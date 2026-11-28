@@ -18,6 +18,7 @@ members = [
     "mde-files",
     "mde-setup-ui",
     "smithay-drm-extras",
+    "mde-media-core",
     "mde-music",
     "mde-network-neighbourhood",
 ]

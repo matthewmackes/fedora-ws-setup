@@ -1,113 +1,41 @@
 use super::MediaBackend;
 use crate::model::*;
 use anyhow::{bail, Context, Result};
+use mde_media_core::jellyfin::{Client, ClientInfo};
 use serde_json::{json, Value};
+use std::time::Duration;
 pub struct JellyfinBackend {
     name: String,
-    base: String,
-    user_id: String,
-    token: String,
-    device_id: String,
+    client: Client,
 }
 
 impl JellyfinBackend {
     pub fn connect(server: &ServerTarget) -> Result<Self> {
-        let base = crate::urlfix::normalize_http_url(&server.base_url);
         let device_id = format!("mde-music-{}", hostname::get().unwrap_or_default().to_string_lossy());
-        let mut be = Self {
-            name: server.name.clone(),
-            base: base.clone(),
-            user_id: String::new(),
-            token: server.password.clone(),
-            device_id,
-        };
+        let mut client = Client::new(&server.base_url, ClientInfo::new("NeighbourhoodMusic", &device_id))
+            .timeout(Duration::from_secs(30));
 
-        // If password looks like an API token, try Users/Me; else authenticate by name/password.
-        if !server.password.is_empty() && server.username.is_empty() {
-            be.token = server.password.clone();
-            if let Ok(me) = be.get("/Users/Me") {
-                be.user_id = me.get("Id").and_then(|v| v.as_str()).unwrap_or("").into();
-            }
+        // A password with no username is an API token: try it, else sign in by name/password.
+        let is_token_only = !server.password.is_empty() && server.username.is_empty();
+        let token_ok = is_token_only
+            && client.use_api_key(&server.password).is_ok()
+            && !client.user_id().is_empty();
+        if !token_ok {
+            client.authenticate_by_name(&server.username, &server.password)?;
         }
-        if be.user_id.is_empty() {
-            be.authenticate(&server.username, &server.password)?;
-        }
-        Ok(be)
-    }
-
-    fn auth_header(&self) -> String {
-        format!(
-            "MediaBrowser Client=\"NeighbourhoodMusic\", Device=\"MDE\", DeviceId=\"{}\", Version=\"2026.0\", Token=\"{}\"",
-            self.device_id, self.token
-        )
+        Ok(Self { name: server.name.clone(), client })
     }
 
     fn get(&self, path: &str) -> Result<Value> {
-        let url = format!("{}{path}", self.base);
-        let resp = ureq::get(&url)
-            .set("Authorization", &self.auth_header())
-            .set("X-Emby-Token", &self.token)
-            .call()
-            .with_context(|| format!("GET {path}"))?;
-        Ok(resp.into_json()?)
+        self.client.get(path)
     }
 
     fn post_json(&self, path: &str, body: Value) -> Result<Value> {
-        let url = format!("{}{path}", self.base);
-        let resp = ureq::post(&url)
-            .set("Authorization", &self.auth_header())
-            .set("X-Emby-Token", &self.token)
-            .set("Content-Type", "application/json")
-            .send_json(body)
-            .with_context(|| format!("POST {path}"))?;
-        if resp.content_type().contains("json") {
-            Ok(resp.into_json().unwrap_or(Value::Null))
-        } else {
-            Ok(Value::Null)
-        }
+        self.client.post_json(path, body)
     }
 
     fn post_empty(&self, path: &str) -> Result<()> {
-        let url = format!("{}{path}", self.base);
-        ureq::post(&url)
-            .set("Authorization", &self.auth_header())
-            .set("X-Emby-Token", &self.token)
-            .call()
-            .with_context(|| format!("POST {path}"))?;
-        Ok(())
-    }
-
-    fn authenticate(&mut self, username: &str, password: &str) -> Result<()> {
-        let url = format!("{}/Users/AuthenticateByName", self.base);
-        let resp = ureq::post(&url)
-            .set(
-                "Authorization",
-                &format!(
-                    "MediaBrowser Client=\"NeighbourhoodMusic\", Device=\"MDE\", DeviceId=\"{}\", Version=\"2026.0\"",
-                    self.device_id
-                ),
-            )
-            .set("Content-Type", "application/json")
-            .send_json(json!({
-                "Username": username,
-                "Pw": password,
-            }))
-            .context("jellyfin auth")?;
-        let v: Value = resp.into_json()?;
-        self.token = v
-            .get("AccessToken")
-            .and_then(|t| t.as_str())
-            .unwrap_or("")
-            .to_string();
-        self.user_id = v
-            .pointer("/User/Id")
-            .and_then(|t| t.as_str())
-            .unwrap_or("")
-            .to_string();
-        if self.token.is_empty() || self.user_id.is_empty() {
-            bail!("Jellyfin authentication failed");
-        }
-        Ok(())
+        self.client.post_empty(path)
     }
 
     fn cover(&self, id: &str) -> Option<String> {
@@ -116,21 +44,21 @@ impl JellyfinBackend {
         }
         Some(format!(
             "{}/Items/{id}/Images/Primary?api_key={}&maxHeight=400",
-            self.base, self.token
+            self.client.base(), self.client.token()
         ))
     }
 
     fn stream_direct(&self, id: &str) -> String {
         format!(
             "{}/Audio/{id}/stream?static=true&api_key={}",
-            self.base, self.token
+            self.client.base(), self.client.token()
         )
     }
 
     fn stream_transcode(&self, id: &str) -> String {
         format!(
             "{}/Audio/{id}/universal?UserId={}&DeviceId={}&MaxStreamingBitrate=192000&Container=mp3&TranscodingContainer=mp3&api_key={}",
-            self.base, self.user_id, self.device_id, self.token
+            self.client.base(), self.client.user_id(), self.client.device_id(), self.client.token()
         )
     }
 
@@ -227,46 +155,12 @@ impl JellyfinBackend {
     }
 
     fn items(&self, query: &str) -> Result<Vec<Value>> {
-        let path = format!("/Users/{}/Items?{query}", self.user_id);
-        let v = self.get(&path)?;
-        Ok(v.get("Items")
-            .and_then(|i| i.as_array())
-            .cloned()
-            .unwrap_or_default())
+        self.client.items(query)
     }
 
     /// Walk `StartIndex` until `TotalRecordCount` is covered.
     fn items_paged(&self, query: &str) -> Result<Vec<Value>> {
-        const PAGE: u64 = 200;
-        let mut start = 0u64;
-        let mut out = Vec::new();
-        loop {
-            let sep = if query.is_empty() { "" } else { "&" };
-            let path = format!(
-                "/Users/{}/Items?{query}{sep}Limit={PAGE}&StartIndex={start}",
-                self.user_id
-            );
-            let v = self.get(&path)?;
-            let batch = v
-                .get("Items")
-                .and_then(|i| i.as_array())
-                .cloned()
-                .unwrap_or_default();
-            let n = batch.len() as u64;
-            let total = v.get("TotalRecordCount").and_then(|t| t.as_u64());
-            out.extend(batch);
-            if n == 0 {
-                break;
-            }
-            start += n;
-            if total.is_some_and(|total| start >= total) || (total.is_none() && n < PAGE) {
-                break;
-            }
-            if start > 100_000 {
-                break;
-            }
-        }
-        Ok(out)
+        self.client.items_paged(query)
     }
 }
 
@@ -407,7 +301,7 @@ impl MediaBackend for JellyfinBackend {
     fn album_tracks(&self, album_id: &str) -> Result<Vec<Track>> {
         let path = format!(
             "/Users/{}/Items?ParentId={album_id}&IncludeItemTypes=Audio&SortBy=IndexNumber",
-            self.user_id
+            self.client.user_id()
         );
         let v = self.get(&path)?;
         Ok(v.get("Items")
@@ -441,7 +335,7 @@ impl MediaBackend for JellyfinBackend {
     }
 
     fn playlist_tracks(&self, playlist_id: &str) -> Result<Vec<Track>> {
-        let path = format!("/Playlists/{playlist_id}/Items?UserId={}", self.user_id);
+        let path = format!("/Playlists/{playlist_id}/Items?UserId={}", self.client.user_id());
         let v = self.get(&path)?;
         Ok(v.get("Items")
             .and_then(|i| i.as_array())
@@ -454,7 +348,7 @@ impl MediaBackend for JellyfinBackend {
 
     fn create_playlist(&self, name: &str) -> Result<Playlist> {
         let v = self.post_json(
-            &format!("/Playlists?Name={}&UserId={}", urlencoding::encode(name), self.user_id),
+            &format!("/Playlists?Name={}&UserId={}", urlencoding::encode(name), self.client.user_id()),
             json!({}),
         )?;
         let id = v.get("Id").and_then(|x| x.as_str()).unwrap_or("").to_string();
@@ -471,22 +365,17 @@ impl MediaBackend for JellyfinBackend {
         let ids = track_ids.join(",");
         self.post_empty(&format!(
             "/Playlists/{playlist_id}/Items?Ids={ids}&UserId={}",
-            self.user_id
+            self.client.user_id()
         ))?;
         Ok(())
     }
 
     fn delete_playlist(&self, playlist_id: &str) -> Result<()> {
-        let url = format!("{}/Items/{playlist_id}", self.base);
-        ureq::request("DELETE", &url)
-            .set("Authorization", &self.auth_header())
-            .set("X-Emby-Token", &self.token)
-            .call()?;
-        Ok(())
+        self.client.delete(&format!("/Items/{playlist_id}"))
     }
 
     fn similar_tracks(&self, track_id: &str) -> Result<Vec<Track>> {
-        let path = format!("/Items/{track_id}/Similar?Limit=50&UserId={}", self.user_id);
+        let path = format!("/Items/{track_id}/Similar?Limit=50&UserId={}", self.client.user_id());
         let v = self.get(&path)?;
         Ok(v.get("Items")
             .and_then(|i| i.as_array())
@@ -500,7 +389,7 @@ impl MediaBackend for JellyfinBackend {
     fn instant_mix(&self, item_id: &str) -> Result<Vec<Track>> {
         let path = format!(
             "/Items/{item_id}/InstantMix?UserId={}&Limit=50",
-            self.user_id
+            self.client.user_id()
         );
         let v = self.get(&path)?;
         Ok(v.get("Items")
@@ -599,7 +488,7 @@ impl MediaBackend for JellyfinBackend {
             }
         }
         // Prefer dedicated podcast library via views
-        if let Ok(views) = self.get(&format!("/Users/{}/Views", self.user_id)) {
+        if let Ok(views) = self.get(&format!("/Users/{}/Views", self.client.user_id())) {
             if let Some(arr) = views.get("Items").and_then(|i| i.as_array()) {
                 for v in arr {
                     let ct = v.get("CollectionType").and_then(|x| x.as_str()).unwrap_or("");
@@ -649,7 +538,7 @@ impl MediaBackend for JellyfinBackend {
 
     fn refresh_podcasts(&self) -> Result<()> {
         let mut refreshed = 0u32;
-        if let Ok(views) = self.get(&format!("/Users/{}/Views", self.user_id)) {
+        if let Ok(views) = self.get(&format!("/Users/{}/Views", self.client.user_id())) {
             if let Some(arr) = views.get("Items").and_then(|items| items.as_array()) {
                 for view in arr {
                     let kind = view
@@ -693,7 +582,7 @@ impl MediaBackend for JellyfinBackend {
                             name: ch.get("Name").and_then(|v| v.as_str()).unwrap_or("Radio").into(),
                             stream_url: format!(
                                 "{}/LiveTv/LiveStreamFiles/{id}/stream.ts?api_key={}",
-                                self.base, self.token
+                                self.client.base(), self.client.token()
                             ),
                             homepage: None,
                             id,
@@ -750,7 +639,7 @@ impl MediaBackend for JellyfinBackend {
         if submission {
             self.post_empty(&format!(
                 "/Users/{}/PlayedItems/{track_id}",
-                self.user_id
+                self.client.user_id()
             ))?;
         } else {
             let _ = track_id;
@@ -762,17 +651,13 @@ impl MediaBackend for JellyfinBackend {
         if liked {
             self.post_empty(&format!(
                 "/Users/{}/FavoriteItems/{track_id}",
-                self.user_id
+                self.client.user_id()
             ))?;
         } else {
-            let url = format!(
-                "{}/Users/{}/FavoriteItems/{track_id}",
-                self.base, self.user_id
-            );
-            ureq::request("DELETE", &url)
-                .set("Authorization", &self.auth_header())
-                .set("X-Emby-Token", &self.token)
-                .call()?;
+            self.client.delete(&format!(
+                "/Users/{}/FavoriteItems/{track_id}",
+                self.client.user_id()
+            ))?;
         }
         Ok(())
     }

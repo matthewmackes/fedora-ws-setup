@@ -1,41 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum BackendKind {
-    Jellyfin,
-    Subsonic,
-    YoutubeMusic,
-}
-
-impl SourceKind {
-    pub fn badge(self) -> &'static str {
-        match self {
-            Self::Server => "LIB",
-            Self::YoutubeMusic => "YT",
-            Self::Local => "LOC",
-            Self::Merged => "MIX",
-        }
-    }
-}
-
-impl BackendKind {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Jellyfin => "Jellyfin",
-            Self::Subsonic => "Airsonic / Subsonic",
-            Self::YoutubeMusic => "YouTube Music",
-        }
-    }
-
-    pub fn badge(self) -> &'static str {
-        match self {
-            Self::Jellyfin => "JF",
-            Self::Subsonic => "SS",
-            Self::YoutubeMusic => "YT",
-        }
-    }
-}
+pub use mde_media_core::model::{BackendKind, ServerTarget, TranscodeMode};
 
 /// Where a catalog item came from (unified library).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -48,15 +13,15 @@ pub enum SourceKind {
     Merged,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct ServerTarget {
-    pub id: String,
-    pub name: String,
-    pub kind: BackendKind,
-    pub base_url: String,
-    pub username: String,
-    pub password: String,
-    pub from_neighbourhood: bool,
+impl SourceKind {
+    pub fn badge(self) -> &'static str {
+        match self {
+            Self::Server => "LIB",
+            Self::YoutubeMusic => "YT",
+            Self::Local => "LOC",
+            Self::Merged => "MIX",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -175,33 +140,6 @@ pub struct HomeShelf {
     pub albums: Vec<Album>,
     pub tracks: Vec<Track>,
     pub playlists: Vec<Playlist>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum TranscodeMode {
-    Direct,
-    #[default]
-    Auto,
-    Transcode,
-}
-
-impl TranscodeMode {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Direct => "Direct",
-            Self::Auto => "Auto",
-            Self::Transcode => "Transcode",
-        }
-    }
-
-    pub fn next(self) -> Self {
-        match self {
-            Self::Direct => Self::Auto,
-            Self::Auto => Self::Transcode,
-            Self::Transcode => Self::Direct,
-        }
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

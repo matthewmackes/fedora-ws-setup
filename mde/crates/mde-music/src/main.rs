@@ -1,12 +1,9 @@
 mod acquire;
-mod eq;
 mod artimg;
 mod artwork;
 mod backend;
 mod cache;
-mod cast;
 mod control;
-mod history;
 mod model;
 mod mpris;
 mod performer;
@@ -21,6 +18,8 @@ mod unify;
 mod urlfix;
 mod ytm;
 
+pub(crate) use mde_media_core::{cast, eq, history};
+
 use anyhow::Result;
 
 fn main() -> Result<()> {
@@ -30,5 +29,6 @@ fn main() -> Result<()> {
                 .unwrap_or_else(|_| tracing_subscriber::EnvFilter::new("info")),
         )
         .init();
+    mde_media_core::ytdlp::set_local_dir(ytm::repair_dir());
     ui::run_app()
 }

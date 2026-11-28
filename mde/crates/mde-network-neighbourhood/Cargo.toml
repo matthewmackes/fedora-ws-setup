@@ -16,6 +16,7 @@ path = "src/bin/network-neighbourhoodd.rs"
 
 [dependencies]
 mde-theme = { path = "../mde-theme" }
+mde-media-core = { path = "../mde-media-core", default-features = false }
 anyhow = { workspace = true }
 thiserror = { workspace = true }
 serde = { workspace = true }

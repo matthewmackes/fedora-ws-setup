@@ -3,7 +3,7 @@
 
 pub mod innertube;
 pub mod repair;
-pub mod stream;
+pub use mde_media_core::ytdlp as stream;
 
 use crate::model::*;
 use anyhow::Result;
