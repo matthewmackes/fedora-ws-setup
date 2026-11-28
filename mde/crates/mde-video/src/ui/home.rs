@@ -72,6 +72,16 @@ pub fn push_home(app: &Rc<App>) {
         Some("youtube") => y2.ensure_loaded(),
         _ => {}
     });
+    // Developer hook (debug builds only): NV_DEV_LIBRARY="Movies" opens that library's grid.
+    #[cfg(debug_assertions)]
+    if let Ok(name) = std::env::var("NV_DEV_LIBRARY") {
+        let (be, app2) = (active.be.clone(), app.clone());
+        super::bg(move || be.libraries().unwrap_or_default().into_iter().find(|l| l.name == name), move |l| {
+            if let Some(l) = l {
+                super::library::push_library(&app2, &l.name, nv::model::ItemQuery { parent_id: Some(l.id), kinds: vec![nv::model::ItemKind::Movie], ..Default::default() }, true);
+            }
+        });
+    }
     // Developer hook (debug builds only): NV_DEV_YT_TAB=1 opens the YouTube tab on its landing.
     #[cfg(debug_assertions)]
     if std::env::var("NV_DEV_YT_TAB").is_ok() {
@@ -117,6 +127,11 @@ pub fn push_home(app: &Rc<App>) {
     let header = adw::HeaderBar::new();
     header.set_title_widget(Some(&switcher));
     header.set_show_back_button(true);
+    let browse = gtk::Button::from_icon_name("view-grid-symbolic");
+    browse.set_tooltip_text(Some("Browse libraries"));
+    let a = app.clone();
+    browse.connect_clicked(move |b| super::library::push_browse_menu(&a, b.upcast_ref()));
+    header.pack_end(&browse);
     let search = gtk::Button::from_icon_name("system-search-symbolic");
     search.set_tooltip_text(Some("Search"));
     header.pack_end(&search);

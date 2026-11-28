@@ -186,6 +186,9 @@ pub struct ItemQuery {
     pub years: Vec<i32>,
     pub min_community_rating: Option<f32>,
     pub unplayed_only: bool,
+    pub played_only: bool,
+    /// Started but not finished.
+    pub resumable: bool,
     pub favourites_only: bool,
     pub person_id: Option<String>,
     pub studio_id: Option<String>,

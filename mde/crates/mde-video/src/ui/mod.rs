@@ -2,6 +2,7 @@
 
 mod detail;
 mod home;
+mod library;
 mod live;
 mod profile_ui;
 mod player_page;

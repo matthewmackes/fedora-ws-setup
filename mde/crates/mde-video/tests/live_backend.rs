@@ -622,3 +622,53 @@ fn public_users_and_restrictions_are_readable() {
     assert!(r.is_admin, "the test account is the server's administrator");
     done(be);
 }
+
+/// READ-ONLY: every filter the library page offers must actually restrict the real server's results.
+#[test]
+fn library_filters_really_filter() {
+    let Some(be) = signed_in() else { return eprintln!("skipped: NV_LIVE_* not set") };
+    let libs = be.libraries().unwrap();
+    let movies = libs.iter().find(|l| l.collection_type == "movies").unwrap();
+    let base = ItemQuery { parent_id: Some(movies.id.clone()), kinds: vec![ItemKind::Movie], limit: 40, ..Default::default() };
+    let all = be.items(&base).unwrap();
+    assert!(all.total > 100, "a real library");
+
+    // genre: every result carries the genre
+    let genres = be.genres(Some(&movies.id)).unwrap();
+    assert!(genres.len() > 3, "genres listed: {}", genres.len());
+    let g = genres.iter().find(|g| g.as_str() == "Science Fiction").or(genres.first()).unwrap().clone();
+    let by_genre = be.items(&ItemQuery { genres: vec![g.clone()], ..base.clone() }).unwrap();
+    assert!(by_genre.total > 0 && by_genre.total < all.total, "the genre narrows the library");
+    assert!(by_genre.items.iter().all(|i| i.genres.iter().any(|x| x == &g)), "every result is {g}");
+
+    // sort by year descending is monotonic
+    let newest = be.items(&ItemQuery { sort_by: Some("ProductionYear,SortName".into()), descending: true, ..base.clone() }).unwrap();
+    let years: Vec<i32> = newest.items.iter().filter_map(|i| i.year).collect();
+    assert!(years.windows(2).all(|w| w[0] >= w[1]), "newest first: {years:?}");
+
+    // minimum rating
+    let good = be.items(&ItemQuery { min_community_rating: Some(8.0), ..base.clone() }).unwrap();
+    assert!(good.total < all.total);
+    assert!(good.items.iter().all(|i| i.community_rating.unwrap_or(0.0) >= 8.0), "every result is 8+");
+
+    // watched state: unwatched and watched are disjoint and add up
+    let unplayed = be.items(&ItemQuery { unplayed_only: true, ..base.clone() }).unwrap();
+    let played = be.items(&ItemQuery { played_only: true, ..base.clone() }).unwrap();
+    assert!(unplayed.items.iter().all(|i| !i.played) && played.items.iter().all(|i| i.played));
+    assert_eq!(unplayed.total + played.total, all.total, "watched + unwatched = everything");
+
+    // paging: the second page continues where the first stopped, with no overlap
+    let p1 = be.items(&ItemQuery { limit: 30, ..base.clone() }).unwrap();
+    let p2 = be.items(&ItemQuery { limit: 30, start: 30, ..base.clone() }).unwrap();
+    assert!(p1.items.iter().all(|a| p2.items.iter().all(|b| a.id != b.id)), "pages do not overlap");
+
+    // a person's page: pick someone from a detail record, then everything returned involves them
+    let detail = be.item(&all.items[0].id).unwrap();
+    if let Some(actor) = detail.people.iter().find(|p| p.kind == "Actor") {
+        let films = be.items(&ItemQuery { person_id: Some(actor.id.clone()), kinds: vec![ItemKind::Movie], ..Default::default() }).unwrap();
+        assert!(films.total >= 1 && films.items.iter().any(|f| f.id == detail.id), "the person's filmography includes this film");
+        eprintln!("library: person page returned {} title(s)", films.total);
+    }
+    eprintln!("library: {} movies; genre {:?} -> {}; 8+ -> {}; unwatched {} + watched {}", all.total, g, by_genre.total, good.total, unplayed.total, played.total);
+    done(be);
+}

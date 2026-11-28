@@ -193,6 +193,11 @@ pub fn query_string(q: &ItemQuery) -> String {
     }
     if q.unplayed_only {
         p.push("IsPlayed=false".into());
+    } else if q.played_only {
+        p.push("IsPlayed=true".into());
+    }
+    if q.resumable {
+        p.push("Filters=IsResumable".into());
     }
     if q.favourites_only {
         p.push("IsFavorite=true".into());
@@ -359,6 +364,13 @@ impl JellyfinVideo {
 
     fn map(&self, v: &Value) -> Item {
         item_from_json(v, &self.id)
+    }
+
+    /// Genre names present in a library (or everywhere when `parent` is None).
+    pub fn genres(&self, parent: Option<&str>) -> Result<Vec<String>> {
+        let parent = parent.map(|p| format!("&ParentId={p}")).unwrap_or_default();
+        let v = self.client.get(&format!("/Genres?userId={}&SortBy=SortName{parent}", self.uid()))?;
+        Ok(v["Items"].as_array().map(|a| a.iter().filter_map(|g| g["Name"].as_str().map(str::to_string)).collect()).unwrap_or_default())
     }
 
     /// Live TV channels from the server's tuners (empty when none are configured).
@@ -602,6 +614,20 @@ mod tests {
         assert!(it.title.is_empty() && it.genres.is_empty() && it.runtime_secs.is_none() && it.added == 0);
         let _ = item_from_json(&json!(null), "b");
         let _ = item_from_json(&json!({"Genres": "notalist", "MediaSources": 5, "People": {}}), "b");
+    }
+
+    #[test]
+    fn watched_state_filters_map_to_server_parameters() {
+        let q = |f: &dyn Fn(&mut ItemQuery)| { let mut q = ItemQuery::default(); f(&mut q); query_string(&q) };
+        assert!(q(&|x| x.played_only = true).contains("IsPlayed=true"));
+        assert!(q(&|x| x.unplayed_only = true).contains("IsPlayed=false"));
+        let both = q(&|x| { x.unplayed_only = true; x.played_only = true; });
+        assert!(both.contains("IsPlayed=false") && !both.contains("IsPlayed=true"), "unwatched wins; never both");
+        assert!(q(&|x| x.resumable = true).contains("Filters=IsResumable"));
+        let none = q(&|_| {});
+        assert!(!none.contains("IsPlayed") && !none.contains("IsResumable"));
+        let g = q(&|x| x.genres = vec!["Sci-Fi".into(), "Action & Adventure".into()]);
+        assert!(g.contains("Genres=Sci-Fi%7CAction%20%26%20Adventure"), "{g}");
     }
 
     #[test]

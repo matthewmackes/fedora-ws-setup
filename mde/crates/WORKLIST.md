@@ -2853,7 +2853,7 @@ Opened **2026-11-28** from the request to build a "Video Neighbourhood Applicati
 #### W721 — Library views (v1-full)
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | verify — 2026-11-28. `ui/library.rs`: a library grid (Browse button on Home → pick a library) with sort (title, recently added, year, rating, runtime), ascending/descending, infinite scroll in pages of 60, and a title count. Screenshot-verified on the real library (2,045 movies). Not done: A–Z jump rail, virtualised cell reuse (FlowBox builds cards as pages load, fine at this size) |
 | **Depends** | W710 |
 | **Do** | `ui/library.rs`: `GridView` with a `SignalListItemFactory` (virtualised) per library type; sort (Title, Date added, Release, Rating, Runtime), filters (W781), and an A–Z jump rail; pages of 100 fetched on demand. |
 | **Accept** | A 10k-item synthetic library (recorded) scrolls at 60 fps with no stalls > 50 ms. |
@@ -2877,7 +2877,7 @@ Opened **2026-11-28** from the request to build a "Video Neighbourhood Applicati
 #### W724 — Collections, genres, people, studios (v1-full)
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | verify — 2026-11-28, partial. Genre chips and cast names on the detail page are links: a genre opens that genre's page and a person opens their filmography on this server (live-verified: the person page includes the film it came from). Studio pages and a people page with a bio are not built |
 | **Depends** | W721 |
 | **Do** | Browse pages, each a filtered library grid; the people page shows photo, bio and filmography shelves. |
 | **Accept** | Navigate actor → film → director → film without dead ends. |
@@ -2893,7 +2893,7 @@ Opened **2026-11-28** from the request to build a "Video Neighbourhood Applicati
 #### W726 — Trickplay hover previews (v1-full)
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | blocked — 2026-11-28. This server has **no trickplay data** (0 of 40 recent movies), so there is nothing to preview or to verify against; building it blind was judged worse than not building it. Needs trickplay image extraction enabled in the server's library settings first (a server change, so offered through the tuning feature rather than done silently) |
 | **Depends** | W736, W720 |
 | **Do** | After a card is hovered or focused for 800 ms, animate through its trickplay tiles (from the item's middle third) at 2 fps inside the card thumbnail. There is no network video and no audio. Respect the reduced-motion setting (W745) and disable on metered/remote connections (`!is_lan_host`). |
 | **Accept** | Hovering a movie card animates within 1 s; CPU stays < 5% per preview. |
@@ -2965,7 +2965,7 @@ Opened **2026-11-28** from the request to build a "Video Neighbourhood Applicati
 #### W736 — Trickplay scrub previews (v1-full)
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | blocked — 2026-11-28. Same as W726: the server has no trickplay data to show on the scrubber |
 | **Depends** | W710, W740 |
 | **Do** | Fetch trickplay manifest info from item `Trickplay` and tile sheets from `/Videos/{id}/Trickplay/{width}/{index}.jpg`; cache in `~/.cache/neighbourhood-video/trickplay`. A scrub-hover popover shows the tile + timestamp; without trickplay, only the timestamp. |
 | **Accept** | Hovering the scrubber on the fixture movie shows correct frames within 150 ms after the first sheet loads. |
@@ -3268,7 +3268,7 @@ Opened **2026-11-28** from the request to build a "Video Neighbourhood Applicati
 #### W781 — Filters (v1-full)
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | verify — 2026-11-28. Filters on the library page: genre (listed from the server), minimum rating (6/7/8+), watched state (any / unwatched / watched / in progress). **Live-verified on the real server that each one really restricts the results:** genre narrows 2,045 → 440 and every result carries it, 8+ gives 260 all ≥ 8, unwatched 1,987 + watched 58 = 2,045, newest-first sort is monotonic, pages do not overlap. Not done: year range, resolution, studio, has-subtitles filters, removable filter chips |
 | **Depends** | W721 |
 | **Do** | A filter sheet for library and search: Genre (multi), Year range, Official rating, Community rating ≥, Resolution (SD/HD/4K), Watched/Unwatched/In progress, Studio, Person, Has subtitles (lang). Map to Jellyfin query params; client-side for DLNA. Active filters are shown as removable chips. |
 | **Accept** | "Unwatched 4K sci-fi after 2010" returns the right fixture items. |

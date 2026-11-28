@@ -109,7 +109,15 @@ fn build_detail(app: &Rc<App>, col: &gtk::Box, it: &Item) {
         let ch = it.media.channels.map(|n| if n >= 6 { " 5.1".to_string() } else if n == 2 { " 2.0".into() } else { String::new() }).unwrap_or_default();
         chips.append(&widgets::chip(&format!("{}{ch}", c.to_uppercase())));
     }
-    for g in it.genres.iter().take(3) { chips.append(&widgets::chip(g)); }
+    for g in it.genres.iter().take(3) {
+        // A genre is a link: it opens that genre's page.
+        let b = gtk::Button::with_label(g);
+        b.add_css_class("flat");
+        b.add_css_class("nv-chip");
+        let (app2, g2) = (app.clone(), g.clone());
+        b.connect_clicked(move |_| super::library::push_library(&app2, &g2, ItemQuery { genres: vec![g2.clone()], kinds: vec![ItemKind::Movie, ItemKind::Series], ..Default::default() }, false));
+        chips.append(&b);
+    }
     info.append(&chips);
 
     let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 10);
@@ -165,10 +173,21 @@ fn build_detail(app: &Rc<App>, col: &gtk::Box, it: &Item) {
         o.set_selectable(true);
         body.append(&o);
     }
-    let cast: Vec<String> = it.people.iter().filter(|p| p.kind == "Actor").take(8).map(|p| if p.role.is_empty() { p.name.clone() } else { format!("{} as {}", p.name, p.role) }).collect();
-    if !cast.is_empty() {
+    let actors: Vec<&Person> = it.people.iter().filter(|p| p.kind == "Actor").take(8).collect();
+    if !actors.is_empty() {
         body.append(&widgets::label("Cast", &["nv-title-2"]));
-        body.append(&widgets::label(&cast.join("   ·   "), &["nv-dim"]));
+        let row = gtk::FlowBox::new();
+        row.set_selection_mode(gtk::SelectionMode::None);
+        row.set_max_children_per_line(4);
+        for p in actors {
+            // Each person opens their filmography on this server.
+            let b = gtk::Button::with_label(&if p.role.is_empty() { p.name.clone() } else { format!("{} as {}", p.name, p.role) });
+            b.add_css_class("flat");
+            let (app2, pid, name) = (app.clone(), p.id.clone(), p.name.clone());
+            b.connect_clicked(move |_| super::library::push_library(&app2, &name, ItemQuery { person_id: Some(pid.clone()), kinds: vec![ItemKind::Movie, ItemKind::Series], ..Default::default() }, false));
+            row.append(&b);
+        }
+        body.append(&row);
     }
     if let Some(d) = it.people.iter().find(|p| p.kind == "Director") {
         body.append(&widgets::label(&format!("Directed by {}", d.name), &["nv-dim"]));
