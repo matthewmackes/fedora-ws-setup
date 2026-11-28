@@ -1431,9 +1431,10 @@ fn fill_cast_popover(app: &Rc<App>, v: &Rc<PlayerView>, pop: &gtk::Popover) {
     // Both lookups run together: Chromecasts over mDNS (addresses resolved now), Jellyfin clients from the server.
     bg(move || {
         let tvs = mde_media_core::cast::mdns::chromecasts(Duration::from_secs(3));
+        let aps = mde_media_core::cast::mdns::airplay(Duration::from_secs(2));
         let jf = client.map(|c| nv::sessions::list(&c, &my_device).unwrap_or_default()).unwrap_or_default();
-        (tvs, jf)
-    }, move |(tvs, jf)| {
+        (tvs, aps, jf)
+    }, move |(tvs, aps, jf)| {
         let col = gtk::Box::new(gtk::Orientation::Vertical, 6);
         col.set_margin_start(12);
         col.set_margin_end(12);
@@ -1467,11 +1468,54 @@ fn fill_cast_popover(app: &Rc<App>, v: &Rc<PlayerView>, pop: &gtk::Popover) {
             });
             col.append(&b);
         }
+        if !aps.is_empty() {
+            col.append(&widgets::label("AirPlay (legacy, older receivers only)", &["nv-dim"]));
+        }
+        for dev in &aps {
+            let b = gtk::Button::with_label(&dev.name);
+            b.add_css_class("flat");
+            let (a, vv, p, dev) = (app.clone(), v.clone(), pop.clone(), dev.clone());
+            b.connect_clicked(move |_| {
+                p.popdown();
+                start_airplay(&a, &vv, dev.clone());
+            });
+            col.append(&b);
+        }
         if col.observe_children().n_items() <= 1 {
             col.append(&widgets::label("No devices found. Is the TV on, or the Jellyfin app open?", &["nv-dim"]));
         }
-        col.append(&widgets::label("AirPlay and DLNA are not built yet.", &["nv-dim"]));
         pop.set_child(Some(&col));
+    });
+}
+
+/// Hand the video to a legacy AirPlay receiver: it fetches the stream straight from the server.
+fn start_airplay(app: &Rc<App>, v: &Rc<PlayerView>, dev: mde_media_core::cast::mdns::Found) {
+    let (item, pos) = match v.pb.borrow().as_ref() {
+        Some(p) => (p.item.clone(), app.player.position_secs()),
+        None => return,
+    };
+    if is_live(&item) || item.backend_id == nv::youtube::BACKEND_ID {
+        app.toast("AirPlay can cast videos from your Jellyfin server only");
+        return;
+    }
+    let Some(a) = app.backend() else { return };
+    let (be, id, max_bitrate, base) = (a.be.clone(), item.id.clone(), app.settings.borrow().max_bitrate(), a.cand.base_url.clone());
+    app.toast(&format!("Casting to {} (AirPlay)…", dev.name));
+    let (app2, v2) = (app.clone(), v.clone());
+    bg(move || -> Result<Box<dyn nv::castctl::CastControl>, String> {
+        let plan = be.playback_info(&id, &nv::profile::chromecast_profile(max_bitrate), &PlayOpts::default()).map_err(|e| format!("{e:#}"))?;
+        if !nv::castctl::is_direct(&plan.url, &base) {
+            return Err("refusing to cast: the stream is not served by your Jellyfin server".to_string());
+        }
+        let ctl = nv::airplay::AirPlayCtl::start(&dev.name, &dev.addr.to_string(), dev.port, &plan.url, pos, plan.runtime_secs.map(|r| r as f64)).map_err(|e| format!("{e:#}"))?;
+        Ok(Box::new(ctl))
+    }, move |res| match res {
+        Ok(ctl) => {
+            let _ = app2.player.pause();
+            *v2.cast.borrow_mut() = Some(CastLink { ctl });
+            app2.toast("Casting. Local playback is paused");
+        }
+        Err(e) => app2.toast(&format!("Could not cast: {e}")),
     });
 }
 

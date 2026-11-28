@@ -3173,7 +3173,7 @@ Opened **2026-11-28** from the request to build a "Video Neighbourhood Applicati
 #### W767 — AirPlay video, best-effort (Stretch)
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | verify — 2026-11-28, partial. `airplay.rs`: legacy AirPlay 1 over HTTP (`/play` with the start as a fraction of the duration, `/scrub`, `/rate`, `/stop`, `/playback-info` plist → state); an AirPlay (legacy) section in the cast picker for Jellyfin videos only, with the same "the receiver fetches it from the server" guard as Chromecast; a receiver that answers 401/403/404 is reported as AirPlay-2-only. 4 tests against a fake receiver. The one AirPlay receiver on your network ("Basement") was found by mDNS but **nothing was sent to it** (you asked to leave it alone), so no real receiver has played a video |
 | **Depends** | W760 |
 | **Do** | Keep the legacy AirPlay 1 HTTP `/play` + `/scrub` + `/rate` flow (works with many receivers such as older Apple TV and UxPlay/RPiPlay-style receivers); discovery via `_airplay._tcp`. Label it "AirPlay (legacy)" in the picker, and fail with a clear message on AirPlay-2-only receivers. Don't implement FairPlay. |
 | **Accept** | Plays to a legacy-capable receiver; on failure the message names the limitation. |

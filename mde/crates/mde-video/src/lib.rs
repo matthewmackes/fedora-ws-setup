@@ -1,4 +1,5 @@
 //! Neighbourhood Video: UI-free logic (testable without a display).
+pub mod airplay;
 pub mod auth;
 pub mod backend;
 pub mod castctl;
