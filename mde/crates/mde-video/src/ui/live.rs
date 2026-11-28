@@ -28,6 +28,8 @@ pub struct LiveData {
     pub health: Option<nv::plutocache::Health>,
     /// The recording buffer in front of the channel that is playing (stops when dropped).
     pub recorder: Option<nv::timeshift::Recorder>,
+    /// Network probe for the player's top bar (interface, Wi-Fi, round-trip time).
+    pub net: nv::netinfo::Monitor,
 }
 
 fn now() -> i64 {

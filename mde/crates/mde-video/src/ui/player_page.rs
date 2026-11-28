@@ -105,6 +105,8 @@ impl PlayerView {
         let topbar = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         topbar.add_css_class("nv-topbar");
         topbar.set_valign(gtk::Align::Start);
+        // The network bar sits above this one, full width.
+        topbar.set_margin_top(34);
         let back = icon_btn("go-previous-symbolic", "Back");
         let title = widgets::label("", &["nv-title-2"]);
         title.set_hexpand(true);
@@ -182,16 +184,17 @@ impl PlayerView {
         stats.set_halign(gtk::Align::Start);
         stats.set_valign(gtk::Align::Start);
         stats.set_margin_start(24);
-        stats.set_margin_top(84);
+        stats.set_margin_top(120);
         stats.set_visible(false);
         root.add_overlay(&stats);
 
         let cache_badge = gtk::Label::new(None);
         cache_badge.add_css_class("nv-cache-badge");
-        cache_badge.set_halign(gtk::Align::End);
+        cache_badge.set_halign(gtk::Align::Fill);
+        cache_badge.set_hexpand(true);
+        cache_badge.set_xalign(0.0);
+        cache_badge.set_ellipsize(gtk::pango::EllipsizeMode::End);
         cache_badge.set_valign(gtk::Align::Start);
-        cache_badge.set_margin_end(24);
-        cache_badge.set_margin_top(84);
         cache_badge.set_visible(false);
         cache_badge.set_can_target(false);
         root.add_overlay(&cache_badge);
@@ -560,7 +563,9 @@ fn maybe_nudge_tuning(app: &Rc<App>, item: &Item, plan: &PlaybackPlan) {
 fn begin(app: &Rc<App>, item: Item, plan: PlaybackPlan, segments: Vec<Segment>, start_secs: u64, retried: bool) {
     // The recording buffer belongs to a Pluto channel; any other playback releases it.
     if item.backend_id != nv::pluto::BACKEND_ID {
-        app.live.borrow_mut().recorder = None;
+        let mut l = app.live.borrow_mut();
+        l.recorder = None;
+        l.health = Some(nv::plutocache::Health::new(now_ms() as u64)); // a new video starts a clean record
     }
     // A previous playback (e.g. autoplay) must be reported before this one replaces it.
     finish_playback(app, false);
@@ -810,17 +815,26 @@ fn tick(app: &Rc<App>, v: &Rc<PlayerView>) {
     }
 }
 
-/// Live Pluto channels: measure the stream cache, update the badge, deepen the buffer after a stall, log what
-/// happened and re-tune early when a stall drags on.
+/// Every playback: measure the buffer and the network, fill the top bar, and (Pluto) deepen the buffer after a
+/// stall, log what happened and re-tune early when a stall drags on.
 fn tick_live_health(app: &Rc<App>, v: &Rc<PlayerView>, pos: f64) {
-    let item = v.pb.borrow().as_ref().filter(|p| p.item.backend_id == nv::pluto::BACKEND_ID).map(|p| p.item.clone());
-    let Some(item) = item.filter(|_| app.player.is_live()) else {
+    let item = v.pb.borrow().as_ref().map(|p| (p.item.clone(), p.plan.method, p.plan.url.clone()));
+    let Some((item, method, url)) = item else {
         v.cache_badge.set_visible(false);
         return;
     };
+    let is_pluto = item.backend_id == nv::pluto::BACKEND_ID;
+    let live = app.player.is_live();
+
+    // Point the network probe at the stream's host (the recording buffer is local: probe Pluto's boot host).
+    let target = if is_pluto { Some(("boot.pluto.tv".to_string(), 443)) } else { nv::netinfo::host_port(&url) };
+    if let Some((h, p)) = target {
+        app.live.borrow().net.set_target(&h, p);
+    }
+
     let mut st = app.player.live_stats();
-    // With the recording buffer the real cushion is everything recorded beyond the playhead.
-    if let Some(a) = app.live.borrow().recorder.as_ref().and_then(|r| r.ahead_secs(pos)) {
+    let recording = app.live.borrow().recorder.as_ref().and_then(|r| r.ahead_secs(pos));
+    if let Some(a) = recording {
         st.ahead = Some(a);
     }
     let playing = app.player.state() == PlayState::Playing;
@@ -829,29 +843,39 @@ fn tick_live_health(app: &Rc<App>, v: &Rc<PlayerView>, pos: f64) {
     {
         let mut l = app.live.borrow_mut();
         let root = l.cache.root().to_path_buf();
+        let net = l.net.snapshot();
         let h = l.health.get_or_insert_with(|| nv::plutocache::Health::new(now));
         let before = h.stalls;
         h.sample(pos, playing, st.ahead, st.to_live, st.bandwidth_bps, now);
         let decoders = if app.player.hw_decode() { "VA-API" } else { "software" };
         if h.stalls > before {
-            // A stall deepens the next buffer (applies to the running demuxer at once).
-            app.player.set_live_target_secs(h.target_secs);
-            let line = format!("STALL #{} on \"{}\" at {:.1}s: ahead {:?} to_live {:?} {:.1} Mbps decode {decoders} goal {}s", h.stalls, item.title, pos, st.ahead, st.to_live, h.bandwidth_bps as f64 / 1e6, h.target_secs);
-            tracing::warn!("live {line}");
+            if is_pluto && live {
+                // A stall deepens the next buffer (applies to the running demuxer at once).
+                app.player.set_live_target_secs(h.target_secs);
+            }
+            let line = format!("STALL #{} on \"{}\" at {:.1}s: ahead {:?} to_live {:?} {:.1} Mbps decode {decoders} goal {}s | {} | {}", h.stalls, item.title, pos, st.ahead, st.to_live, h.bandwidth_bps as f64 / 1e6, h.target_secs, net.link_text(), net.rtt_text());
+            tracing::warn!("{line}");
             nv::plutocache::append_health_log(&root, &line);
         }
-        // A stall that is still going after 5 s will not fix itself: re-tune now rather than wait for the 12 s watchdog.
-        give_up_stall = h.stalled_for_ms(now) >= 5000 && h.can_reconnect();
+        // A Pluto stall that is still going after 5 s will not fix itself: re-tune now rather than wait for the 12 s watchdog.
+        give_up_stall = is_pluto && live && h.stalled_for_ms(now) >= 5000 && h.can_reconnect();
+        let source = if is_pluto {
+            "Pluto TV · Live".to_string()
+        } else if item.backend_id == "youtube" || nv::youtube::video_id(&item.id).is_some() {
+            if live { "YouTube · Live".into() } else { "YouTube".into() }
+        } else {
+            format!("Jellyfin · {}", match method { PlayMethod::DirectPlay => "Direct Play", PlayMethod::DirectStream => "Direct Stream", _ => "Transcode" })
+        };
+        let (text, class) = nv::plutocache::bar_text(&source, h, recording, &net);
         for c in ["nv-cache-good", "nv-cache-low", "nv-cache-bad"] {
             v.cache_badge.remove_css_class(c);
         }
-        v.cache_badge.add_css_class(h.css_class());
-        v.cache_badge.set_text(&h.badge());
+        v.cache_badge.add_css_class(class);
+        v.cache_badge.set_text(&text);
         v.cache_badge.set_visible(true);
-        // Summary every 30 s so the log shows the health between stalls too.
         if playing && now.saturating_sub(h.last_summary_ms()) >= 30_000 {
             h.mark_summary(now);
-            nv::plutocache::append_health_log(&root, &format!("ok \"{}\" {}", item.title, h.badge()));
+            nv::plutocache::append_health_log(&root, &format!("ok \"{}\" {text}", item.title));
         }
     }
     if give_up_stall {

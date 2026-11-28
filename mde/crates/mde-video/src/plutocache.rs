@@ -455,6 +455,40 @@ impl Health {
     }
 }
 
+/// The text and colour class of the player's top bar: what is playing, the buffer, the stream rate and the
+/// network connection. `recording` is the recording buffer's cushion in seconds when one is running.
+pub fn bar_text(source: &str, h: &Health, recording: Option<f64>, net: &crate::netinfo::Snapshot) -> (String, &'static str) {
+    use crate::netinfo::Quality;
+    let mut parts = vec![source.to_string()];
+    parts.push(match (recording, h.buffered_secs) {
+        (Some(r), _) => format!("Recording buffer {r:.0} s"),
+        (None, Some(b)) => format!("Buffer {b:.1} s"),
+        (None, None) => "Buffer …".into(),
+    });
+    if h.level() == Level::Stalled {
+        parts.push("REBUFFERING".into());
+    } else if h.stalls > 0 {
+        parts.push(format!("{} stall{}", h.stalls, if h.stalls == 1 { "" } else { "s" }));
+    }
+    if h.bandwidth_bps > 0 {
+        parts.push(format!("Stream ↓ {:.0} Mbps", h.bandwidth_bps as f64 / 1e6));
+    } else if net.rx_mbps_now >= 0.2 {
+        parts.push(format!("Network ↓ {:.1} Mbps", net.rx_mbps_now));
+    }
+    if net.valid {
+        parts.push(net.link_text());
+        parts.push(net.rtt_text());
+    }
+    let net_q = if net.valid { net.quality() } else { Quality::Good };
+    let class = match (h.level(), net_q) {
+        (Level::Stalled | Level::Critical, _) | (_, Quality::Bad) => "nv-cache-bad",
+        (Level::Low, _) | (_, Quality::Weak) => "nv-cache-low",
+        (Level::Unknown, _) => "nv-cache-low",
+        _ => "nv-cache-good",
+    };
+    (parts.join("   ·   "), class)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -612,6 +646,24 @@ mod tests {
         h.sample(1.0, true, Some(0.0), None, 0, 2000);
         assert!(h.stalled_for_ms(5100) >= 5000 - 100);
         assert_eq!(Health::new(0).stalled_for_ms(9999), 0);
+    }
+
+    #[test]
+    fn the_bar_combines_buffer_stream_and_network() {
+        use crate::netinfo::{LinkKind, Snapshot};
+        let mut h = Health::new(0);
+        h.sample(1.0, true, Some(2.0), None, 34_000_000, 10);
+        let net = Snapshot { kind: LinkKind::Wifi, ssid: Some("Home".into()), freq_mhz: Some(5180), signal_dbm: Some(-52), rtt_ms: Some(9.0), valid: true, host: "h".into(), ..Default::default() };
+        let (t, c) = bar_text("Pluto TV · Live", &h, Some(24.0), &net);
+        assert!(t.contains("Pluto TV · Live") && t.contains("Recording buffer 24 s") && t.contains("Stream ↓ 34 Mbps") && t.contains("Wi-Fi Home") && t.contains("RTT 9 ms"), "{t}");
+        assert_eq!(c, "nv-cache-good");
+        let weak = Snapshot { signal_dbm: Some(-72), ..net.clone() };
+        assert_eq!(bar_text("Jellyfin", &h, None, &weak).1, "nv-cache-low", "a weak signal turns the bar amber even while the buffer is fine");
+        let (t, _) = bar_text("YouTube", &Health::new(0), None, &Snapshot::default());
+        assert!(t.contains("Buffer …") && !t.contains("RTT"), "{t}");
+        h.sample(1.0, true, Some(0.0), None, 0, 3000);
+        let (t, c) = bar_text("Jellyfin", &h, None, &net);
+        assert!(t.contains("REBUFFERING") && c == "nv-cache-bad", "{t}");
     }
 
     #[test]

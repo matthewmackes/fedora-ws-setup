@@ -11,6 +11,7 @@ pub mod lb;
 pub mod model;
 pub mod notify;
 pub mod offline;
+pub mod netinfo;
 pub mod places;
 pub mod plutocache;
 pub mod timeshift;
