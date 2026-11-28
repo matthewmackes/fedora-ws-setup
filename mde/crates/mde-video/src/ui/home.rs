@@ -138,6 +138,12 @@ fn load(app: &Rc<App>, body: &gtk::Box) {
         }
         body.append(&col);
 
+        // Developer hook (debug builds only): open the server-tuning dialog (read-only audit).
+        #[cfg(debug_assertions)]
+        if std::env::var("NV_DEV_TUNING").is_ok() {
+            super::tuning_dialog::open(&app);
+        }
+
         // Developer hook (debug builds only): auto-play a movie. NV_DEV_PLAY=1 plays the newest one;
         // any other value is searched as a title.
         #[cfg(debug_assertions)]

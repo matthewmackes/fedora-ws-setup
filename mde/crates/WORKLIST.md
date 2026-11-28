@@ -2632,7 +2632,7 @@ Opened **2026-11-28** from the request to build a "Video Neighbourhood Applicati
 
 ### Progress at 2026-11-28 (end of first build session)
 
-**Built and verified on the T480 against the real Jellyfin server:** the shared core (W700/W701), the app shell (W702–W704), server discovery and sign-in (W712, W714), the Jellyfin backend (W710), capability-probed playback planning (W731/W732), the player with overlay, tracks, skip-intro, autoplay, PiP (W730, W740–W743), home/detail/series/search (W720–W725, W780), MPRIS and the control API (W761/W762), Settings (W789). Test counts: core 43 + 5 live, Music 55, NN 66, Video 91 + 7 live (YouTube and Pluto live tests are opt-in via `NV_LIVE_YOUTUBE=1` / `NV_LIVE_PLUTO=1`).
+**Built and verified on the T480 against the real Jellyfin server:** the shared core (W700/W701), the app shell (W702–W704), server discovery and sign-in (W712, W714), the Jellyfin backend (W710), capability-probed playback planning (W731/W732), the player with overlay, tracks, skip-intro, autoplay, PiP (W730, W740–W743), home/detail/series/search (W720–W725, W780), MPRIS and the control API (W761/W762), Settings (W789). Test counts: core 43 + 5 live, Music 55, NN 66, Video 107 + 8 live (YouTube and Pluto live tests are opt-in via `NV_LIVE_YOUTUBE=1` / `NV_LIVE_PLUTO=1`).
 
 **Not built yet (still `todo`):** DLNA backend (W711), Live TV/DVR (W770/W771), YouTube (W773/W774), casting (W760, W764–W767), CEC/IR (W763), SyncPlay (W765), downloads UI and offline mode (W785 UI, W787), user switching and parental limits (W715/W716), trickplay (W726/W736), anvil changes (W734/W738), shell/Console wiring (W788/W790), EQ UI and subtitle styling UI (W751/W753 UI), OpenSubtitles (W752), and the W795 exit checklist.
 
@@ -3240,6 +3240,15 @@ Opened **2026-11-28** from the request to build a "Video Neighbourhood Applicati
 | **Behaviour** | Home | Live tabs. The Live tab loads lazily, so pluto.tv is only contacted when it is opened, and can be turned off in Settings. Tiles show logo, channel number, now-playing and progress. Search by name/number/summary, category dropdown. In the player: no scrubber, "● LIVE", title follows the guide, channel up/down, never reported to the server, never pauses to buffer |
 | **Principles** | **Ads are not stripped:** streams are requested with `serverSideAds=true` and the code forces it on (tested). **Nothing about the user is sent:** the client id is a random UUID per session. The session carries location parameters Pluto derives from the connection; they go back only to Pluto inside the stream URL, and `Session`'s `Debug` and all error paths redact them and the token. The Live tab states that Pluto is ad-supported |
 | **Caveats** | Unofficial web endpoints: Pluto can change them without notice, and availability varies by region. Whether third-party clients are allowed under Pluto's terms was not checked: confirm before shipping to others |
+
+#### W777 — Server tuning: let the client reconfigure Jellyfin for the best stream (user request, 2026-11-28)
+| | |
+|---|---|
+| **Status** | verify — 2026-11-28. `tuning.rs` + `ui/tuning_dialog.rs` (Settings → Server → "Optimise this server for streaming…"). 14 unit tests on a stateful fake server; **audit live-verified read-only** against the real server (admin, Jellyfin 10.10.5). **Apply and revert have NOT been run on the real server** (they change it); they are tested only against the fake |
+| **Depends** | W710, W732 |
+| **Finds on the real server** | tone-mapping OFF (so HDR→SDR transcodes would look grey: this player is SDR-only), throttling and segment deletion OFF, hardware acceleration `none` (needs the user to say what GPU the server has), stereo downmix `None` |
+| **Safety** | Audit is read-only. Apply needs an administrator, writes a 0600 backup of the complete original settings FIRST (never overwrites one), writes the full object with only the selected keys changed, then reads back and reports any key the server ignored. Undo restores the backup and verifies. Hardware acceleration is never enabled unless the user names the server's GPU. User policies (bitrate limit, transcoding permission) are reported as advice, never edited. A confirmation dialog states that other users of the server are affected |
+| **Not done** | Edit user policies; detect the server's GPU; run a test transcode to prove a hardware choice before keeping it; tune other servers (DLNA); Plex |
 
 ### Search, discovery and imagery (W780–W784)
 

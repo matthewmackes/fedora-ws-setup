@@ -1031,6 +1031,19 @@ pub fn settings_dialog(app: &Rc<App>) {
     })));
     page.add(&subs_g);
 
+    let server_g = adw::PreferencesGroup::new();
+    server_g.set_title("Server");
+    let tune = adw::ActionRow::new();
+    tune.set_title("Optimise this server for streaming…");
+    tune.set_subtitle("Checks Jellyfin's transcoding settings (tone-mapping, throttling, hardware) and proposes changes. Nothing changes until you confirm");
+    tune.set_subtitle_lines(0);
+    tune.set_activatable(true);
+    tune.add_suffix(&gtk::Image::from_icon_name("go-next-symbolic"));
+    let a = app.clone();
+    tune.connect_activated(move |_| super::tuning_dialog::open(&a));
+    server_g.add(&tune);
+    page.add(&server_g);
+
     let live_g = adw::PreferencesGroup::new();
     live_g.set_title("Live");
     live_g.add(&sw("Pluto TV channels", "Free, ad-supported live channels in the Live tab. Contacts pluto.tv only when you open that tab", app.settings.borrow().pluto_enabled, Box::new(|a, v| {

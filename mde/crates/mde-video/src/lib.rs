@@ -11,5 +11,6 @@ pub mod session;
 pub mod settings;
 pub mod subs;
 pub mod taste;
+pub mod tuning;
 pub mod unify;
 pub mod youtube;

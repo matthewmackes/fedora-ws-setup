@@ -250,3 +250,25 @@ fn pluto_session_channels_guide_and_stream_work_live() {
     assert!(body.starts_with("#EXTM3U") && body.contains("#EXT-X-STREAM-INF"), "not an HLS master playlist");
     eprintln!("pluto: HLS master playlist ok ({} variants)", body.matches("#EXT-X-STREAM-INF").count());
 }
+
+/// READ-ONLY: audits the real server's transcoding settings and prints the recommendations.
+/// It never calls `apply` or `revert` (those change the server; see `NV_LIVE_TUNING_APPLY`).
+#[test]
+fn server_tuning_audit_is_read_only_and_sensible() {
+    let Some(be) = signed_in() else { return eprintln!("skipped: NV_LIVE_* not set") };
+    use nv::tuning::*;
+    let state = audit(be.client()).expect("audit");
+    eprintln!("tuning: server {} admin={}", state.version, state.is_admin);
+    assert!(!state.version.is_empty());
+    for gpu in [ServerGpu::Unknown, ServerGpu::None] {
+        for r in recommend(&state, gpu) {
+            eprintln!("tuning[{gpu:?}]: {:?} {} ({} change(s))", r.severity, r.title, r.changes.len());
+            for c in &r.changes {
+                eprintln!("    {}", describe(c));
+            }
+        }
+    }
+    // Whatever the server's settings are, "unknown GPU" must never propose a hardware change.
+    assert!(recommend(&state, ServerGpu::Unknown).iter().filter(|r| r.id == "hardware").all(|r| r.changes.is_empty()));
+    done(be);
+}

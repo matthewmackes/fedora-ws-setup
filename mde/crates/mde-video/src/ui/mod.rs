@@ -6,6 +6,7 @@ mod live;
 mod player_page;
 mod remote;
 mod servers;
+mod tuning_dialog;
 mod widgets;
 
 use gtk4 as gtk;
