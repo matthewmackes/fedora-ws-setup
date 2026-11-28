@@ -45,6 +45,12 @@ const NIGHT_THRESHOLD: f32 = 0.12;
 const NIGHT_RATIO: f32 = 0.25;
 
 struct Split {
+    /// Draws caption text onto the video (`subtitleoverlay`); its `subtitle_sink` takes the text stream.
+    overlay: gst::Element,
+    /// The caption source, present only while a caption is selected.
+    text_dec: parking_lot::Mutex<Option<gst::Element>>,
+    /// Counts caption buffers that reached the overlay (proves captions flow; used by tests).
+    caption_buffers: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     pipeline: gst::Element,
     /// Owns `volume` / `mute` for the two-source pipeline.
     volume: gst::Element,
@@ -182,6 +188,8 @@ impl Player {
             vchain.push(va);
         }
         vchain.push(mk("videoconvert")?);
+        let overlay = mk("subtitleoverlay")?;
+        vchain.push(overlay.clone());
         vchain.push(video_sink);
 
         // audio chain
@@ -223,7 +231,15 @@ impl Player {
                 }
             });
         }
-        *self.split.lock() = Some(Split { pipeline: pipeline.upcast(), volume, video_dec, audio_dec, dynamics });
+        let caption_buffers = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        if let Some(text_pad) = overlay.static_pad("subtitle_sink") {
+            let n = caption_buffers.clone();
+            text_pad.add_probe(gst::PadProbeType::BUFFER, move |_, _| {
+                n.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                gst::PadProbeReturn::Ok
+            });
+        }
+        *self.split.lock() = Some(Split { overlay, text_dec: Default::default(), caption_buffers, pipeline: pipeline.upcast(), volume, video_dec, audio_dec, dynamics });
         Ok(())
     }
 
@@ -238,6 +254,81 @@ impl Player {
         drop(g);
         self.buffers.lock().clear();
         self.split_active.store(true, std::sync::atomic::Ordering::Relaxed);
+        Ok(())
+    }
+
+    /// Select (or clear) a WebVTT caption for the two-source pipeline. The pipeline must be stopped
+    /// (NULL) or about to be: call this right after `set_av_uris`, before `pause`/`play`.
+    pub fn set_caption(&self, url: Option<&str>) -> Result<()> {
+        use gst::prelude::*;
+        let g = self.split.lock();
+        let sp = g.as_ref().context("the two-source pipeline is not enabled")?;
+        let bin = sp.pipeline.downcast_ref::<gst::Bin>().context("pipeline is not a bin")?;
+        sp.caption_buffers.store(0, std::sync::atomic::Ordering::Relaxed);
+        // Drop the previous caption source.
+        if let Some(old) = sp.text_dec.lock().take() {
+            let _ = old.set_state(gst::State::Null);
+            let _ = bin.remove(&old);
+        }
+        let Some(url) = url else { return Ok(()) };
+        let dec = gst::ElementFactory::make("uridecodebin").build().context("create uridecodebin")?;
+        dec.set_property("uri", url);
+        dec.connect("source-setup", false, |values| {
+            if let Ok(src) = values[1].get::<gst::Element>() {
+                if src.find_property("user-agent").is_some() {
+                    src.set_property("user-agent", STREAM_UA);
+                }
+            }
+            None
+        });
+        bin.add(&dec)?;
+        let text_sink = sp.overlay.static_pad("subtitle_sink").context("overlay has no text input")?;
+        dec.connect_pad_added(move |_, pad| {
+            let caps = pad.current_caps().unwrap_or_else(|| pad.query_caps(None));
+            let kind = caps.structure(0).map(|s| s.name().to_string()).unwrap_or_default();
+            if kind.starts_with("text/") || kind.starts_with("application/x-subtitle") {
+                if let Some(old) = text_sink.peer() {
+                    let _ = old.unlink(&text_sink);
+                }
+                if let Err(e) = pad.link(&text_sink) {
+                    tracing::warn!("could not link the caption stream: {e:?}");
+                }
+            }
+        });
+        dec.sync_state_with_parent().ok();
+        *sp.text_dec.lock() = Some(dec);
+        Ok(())
+    }
+
+    /// How many caption buffers have reached the overlay since the caption was set.
+    pub fn caption_buffers(&self) -> usize {
+        self.split.lock().as_ref().map(|s| s.caption_buffers.load(std::sync::atomic::Ordering::Relaxed)).unwrap_or(0)
+    }
+
+    /// Set the caption text size (points) of the two-source pipeline's overlay.
+    pub fn set_caption_font(&self, desc: &str) {
+        if let Some(sp) = self.split.lock().as_ref() {
+            if sp.overlay.find_property("font-desc").is_some() {
+                sp.overlay.set_property("font-desc", desc);
+            }
+        }
+    }
+
+    /// Change the caption of a running two-source pipeline: stop, swap the caption source, preroll again.
+    /// The caller resumes from its remembered position when the pipeline reports PAUSED.
+    pub fn change_caption(&self, url: Option<&str>) -> Result<()> {
+        let root = self.root();
+        let _ = root.set_state(gst::State::Null);
+        self.set_caption(url)?;
+        root.set_state(gst::State::Paused).context("reload with the new caption")?;
+        Ok(())
+    }
+
+    /// Put the active pipeline back through preroll (used after changing the caption mid-play).
+    pub fn reload(&self) -> Result<()> {
+        let root = self.root();
+        let _ = root.set_state(gst::State::Null);
+        root.set_state(gst::State::Paused).context("reload")?;
         Ok(())
     }
 
@@ -590,6 +681,31 @@ mod tests {
         assert!(p.volume() > 0.0);
         p.set_volume(0.5);
         assert!((p.volume() - 0.5).abs() < 1e-6, "volume reaches the active pipeline's playsink");
+    }
+
+    #[test]
+    fn a_webvtt_caption_reaches_the_overlay_and_playback_still_finishes() {
+        let d = tempfile::tempdir().unwrap();
+        let Some((v, a)) = split_files(d.path()) else { return eprintln!("skipped: no ffmpeg") };
+        let vtt = d.path().join("c.vtt");
+        std::fs::write(&vtt, "WEBVTT\n\n00:00:00.200 --> 00:00:01.800\nHello from a caption\n\n00:00:02.000 --> 00:00:03.500\nSecond line\n").unwrap();
+        let p = headless_split();
+        p.set_av_uris(&format!("file://{}", v.display()), &format!("file://{}", a.display())).unwrap();
+        p.set_caption(Some(&format!("file://{}", vtt.display()))).unwrap();
+        p.pause().unwrap();
+        assert!(wait_for(&p, |e| e.contains(&PlayerEvent::State(PlayState::Paused)), 12), "prerolls with a caption source");
+        p.play().unwrap();
+        assert!(wait_for(&p, |e| e.contains(&PlayerEvent::Eos), 12), "reaches EOS with captions on");
+        assert!(p.caption_buffers() >= 1, "caption text reached the overlay: {}", p.caption_buffers());
+        // Clearing the caption leaves a pipeline that still plays.
+        p.stop();
+        p.set_av_uris(&format!("file://{}", v.display()), &format!("file://{}", a.display())).unwrap();
+        p.set_caption(None).unwrap();
+        assert_eq!(p.caption_buffers(), 0, "counter resets");
+        p.pause().unwrap();
+        assert!(wait_for(&p, |e| e.contains(&PlayerEvent::State(PlayState::Paused)), 12));
+        p.play().unwrap();
+        assert!(wait_for(&p, |e| e.contains(&PlayerEvent::Eos), 12));
     }
 
     #[test]

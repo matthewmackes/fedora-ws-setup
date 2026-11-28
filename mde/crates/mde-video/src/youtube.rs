@@ -188,6 +188,27 @@ pub fn resolve(cache: &ResolveCache, video_id: &str, policy: &HwPolicy) -> std::
     Ok(r)
 }
 
+/// Captions as selectable subtitle tracks. Uploaded ones come first and are flagged default, so they
+/// win over a machine-generated caption in the same language.
+pub fn captions_as_tracks(captions: &[Caption]) -> Vec<SubTrack> {
+    let mut sorted: Vec<&Caption> = captions.iter().collect();
+    sorted.sort_by_key(|c| c.auto);
+    sorted
+        .iter()
+        .enumerate()
+        .map(|(i, c)| SubTrack {
+            index: i as i32,
+            language: Some(c.lang.split('-').next().unwrap_or(&c.lang).to_string()),
+            title: if c.auto { format!("{} (auto-generated)", c.name) } else { c.name.clone() },
+            codec: "vtt".into(),
+            default: !c.auto,
+            forced: false,
+            is_text: true,
+            external_url: Some(c.url.clone()),
+        })
+        .collect()
+}
+
 /// A playback plan for the shared player.
 pub fn plan(cache: &ResolveCache, item: &Item, opts: &PlayOpts, policy: &HwPolicy) -> Result<PlaybackPlan> {
     let id = video_id(&item.id).context("not a YouTube item")?;
@@ -202,7 +223,7 @@ pub fn plan(cache: &ResolveCache, item: &Item, opts: &PlayOpts, policy: &HwPolic
         container: if r.info.is_live { Some("hls".into()) } else { None },
         play_session_id: String::new(),
         audio: vec![],
-        subtitles: vec![],
+        subtitles: captions_as_tracks(&r.info.captions),
         runtime_secs: r.info.duration_secs.or(item.runtime_secs),
         transcode_reasons: vec![],
     })
@@ -456,6 +477,10 @@ pub fn parse_info(json: &str) -> Option<VideoInfo> {
     for (key, auto) in [("subtitles", false), ("automatic_captions", true)] {
         if let Some(map) = v[key].as_object() {
             for (lang, tracks) in map {
+                // Auto-captions come in ~150 machine translations; keep only the original-language one.
+                if auto && !lang.ends_with("-orig") && v["language"].as_str() != Some(lang.as_str()) {
+                    continue;
+                }
                 // Prefer the WebVTT rendition of each track.
                 let t = tracks.as_array().and_then(|a| a.iter().find(|t| t["ext"] == "vtt").or_else(|| a.first()));
                 if let Some(t) = t {
@@ -646,16 +671,32 @@ mod tests {
         let j = serde_json::json!({
             "id": "abc", "title": "T", "channel": "C", "duration": 61.0, "live_status": "not_live", "formats": [],
             "subtitles": {"en": [{"ext": "json3", "url": "https://s/en.json3"}, {"ext": "vtt", "url": "https://s/en.vtt", "name": "English"}], "fr": [{"ext": "vtt", "url": "https://s/fr.vtt"}]},
-            "automatic_captions": {"en": [{"ext": "vtt", "url": "https://s/auto-en.vtt"}], "de": [{"ext": "vtt", "url": "https://s/auto-de.vtt"}]},
+            "language": "de",
+            "automatic_captions": {"en-orig": [{"ext": "vtt", "url": "https://s/auto-en.vtt"}], "de": [{"ext": "vtt", "url": "https://s/auto-de.vtt"}], "fr": [{"ext": "vtt", "url": "https://s/auto-fr-translated.vtt"}], "ja": [{"ext": "vtt", "url": "https://s/auto-ja-translated.vtt"}]},
         }).to_string();
         let i = parse_info(&j).unwrap();
         assert_eq!((i.id.as_str(), i.channel.as_str(), i.duration_secs, i.is_live), ("abc", "C", Some(61), false));
-        assert_eq!(i.captions.len(), 4);
+        assert_eq!(i.captions.len(), 4, "uploaded en + fr, plus the original auto (en-orig) and the video's own language (de); machine translations dropped");
+        assert!(!i.captions.iter().any(|c| c.url.contains("translated")), "no machine translations");
         assert_eq!(pick_caption(&i.captions, "eng").unwrap().url, "https://s/en.vtt", "uploaded English beats auto English, and the VTT rendition is chosen");
         assert!(pick_caption(&i.captions, "deu").unwrap().auto, "German only exists as auto");
         assert!(pick_caption(&i.captions, "jpn").is_none());
         assert!(parse_info("{}").is_none() && parse_info("junk").is_none());
         assert!(parse_info(r#"{"id":"x","live_status":"is_live"}"#).unwrap().is_live);
+    }
+
+    #[test]
+    fn captions_become_tracks_with_uploaded_first_and_default() {
+        let caps = vec![
+            Caption { lang: "en-orig".into(), name: "English (auto)".into(), url: "https://s/a".into(), auto: true },
+            Caption { lang: "en".into(), name: "English".into(), url: "https://s/u".into(), auto: false },
+        ];
+        let t = captions_as_tracks(&caps);
+        assert_eq!((t[0].external_url.as_deref(), t[0].default, t[0].index), (Some("https://s/u"), true, 0), "uploaded first");
+        assert_eq!((t[1].default, t[1].title.as_str(), t[1].language.as_deref()), (false, "English (auto) (auto-generated)", Some("en")));
+        // the shared picker therefore prefers the uploaded one in the same language
+        let pick = crate::subs::pick_subtitle(&t, crate::settings::SubtitleMode::Always, "eng", Some("jpn")).unwrap();
+        assert_eq!(pick, 0);
     }
 
     #[test]

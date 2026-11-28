@@ -125,6 +125,7 @@ impl ControlTarget for Remote {
             "position": self.player.position_secs(),
             "duration": self.player.duration_secs(),
             "volume": self.player.volume(),
+            "caption_buffers": self.player.caption_buffers(),
             "item": if n.item_id.is_empty() { serde_json::Value::Null } else { serde_json::json!({"id": n.item_id, "title": n.title, "subtitle": n.subtitle}) },
         })
     }

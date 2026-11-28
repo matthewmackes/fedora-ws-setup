@@ -437,7 +437,15 @@ fn begin(app: &Rc<App>, item: Item, plan: PlaybackPlan, segments: Vec<Segment>, 
     view.set_controls_visible(true);
 
     // Subtitle / audio defaults from preferences.
-    let st = app.settings.borrow().clone();
+    #[allow(unused_mut)]
+    let mut st = app.settings.borrow().clone();
+    // Developer hook (debug builds only): NV_DEV_CAPTIONS=1 forces captions on for this run (settings untouched).
+    #[cfg(debug_assertions)]
+    if std::env::var("NV_DEV_CAPTIONS").is_ok() {
+        st.subtitle_mode = SubtitleMode::Always;
+        st.subtitle_lang = "eng".into();
+        st.audio_lang = "xxx".into();
+    }
     let audio_pick = subs::pick_audio(&plan.audio, &st.audio_lang, st.prefer_audio_description);
     let audio_lang = plan.audio.iter().find(|t| Some(t.index) == audio_pick).and_then(|t| t.language.clone());
     let sub_pick = subs::pick_subtitle(&plan.subtitles, st.subtitle_mode, &st.subtitle_lang, audio_lang.as_deref());
@@ -455,6 +463,12 @@ fn begin(app: &Rc<App>, item: Item, plan: PlaybackPlan, segments: Vec<Segment>, 
         None => app.player.set_uri(&plan.url),
     }
     view.picture.set_paintable(Some(&current_paintable(app)));
+    if app.player.is_split() {
+        // Captions (YouTube): chosen up front, before the pipeline prerolls.
+        let st = app.settings.borrow().clone();
+        let _ = app.player.set_caption(sub.as_ref().and_then(|s| s.external_url.as_deref()));
+        app.player.set_caption_font(&format!("{} {}", st.subtitle_style.font, (22 * st.subtitle_style.size_pct / 100).max(8)));
+    }
     if let Some(url) = sub.as_ref().and_then(|s| s.external_url.clone()) {
         app.player.set_suburi(&url);
     }
@@ -684,6 +698,9 @@ fn on_playing(app: &Rc<App>, v: &Rc<PlayerView>) {
 }
 
 fn apply_default_tracks(app: &Rc<App>, v: &Rc<PlayerView>) {
+    if app.player.is_split() {
+        return; // captions were set before preroll; there are no embedded tracks to pick
+    }
     let st = app.settings.borrow().clone();
     let pb = v.pb.borrow();
     let Some(p) = pb.as_ref() else { return };
@@ -703,6 +720,21 @@ fn apply_default_tracks(app: &Rc<App>, v: &Rc<PlayerView>) {
 
 /// Switch to a subtitle track by Jellyfin stream index (or off).
 fn select_subtitle(app: &Rc<App>, plan: &PlaybackPlan, idx: Option<i32>) {
+    if app.player.is_split() {
+        // YouTube captions are a separate source: swap it and preroll again from the same position.
+        let url = idx.and_then(|i| plan.subtitles.iter().find(|s| s.index == i)).and_then(|s| s.external_url.clone());
+        let pos = app.player.position_secs();
+        if let Some(v) = app.player_view.borrow().clone() {
+            if let Some(pb) = v.pb.borrow_mut().as_mut() {
+                pb.start_secs = pos as u64;
+                pb.prerolled = false;
+            }
+        }
+        if let Err(e) = app.player.change_caption(url.as_deref()) {
+            app.toast(&format!("Could not change the captions: {e}"));
+        }
+        return;
+    }
     let Some(i) = idx else {
         app.player.select_text(None);
         return;
