@@ -1,5 +1,9 @@
 //! Chromecast, DLNA/UPnP, and AirPlay discovery + stream handoff.
 
+pub mod chromecast;
+pub mod mdns;
+pub mod serve;
+
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use std::net::{Ipv4Addr, SocketAddr, UdpSocket};
@@ -34,7 +38,7 @@ pub struct CastDevice {
 pub fn discover(timeout: Duration) -> Vec<CastDevice> {
     let mut devices = Vec::new();
     devices.extend(ssdp_discover(timeout));
-    devices.extend(mdns_guess_airplay_chromecast());
+    devices.extend(mdns_discover(timeout));
     devices
 }
 
@@ -90,22 +94,34 @@ ST: ssdp:all\r\n\r\n";
     out
 }
 
-/// Lightweight mDNS-ish probes using common ports when Avahi isn't linked.
-fn mdns_guess_airplay_chromecast() -> Vec<CastDevice> {
-    let out = Vec::new();
-    // Probe local subnet via gateway heuristic
-    if let Ok(sock) = UdpSocket::bind("0.0.0.0:0") {
-        if sock.connect("8.8.8.8:80").is_ok() {
-            if let Ok(local) = sock.local_addr() {
-                if let SocketAddr::V4(v4) = local {
-                    let octets = v4.ip().octets();
-                    // scan a few likely hosts quickly is too heavy; advertise self-discovered gateway only as hint
-                    let _ = Ipv4Addr::new(octets[0], octets[1], octets[2], 1);
-                }
-            }
-        }
+/// Chromecast and AirPlay devices through real mDNS. Addresses are fresh on every call.
+fn mdns_discover(timeout: Duration) -> Vec<CastDevice> {
+    let t = timeout.max(Duration::from_secs(2));
+    let (cc, ap) = (std::thread::spawn(move || mdns::chromecasts(t)), std::thread::spawn(move || mdns::airplay(t)));
+    let mut out = Vec::new();
+    for f in cc.join().unwrap_or_default() {
+        out.push(CastDevice { id: format!("cast:{}", f.name), name: f.name, protocol: CastProtocol::Chromecast, address: f.addr.to_string(), control_url: None });
+    }
+    for f in ap.join().unwrap_or_default() {
+        out.push(CastDevice { id: format!("airplay:{}", f.name), name: f.name, protocol: CastProtocol::AirPlay, address: f.addr.to_string(), control_url: None });
     }
     out
+}
+
+/// Live Chromecast sessions, one per device address, so a later stop/volume call finds them.
+fn chromecast_sessions() -> &'static parking_lot::Mutex<std::collections::HashMap<String, chromecast::Session>> {
+    static S: std::sync::OnceLock<parking_lot::Mutex<std::collections::HashMap<String, chromecast::Session>>> = std::sync::OnceLock::new();
+    S.get_or_init(Default::default)
+}
+
+fn cast_chromecast(device: &CastDevice, stream_url: &str, title: &str) -> Result<()> {
+    // Replace any session already on this device.
+    if let Some(old) = chromecast_sessions().lock().remove(&device.address) {
+        old.stop();
+    }
+    let session = chromecast::Session::start(&device.address, stream_url, chromecast::content_type_for(stream_url), title, 0.0)?;
+    chromecast_sessions().lock().insert(device.address.clone(), session);
+    Ok(())
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -236,7 +252,7 @@ fn soap_call(url: &str, action: &str, inner: &str) -> Result<String> {
 pub fn cast_url(device: &CastDevice, stream_url: &str, title: &str) -> Result<()> {
     match device.protocol {
         CastProtocol::Dlna => cast_dlna(device, stream_url, title),
-        CastProtocol::Chromecast => cast_chromecast_http(device, stream_url, title),
+        CastProtocol::Chromecast => cast_chromecast(device, stream_url, title),
         CastProtocol::AirPlay => cast_airplay(device, stream_url, title),
     }
 }
@@ -255,7 +271,13 @@ pub fn cast_stop(device: &CastDevice) -> Result<()> {
             Ok(())
         }
         CastProtocol::Chromecast => {
-            anyhow::bail!("Chromecast stop is not available on the HTTP load path")
+            match chromecast_sessions().lock().remove(&device.address) {
+                Some(session) => {
+                    session.stop();
+                    Ok(())
+                }
+                None => anyhow::bail!("no active cast to this Chromecast"),
+            }
         }
         CastProtocol::AirPlay => {
             let url = format!("http://{}:7000/stop", device.address);
@@ -380,38 +402,6 @@ fn cast_dlna(device: &CastDevice, stream_url: &str, title: &str) -> Result<()> {
         .send_string(play)
         .context("DLNA Play")?;
     Ok(())
-}
-
-fn cast_chromecast_http(device: &CastDevice, stream_url: &str, title: &str) -> Result<()> {
-    // Default media receiver load via CASTV2 is complex; use HTTP default receiver bridge when available.
-    // Many LAN setups expose port 8008/8009 — attempt a minimal load request.
-    let receivers = [
-        format!("http://{}:8008/apps/YouTube", device.address),
-        format!("http://{}:8009", device.address),
-    ];
-    let body = serde_json::json!({
-        "type": "LOAD",
-        "media": { "contentId": stream_url, "streamType": "BUFFERED", "contentType": "audio/mpeg" },
-        "autoplay": true,
-        "customData": { "title": title }
-    });
-    let mut last_err = None;
-    for url in receivers {
-        match ureq::post(&url)
-            .set("Content-Type", "application/json")
-            .send_json(&body)
-        {
-            Ok(_) => return Ok(()),
-            Err(e) => last_err = Some(e),
-        }
-    }
-    // Fallback: open stream in a local proxy note — still report success path via DLNA-compatible attempt
-    if let Some(loc) = &device.control_url {
-        let _ = ureq::get(loc).call();
-    }
-    Err(last_err
-        .map(|e| e.into())
-        .unwrap_or_else(|| anyhow::anyhow!("Chromecast load failed")))
 }
 
 fn cast_airplay(device: &CastDevice, stream_url: &str, title: &str) -> Result<()> {

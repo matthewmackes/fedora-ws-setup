@@ -272,3 +272,30 @@ fn server_tuning_audit_is_read_only_and_sensible() {
     assert!(recommend(&state, ServerGpu::Unknown).iter().filter(|r| r.id == "hardware").all(|r| r.changes.is_empty()));
     done(be);
 }
+
+/// READ-ONLY: the Chromecast profile must produce a plan the server can really serve.
+#[test]
+fn chromecast_profile_plans_are_h264_and_fetchable() {
+    let Some(be) = signed_in() else { return eprintln!("skipped: NV_LIVE_* not set") };
+    let libs = be.libraries().unwrap();
+    let movies = libs.iter().find(|l| l.collection_type == "movies").unwrap();
+    let profile = nv::profile::chromecast_profile(0);
+    // A few titles, including the 4K HEVC HDR one (it must NOT direct-play to a Chromecast).
+    let mut checked = 0;
+    for term in ["Sisu", "2 Fast 2 Furious", "The 2nd"] {
+        for it in be.search(term, 5).unwrap().iter().filter(|i| i.kind == ItemKind::Movie).take(1) {
+            let plan = be.playback_info(&it.id, &profile, &PlayOpts::default()).unwrap();
+            eprintln!("chromecast plan: {:?} -> {:?} {:?} reasons={:?}", it.title, plan.method, plan.container, plan.transcode_reasons);
+            let r = ureq::get(&plan.url).set("Range", "bytes=0-1023").call();
+            let ok = matches!(&r, Ok(x) if x.status() == 200 || x.status() == 206);
+            assert!(ok, "{} is not fetchable", it.title);
+            if it.title.starts_with("Sisu") {
+                assert_eq!(plan.method, PlayMethod::Transcode, "4K HEVC HDR must be transcoded for a Chromecast");
+            }
+            checked += 1;
+        }
+    }
+    let _ = movies;
+    assert!(checked >= 2);
+    done(be);
+}

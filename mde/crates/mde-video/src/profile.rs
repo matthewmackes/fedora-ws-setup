@@ -207,6 +207,39 @@ pub fn device_profile(caps: &Capabilities, max_bitrate: u64) -> Value {
     p
 }
 
+/// A profile for casting to a Chromecast-class TV, independent of what this machine can decode.
+/// Conservative on purpose: H.264 (High, level 4.1, 8-bit), AAC/MP3, 1080p, SDR, MP4. Anything else is
+/// transcoded by the server to HLS. Subtitles are burnt in because the Default Media Receiver gets only a
+/// single video stream from us.
+pub fn chromecast_profile(max_bitrate: u64) -> Value {
+    json!({
+        "Name": "Neighbourhood Video (Chromecast)",
+        "MaxStreamingBitrate": if max_bitrate > 0 { max_bitrate } else { 20_000_000u64 },
+        "DirectPlayProfiles": [
+            {"Container": "mp4,m4v", "Type": "Video", "VideoCodec": "h264", "AudioCodec": "aac,mp3"},
+        ],
+        "CodecProfiles": [{
+            "Type": "Video",
+            "Codec": "h264",
+            "Conditions": [
+                cond("Width", "LessThanEqual", "1920"),
+                cond("Height", "LessThanEqual", "1088"),
+                cond("VideoBitDepth", "LessThanEqual", "8"),
+                cond("VideoLevel", "LessThanEqual", "41"),
+                cond("VideoRangeType", "EqualsAny", "SDR"),
+            ],
+        }],
+        "TranscodingProfiles": [{
+            "Container": "ts", "Type": "Video", "AudioCodec": "aac", "VideoCodec": "h264",
+            "Context": "Streaming", "Protocol": "hls", "MaxAudioChannels": "2", "MinSegments": "1", "BreakOnNonKeyFrames": true,
+        }],
+        "SubtitleProfiles": [
+            {"Format": "srt", "Method": "Encode"}, {"Format": "subrip", "Method": "Encode"}, {"Format": "ass", "Method": "Encode"},
+            {"Format": "ssa", "Method": "Encode"}, {"Format": "vtt", "Method": "Encode"}, {"Format": "pgssub", "Method": "Encode"}, {"Format": "dvdsub", "Method": "Encode"},
+        ],
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -268,6 +301,22 @@ mod tests {
             assert_eq!((range["Condition"].as_str(), range["Value"].as_str()), (Some("EqualsAny"), Some("SDR")), "{codec}");
             assert_eq!(range["IsRequired"], false, "{codec}: only applies when the source reports a range");
         }
+    }
+
+    #[test]
+    fn the_chromecast_profile_is_conservative_and_independent_of_local_decoders() {
+        let p = chromecast_profile(0);
+        let dp = p["DirectPlayProfiles"].as_array().unwrap();
+        assert_eq!(dp.len(), 1);
+        assert_eq!((dp[0]["VideoCodec"].as_str(), dp[0]["Container"].as_str()), (Some("h264"), Some("mp4,m4v")), "no HEVC, no MKV");
+        let conds = p["CodecProfiles"][0]["Conditions"].as_array().unwrap();
+        for (prop, val) in [("Width", "1920"), ("VideoBitDepth", "8"), ("VideoLevel", "41"), ("VideoRangeType", "SDR")] {
+            assert!(conds.iter().any(|c| c["Property"] == prop && c["Value"] == val), "missing {prop}={val}");
+        }
+        assert_eq!(p["TranscodingProfiles"][0]["Protocol"], "hls");
+        assert!(p["SubtitleProfiles"].as_array().unwrap().iter().all(|s| s["Method"] == "Encode"), "subtitles are burnt in");
+        assert_eq!(p["MaxStreamingBitrate"], 20_000_000u64);
+        assert_eq!(chromecast_profile(8_000_000)["MaxStreamingBitrate"], 8_000_000u64);
     }
 
     #[test]

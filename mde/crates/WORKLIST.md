@@ -2632,7 +2632,7 @@ Opened **2026-11-28** from the request to build a "Video Neighbourhood Applicati
 
 ### Progress at 2026-11-28 (end of first build session)
 
-**Built and verified on the T480 against the real Jellyfin server:** the shared core (W700/W701), the app shell (W702–W704), server discovery and sign-in (W712, W714), the Jellyfin backend (W710), capability-probed playback planning (W731/W732), the player with overlay, tracks, skip-intro, autoplay, PiP (W730, W740–W743), home/detail/series/search (W720–W725, W780), MPRIS and the control API (W761/W762), Settings (W789). Test counts: core 43 + 5 live, Music 55, NN 66, Video 107 + 8 live (YouTube and Pluto live tests are opt-in via `NV_LIVE_YOUTUBE=1` / `NV_LIVE_PLUTO=1`).
+**Built and verified on the T480 against the real Jellyfin server:** the shared core (W700/W701), the app shell (W702–W704), server discovery and sign-in (W712, W714), the Jellyfin backend (W710), capability-probed playback planning (W731/W732), the player with overlay, tracks, skip-intro, autoplay, PiP (W730, W740–W743), home/detail/series/search (W720–W725, W780), MPRIS and the control API (W761/W762), Settings (W789). Test counts: core 43 + 5 live, Music 55, NN 66, Video 108 + 9 live (YouTube and Pluto live tests are opt-in via `NV_LIVE_YOUTUBE=1` / `NV_LIVE_PLUTO=1`).
 
 **Not built yet (still `todo`):** DLNA backend (W711), Live TV/DVR (W770/W771), YouTube (W773/W774), casting (W760, W764–W767), CEC/IR (W763), SyncPlay (W765), downloads UI and offline mode (W785 UI, W787), user switching and parental limits (W715/W716), trickplay (W726/W736), anvil changes (W734/W738), shell/Console wiring (W788/W790), EQ UI and subtitle styling UI (W751/W753 UI), OpenSubtitles (W752), and the W795 exit checklist.
 
@@ -3114,7 +3114,7 @@ Opened **2026-11-28** from the request to build a "Video Neighbourhood Applicati
 #### W760 — DLNA render casting, video-ready (v1-full)
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | verify — 2026-11-28, partial. Player cast button + device picker (lists Chromecasts found by mDNS; two found on this network), hand-off at the current position with a **Chromecast-safe profile** (H.264/AAC, 1080p, SDR, MP4 else HLS transcode, subtitles burnt in; plans live-checked: 4K HEVC HDR and MKV both become H.264 transcodes and their URLs fetch), TV controls (play/pause/seek) while casting, "Stop casting", never leaves the TV playing when the player is left. **The UI hand-off of real content was not run on a TV** (only a test pattern was approved). Not built: DLNA renderers and AirPlay (the picker says so), casting Pluto/YouTube, reporting progress while casting |
 | **Depends** | W700 |
 | **Do** | Extend core `cast::cast_dlna` to send proper DIDL-Lite metadata (`upnp:class object.item.videoItem.movie`, `res protocolInfo="http-get:*:video/mp4:*"` from the actual MIME type, `sec:CaptionInfoEx` for external SRT) and the static or transcoded stream URL (prefer a transcode profile the renderer supports: h264/aac in mp4/ts). Cast picker in the player top bar lists DLNA renderers (SSDP + NN discovered). Hand-off: pause local, start remote at the current position (`Seek` REL_TIME), poll `GetPositionInfo` for progress reports to Jellyfin; "Stop casting" resumes locally at the remote position. |
 | **Accept** | Casting Big Buck Bunny to a DLNA TV/renderer (or `gmrender-resurrect` on a test box) plays from the current position, and progress syncs to the server. |
@@ -3164,7 +3164,7 @@ Opened **2026-11-28** from the request to build a "Video Neighbourhood Applicati
 #### W766 — Real Chromecast (CASTV2) (Stretch)
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | verify — 2026-11-28. Real CASTV2 in `mde-media-core::cast::chromecast`: hand-encoded protobuf framing, launch of the Default Media Receiver, LOAD with start position, pause/play/seek/volume, heartbeat, stop (closes the receiver app), and `mdns.rs` discovery that resolves the address fresh every time (a TV changed IP during the build). Replaces the stub that never worked in Music either. 10 protocol tests + 3 file-server tests. **Live-verified on the user's "Basement" TV** (approved 15 s test pattern): found by mDNS, TV fetched the clip from this laptop, PLAYING with 15 s duration, pause held position, seek to 9 s landed at 9.2 s, stop closed the app. Not verified: casting real content from the app UI |
 | **Depends** | W700 |
 | **Do** | Implement CASTV2 in core `cast::chromecast`: TLS (self-signed accepted) to :8009, length-prefixed protobuf `CastMessage` (vendor the small proto; `prost`), namespaces connection/heartbeat/receiver/media; launch the Default Media Receiver (`CC1AD845`), `LOAD` with the correct `contentType` (video/mp4 or application/x-mpegURL for transcodes) and `tracks` for WebVTT subtitles (convert SRT → VTT via the server's `/Videos/{id}/{sourceId}/Subtitles/{index}/Stream.vtt`), `PLAY/PAUSE/SEEK/STOP`, and `MEDIA_STATUS` polling for progress. Discovery via mDNS `_googlecast._tcp` (reuse NN's avahi results where present). **Replace Music's stub `cast_chromecast_http`** with the same implementation (audio contentType). |
 | **Accept** | Casts a movie with subtitles to a Chromecast/Google TV; Music's Chromecast cast now actually works. |
@@ -3249,6 +3249,11 @@ Opened **2026-11-28** from the request to build a "Video Neighbourhood Applicati
 | **Finds on the real server** | tone-mapping OFF (so HDR→SDR transcodes would look grey: this player is SDR-only), throttling and segment deletion OFF, hardware acceleration `none` (needs the user to say what GPU the server has), stereo downmix `None` |
 | **Safety** | Audit is read-only. Apply needs an administrator, writes a 0600 backup of the complete original settings FIRST (never overwrites one), writes the full object with only the selected keys changed, then reads back and reports any key the server ignored. Undo restores the backup and verifies. Hardware acceleration is never enabled unless the user names the server's GPU. User policies (bitrate limit, transcoding permission) are reported as advice, never edited. A confirmation dialog states that other users of the server are affected |
 | **Not done** | Edit user policies; detect the server's GPU; run a test transcode to prove a hardware choice before keeping it; tune other servers (DLNA); Plex |
+
+#### W778 — Fixes found by the user and by live testing (2026-11-28)
+| | |
+|---|---|
+| **Status** | verify — 2026-11-28. (1) **"No video"** on a 4K Dolby Vision + HDR10 file: the SDR-only player was told it could play HDR. The profile now requires `VideoRangeType=SDR`; HDR is transcoded and tone-mapped by the server (see W732, W777 for the server-side tone-mapping setting). (2) A silent-stall watchdog falls back to a transcode when "playing" never produces frames. (3) The controls no longer auto-hide while a menu or the cast picker is open. (4) After the user installed RPM Fusion `intel-media-driver`, H.264/HEVC are hardware decoded on this seat (`vah264dec`/`vah265dec`) |
 
 ### Search, discovery and imagery (W780–W784)
 

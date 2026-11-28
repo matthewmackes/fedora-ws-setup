@@ -55,6 +55,15 @@ pub struct PlayerView {
     /// Watchdog: last observed position and when it last changed.
     wd_pos: Cell<f64>,
     wd_changed_ms: Cell<i64>,
+    cast_btn: gtk::MenuButton,
+    cast_banner: gtk::Label,
+    /// Active cast to a TV. While set, the controls drive the TV and local playback is paused.
+    cast: RefCell<Option<CastLink>>,
+}
+
+struct CastLink {
+    session: mde_media_core::cast::chromecast::Session,
+    name: String,
 }
 
 fn now_ms() -> i64 {
@@ -96,6 +105,11 @@ impl PlayerView {
         tracks_btn.add_css_class("nv-osd-btn");
         tracks_btn.set_tooltip_text(Some("Audio and subtitles"));
         topbar.append(&tracks_btn);
+        let cast_btn = gtk::MenuButton::new();
+        cast_btn.set_icon_name("video-display-symbolic");
+        cast_btn.add_css_class("nv-osd-btn");
+        cast_btn.set_tooltip_text(Some("Cast to a TV"));
+        topbar.append(&cast_btn);
         let pip_btn = icon_btn("view-restore-symbolic", "Picture-in-picture (P)");
         topbar.append(&pip_btn);
         root.add_overlay(&topbar);
@@ -145,6 +159,13 @@ impl PlayerView {
         spinner.set_size_request(56, 56);
         root.add_overlay(&spinner);
 
+        let cast_banner = gtk::Label::new(None);
+        cast_banner.add_css_class("nv-banner");
+        cast_banner.set_halign(gtk::Align::Center);
+        cast_banner.set_valign(gtk::Align::Center);
+        cast_banner.set_visible(false);
+        root.add_overlay(&cast_banner);
+
         let stats = gtk::Label::new(None);
         stats.add_css_class("nv-stats");
         stats.set_halign(gtk::Align::Start);
@@ -161,6 +182,7 @@ impl PlayerView {
             page, root: root.clone(), title, play_btn: play_btn.clone(), scrub: scrub.clone(), elapsed, remaining, volume: volume.clone(), tracks_btn,
             controls, topbar, skip: skip.clone(), spinner, stats,
             pb: RefCell::new(None), last_motion: Cell::new(now_ms()), generation: Cell::new(0), pip: RefCell::new(None), dragging: Cell::new(false), wd_pos: Cell::new(-1.0), wd_changed_ms: Cell::new(now_ms()),
+            cast_btn: cast_btn.clone(), cast_banner, cast: RefCell::new(None),
         });
 
         // --- wiring ---
@@ -186,6 +208,10 @@ impl PlayerView {
         fs.connect_clicked(move |_| toggle_fullscreen(&a));
         let a = app.clone();
         pip_btn.connect_clicked(move |_| open_pip(&a));
+        let (a, vv) = (app.clone(), v.clone());
+        let pop = gtk::Popover::new();
+        cast_btn.set_popover(Some(&pop));
+        pop.connect_show(move |p| fill_cast_popover(&a, &vv, p));
 
         // scrubbing (user-driven only: change-value is not emitted by set_value)
         let (a, vv) = (app.clone(), v.clone());
@@ -281,11 +307,29 @@ fn current_segment(p: &Playback, pos: f64) -> Option<Segment> {
     p.segments.iter().copied().find(|s| matches!(s.kind, SegmentKind::Intro | SegmentKind::Outro | SegmentKind::Recap) && pos >= s.start_secs && pos < s.end_secs - 1.0)
 }
 
+/// While casting, play/pause and seek go to the TV.
+fn with_cast<R>(app: &Rc<App>, f: impl FnOnce(&CastLink) -> R) -> Option<R> {
+    let v = app.player_view.borrow().clone()?;
+    let c = v.cast.borrow();
+    c.as_ref().map(f)
+}
+
 fn toggle_play(app: &Rc<App>) {
+    if with_cast(app, |c| {
+        if c.session.state().player_state == "PLAYING" { c.session.pause() } else { c.session.play() }
+    }).is_some() {
+        return;
+    }
     let _ = if app.player.state() == PlayState::Playing { app.player.pause() } else { app.player.play() };
 }
 
 fn seek_by(app: &Rc<App>, delta: f64) {
+    if with_cast(app, |c| {
+        let st = c.session.state();
+        c.session.seek((st.current_time + delta).clamp(0.0, st.duration.unwrap_or(f64::MAX)));
+    }).is_some() {
+        return;
+    }
     if app.player_view.borrow().as_ref().and_then(|v| v.pb.borrow().as_ref().map(|p| is_live(&p.item))).unwrap_or(false) {
         return;
     }
@@ -379,6 +423,17 @@ fn begin(app: &Rc<App>, item: Item, plan: PlaybackPlan, segments: Vec<Segment>, 
         retried_transcode: retried, ended: false,
     });
 
+    // Developer hook (debug builds only): open the cast popover (read-only discovery; selects nothing).
+    #[cfg(debug_assertions)]
+    if std::env::var("NV_DEV_CAST_POPOVER").is_ok() {
+        let (btn, v2) = (view.cast_btn.clone(), view.clone());
+        glib::timeout_add_local_once(Duration::from_secs(5), move || {
+            v2.last_motion.set(now_ms());
+            v2.set_controls_visible(true);
+            btn.popup();
+        });
+    }
+
     // The heartbeat: events, UI, progress reports. Stops when a newer playback starts.
     let (app2, view2) = (app.clone(), view.clone());
     glib::timeout_add_local(Duration::from_millis(250), move || {
@@ -391,6 +446,9 @@ fn begin(app: &Rc<App>, item: Item, plan: PlaybackPlan, segments: Vec<Segment>, 
 }
 
 fn tick(app: &Rc<App>, v: &Rc<PlayerView>) {
+    if tick_cast(app, v) {
+        return;
+    }
     for ev in app.player.poll_events() {
         match ev {
             PlayerEvent::State(PlayState::Paused) => on_paused(app, v),
@@ -434,7 +492,11 @@ fn tick(app: &Rc<App>, v: &Rc<PlayerView>) {
     v.play_btn.set_icon_name(if app.player.state() == PlayState::Playing { "media-playback-pause-symbolic" } else { "media-playback-start-symbolic" });
     app.now.lock().duration_secs = Some(dur);
 
-    // auto-hide controls
+    // auto-hide controls, but never while a menu (tracks, cast) is open: it would vanish with them
+    let menu_open = v.tracks_btn.popover().is_some_and(|p| p.is_visible()) || v.cast_btn.popover().is_some_and(|p| p.is_visible());
+    if menu_open {
+        v.last_motion.set(now_ms());
+    }
     if app.player.state() == PlayState::Playing && now_ms() - v.last_motion.get() > 3000 {
         v.set_controls_visible(false);
     }
@@ -467,6 +529,35 @@ fn tick(app: &Rc<App>, v: &Rc<PlayerView>) {
     if v.stats.is_visible() {
         v.stats.set_text(&stats_text(app, v, pos, dur));
     }
+}
+
+/// Casting heartbeat. Returns true when the TV is in charge (the local pipeline is idle).
+fn tick_cast(app: &Rc<App>, v: &Rc<PlayerView>) -> bool {
+    let snapshot = v.cast.borrow().as_ref().map(|c| (c.session.state(), c.name.clone()));
+    let Some((st, name)) = snapshot else { return false };
+    app.player.poll_events();
+    v.spinner.set_spinning(st.player_state == "BUFFERING");
+    v.cast_banner.set_text(&format!("Casting to {name}  ·  {}", match st.player_state.as_str() { "PLAYING" => "playing", "PAUSED" => "paused", "BUFFERING" => "buffering", _ => "starting" }));
+    v.cast_banner.set_visible(true);
+    let dur = st.duration.unwrap_or(0.0);
+    if dur > 0.0 && !v.dragging.get() {
+        v.scrub.set_value((st.current_time / dur).clamp(0.0, 1.0));
+    }
+    v.elapsed.set_text(&session::format_clock(st.current_time as u64));
+    v.remaining.set_text(&format!("-{}", session::format_clock((dur - st.current_time).max(0.0) as u64)));
+    v.play_btn.set_icon_name(if st.player_state == "PLAYING" { "media-playback-pause-symbolic" } else { "media-playback-start-symbolic" });
+    v.set_controls_visible(true);
+    if let Some(e) = &st.error {
+        app.toast(&format!("The TV could not play this: {e}"));
+        stop_cast(app, v, true);
+    } else if st.player_state == "IDLE" && st.idle_reason.as_deref() == Some("FINISHED") {
+        stop_cast(app, v, false);
+        on_eos(app, v);
+    } else if st.player_state == "IDLE" && st.idle_reason.as_deref() == Some("ERROR") {
+        app.toast("The TV stopped with an error");
+        stop_cast(app, v, true);
+    }
+    true
 }
 
 fn stats_text(app: &Rc<App>, v: &Rc<PlayerView>, pos: f64, dur: f64) -> String {
@@ -700,6 +791,10 @@ fn send_pending(be: &nv::backend::JellyfinVideo, r: &PendingReport) -> anyhow::R
 /// Report stop + watched state for the current playback and clear it. `halt` also stops the pipeline.
 fn finish_playback(app: &Rc<App>, halt: bool) {
     let Some(v) = app.player_view.borrow().clone() else { return };
+    // Never leave the TV playing after the user has left the player.
+    if halt || v.cast.borrow().is_some() {
+        stop_cast(app, &v, false);
+    }
     let (pos, dur, started, item_id, credits) = {
         let pb = v.pb.borrow();
         let Some(p) = pb.as_ref() else { return };
@@ -839,6 +934,104 @@ pub fn handle_command(app: &Rc<App>, c: Command) {
                 leave(app, &v);
             }
         }
+    }
+}
+
+// ------------------------------------------------------------------ cast ---
+
+/// Fill the popover: discover TVs (Chromecast over mDNS, resolved right now), or offer to stop.
+fn fill_cast_popover(app: &Rc<App>, v: &Rc<PlayerView>, pop: &gtk::Popover) {
+    let col = gtk::Box::new(gtk::Orientation::Vertical, 6);
+    col.set_margin_start(12);
+    col.set_margin_end(12);
+    col.set_margin_top(12);
+    col.set_margin_bottom(12);
+    col.set_width_request(260);
+    col.append(&widgets::label("Cast to", &["nv-title-2"]));
+    if let Some(name) = v.cast.borrow().as_ref().map(|c| c.name.clone()) {
+        col.append(&widgets::label(&format!("Casting to {name}"), &["nv-dim"]));
+        let stop = gtk::Button::with_label("Stop casting");
+        let (a, vv, p) = (app.clone(), v.clone(), pop.clone());
+        stop.connect_clicked(move |_| {
+            p.popdown();
+            stop_cast(&a, &vv, true);
+        });
+        col.append(&stop);
+        pop.set_child(Some(&col));
+        return;
+    }
+    col.append(&widgets::spinner_page("Looking for TVs…"));
+    pop.set_child(Some(&col));
+    let (app, v, pop) = (app.clone(), v.clone(), pop.clone());
+    bg(|| mde_media_core::cast::mdns::chromecasts(Duration::from_secs(3)), move |found| {
+        let col = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        col.set_margin_start(12);
+        col.set_margin_end(12);
+        col.set_margin_top(12);
+        col.set_margin_bottom(12);
+        col.set_width_request(260);
+        col.append(&widgets::label("Cast to", &["nv-title-2"]));
+        if found.is_empty() {
+            col.append(&widgets::label("No TVs found on this network. Is the TV on?", &["nv-dim"]));
+        }
+        for dev in found {
+            let b = gtk::Button::with_label(&dev.name);
+            b.add_css_class("flat");
+            let (a, vv, p) = (app.clone(), v.clone(), pop.clone());
+            b.connect_clicked(move |_| {
+                p.popdown();
+                start_cast(&a, &vv, dev.clone());
+            });
+            col.append(&b);
+        }
+        col.append(&widgets::label("Chromecast only for now. AirPlay and DLNA are not built yet.", &["nv-dim"]));
+        pop.set_child(Some(&col));
+    });
+}
+
+/// Hand the current video to a TV at the current position.
+fn start_cast(app: &Rc<App>, v: &Rc<PlayerView>, dev: mde_media_core::cast::mdns::Found) {
+    let (item, pos) = match v.pb.borrow().as_ref() {
+        Some(p) => (p.item.clone(), app.player.position_secs()),
+        None => return,
+    };
+    if is_live(&item) || item.backend_id == nv::youtube::BACKEND_ID {
+        // A Pluto channel's URL is tied to this session and ads; YouTube needs a two-stream mux. Not yet.
+        app.toast("Casting works for videos from your server for now");
+        return;
+    }
+    let Some(a) = app.backend() else { return };
+    let (be, id, max_bitrate) = (a.be.clone(), item.id.clone(), app.settings.borrow().max_bitrate());
+    app.toast(&format!("Casting to {}…", dev.name));
+    let (app2, v2, name) = (app.clone(), v.clone(), dev.name.clone());
+    bg(move || -> Result<_, String> {
+        // The TV can't decode what this machine can: ask the server for a Chromecast-safe stream.
+        let plan = be.playback_info(&id, &nv::profile::chromecast_profile(max_bitrate), &PlayOpts::default()).map_err(|e| format!("{e:#}"))?;
+        let ct = mde_media_core::cast::chromecast::content_type_for(&plan.url);
+        let title = item.display_title();
+        // Resolve nothing from cache: the device address came from mDNS just now.
+        let s = mde_media_core::cast::chromecast::Session::start(&dev.addr.to_string(), &plan.url, ct, &title, pos).map_err(|e| format!("{e:#}"))?;
+        Ok(s)
+    }, move |res| match res {
+        Ok(session) => {
+            let _ = app2.player.pause();
+            *v2.cast.borrow_mut() = Some(CastLink { session, name });
+            app2.toast("Casting. Local playback is paused");
+        }
+        Err(e) => app2.toast(&format!("Could not cast: {e}")),
+    });
+}
+
+/// End the cast (the TV returns to its home screen). `resume_local` continues here from where the TV was.
+fn stop_cast(app: &Rc<App>, v: &Rc<PlayerView>, resume_local: bool) {
+    let Some(c) = v.cast.borrow_mut().take() else { return };
+    let at = c.session.state().current_time;
+    v.cast_banner.set_visible(false);
+    c.session.stop();
+    if resume_local {
+        let _ = app.player.seek_secs(at);
+        let _ = app.player.pause();
+        app.toast("Casting stopped. Press play to continue here");
     }
 }
 
