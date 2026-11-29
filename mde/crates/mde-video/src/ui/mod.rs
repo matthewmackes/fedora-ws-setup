@@ -530,33 +530,45 @@ pub fn demo_zoom() -> glib::ExitCode {
     app.run_with_args::<&str>(&[])
 }
 
-/// `neighbourhood-video --demo-wnynow`: the WNY Now canvas on its own, for screenshots and frame-rate
-/// checks. Flags: `--perf` shows the frame meter, `--zoom MILES`, `--night` applies the night tint,
-/// `--exit-after SECS` prints the measured frame rate and quits.
+/// `neighbourhood-video --demo-wnynow`: WNY Now with fixed, offline data for screenshots and frame-rate
+/// checks. Flags: `--scenario calm|storm|lake-effect|emergency|stale|night`, `--state <screen>`,
+/// `--freeze` (stop all motion), `--perf` (frame meter), `--zoom MILES`, `--exit-after SECS` (prints the
+/// measured frame rate and quits). See `nv::cameras::scenario`.
 pub fn demo_wnynow() -> glib::ExitCode {
-    let args: Vec<String> = std::env::args().collect();
-    let flag = {
-        let args = args.clone();
-        move |f: &str| args.iter().any(|a| a == f)
+    use nv::cameras::{layers, scenario, theme};
+    let argv: Vec<String> = std::env::args().collect();
+    let demo = match scenario::DemoArgs::parse(&argv) {
+        Ok(d) => d,
+        Err(e) => {
+            eprintln!("--demo-wnynow: {e}");
+            return glib::ExitCode::from(2);
+        }
     };
-    let value = move |f: &str| args.iter().position(|a| a == f).and_then(|i| args.get(i + 1)).and_then(|s| s.parse::<f64>().ok());
+    let fixture = scenario::build(demo.scenario);
     let app = adw::Application::builder().application_id("org.mde.NeighbourhoodVideoWnyNowDemo").build();
     app.connect_activate(move |app| {
         adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceDark);
         let display = gdk::Display::default().expect("a display");
         let win = adw::ApplicationWindow::builder().application(app).default_width(1280).default_height(720).title("WNY Now").build();
-        let tint = nv::cameras::theme::Tint { night: if flag("--night") { 1.0 } else { 0.0 } };
+        // The scene's own clock decides the day/night tint, so a frozen frame never depends on the time of day.
+        let local_min = (((fixture.now_unix - 5 * 3600).rem_euclid(86_400)) / 60) as f64;
+        let sun = layers::sun_times(2026, 11, 29, -5.0);
+        let tint = theme::tint(local_min, sun);
         let _css = wnynow::install_css(&display, 720, tint);
         let canvas = wnynow::canvas::Canvas::new();
         canvas.set_tint(tint);
-        canvas.set_zoom(value("--zoom").unwrap_or(25.0));
-        canvas.set_show_perf(flag("--perf"));
-        canvas.set_continuous(true);
+        canvas.set_zoom(demo.zoom.unwrap_or(25.0));
+        canvas.set_show_perf(demo.perf);
+        canvas.set_label(&match demo.state {
+            Some(st) => format!("{} / {}{}", demo.scenario.name(), st.name(), if demo.freeze { " / frozen" } else { "" }),
+            None => format!("{}{}", demo.scenario.name(), if demo.freeze { " / frozen" } else { "" }),
+        });
+        canvas.set_continuous(!demo.freeze);
         win.set_content(Some(&canvas));
         win.present();
-        if let Some(secs) = value("--exit-after") {
+        if let Some(secs) = demo.exit_after {
             let (app, canvas) = (app.clone(), canvas.clone());
-            glib::timeout_add_seconds_local_once(secs as u32, move || {
+            glib::timeout_add_seconds_local_once(secs, move || {
                 println!("{}  static builds: {}", canvas.frame_summary(), canvas.static_builds());
                 app.quit();
             });
@@ -593,7 +605,7 @@ pub fn demo_cameras() -> glib::ExitCode {
         let display = gdk::Display::default().expect("a display");
         let m = leanback::view::metrics_for_display(&display);
         let _theme = leanback::view::install_theme(&display, &m);
-        let win = adw::ApplicationWindow::builder().application(app).default_width(1100).default_height(1000).title("Cameras").build();
+        let win = adw::ApplicationWindow::builder().application(app).default_width(1100).default_height(1000).title("WNY Now").build();
         // `--tab`: the real Cameras tab widget (no sample cameras), as it appears in the app.
         if std::env::args().any(|a| a == "--tab") {
             let tab = if std::env::args().any(|a| a == "--viewer") {

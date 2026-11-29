@@ -165,7 +165,7 @@ impl MenuItem {
             MenuItem::Shows => "TV",
             MenuItem::LiveTv => "Live TV",
             MenuItem::YouTube => "YouTube",
-            MenuItem::Cameras => "Cameras",
+            MenuItem::Cameras => "WNY Now",
             MenuItem::Bookmarks => "Bookmarks",
             MenuItem::Music => "Music",
             MenuItem::Search => "Search",
@@ -488,14 +488,14 @@ mod tests {
         assert_eq!(keys, vec![RowKey::ContinueWatching, RowKey::RecentlyAdded]);
         assert!(rows.iter().flat_map(|r| &r.tiles).all(|t| !t.source.is_external()), "the YouTube resume tile is dropped too");
         let labels: Vec<_> = menu(false).iter().map(|m| m.label()).collect();
-        assert!(!labels.contains(&"Live TV") && !labels.contains(&"YouTube") && !labels.contains(&"Cameras") && !labels.contains(&"Bookmarks") && labels.contains(&"Movies"));
+        assert!(!labels.contains(&"Live TV") && !labels.contains(&"YouTube") && !labels.contains(&"WNY Now") && !labels.contains(&"Bookmarks") && labels.contains(&"Movies"));
         let s = HomeScreen::new(&inputs(), false);
         assert!(s.legend().red.is_none(), "no Live guide shortcut either");
     })();
         (|| {
         let labels: Vec<_> = menu(true).iter().map(|m| m.label()).collect();
         let pos = |l: &str| labels.iter().position(|x| *x == l).unwrap();
-        assert!(pos("Cameras") > pos("YouTube") && pos("Cameras") < pos("Bookmarks"), "{labels:?}");
+        assert!(pos("WNY Now") > pos("YouTube") && pos("WNY Now") < pos("Bookmarks"), "{labels:?}");
         let s = HomeScreen::new(&inputs(), true);
         assert_eq!(s.activate_menu(MenuItem::Cameras), vec![Effect::Push(Route::Other("cameras".into()))]);
     })();

@@ -1110,7 +1110,7 @@ impl CamerasTab {
         self.hints.set_visible(false);
         if self.inhibit.get() == 0 {
             if let (Some(app), Some(win)) = (gtk::gio::Application::default().and_then(|a| a.downcast::<gtk::Application>().ok()), self.widget.root().and_then(|r| r.downcast::<gtk::Window>().ok())) {
-                self.inhibit.set(app.inhibit(Some(&win), gtk::ApplicationInhibitFlags::IDLE, Some("Cameras dashboard")));
+                self.inhibit.set(app.inhibit(Some(&win), gtk::ApplicationInhibitFlags::IDLE, Some("WNY Now fullscreen console")));
             }
         }
         self.widget.set_cursor_from_name(Some("none"));

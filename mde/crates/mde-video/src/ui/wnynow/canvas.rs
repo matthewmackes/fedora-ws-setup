@@ -12,7 +12,7 @@ use nv::cameras::perf::FrameMeter;
 use nv::cameras::scope::{Scope, StaticCache};
 use nv::cameras::text;
 use nv::cameras::theme::{self, c, Tint, Type};
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 
 /// The layers, bottom to top (spec section 6.2). Only the ones with a drawing routine below exist yet;
 /// the rest are added by their items (radar W972, pins W973, aircraft W974, sweep W975, ...).
@@ -37,13 +37,15 @@ struct State {
     cache: StaticCache<StaticKey, gsk::RenderNode>,
     meter: FrameMeter,
     show_perf: bool,
+    /// Shown before the frame rate in the perf overlay (the scenario and state being demonstrated).
+    label: String,
     /// Bumped by callers when static data (terrain, roads) changes.
     generation: u32,
 }
 
 impl Default for State {
     fn default() -> Self {
-        State { miles: 25.0, tint: Tint { night: 0.0 }, cache: StaticCache::new(), meter: FrameMeter::new(), show_perf: false, generation: 0 }
+        State { miles: 25.0, tint: Tint { night: 0.0 }, cache: StaticCache::new(), meter: FrameMeter::new(), show_perf: false, label: String::new(), generation: 0 }
     }
 }
 
@@ -53,7 +55,9 @@ mod imp {
     #[derive(Default)]
     pub struct Canvas {
         pub(super) state: RefCell<State>,
-        pub(super) continuous: Cell<bool>,
+        /// The frame-clock callback, present only while the canvas animates. A frozen canvas has none,
+        /// so it asks for no frames and the GPU idles.
+        pub(super) tick: RefCell<Option<gtk::TickCallbackId>>,
     }
 
     #[glib::object_subclass]
@@ -70,15 +74,12 @@ mod imp {
             obj.set_hexpand(true);
             obj.set_vexpand(true);
             obj.add_css_class("wn-canvas");
-            // The frame clock: every frame is measured, and redrawn while the canvas is animating.
-            obj.add_tick_callback(|w, clock| {
-                let imp = w.imp();
-                imp.state.borrow_mut().meter.frame(clock.frame_time());
-                if imp.continuous.get() {
-                    w.queue_draw();
-                }
-                glib::ControlFlow::Continue
-            });
+        }
+
+        fn dispose(&self) {
+            if let Some(id) = self.tick.take() {
+                id.remove();
+            }
         }
     }
 
@@ -99,7 +100,8 @@ mod imp {
             // Dynamic layers go here as their items land (radar, trails, sweep, pins, aircraft, labels).
             if st.show_perf {
                 let ctx = obj.pango_context();
-                let l = text::layout(&ctx, &st.meter.summary(), &text::DATA, ty.px(theme::SZ_LABEL));
+                let line = if st.label.is_empty() { st.meter.summary() } else { format!("{} · {}", st.label, st.meter.summary()) };
+                let l = text::layout(&ctx, &line, &text::DATA, ty.px(theme::SZ_LABEL));
                 snapshot.save();
                 snapshot.translate(&graphene::Point::new(ty.space(2.0) as f32, ty.space(2.0) as f32));
                 snapshot.append_layout(&l, &rgba(tint.apply(c(theme::TEXT_SECONDARY)), 1.0));
@@ -139,9 +141,37 @@ impl Canvas {
         self.queue_draw();
     }
 
-    /// Redraw every frame (needed while anything animates). Off, the canvas draws only when asked.
+    /// Redraw every frame (needed while anything animates) and measure the frame rate. Off, the frame
+    /// clock callback is removed and the canvas draws only when something asks (`queue_draw`).
     pub fn set_continuous(&self, on: bool) {
-        self.imp().continuous.set(on);
+        let imp = self.imp();
+        let mut tick = imp.tick.borrow_mut();
+        match (on, tick.is_some()) {
+            (true, false) => {
+                *tick = Some(self.add_tick_callback(|w, clock| {
+                    w.imp().state.borrow_mut().meter.frame(clock.frame_time());
+                    w.queue_draw();
+                    glib::ControlFlow::Continue
+                }));
+            }
+            (false, true) => {
+                if let Some(id) = tick.take() {
+                    id.remove();
+                }
+            }
+            _ => {}
+        }
+        drop(tick);
+        self.queue_draw();
+    }
+
+    /// Is the canvas animating (a frame-clock callback is installed)?
+    pub fn is_continuous(&self) -> bool {
+        self.imp().tick.borrow().is_some()
+    }
+
+    pub fn set_label(&self, label: &str) {
+        self.imp().state.borrow_mut().label = label.to_string();
         self.queue_draw();
     }
 

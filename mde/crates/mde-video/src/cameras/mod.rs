@@ -28,6 +28,7 @@ pub mod model;
 pub mod perf;
 pub mod refresh;
 pub mod scanner;
+pub mod scenario;
 pub mod scope;
 pub mod status;
 pub mod text;
