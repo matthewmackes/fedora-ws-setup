@@ -106,6 +106,12 @@ impl MapView {
                     cr.move_to(side / 2.0 + 4.0, side / 2.0 - r + 14.0);
                     let _ = cr.show_text(label);
                 }
+                // A compass in the corner (Font-GIS), north is up.
+                cr.select_font_face(nv::cameras::icons::FAMILY, cairo::FontSlant::Normal, cairo::FontWeight::Normal);
+                cr.set_font_size(34.0);
+                cr.set_source_rgba(1.0, 1.0, 1.0, 0.55);
+                cr.move_to(side - 48.0, 44.0);
+                let _ = cr.show_text(&nv::cameras::icons::COMPASS_ROSE_N.to_string());
                 cr.restore().ok();
             });
         }
@@ -140,22 +146,23 @@ impl MapView {
                         continue;
                     }
                     let (r, g, b) = if a.emergency { (1.0, 0.25, 0.25) } else { (0.92, 0.95, 1.0) };
+                    // Font Awesome's plane (it points east), turned to the heading and centred on the fix.
                     cr.save().ok();
                     cr.translate(x, y);
-                    cr.rotate(a.track_deg.unwrap_or(0.0).to_radians());
-                    // A small airliner glyph pointing "up" (north) before rotation.
-                    let path = [(0.0, -9.0), (1.6, -3.0), (9.0, 2.0), (9.0, 4.0), (1.6, 2.0), (1.4, 7.0), (4.5, 9.0), (4.5, 10.5), (0.0, 9.5), (-4.5, 10.5), (-4.5, 9.0), (-1.4, 7.0), (-1.6, 2.0), (-9.0, 4.0), (-9.0, 2.0), (-1.6, -3.0)];
-                    cr.move_to(path[0].0, path[0].1);
-                    for p in &path[1..] {
-                        cr.line_to(p.0, p.1);
-                    }
-                    cr.close_path();
-                    cr.set_source_rgba(0.0, 0.0, 0.0, 0.7);
+                    cr.rotate(nv::cameras::icons::plane_rotation(a.track_deg.unwrap_or(90.0)));
+                    cr.select_font_face(nv::cameras::icons::FA_FAMILY, cairo::FontSlant::Normal, cairo::FontWeight::Bold);
+                    cr.set_font_size(22.0);
+                    let glyph = nv::cameras::icons::PLANE.to_string();
+                    let ext = cr.text_extents(&glyph).unwrap_or(cairo::TextExtents::new(0.0, 0.0, 0.0, 0.0, 0.0, 0.0));
+                    cr.move_to(-ext.width() / 2.0 - ext.x_bearing(), -ext.height() / 2.0 - ext.y_bearing());
+                    cr.text_path(&glyph);
+                    cr.set_source_rgba(0.0, 0.0, 0.0, 0.75);
                     cr.set_line_width(3.0);
                     let _ = cr.stroke_preserve();
                     cr.set_source_rgb(r, g, b);
                     let _ = cr.fill();
                     cr.restore().ok();
+                    cr.select_font_face("IBM Plex Mono", cairo::FontSlant::Normal, cairo::FontWeight::Normal);
                     // Callsign and altitude, outlined so they read over radar and water.
                     cr.set_font_size(11.0);
                     cr.move_to(x + 12.0, y - 2.0);
@@ -275,6 +282,28 @@ impl MapView {
         weather.set_margin_top(12);
         weather.set_can_target(false);
         root.add_overlay(&weather);
+        // Title with the Font-GIS earth icon, bottom-left, with the icon credit (CC BY 4.0).
+        let title = gtk::Label::new(None);
+        title.set_use_markup(true);
+        title.set_markup(&nv::cameras::icons::icon_text(nv::cameras::icons::EARTH, "WESTERN NEW YORK · 50 MI"));
+        title.add_css_class("lb-heading");
+        title.set_halign(gtk::Align::Start);
+        title.set_valign(gtk::Align::End);
+        title.set_margin_start(16);
+        title.set_margin_bottom(12);
+        title.set_can_target(false);
+        root.add_overlay(&title);
+        // The icon credit the CC BY 4.0 licences require, small and dim, bottom-right.
+        let credit = gtk::Label::new(Some(nv::cameras::icons::CREDIT));
+        credit.add_css_class("lb-small");
+        credit.add_css_class("lb-dim");
+        credit.set_halign(gtk::Align::End);
+        credit.set_valign(gtk::Align::End);
+        credit.set_margin_end(16);
+        credit.set_margin_bottom(4);
+        credit.set_opacity(0.6);
+        credit.set_can_target(false);
+        root.add_overlay(&credit);
         root.add_css_class("lb-root");
         // The technical face for the whole Cameras interface (user request).
         root.add_css_class("lb-tech");

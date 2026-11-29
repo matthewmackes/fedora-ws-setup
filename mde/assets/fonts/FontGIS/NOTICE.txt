@@ -1,0 +1,8 @@
+Font-GIS, by Jean-Marc Viglino (https://github.com/Viglino/font-gis, https://viglino.github.io/font-gis/).
+
+An icon font for maps and spatial tools, used in the Cameras interface of Neighbourhood Video.
+Licences (all attribution-requiring, texts in this folder):
+  * the font:          SIL Open Font License 1.1   (LICENSE-OFL.md)
+  * the icons / SVG:   Creative Commons BY 4.0     (LICENSE-CC-BY.md)
+  * code and the rest: MIT                         (LICENSE-MIT.md)
+Unmodified; the font file is font-gis.ttf as published.

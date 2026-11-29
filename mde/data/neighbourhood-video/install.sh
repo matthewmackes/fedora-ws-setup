@@ -44,6 +44,20 @@ install_prefix() {
       && cp -a "$mono_src/." "$prefix/share/fonts/mde/IBMPlexMonoGF/" 2>/dev/null \
       && { command -v fc-cache >/dev/null 2>&1 && fc-cache -f "$prefix/share/fonts/mde" 2>/dev/null || true; }
   fi
+  # Cameras: Font-GIS map icons (SIL OFL font, CC BY icons: the licence texts and NOTICE go with it).
+  local gis_src="$ROOT/mde/assets/fonts/FontGIS"
+  if [[ -d "$gis_src" ]]; then
+    mkdir -p "$prefix/share/fonts/mde/FontGIS" 2>/dev/null \
+      && cp -a "$gis_src/." "$prefix/share/fonts/mde/FontGIS/" 2>/dev/null \
+      && { command -v fc-cache >/dev/null 2>&1 && fc-cache -f "$prefix/share/fonts/mde" 2>/dev/null || true; }
+  fi
+  # Cameras: Font Awesome Free (the aircraft symbol; SIL OFL font, CC BY icons: licence and NOTICE go with it).
+  local fa_src="$ROOT/mde/assets/fonts/FontAwesomeFree"
+  if [[ -d "$fa_src" ]]; then
+    mkdir -p "$prefix/share/fonts/mde/FontAwesomeFree" 2>/dev/null \
+      && cp -a "$fa_src/." "$prefix/share/fonts/mde/FontAwesomeFree/" 2>/dev/null \
+      && { command -v fc-cache >/dev/null 2>&1 && fc-cache -f "$prefix/share/fonts/mde" 2>/dev/null || true; }
+  fi
   local tmp; tmp="$(mktemp)"
   sed -e "/--leanback/!s|^Exec=.*|Exec=$bin_dir/$BIN|" -e "s|^TryExec=.*|TryExec=$bin_dir/$BIN|" \
       "$DATA/neighbourhood-video.desktop" >"$tmp"

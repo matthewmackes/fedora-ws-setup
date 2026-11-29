@@ -12,6 +12,7 @@ pub mod border;
 pub mod dashboard;
 pub mod feeds;
 pub mod geo;
+pub mod icons;
 pub mod live;
 pub mod map_screen;
 pub mod mapdata;
