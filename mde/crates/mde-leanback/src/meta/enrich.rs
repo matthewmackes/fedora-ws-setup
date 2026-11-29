@@ -1,6 +1,7 @@
 //! W849: fill guide gaps from the web without ever overwriting provider data, and without ever
 //! blocking or panicking on lookup failure.
 
+use crate::guide_model::PanelMeta;
 use std::collections::HashMap;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 
@@ -102,6 +103,40 @@ pub fn enrich_programmes<L: Lookup>(lookup: &L, programmes: Vec<GuideProgramme>)
         .collect()
 }
 
+/// What the focus panel shows beyond the programme itself: genre, rating and fanart from the web.
+/// (The programme has no fields for these; the panel takes them as [`PanelMeta`].)
+pub fn panel_meta(m: &Meta) -> PanelMeta {
+    PanelMeta {
+        rating: m.rating.map(|r| format!("{r:.1}/10")),
+        genre: (!m.genres.is_empty()).then(|| m.genres.iter().take(3).cloned().collect::<Vec<_>>().join(", ")),
+        cast: Vec::new(),
+        fanart_url: m.fanart_url.clone(),
+    }
+}
+
+/// Like [`enrich_programmes`], and also returns genre/rating/fanart per programme id for the focus
+/// panel. Every programme is looked up (at most once per distinct query), because a programme whose
+/// description and poster are complete can still lack a genre or fanart. Provider data still wins.
+pub fn enrich_with_panel_meta<L: Lookup>(lookup: &L, programmes: Vec<GuideProgramme>) -> (Vec<GuideProgramme>, HashMap<String, PanelMeta>) {
+    let mut seen: HashMap<Query, Option<Meta>> = HashMap::new();
+    let mut extras = HashMap::new();
+    let out = programmes
+        .into_iter()
+        .map(|p| {
+            let q = query_for(&p);
+            let meta = seen.entry(q.clone()).or_insert_with(|| catch_unwind(AssertUnwindSafe(|| lookup.lookup(&q))).unwrap_or(None)).clone();
+            match meta {
+                Some(m) => {
+                    extras.insert(p.id.clone(), panel_meta(&m));
+                    if needs_enrichment(&p) { enrich(p, m.description, m.poster_url) } else { p }
+                }
+                None => p,
+            }
+        })
+        .collect();
+    (out, extras)
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::cache::DiskCache;
@@ -141,6 +176,34 @@ mod tests {
     }
     fn some_meta() -> Meta {
         Meta { title: "T".into(), year: None, description: Some("Web plot".into()), poster_url: Some("https://w/p.jpg".into()), fanart_url: None, genres: vec![], rating: None, source: Source::Tvmaze }
+    }
+
+    #[test]
+    fn panel_meta_carries_genre_rating_and_fanart() {
+        let mut m = some_meta();
+        m.genres = vec!["Drama".into(), "Crime".into(), "Mystery".into(), "Extra".into()];
+        m.rating = Some(8.04);
+        m.fanart_url = Some("https://w/f.jpg".into());
+        let pm = panel_meta(&m);
+        assert_eq!(pm.genre.as_deref(), Some("Drama, Crime, Mystery"), "at most three genres");
+        assert_eq!(pm.rating.as_deref(), Some("8.0/10"));
+        assert_eq!(pm.fanart_url.as_deref(), Some("https://w/f.jpg"));
+        assert_eq!(panel_meta(&some_meta()), PanelMeta::default(), "nothing to show when the web had nothing");
+    }
+
+    #[test]
+    fn extras_are_returned_even_when_the_provider_data_is_complete() {
+        let mut m = some_meta();
+        m.genres = vec!["Drama".into()];
+        let l = Fixed(Some(m), Cell::new(0));
+        let mut p = prog("Columbo", 50);
+        p.description = Some("Provider plot".into());
+        p.poster_url = Some("provider.png".into());
+        let (out, extras) = enrich_with_panel_meta(&l, vec![p, prog("Columbo", 50)]);
+        assert_eq!(out[0].description.as_deref(), Some("Provider plot"), "provider wins");
+        assert_eq!(extras.len(), 1, "keyed by programme id; both share an id here");
+        assert_eq!(extras["Columbo"].genre.as_deref(), Some("Drama"));
+        assert_eq!(l.1.get(), 1, "one lookup per distinct query");
     }
 
     #[test]

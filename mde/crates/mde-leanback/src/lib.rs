@@ -46,6 +46,8 @@ pub mod osd_view;
 pub mod view;
 
 #[cfg(feature = "gtk")]
+pub mod art_view;
+#[cfg(feature = "gtk")]
 pub mod guide_view;
 
 pub use action::Action;

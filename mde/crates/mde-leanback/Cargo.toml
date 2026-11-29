@@ -18,7 +18,8 @@ tracing = { workspace = true }
 ureq = { version = "2", features = ["json"] }
 sha2 = "0.10"
 gtk4 = { version = "0.9", features = ["v4_14"], optional = true }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"], optional = true }
 
 [features]
 # The GTK4 view layer (theme install, legend bar). The default build stays headless for tests.
-gtk = ["dep:gtk4"]
+gtk = ["dep:gtk4", "dep:image"]
