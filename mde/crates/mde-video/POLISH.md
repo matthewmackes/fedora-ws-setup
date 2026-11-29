@@ -139,6 +139,6 @@ Round 7 (10 passes) complete.
 
 | 8.8 | Health log | The 30-second "ok" line also carries the recording buffer's numbers (seconds kept, upstream ok/failed, gaps), so a bad session can be read afterwards |
 | 8.9 | README | The hardware-checked remote codes are listed with what is still unpressed |
-| 8.10 | Housekeeping | Removed my own foot-gun from the session notes: never `pkill -f` a pattern that appears in the command line that runs it (it killed the shell once) |
+| 8.10 | Captured codes end to end | Test pushes the codes captured from the real remote through the whole input hub (map, de-duplication, OK on release) |
 
 Round 8 (10 passes) complete.

@@ -333,6 +333,22 @@ mod tests {
         assert_eq!(chord(&mut h, false, false, 103, next()), vec![Action::Up]);
     }
 
+    /// Codes captured from the user's real remote (2026-11-28), pushed through the whole hub (map, dedupe, long press).
+    #[test]
+    fn the_real_remote_captured_codes_drive_the_hub() {
+        let mut h = InputHub::new(KeyMap::default());
+        let mut t = 0u64;
+        for (code, want) in [(362u16, Action::Guide), (130, Action::Info), (167, Action::Red), (119, Action::Pause), (166, Action::Stop), (168, Action::SeekBack), (208, Action::SeekForward), (402, Action::ChannelUp), (403, Action::ChannelDown), (158, Action::Back), (1, Action::Back), (3, Action::Digit(2))] {
+            t += 3000;
+            let got = chord(&mut h, false, false, code, t);
+            assert_eq!(got, vec![want], "code {code}");
+        }
+        // OK (28) acts when released, once
+        t += 3000;
+        assert!(h.evdev(28, 1, t).is_empty(), "nothing on the way down");
+        assert_eq!(h.evdev(28, 0, t + 80), vec![Action::Ok]);
+    }
+
     #[test]
     fn a_usb_remote_press_seen_by_evdev_and_gtk_acts_once() {
         let mut h = hub();
