@@ -220,6 +220,28 @@ impl Snapshot {
         }
     }
 
+    /// A plain-language hint for the buffering screen when the network itself is the likely cause.
+    pub fn hint(&self) -> Option<String> {
+        if !self.valid {
+            return None;
+        }
+        if self.rtt_ms.is_none() && !self.host.is_empty() {
+            return Some("The source is not answering. Check that the server or your internet connection is up".into());
+        }
+        if self.kind == LinkKind::Wifi {
+            if let Some(d) = self.signal_dbm.filter(|d| signal_quality(*d) != Quality::Good) {
+                return Some(format!("Weak Wi-Fi signal ({d} dBm). Moving closer to the router or using a cable will help"));
+            }
+            if self.retry_pct.is_some_and(|r| r > 25.0) {
+                return Some("The Wi-Fi is dropping a lot of packets. Another network on the same channel may be interfering".into());
+            }
+        }
+        if self.loss_pct >= 34 {
+            return Some("The connection to the source is losing packets".into());
+        }
+        None
+    }
+
     /// "RTT 12 ms" with jitter and loss when they matter.
     pub fn rtt_text(&self) -> String {
         match self.rtt_ms {
@@ -497,6 +519,18 @@ mod tests {
             std::thread::sleep(Duration::from_millis(100));
         }
         assert!(m.snapshot().valid);
+    }
+
+    #[test]
+    fn hints_name_the_likely_cause() {
+        let base = Snapshot { kind: LinkKind::Wifi, signal_dbm: Some(-50), rtt_ms: Some(10.0), valid: true, host: "h".into(), ..Default::default() };
+        assert_eq!(base.hint(), None, "a healthy link says nothing");
+        assert!(Snapshot { signal_dbm: Some(-72), ..base.clone() }.hint().unwrap().contains("Weak Wi-Fi signal (-72 dBm)"));
+        assert!(Snapshot { retry_pct: Some(40.0), ..base.clone() }.hint().unwrap().contains("dropping a lot"));
+        assert!(Snapshot { rtt_ms: None, ..base.clone() }.hint().unwrap().contains("not answering"));
+        assert!(Snapshot { loss_pct: 34, ..base.clone() }.hint().unwrap().contains("losing packets"));
+        assert_eq!(Snapshot::default().hint(), None, "no sample yet: no guess");
+        assert_eq!(Snapshot { kind: LinkKind::Ethernet, signal_dbm: Some(-90), rtt_ms: Some(5.0), valid: true, host: "h".into(), ..Default::default() }.hint(), None);
     }
 
     #[test]

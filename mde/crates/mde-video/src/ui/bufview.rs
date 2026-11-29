@@ -12,6 +12,7 @@ pub struct BufView {
     step: gtk::Label,
     detail: gtk::Label,
     countdown: gtk::Label,
+    hint: gtk::Label,
     info: gtk::Label,
     pub model: RefCell<BufferScreen>,
     pub signals: Cell<Signals>,
@@ -21,6 +22,8 @@ pub struct BufView {
     pub back_to: RefCell<Option<String>>,
     /// Seconds of buffer the player is aiming for (live recording buffer), for "x of y seconds".
     pub goal: Cell<Option<u32>>,
+    /// A plain-language network hint ("Weak Wi-Fi signal…"), shown under the step when set.
+    pub net_hint: RefCell<Option<String>>,
     pub show_info: Cell<bool>,
     pub info_text: RefCell<String>,
     pub reconnect: Cell<Option<(u32, u32)>>,
@@ -59,6 +62,13 @@ impl BufView {
         detail.set_wrap(true);
         detail.set_justify(gtk::Justification::Center);
         root.append(&detail);
+        let hint = gtk::Label::new(None);
+        hint.add_css_class("nv-buf-hint-net");
+        hint.set_margin_top(14);
+        hint.set_wrap(true);
+        hint.set_justify(gtk::Justification::Center);
+        hint.set_visible(false);
+        root.append(&hint);
         let countdown = gtk::Label::new(None);
         countdown.add_css_class("nv-buf-count");
         countdown.set_margin_top(26);
@@ -78,9 +88,9 @@ impl BufView {
         root.append(&hint);
 
         let me = Rc::new(Self {
-            root, bars, step, detail, countdown, info,
+            root, bars, step, detail, countdown, hint, info,
             model: RefCell::new(BufferScreen::default()), signals: Cell::new(Signals::default()), host: RefCell::new(String::new()),
-            back_to: RefCell::new(None), goal: Cell::new(None), show_info: Cell::new(false), info_text: RefCell::new(String::new()),
+            back_to: RefCell::new(None), goal: Cell::new(None), net_hint: RefCell::new(None), show_info: Cell::new(false), info_text: RefCell::new(String::new()),
             reconnect: Cell::new(None), waiting: Cell::new(false), t0: std::time::Instant::now(), fade_base: Cell::new(None),
         });
 
@@ -132,6 +142,9 @@ impl BufView {
                 Some(s) => self.countdown.set_text(&nv::bufscreen::countdown_text(s, self.back_to.borrow().as_deref())),
                 None => self.countdown.set_text(""),
             }
+            let hint = self.net_hint.borrow().clone();
+            self.hint.set_visible(hint.is_some());
+            self.hint.set_text(hint.as_deref().unwrap_or(""));
             self.info.set_visible(self.show_info.get());
             if self.show_info.get() {
                 self.info.set_text(&self.info_text.borrow());

@@ -993,6 +993,7 @@ fn update_buffer_signals(app: &Rc<App>, v: &Rc<PlayerView>) {
     v.buf.goal.set(goal);
     let back_to = if is_live(&item) { l.prev_channel.as_ref().and_then(|id| l.channels.iter().find(|c| &c.id == id)).map(|c| c.name.clone()) } else { None };
     *v.buf.back_to.borrow_mut() = back_to;
+    *v.buf.net_hint.borrow_mut() = if waiting { l.net.snapshot().hint() } else { None };
     if v.buf.show_info.get() {
         let net = l.net.snapshot();
         let mut t = String::new();

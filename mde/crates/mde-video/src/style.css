@@ -49,3 +49,4 @@ window.nv-window, .nv-bg { background: #0b0d10; color: #f3f5f7; }
 .nv-buf-detail { color: alpha(white, 0.72); font-size: 1.35rem; }
 .nv-buf-count { color: #ffd479; font-size: 1.6rem; font-weight: 600; }
 .nv-buf-hint { color: alpha(white, 0.45); font-size: 1.05rem; }
+.nv-buf-hint-net { color: #ffb4a8; font-size: 1.2rem; }
