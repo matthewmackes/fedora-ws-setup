@@ -8,10 +8,12 @@
 //! and direct streams, linked to each camera's area; one camera and one audio feed at a time.
 
 pub mod border;
+pub mod dashboard;
 pub mod feeds;
 pub mod geo;
 pub mod map_screen;
 pub mod mapdata;
 pub mod model;
 pub mod refresh;
+pub mod scanner;
 pub mod weather;

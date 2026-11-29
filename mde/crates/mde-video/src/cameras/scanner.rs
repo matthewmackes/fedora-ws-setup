@@ -1,0 +1,231 @@
+//! The Scanner panel (W915, Q10, Q11, Q20, Q21): the police and fire feeds that cover the focused
+//! camera, silent until asked. Selecting a feed either plays it (a direct stream, or Broadcastify with
+//! the user's own account) or opens Broadcastify's own player (the default). Once something is
+//! playing it keeps playing as the user changes cameras. Pure model; the app does the playing.
+
+use super::feeds::{for_camera, is_continuous};
+use super::model::{AudioFeed, Camera, FeedSource, Service};
+use leanback::screen::{Effect, Legend, Route, Screen};
+use leanback::Action;
+
+/// What the user has set up: Broadcastify account in Settings turns link-out into in-app playback.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Access {
+    pub broadcastify_account: bool,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Row {
+    pub feed_id: String,
+    pub name: String,
+    pub service: Service,
+    pub source: FeedSource,
+    pub miles: f64,
+    /// "Recent calls" (clips) rather than a continuous stream.
+    pub clips_only: bool,
+    /// What OK does with this row.
+    pub action: RowAction,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RowAction {
+    /// Play in the app.
+    Play,
+    /// Open this URL in the browser (Broadcastify's own player).
+    LinkOut(String),
+    /// Nothing to do (no stream and no page known).
+    None,
+}
+
+pub struct ScannerPanel {
+    rows: Vec<Row>,
+    cursor: usize,
+    playing: Option<String>,
+    empty_police: bool,
+    empty_fire: bool,
+}
+
+/// Broadcastify's own page for a feed id like `bcfy:1775`.
+fn broadcastify_page(f: &AudioFeed) -> Option<String> {
+    let id = f.id.strip_prefix("bcfy:")?;
+    id.chars().all(|c| c.is_ascii_digit()).then(|| format!("https://www.broadcastify.com/listen/feed/{id}"))
+}
+
+fn action_for(f: &AudioFeed, access: Access) -> RowAction {
+    match f.source {
+        FeedSource::Broadcastify => {
+            if access.broadcastify_account && f.stream_url.is_some() {
+                RowAction::Play
+            } else {
+                broadcastify_page(f).map(RowAction::LinkOut).unwrap_or(RowAction::None)
+            }
+        }
+        FeedSource::Direct => if f.stream_url.is_some() { RowAction::Play } else { RowAction::None },
+        // OpenMHz is clips: played in the app from the call list.
+        FeedSource::OpenMhz => if f.stream_url.is_some() { RowAction::Play } else { RowAction::None },
+    }
+}
+
+impl ScannerPanel {
+    /// Build for a camera. `playing` is the feed that keeps playing across cameras (Q20).
+    pub fn for_camera(feeds: &[AudioFeed], cam: &Camera, access: Access, playing: Option<String>) -> Self {
+        let (police, fire) = for_camera(feeds, cam);
+        let mk = |c: &super::feeds::Cover| Row { feed_id: c.feed.id.clone(), name: c.feed.name.clone(), service: c.feed.service, source: c.feed.source, miles: c.miles, clips_only: !is_continuous(c.feed) && c.feed.source == FeedSource::OpenMhz, action: action_for(c.feed, access) };
+        let rows: Vec<Row> = police.iter().chain(fire.iter()).map(mk).collect();
+        Self { cursor: 0, playing, empty_police: police.is_empty(), empty_fire: fire.is_empty(), rows }
+    }
+
+    pub fn rows(&self) -> &[Row] {
+        &self.rows
+    }
+
+    pub fn cursor(&self) -> usize {
+        self.cursor
+    }
+
+    pub fn playing(&self) -> Option<&str> {
+        self.playing.as_deref()
+    }
+
+    /// Plain words for an area nothing covers (R-C3: say so instead of guessing).
+    pub fn empty_notes(&self) -> Vec<&'static str> {
+        let mut v = Vec::new();
+        if self.empty_police {
+            v.push("No police feed covers this area");
+        }
+        if self.empty_fire {
+            v.push("No fire feed covers this area");
+        }
+        v
+    }
+}
+
+impl Screen for ScannerPanel {
+    fn route(&self) -> Route {
+        Route::Other("cameras-scanner".into())
+    }
+
+    fn handle(&mut self, action: Action, _now_ms: u64) -> Vec<Effect> {
+        match action {
+            Action::Up => self.cursor = self.cursor.saturating_sub(1),
+            Action::Down => self.cursor = (self.cursor + 1).min(self.rows.len().saturating_sub(1)),
+            Action::Ok => {
+                let Some(row) = self.rows.get(self.cursor) else { return vec![] };
+                match &row.action {
+                    RowAction::Play => {
+                        self.playing = Some(row.feed_id.clone());
+                        return vec![Effect::Custom(format!("scanner:play:{}", row.feed_id))];
+                    }
+                    RowAction::LinkOut(url) => return vec![Effect::Custom(format!("scanner:open:{url}"))],
+                    RowAction::None => return vec![Effect::Toast("No stream or page is known for this feed".into())],
+                }
+            }
+            // Red stops whatever is playing.
+            Action::Red => {
+                if self.playing.take().is_some() {
+                    return vec![Effect::Custom("scanner:stop".into())];
+                }
+            }
+            _ => {}
+        }
+        vec![]
+    }
+
+    fn legend(&self) -> Legend {
+        Legend { red: self.playing.as_ref().map(|_| "Stop audio".to_string()), ..Default::default() }
+    }
+
+    fn focused(&self) -> Option<u32> {
+        (!self.rows.is_empty()).then_some(self.cursor as u32)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cameras::model::{CameraKind, Media, SourceClass};
+    use leanback::testkit::Harness;
+
+    fn feed(id: &str, service: Service, source: FeedSource, lat: f64, lon: f64, url: Option<&str>) -> AudioFeed {
+        AudioFeed { id: id.into(), name: id.into(), service, source, lat, lon, coverage_miles: 10.0, stream_url: url.map(String::from) }
+    }
+
+    fn cam() -> Camera {
+        Camera { id: "c".into(), name: "c".into(), kind: CameraKind::Traffic, source: "s".into(), class: SourceClass::Official, lat: 42.89, lon: -78.88, state: "NY".into(), county: None, media: Media::Still { url: "https://x/a.jpg".into(), every_secs: 10 } }
+    }
+
+    fn feeds() -> Vec<AudioFeed> {
+        vec![
+            feed("bcfy:1775", Service::Police, FeedSource::Broadcastify, 42.89, -78.88, Some("https://stream.example/1775")),
+            feed("direct-1", Service::Fire, FeedSource::Direct, 42.89, -78.88, Some("https://agency.example/live")),
+            feed("omhz-1", Service::Police, FeedSource::OpenMhz, 42.89, -78.88, Some("https://openmhz.example/clips")),
+        ]
+    }
+
+    #[test]
+    fn broadcastify_links_out_by_default_and_plays_with_an_account() {
+        let p = ScannerPanel::for_camera(&feeds(), &cam(), Access::default(), None);
+        let b = p.rows().iter().find(|r| r.feed_id == "bcfy:1775").unwrap();
+        assert_eq!(b.action, RowAction::LinkOut("https://www.broadcastify.com/listen/feed/1775".into()));
+        let p = ScannerPanel::for_camera(&feeds(), &cam(), Access { broadcastify_account: true }, None);
+        assert_eq!(p.rows().iter().find(|r| r.feed_id == "bcfy:1775").unwrap().action, RowAction::Play);
+    }
+
+    #[test]
+    fn nothing_plays_until_the_user_asks() {
+        let p = ScannerPanel::for_camera(&feeds(), &cam(), Access::default(), None);
+        assert_eq!(p.playing(), None, "Q20: silent until asked");
+    }
+
+    #[test]
+    fn ok_on_a_direct_feed_plays_it_and_red_stops_it() {
+        let mut h = Harness::new(Box::new(ScannerPanel::for_camera(&feeds(), &cam(), Access::default(), None)));
+        // Rows are police first (nearest, ties by reliability), then fire: the direct fire feed is last.
+        h.run("Down Down Ok");
+        assert!(h.effects.iter().any(|e| matches!(e, Effect::Custom(c) if c == "scanner:play:direct-1")), "{:?}", h.effects);
+        h.run("Red");
+        assert!(h.took(&Effect::Custom("scanner:stop".into())));
+    }
+
+    #[test]
+    fn a_playing_feed_survives_a_camera_change() {
+        let p = ScannerPanel::for_camera(&feeds(), &cam(), Access::default(), Some("direct-1".into()));
+        assert_eq!(p.playing(), Some("direct-1"));
+        assert_eq!(p.legend().red.as_deref(), Some("Stop audio"));
+    }
+
+    #[test]
+    fn an_uncovered_area_says_so_plainly() {
+        let mut far = cam();
+        far.lat = 42.30;
+        far.lon = -79.0;
+        let p = ScannerPanel::for_camera(&feeds(), &far, Access::default(), None);
+        assert!(p.rows().is_empty());
+        assert_eq!(p.empty_notes(), vec!["No police feed covers this area", "No fire feed covers this area"]);
+        let mut h = Harness::new(Box::new(p));
+        h.run("Ok Down Up");
+        assert!(h.effects.is_empty(), "nothing to select, nothing happens");
+    }
+
+    #[test]
+    fn a_feed_with_no_stream_and_no_page_cannot_be_played() {
+        let f = vec![feed("odd", Service::Fire, FeedSource::Direct, 42.89, -78.88, None)];
+        let mut h = Harness::new(Box::new(ScannerPanel::for_camera(&f, &cam(), Access::default(), None)));
+        h.run("Ok");
+        assert!(h.effects.iter().any(|e| matches!(e, Effect::Toast(_))));
+    }
+
+    #[test]
+    fn openmhz_is_marked_as_recent_calls() {
+        let p = ScannerPanel::for_camera(&feeds(), &cam(), Access::default(), None);
+        assert!(p.rows().iter().find(|r| r.feed_id == "omhz-1").unwrap().clips_only);
+        assert!(!p.rows().iter().find(|r| r.feed_id == "bcfy:1775").unwrap().clips_only);
+    }
+
+    #[test]
+    fn only_numeric_broadcastify_ids_become_links() {
+        let f = vec![feed("bcfy:12;rm -rf", Service::Police, FeedSource::Broadcastify, 42.89, -78.88, None)];
+        let p = ScannerPanel::for_camera(&f, &cam(), Access::default(), None);
+        assert_eq!(p.rows()[0].action, RowAction::None, "a malformed id never becomes a URL");
+    }
+}

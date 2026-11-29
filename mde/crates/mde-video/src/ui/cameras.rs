@@ -7,7 +7,7 @@ use gtk::cairo;
 use gtk::prelude::*;
 use nv::cameras::geo::RADIUS_MILES;
 use leanback::screen::Screen;
-use nv::cameras::map_screen::MapScreen;
+use nv::cameras::map_screen::{Extra, MapScreen, EXTRA_BASE};
 use nv::cameras::mapdata::{radar_rect, ring_radii, to_screen, water};
 use nv::cameras::model::CameraKind;
 use std::cell::RefCell;
@@ -151,6 +151,47 @@ impl MapView {
                         let ext = cr.text_extents(&t).unwrap_or(cairo::TextExtents::new(0.0, 0.0, 0.0, 0.0, 0.0, 0.0));
                         cr.move_to(n.x - ext.width() / 2.0 - ext.x_bearing(), n.y + ext.height() / 2.0);
                         let _ = cr.show_text(&t);
+                    }
+                }
+                // Border crossings (diamond, with the wait) and scanner feeds (triangle: blue police, red fire).
+                for (i, e) in s.extras().iter().enumerate() {
+                    let is_focus = s.focused().is_some_and(|f| f == EXTRA_BASE + i as u32);
+                    let (x, y) = (e.x, e.y);
+                    let r = 10.0;
+                    if is_focus {
+                        cr.set_source_rgb(ACCENT.0, ACCENT.1, ACCENT.2);
+                        cr.set_line_width(4.0);
+                        cr.arc(x, y, r + 8.0, 0.0, std::f64::consts::TAU);
+                        let _ = cr.stroke();
+                    }
+                    match &e.extra {
+                        Extra::Border { label, .. } => {
+                            cr.set_source_rgb(0.98, 0.98, 0.98);
+                            cr.move_to(x, y - r);
+                            cr.line_to(x + r, y);
+                            cr.line_to(x, y + r);
+                            cr.line_to(x - r, y);
+                            cr.close_path();
+                            let _ = cr.fill();
+                            cr.select_font_face("IBM Plex Mono", cairo::FontSlant::Normal, cairo::FontWeight::Bold);
+                            cr.set_font_size(13.0);
+                            cr.move_to(x + r + 4.0, y + 5.0);
+                            // A dark outline keeps the text readable over radar and water.
+                            cr.text_path(label);
+                            cr.set_source_rgba(0.0, 0.0, 0.0, 0.85);
+                            cr.set_line_width(4.0);
+                            let _ = cr.stroke_preserve();
+                            cr.set_source_rgb(1.0, 1.0, 1.0);
+                            let _ = cr.fill();
+                        }
+                        Extra::Feed { police, .. } => {
+                            if *police { cr.set_source_rgb(0.35, 0.60, 0.98) } else { cr.set_source_rgb(0.93, 0.33, 0.30) }
+                            cr.move_to(x, y - r);
+                            cr.line_to(x + r, y + r * 0.8);
+                            cr.line_to(x - r, y + r * 0.8);
+                            cr.close_path();
+                            let _ = cr.fill();
+                        }
                     }
                 }
                 cr.restore().ok();

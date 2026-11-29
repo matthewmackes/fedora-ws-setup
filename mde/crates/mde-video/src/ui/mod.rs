@@ -557,7 +557,15 @@ pub fn demo_cameras() -> glib::ExitCode {
         let m = leanback::view::metrics_for_display(&display);
         let _theme = leanback::view::install_theme(&display, &m);
         let win = adw::ApplicationWindow::builder().application(app).default_width(1100).default_height(1000).title("Cameras").build();
-        let screen = std::rc::Rc::new(std::cell::RefCell::new(nv::cameras::map_screen::MapScreen::new(cams.clone(), 900.0)));
+        use nv::cameras::map_screen::Extra;
+        let ll = |lat: f64, lon: f64| nv::cameras::geo::LatLon::new(lat, lon).unwrap();
+        let extras = vec![
+            (Extra::Border { port: "090101".into(), name: "Peace Bridge".into(), label: "12 min".into() }, ll(42.9066, -78.9055)),
+            (Extra::Border { port: "090102".into(), name: "Rainbow Bridge".into(), label: "6 min".into() }, ll(43.0905, -79.0680)),
+            (Extra::Feed { id: "bcfy:1775".into(), name: "Buffalo Fire Dispatch".into(), police: false }, ll(42.8700, -78.8500)),
+            (Extra::Feed { id: "bcfy:erie-police".into(), name: "Erie County Sheriff".into(), police: true }, ll(42.8300, -78.7300)),
+        ];
+        let screen = std::rc::Rc::new(std::cell::RefCell::new(nv::cameras::map_screen::MapScreen::new(cams.clone(), 900.0).with_extras(extras)));
         let view = std::rc::Rc::new(cameras::MapView::new(screen.clone()));
         let caption = gtk::Label::new(None);
         caption.add_css_class("lb-heading");
@@ -574,7 +582,14 @@ pub fn demo_cameras() -> glib::ExitCode {
                 let s = screen.borrow();
                 let text = match s.open_list() {
                     Some((n, cur)) => format!("{} cameras here: {}", n.members.len(), n.members.iter().enumerate().map(|(i, &c)| format!("{}{}", if i == cur { "> " } else { "" }, s.cameras()[c].name)).collect::<Vec<_>>().join(" | ")),
-                    None => s.focused_camera().map(|c| format!("{}  ·  {}", c.name, nv::cameras::map_screen::miles_label(c.pos().unwrap()))).unwrap_or_default(),
+                    None => match (s.focused_camera(), s.focused_extra()) {
+                        (Some(c), _) => format!("{}  ·  {}", c.name, nv::cameras::map_screen::miles_label(c.pos().unwrap())),
+                        (None, Some(e)) => match &e.extra {
+                            nv::cameras::map_screen::Extra::Border { name, label, .. } => format!("{name} border crossing  ·  wait {label}"),
+                            nv::cameras::map_screen::Extra::Feed { name, police, .. } => format!("{name}  ·  {} scanner feed", if *police { "police" } else { "fire" }),
+                        },
+                        _ => String::new(),
+                    },
                 };
                 caption.set_text(&text);
                 view.update();

@@ -52,8 +52,26 @@ pub fn cluster(cams: &[Camera], size: f64) -> Vec<Node> {
     nodes
 }
 
+/// Pins that are not cameras (Q11, Q23): border crossings with their wait, and scanner feeds.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Extra {
+    Border { port: String, name: String, label: String },
+    Feed { id: String, name: String, police: bool },
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExtraPin {
+    pub extra: Extra,
+    pub x: f64,
+    pub y: f64,
+}
+
+/// Focus ids at or above this are extra pins (cameras use their node index).
+pub const EXTRA_BASE: u32 = 10_000;
+
 pub struct MapScreen {
     cams: Vec<Camera>,
+    extras: Vec<ExtraPin>,
     nodes: Vec<Node>,
     graph: FocusGraph,
     /// Cameras in distance order, for Channel Up/Down.
@@ -74,7 +92,29 @@ impl MapScreen {
         let mut by_distance: Vec<usize> = nodes.iter().flat_map(|n| n.members.iter().copied()).collect();
         by_distance.sort_by(|&a, &b| cams[a].miles().partial_cmp(&cams[b].miles()).unwrap_or(std::cmp::Ordering::Equal).then_with(|| cams[a].id.cmp(&cams[b].id)));
         // Start on the pin nearest Buffalo (the first node).
-        Self { cams, nodes, graph, by_distance, size, list_open: None, popup_cursor: 0, bands_open: false }
+        Self { cams, extras: Vec::new(), nodes, graph, by_distance, size, list_open: None, popup_cursor: 0, bands_open: false }
+    }
+
+    /// Add border-crossing and feed pins. Positions outside the map are left out. Each pin is a
+    /// stop for the D-pad like any camera.
+    pub fn with_extras(mut self, extras: Vec<(Extra, LatLon)>) -> Self {
+        for (extra, ll) in extras {
+            let Some((x, y)) = pin(ll, self.size) else { continue };
+            let id = EXTRA_BASE + self.extras.len() as u32;
+            self.graph.add(id, Rect::new(x as i32 - HIT / 2, y as i32 - HIT / 2, HIT, HIT));
+            self.extras.push(ExtraPin { extra, x, y });
+        }
+        self
+    }
+
+    pub fn extras(&self) -> &[ExtraPin] {
+        &self.extras
+    }
+
+    /// The extra pin that has focus, if any.
+    pub fn focused_extra(&self) -> Option<&ExtraPin> {
+        let f = self.graph.focused()?;
+        f.checked_sub(EXTRA_BASE).and_then(|i| self.extras.get(i as usize))
     }
 
     pub fn nodes(&self) -> &[Node] {
@@ -100,12 +140,16 @@ impl MapScreen {
 
     /// The camera the focus is on: the pin itself, or a cluster's nearest member.
     pub fn focused_camera(&self) -> Option<&Camera> {
-        let n = self.nodes.get(self.graph.focused()? as usize)?;
+        let f = self.graph.focused()?;
+        if f >= EXTRA_BASE {
+            return None;
+        }
+        let n = self.nodes.get(f as usize)?;
         n.members.first().map(|&i| &self.cams[i])
     }
 
     fn focused_node(&self) -> Option<usize> {
-        self.graph.focused().map(|f| f as usize)
+        self.graph.focused().filter(|f| *f < EXTRA_BASE).map(|f| f as usize)
     }
 
     /// Cameras of a cluster, nearest first.
@@ -161,6 +205,10 @@ impl Screen for MapScreen {
             return vec![];
         }
         match action {
+            Action::Ok if self.focused_extra().is_some() => match &self.focused_extra().unwrap().extra {
+                Extra::Border { port, .. } => vec![Effect::Custom(format!("border:{port}"))],
+                Extra::Feed { id, .. } => vec![Effect::Custom(format!("feed:{id}"))],
+            },
             Action::Ok => match self.focused_node() {
                 Some(i) if self.nodes[i].is_cluster() => {
                     self.list_open = Some(i);
@@ -296,6 +344,54 @@ mod tests {
         h.run("Back");
         assert!(!h.nav.top().captures_back());
         assert!(!h.took(&Effect::AskLeave));
+    }
+
+    fn extras() -> Vec<(Extra, LatLon)> {
+        vec![
+            (Extra::Border { port: "090101".into(), name: "Peace Bridge".into(), label: "12 min".into() }, LatLon::new(42.9066, -78.9055).unwrap()),
+            (Extra::Feed { id: "bcfy:1775".into(), name: "Buffalo Fire".into(), police: false }, LatLon::new(42.80, -78.70).unwrap()),
+            (Extra::Feed { id: "far".into(), name: "Out of range".into(), police: true }, LatLon::new(45.0, -78.0).unwrap()),
+        ]
+    }
+
+    #[test]
+    fn border_and_feed_pins_are_stops_for_the_dpad_and_open_their_thing() {
+        let s = screen().with_extras(extras());
+        assert_eq!(s.extras().len(), 2, "the pin outside the map is left out");
+        let mut h = Harness::new(Box::new(s));
+        // Walk until an extra pin has focus, pressing OK there.
+        let mut found = false;
+        for dir in ["Left", "Right", "Up", "Down"] {
+            for _ in 0..6 {
+                h.run(dir);
+                if h.focused().is_some_and(|f| f >= EXTRA_BASE) {
+                    h.run("Ok");
+                    found = true;
+                    break;
+                }
+            }
+            if found {
+                break;
+            }
+        }
+        assert!(found, "an extra pin can be reached by the D-pad");
+        assert!(h.effects.iter().any(|e| matches!(e, Effect::Custom(c) if c.starts_with("border:") || c.starts_with("feed:"))), "{:?}", h.effects);
+    }
+
+    #[test]
+    fn all_pins_including_extras_are_reachable_by_dpad_alone() {
+        let s = screen().with_extras(extras());
+        let mut ids: Vec<u32> = (0..s.nodes().len() as u32).collect();
+        ids.extend((0..s.extras().len() as u32).map(|i| EXTRA_BASE + i));
+        assert!(dpad_reachability_failures(&s.graph, &ids).is_empty());
+    }
+
+    #[test]
+    fn focused_camera_is_none_on_an_extra_pin() {
+        let mut s = screen().with_extras(extras());
+        s.graph.set_focus(EXTRA_BASE);
+        assert!(s.focused_camera().is_none());
+        assert_eq!(s.focused_extra().map(|e| matches!(e.extra, Extra::Border { .. })), Some(true));
     }
 
     #[test]
