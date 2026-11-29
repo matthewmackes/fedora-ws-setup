@@ -13,3 +13,7 @@ one measurable check, and is only logged when the code was actually changed and 
 | 1.6 | Cover flashing on pause/resume and seek | Resuming or seeking gives the picture 0.8 s to move before the buffering cover may appear, so pressing play does not cost a one-second black flash |
 | 1.7 | Regression sweep | Tests for the Neighbourhood crates: media-core 47, leanback 178 (194 `#[test]`s; 15 only compile with the GTK feature, which Video/Music turn on: 193 when run together), video 364, music 135, network-neighbourhood 66. All pass. (`cargo test --workspace` fails in an unrelated vendored smithay example) |
 | 1.8 | Say why it is waiting | The buffering screen explains likely network causes in plain words: weak Wi-Fi signal with the dBm value, heavy Wi-Fi retries, a source that does not answer, packet loss. `Snapshot::hint` is tested |
+| 1.9 | Warnings in mde-leanback | Already zero; checked, only two invariant `expect`s in the navigator remain (a stack that always has a root) |
+| 1.10 | Dead fields | `store`, `ended` and `volume` removed: mde-video now builds with no warnings of its own |
+
+Round 1 (10 passes) complete: warnings, panic safety, cover edge cases, probe cost, thresholds, resume grace, regression sweep, network hints, dead fields.
