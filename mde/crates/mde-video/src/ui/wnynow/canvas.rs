@@ -9,6 +9,7 @@
 
 use super::hud::{self, HudData};
 use super::keycard as keycardview;
+use super::cards as cardview;
 use super::sheet as sheetview;
 use super::ticker::{self, TickerView};
 use super::{icons, rgba};
@@ -22,7 +23,14 @@ use nv::cameras::radar::{self, LoopClock};
 use nv::cameras::aircraft::{self, Aircraft, Tracker};
 use nv::cameras::alert_areas::{self, Shade};
 use nv::cameras::keycard::{self, Fader, HintState};
+use nv::cameras::border::Crossing;
+use nv::cameras::cards::{self, Focus};
+use nv::cameras::chyron::Item as NewsItem;
+use nv::cameras::model::Camera;
+use nv::cameras::motion::{Ease, Tween};
 use nv::cameras::sheet::{self, Action, Sheet, Tab};
+use nv::cameras::tour::{Inputs as TourInputs, Stop, Tour};
+use nv::cameras::weather::Conditions;
 use nv::cameras::sheet_rows::{self, Row};
 use nv::cameras::weather::Alert;
 use nv::cameras::flow::{self, Flow};
@@ -60,6 +68,8 @@ struct StaticKey {
     pins_generation: u32,
     /// The 10 fps step of the planes the labels sit beside (0 when nothing flies).
     plane_bucket: u64,
+    /// Where the view is centred (the tour pans).
+    pan_bits: (u64, u64),
 }
 
 struct State {
@@ -72,6 +82,17 @@ struct State {
     radar: Option<RadarLayer>,
     /// Layers to leave out, from NV_WNY_SKIP (profiling only): static, labels, radar, flow, hatch, trails, sweep, pins, planes, ticker, hud.
     skip: Vec<String>,
+    /// Where the view is centred, in miles east and south of Buffalo: the tour flies the map by easing these.
+    pan: (Tween, Tween),
+    pan_now: (f64, f64),
+    /// The layers as last baked, with the view they were baked for: while the view moves they are drawn
+    /// transformed (cheap and smooth) instead of being rebuilt every frame.
+    last_baked: Option<(f64, (f64, f64), (Layer, Layer, Layer))>,
+    /// The tour, what it plans from, the planes it may pick, and the card on screen.
+    tour: Tour,
+    tour_data: TourData,
+    tour_aircraft: Vec<Aircraft>,
+    card: Option<cardview::CardView>,
     /// The key card and hints fade in on input and out after quiet; `keycard_forced` shows them regardless (demo).
     fader: Fader,
     keycard_forced: bool,
@@ -133,6 +154,13 @@ impl Default for State {
             cache: StaticCache::new(),
             radar: None,
             skip: std::env::var("NV_WNY_SKIP").map(|v| v.split(',').map(|x| x.trim().to_string()).collect()).unwrap_or_default(),
+            pan: (Tween::at_rest(0.0), Tween::at_rest(0.0)),
+            pan_now: (0.0, 0.0),
+            last_baked: None,
+            tour: Tour::new(),
+            tour_data: TourData::default(),
+            tour_aircraft: Vec::new(),
+            card: None,
             fader: Fader::default(),
             keycard_forced: false,
             sheet: Sheet::new(),
@@ -215,6 +243,12 @@ mod imp {
                     let mut st = canvas.imp().state.borrow_mut();
                     st.ticker.pause(now_ms());
                     st.fader.touch(now_ms());
+                    st.tour.input(now_ms());
+                    st.card = None;
+                }
+                if key == gdk::Key::space {
+                    canvas.tour_toggle();
+                    return glib::Propagation::Stop;
                 }
                 canvas.ensure_tick();
                 // The bottom sheet gets its keys first: M, the function keys (the colour keys), and every
@@ -277,8 +311,8 @@ mod imp {
             }
             let ty = Type::for_output(h);
             let mut st = self.state.borrow_mut();
-            let scope = Scope::new(w as f64, h as f64, st.miles);
-            let key = StaticKey { w, h, miles_bits: st.miles.to_bits(), night_q: (st.tint.night * 50.0).round() as u32, generation: st.generation, pins_generation: 0, plane_bucket: 0 };
+            let scope = Scope::new(w as f64, h as f64, st.miles).with_pan(st.pan_now.0, st.pan_now.1);
+            let key = StaticKey { w, h, miles_bits: st.miles.to_bits(), night_q: (st.tint.night * 50.0).round() as u32, generation: st.generation, pins_generation: 0, plane_bucket: 0, pan_bits: (st.pan_now.0.to_bits(), st.pan_now.1.to_bits()) };
             let tint = st.tint;
             let skip = st.skip.clone();
             let sk = |n: &str| skip.iter().any(|x| x == n);
@@ -286,23 +320,52 @@ mod imp {
             let shades_ref = std::mem::take(&mut st.shades);
             let renderer = obj.native().and_then(|n| n.renderer());
             let sf = obj.scale_factor().max(1);
-            let node = st
-                .cache
-                .get_or_build(key, || {
-                    let (base, top) = build_static(&scope, ty, tint, &ctx, &shades_ref);
-                    let alerts = build_alerts(&scope, ty, tint, &shades_ref);
-                    (Layer::bake(renderer.as_ref(), base, w, h, sf), Layer::bake(renderer.as_ref(), top, w, h, sf), Layer::bake(renderer.as_ref(), alerts, w, h, sf))
-                })
-                .clone();
+            let frozen_now = self.frozen.get();
+            let clock_now = if frozen_now { 0 } else { now_ms() };
+            let view_moving = !frozen_now && (st.zoom.animating(clock_now) || !st.pan.0.done(clock_now) || !st.pan.1.done(clock_now));
+            // While the view moves the last baked layers are drawn transformed to the new view (no rebuild per frame);
+            // at rest they are built (and baked) for exactly this view.
+            let (node, xf) = match (&st.last_baked, view_moving) {
+                (Some((m0, p0, layers)), true) => {
+                    let s0 = Scope::new(w as f64, h as f64, *m0).with_pan(p0.0, p0.1);
+                    let r = scope.px_per_mile() / s0.px_per_mile();
+                    let ((o0x, o0y), (o1x, o1y)) = (s0.centre(), scope.centre());
+                    (layers.clone(), Some((r as f32, (o1x - o0x * r) as f32, (o1y - o0y * r) as f32)))
+                }
+                _ => {
+                    let renderer = obj.native().and_then(|n| n.renderer());
+                    let sf = obj.scale_factor().max(1);
+                    let layers = st
+                        .cache
+                        .get_or_build(key, || {
+                            let (base, top) = build_static(&scope, ty, tint, &ctx, &shades_ref);
+                            let alerts = build_alerts(&scope, ty, tint, &shades_ref);
+                            (Layer::bake(renderer.as_ref(), base, w, h, sf), Layer::bake(renderer.as_ref(), top, w, h, sf), Layer::bake(renderer.as_ref(), alerts, w, h, sf))
+                        })
+                        .clone();
+                    st.last_baked = Some((st.miles, st.pan_now, layers.clone()));
+                    (layers, None)
+                }
+            };
             st.shades = shades_ref;
+            let draw_layer = |l: &Layer| match xf {
+                Some((r, tx, ty_)) => {
+                    snapshot.save();
+                    snapshot.translate(&graphene::Point::new(tx, ty_));
+                    snapshot.scale(r, r);
+                    l.draw(snapshot, w, h);
+                    snapshot.restore();
+                }
+                None => l.draw(snapshot, w, h),
+            };
             if !sk("static") {
-                node.0.draw(snapshot, w, h);
+                draw_layer(&node.0);
             }
             if !sk("hatch") && !st.shades.is_empty() {
                 // The shaded alert areas breathe very slowly (a baked layer under a changing opacity is nearly free).
                 let pulse = if self.frozen.get() { 1.0 } else { alert_areas::pulse(now_ms()) };
                 snapshot.push_opacity(pulse);
-                node.2.draw(snapshot, w, h);
+                draw_layer(&node.2);
                 snapshot.pop();
             }
             if let Some(radar) = st.radar.as_ref().filter(|_| !sk("radar")) {
@@ -328,7 +391,7 @@ mod imp {
                 }
             }
             if !sk("static") {
-                node.1.draw(snapshot, w, h);
+                draw_layer(&node.1);
             }
             // Planes advance at 10 fps: the tracker is read once per 100 ms step (or once, frozen).
             let frozen = self.frozen.get();
@@ -337,6 +400,7 @@ mod imp {
             if st.plane_bucket != step {
                 st.plane_bucket = step;
                 st.planes = st.tracker.now(plane_s);
+                st.tour_aircraft = st.planes.iter().map(|(a, _)| a.clone()).collect();
                 let live: std::collections::HashSet<String> = st.planes.iter().map(|(a, _)| a.hex.clone()).collect();
                 let current: Vec<(String, LatLon)> = st.planes.iter().filter(|(a, _)| !a.on_ground).map(|(a, p)| (a.hex.clone(), *p)).collect();
                 if !frozen {
@@ -378,11 +442,11 @@ mod imp {
             }
             // Labels: towns, road shields and ring distances, all placed by the one placer.
             let measure = st.measure.take().unwrap_or_else(|| CachedMeasure::new(PangoMeasure { ctx: ctx.clone(), face: text::MAP }));
-            let lkey = StaticKey { w, h, miles_bits: st.miles.to_bits(), night_q: (st.tint.night * 50.0).round() as u32, generation: st.generation, pins_generation: st.pins_generation, plane_bucket: if st.planes.is_empty() { 0 } else { st.plane_bucket } };
+            let lkey = StaticKey { w, h, miles_bits: st.miles.to_bits(), night_q: (st.tint.night * 50.0).round() as u32, generation: st.generation, pins_generation: st.pins_generation, plane_bucket: if st.planes.is_empty() { 0 } else { st.plane_bucket }, pan_bits: (st.pan_now.0.to_bits(), st.pan_now.1.to_bits()) };
             // The pin tiles are reserved, so no town or shield label lands on a pin.
             let reserved: Vec<Rect> = st.clusters_last.iter().map(|c| Rect { x: c.x - tile_px / 2.0, y: c.y - tile_px / 2.0, w: tile_px, h: tile_px }).collect();
             let planes_ref = std::mem::take(&mut st.planes);
-            let labels = if sk("labels") { None } else { Some(st.label_cache.get_or_build(lkey, || build_labels(&scope, ty, tint, &ctx, &measure, &reserved, &planes_ref)).clone()) };
+            let labels = if sk("labels") || view_moving { None } else { Some(st.label_cache.get_or_build(lkey, || build_labels(&scope, ty, tint, &ctx, &measure, &reserved, &planes_ref)).clone()) };
             st.planes = planes_ref;
             st.measure = Some(measure);
             if let Some(labels) = labels {
@@ -395,6 +459,11 @@ mod imp {
                 let empty: Vec<Row> = Vec::new();
                 let rows = st.sheet_rows.get(&st.sheet.tab()).unwrap_or(&empty);
                 sheetview::draw(snapshot, &obj.pango_context(), &st.sheet, rows, w as f64, h as f64, ty, tint, now);
+            }
+            // The tour's spotlight card.
+            if let Some(cv) = &st.card {
+                let now = if self.frozen.get() { cv.started_ms + 5_000 } else { now_ms() };
+                cardview::draw(snapshot, &obj.pango_context(), cv, w as f64, h as f64, ty, tint, now);
             }
             // The key card and hints: on input, naming only the symbols on screen; never over the sheet.
             if !st.sheet.is_open() {
@@ -481,7 +550,11 @@ impl Canvas {
                     let ty = Type::for_output(w.height());
                     st.ticker.tick(&w.pango_context(), ty, dt, now);
                 }
-                imp.continuous.get() || st.zoom.animating(now) || st.sheet.animating(now) || st.fader.animating(now)
+                st.pan_now = (st.pan.0.value(now), st.pan.1.value(now));
+                if !imp.frozen.get() {
+                    st.tour_step(now);
+                }
+                imp.continuous.get() || st.zoom.animating(now) || st.sheet.animating(now) || st.fader.animating(now) || !st.pan.0.done(now) || !st.pan.1.done(now)
             };
             w.queue_draw();
             if keep {
@@ -547,6 +620,7 @@ impl Canvas {
 
     fn after_zoom_change(&self, saved: Option<f64>) {
         let Some(step) = saved else { return };
+        self.recentre();
         let cb = self.imp().state.borrow().on_zoom.clone();
         if let Some(cb) = cb {
             cb(step);
@@ -568,6 +642,55 @@ impl Canvas {
     pub fn zoom_wheel(&self, dy: f64) {
         let saved = self.imp().state.borrow_mut().zoom.wheel(dy, now_ms());
         self.after_zoom_change(saved);
+    }
+
+    // ---- tour ----------------------------------------------------------------------------
+
+    /// What the tour plans from (alerts, bridge waits, cameras, headlines, the summary, the weather).
+    pub fn set_tour_data(&self, data: TourData) {
+        self.imp().state.borrow_mut().tour_data = data;
+    }
+
+    /// Switch the tour off or back on (Space, the Menu's Tour tile). Off, the card goes and the view stays.
+    pub fn tour_toggle(&self) {
+        {
+            let mut st = self.imp().state.borrow_mut();
+            st.tour.toggle(now_ms());
+            st.tour_on = !st.tour.is_off();
+            if st.tour.is_off() {
+                st.card = None;
+            }
+        }
+        self.ensure_tick();
+        self.queue_draw();
+    }
+
+    pub fn is_touring(&self) -> bool {
+        self.imp().state.borrow().tour.is_touring()
+    }
+
+    /// Show a stop now, without waiting for its turn (screenshots; `instant` skips the flight).
+    pub fn show_stop(&self, stop: &Stop, instant: bool) {
+        {
+            let mut st = self.imp().state.borrow_mut();
+            st.show_stop(stop, now_ms(), if instant { 0 } else { theme::DUR_FLY });
+            st.tour.input(now_ms());
+        }
+        if !instant {
+            self.ensure_tick();
+        }
+        self.queue_draw();
+    }
+
+    /// Fly the view back to Buffalo (the user took over and zoomed).
+    pub fn recentre(&self) {
+        {
+            let mut st = self.imp().state.borrow_mut();
+            let now = now_ms();
+            st.pan.0 = st.pan.0.retarget(0.0, now, theme::DUR_ZOOM, Ease::InOutCubic);
+            st.pan.1 = st.pan.1.retarget(0.0, now, theme::DUR_ZOOM, Ease::InOutCubic);
+        }
+        self.ensure_tick();
     }
 
     // ---- key card ------------------------------------------------------------------------
@@ -656,10 +779,7 @@ impl Canvas {
                     let on = !self.imp().state.borrow().ticker_on;
                     self.set_ticker_visible(on);
                 }
-                Action::TourToggle => {
-                    let mut st = self.imp().state.borrow_mut();
-                    st.tour_on = !st.tour_on;
-                }
+                Action::TourToggle => self.tour_toggle(),
                 Action::Fullscreen | Action::OpenTab(_) => {}
             }
         }
@@ -1702,6 +1822,72 @@ impl Layer {
         match self {
             Layer::Texture(t) => snapshot.append_texture(t, &graphene::Rect::new(0.0, 0.0, w as f32, h as f32)),
             Layer::Node(n) => snapshot.append_node(n),
+        }
+    }
+}
+
+// ---- tour ----------------------------------------------------------------------------------------
+
+/// What the tour plans its stops from and what the cards show.
+#[derive(Debug, Default, Clone)]
+pub struct TourData {
+    pub alerts: Vec<Alert>,
+    pub crossings: Vec<Crossing>,
+    pub cameras: Vec<Camera>,
+    pub headlines: Vec<NewsItem>,
+    pub summary: String,
+    pub conditions: Option<Conditions>,
+}
+
+impl State {
+    /// Advance the tour's clock; when its stop changes, show the new one.
+    fn tour_step(&mut self, now: u64) {
+        let data = std::mem::take(&mut self.tour_data);
+        let aircraft = std::mem::take(&mut self.tour_aircraft);
+        let cameras: Vec<String> = self.pins.iter().filter(|p| matches!(p.kind, Kind::Camera(_)) && p.live).map(|p| p.id.clone()).collect();
+        let inputs = TourInputs { alerts: &data.alerts, aircraft: &aircraft, crossings: &data.crossings, headlines: data.headlines.len(), cameras: &cameras, radar: self.radar.is_some(), have_weather: data.conditions.is_some() };
+        let changed = self.tour.tick(now, &inputs);
+        self.tour_data = data;
+        self.tour_aircraft = aircraft;
+        if changed {
+            if let Some((p, _)) = self.tour.current(now) {
+                let stop = p.stop.clone();
+                self.show_stop(&stop, now, theme::DUR_FLY);
+            }
+        }
+    }
+
+    /// Make `stop` current: build its card and fly the view to its subject over `dur_ms` (0 = at once).
+    fn show_stop(&mut self, stop: &Stop, now: u64, dur_ms: u32) {
+        let shades = &self.shades;
+        let rings = |id: &str| shades.iter().find(|s| s.alert_id == id).map(|s| s.rings.clone()).unwrap_or_default();
+        let infer = |_: &Aircraft| None;
+        let d = &self.tour_data;
+        let card = cards::card_for(
+            stop,
+            &cards::Data {
+                summary: &d.summary,
+                conditions: d.conditions.as_ref(),
+                alerts: &d.alerts,
+                aircraft: &self.tour_aircraft,
+                crossings: &d.crossings,
+                cameras: &d.cameras,
+                headlines: &d.headlines,
+                inferred: &infer,
+                now_unix: 0,
+                alert_rings: &rings,
+            },
+        );
+        // The overview is the whole scope; a stop with no card yet (a plane that left) just overviews too.
+        let focus = card.as_ref().map(|c| c.focus.clone()).unwrap_or(Focus { at: None, miles: 50.0 });
+        let (east, south) = focus.at.map(nv::cameras::geo::project).unwrap_or((0.0, 0.0));
+        self.zoom.fly_to(focus.miles, now, dur_ms);
+        self.pan.0 = self.pan.0.retarget(east, now, dur_ms, Ease::InOutCubic);
+        self.pan.1 = self.pan.1.retarget(south, now, dur_ms, Ease::InOutCubic);
+        self.card = card.map(|c| cardview::CardView { card: c, started_ms: now });
+        if dur_ms == 0 {
+            self.miles = self.zoom.shown(now);
+            self.pan_now = (east, south);
         }
     }
 }

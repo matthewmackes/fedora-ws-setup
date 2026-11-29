@@ -10,6 +10,7 @@
 pub mod aircraft;
 pub mod border;
 pub mod alert_areas;
+pub mod cards;
 pub mod chyron;
 pub mod chyron_feed;
 pub mod config;

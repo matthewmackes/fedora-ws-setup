@@ -567,6 +567,7 @@ pub fn demo_wnynow() -> glib::ExitCode {
         canvas.grab_focus();
         for (ms, action) in demo.script.clone() {
             let canvas = canvas.clone();
+            let fixture_for_script = fixture.clone();
             glib::timeout_add_local_once(std::time::Duration::from_millis(ms as u64), move || match action.as_str() {
                 "in" => canvas.zoom_step(true),
                 "out" => canvas.zoom_step(false),
@@ -614,9 +615,15 @@ pub fn demo_wnynow() -> glib::ExitCode {
                     }
                 }
                 a if a.starts_with("focus:") => canvas.focus_pin(&a["focus:".len()..]),
+                a if a.starts_with("stop:") => {
+                    if let Some(stop) = demo_stop(&a["stop:".len()..], &fixture_for_script) {
+                        canvas.show_stop(&stop, false);
+                    }
+                }
+                "tour" => canvas.tour_toggle(),
                 "wheel-up" => canvas.zoom_wheel(-1.0),
                 "wheel-down" => canvas.zoom_wheel(1.0),
-                other => eprintln!("--script: unknown action {other:?} (this build knows: in, out, cycle, wheel-up, wheel-down, up, down, left, right, ok, back, menu, f1/red, f2/green, f4/blue, focus:<pin id>)"),
+                other => eprintln!("--script: unknown action {other:?} (this build knows: tour, stop:<intro|weather|aircraft|bridges|alert|lake|headline|camera|overview>, in, out, cycle, wheel-up, wheel-down, up, down, left, right, ok, back, menu, f1/red, f2/green, f4/blue, focus:<pin id>)"),
             });
         }
         canvas.set_show_perf(demo.perf);
@@ -705,6 +712,20 @@ pub fn demo_wnynow() -> glib::ExitCode {
                 }),
             });
         }
+        canvas.set_tour_data(wnynow::canvas::TourData {
+            alerts: fixture.alerts.clone(),
+            crossings: fixture.crossings.clone(),
+            cameras: fixture.cameras.clone(),
+            headlines: fixture.news.clone(),
+            summary: nv::cameras::summary::summarise(&nv::cameras::summary::Input {
+                alerts: &fixture.alerts,
+                aircraft: &fixture.aircraft,
+                crossings: &fixture.crossings,
+                conditions: Some(&fixture.conditions),
+                temp_trend: None,
+            }),
+            conditions: Some(fixture.conditions.clone()),
+        });
         canvas.set_wind(nv::cameras::flow::samples_from(&fixture.conditions, &fixture.metars));
         canvas.set_plane_clock(fixture.now_unix as f64);
         canvas.set_aircraft(fixture.aircraft.clone(), true);
@@ -742,6 +763,26 @@ pub fn demo_wnynow() -> glib::ExitCode {
         }
         win.set_content(Some(&canvas));
         win.present();
+        // --state card-* / overview: show that stop at once (no flight) once the window has a size.
+        {
+            use nv::cameras::scenario::DemoState as D;
+            let stop = match demo.state {
+                Some(D::CardIntro) => demo_stop("intro", &fixture),
+                Some(D::Overview) => demo_stop("overview", &fixture),
+                Some(D::CardWeather) => demo_stop("weather", &fixture),
+                Some(D::CardAircraft) => demo_stop("aircraft", &fixture),
+                Some(D::CardBridges) => demo_stop("bridges", &fixture),
+                Some(D::CardAlert) => demo_stop("alert", &fixture),
+                Some(D::CardHeadline) => demo_stop("headline", &fixture),
+                Some(D::CardCamera) => demo_stop("camera", &fixture),
+                Some(D::CardLakeEffect) => demo_stop("lake", &fixture),
+                _ => None,
+            };
+            if let Some(stop) = stop {
+                let canvas = canvas.clone();
+                glib::timeout_add_local_once(std::time::Duration::from_millis(400), move || canvas.show_stop(&stop, true));
+            }
+        }
         if let Some(secs) = demo.exit_after {
             let (app, canvas) = (app.clone(), canvas.clone());
             glib::timeout_add_seconds_local_once(secs, move || {
@@ -751,6 +792,23 @@ pub fn demo_wnynow() -> glib::ExitCode {
         }
     });
     app.run_with_args::<&str>(&[])
+}
+
+/// A tour stop by name, using what the scenario has (the first alert, the most notable aircraft, ...).
+fn demo_stop(name: &str, f: &nv::cameras::scenario::Fixture) -> Option<nv::cameras::tour::Stop> {
+    use nv::cameras::tour::Stop;
+    Some(match name {
+        "intro" => Stop::Intro,
+        "overview" => Stop::Overview,
+        "weather" => Stop::Weather,
+        "bridges" => Stop::Bridges,
+        "lake" => Stop::LakeEffect,
+        "headline" => Stop::Headline(0),
+        "alert" => Stop::Alert(f.alerts.iter().find(|a| !nv::cameras::weather::is_lake_effect(a))?.id.clone()),
+        "aircraft" => Stop::Aircraft(nv::cameras::tour::notable_aircraft(&f.aircraft, 1).first()?.hex.clone()),
+        "camera" => Stop::Camera(format!("cam:{}", f.cameras.iter().find(|c| c.id == "peace").or(f.cameras.first())?.id)),
+        _ => return None,
+    })
 }
 
 /// `neighbourhood-video --demo-cameras`: the map-first Cameras screen with sample cameras, driven by

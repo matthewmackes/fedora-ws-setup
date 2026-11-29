@@ -2,6 +2,7 @@
 //! `nv::cameras::*`; this module only draws them. Spec: `mde-video/EPIC-WNY-NOW.md`.
 
 pub mod canvas;
+pub mod cards;
 pub mod hud;
 pub mod icons;
 pub mod keycard;

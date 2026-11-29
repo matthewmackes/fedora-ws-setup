@@ -12,16 +12,32 @@ pub struct Scope {
     pub w: f64,
     pub h: f64,
     pub miles: f64,
+    /// The point at the middle of the window, in miles east and south of Buffalo. (0, 0) is Buffalo itself;
+    /// the tour pans away from it to centre on a subject.
+    pub pan: (f64, f64),
 }
 
 impl Scope {
     pub fn new(w: f64, h: f64, miles: f64) -> Self {
-        Scope { w, h, miles: miles.max(0.1) }
+        Scope { w, h, miles: miles.max(0.1), pan: (0.0, 0.0) }
     }
 
-    /// Window centre, where Buffalo is.
-    pub fn centre(&self) -> (f64, f64) {
+    /// The same view centred on a point `east` and `south` miles from Buffalo.
+    pub fn with_pan(mut self, east: f64, south: f64) -> Self {
+        self.pan = (east, south);
+        self
+    }
+
+    /// The middle of the window.
+    pub fn window_centre(&self) -> (f64, f64) {
         (self.w / 2.0, self.h / 2.0)
+    }
+
+    /// Where Buffalo is, in window pixels: the window centre when not panned, moved the other way when the view
+    /// is centred somewhere else.
+    pub fn centre(&self) -> (f64, f64) {
+        let k = self.px_per_mile();
+        (self.w / 2.0 - self.pan.0 * k, self.h / 2.0 - self.pan.1 * k)
     }
 
     pub fn px_per_mile(&self) -> f64 {
@@ -306,6 +322,32 @@ mod tests {
         let wide = Scope::new(1280.0, 720.0, 50.0);
         assert_eq!(wide.bearing_ticks(6.0, 12.0).len(), 36);
         assert_eq!(wide.bearing_labels(24.0).len(), 12);
+    }
+
+    #[test]
+    fn panning_moves_buffalo_the_other_way_and_the_pan_target_lands_in_the_window_centre() {
+        let s = Scope::new(1000.0, 800.0, 25.0);
+        assert_eq!(s.centre(), (500.0, 400.0), "unpanned: Buffalo is in the middle");
+        assert_eq!(s.window_centre(), (500.0, 400.0));
+        // Centre on a point 10 miles east and 5 miles south: Buffalo moves left and up by that much.
+        let p = s.with_pan(10.0, 5.0);
+        let k = p.px_per_mile();
+        let (bx, by) = p.centre();
+        assert!((bx - (500.0 - 10.0 * k)).abs() < 1e-9 && (by - (400.0 - 5.0 * k)).abs() < 1e-9);
+        assert_eq!(p.window_centre(), (500.0, 400.0), "the window itself does not move");
+        // The pan target is exactly in the middle.
+        let (tx, ty) = p.miles_to_px(10.0, 5.0);
+        assert!((tx - 500.0).abs() < 1e-9 && (ty - 400.0).abs() < 1e-9);
+        // The inverse still round-trips, and a place reads the same either way.
+        let (e, so) = p.px_to_miles(tx, ty);
+        assert!((e - 10.0).abs() < 1e-9 && (so - 5.0).abs() < 1e-9);
+        let place = p.from_px(123.0, 456.0);
+        let (px, py) = p.to_px(place);
+        assert!((px - 123.0).abs() < 1e-6 && (py - 456.0).abs() < 1e-6);
+        // Panning does not change the scale.
+        assert_eq!(p.px_per_mile(), s.px_per_mile());
+        // The 50-mile scope circle moves with Buffalo.
+        assert!(p.inside_scope(500.0, 400.0) && !p.inside_scope(500.0 + 4.0 * 800.0, 400.0));
     }
 
     #[test]
