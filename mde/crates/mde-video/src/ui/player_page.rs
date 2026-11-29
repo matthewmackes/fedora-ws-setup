@@ -28,7 +28,6 @@ struct Playback {
     last_report: Option<u64>,
     segments: Vec<Segment>,
     retried_transcode: bool,
-    ended: bool,
 }
 
 pub struct PlayerView {
@@ -40,7 +39,6 @@ pub struct PlayerView {
     scrub: gtk::Scale,
     elapsed: gtk::Label,
     remaining: gtk::Label,
-    volume: gtk::Scale,
     tracks_btn: gtk::MenuButton,
     controls: gtk::Box,
     topbar: gtk::Box,
@@ -214,7 +212,7 @@ impl PlayerView {
 
         let v = Rc::new(PlayerView {
             picture: picture.clone(),
-            page, root: root.clone(), title, play_btn: play_btn.clone(), scrub: scrub.clone(), elapsed, remaining, volume: volume.clone(), tracks_btn,
+            page, root: root.clone(), title, play_btn: play_btn.clone(), scrub: scrub.clone(), elapsed, remaining, tracks_btn,
             controls, topbar, skip: skip.clone(), spinner, stats, cache_badge, buf, buf_waiting: Cell::new(true), keep_wait: Cell::new(false),
             pb: RefCell::new(None), last_motion: Cell::new(now_ms()), generation: Cell::new(0), pip: RefCell::new(None), dragging: Cell::new(false), wd_pos: Cell::new(-1.0), wd_changed_ms: Cell::new(now_ms()),
             cast_btn: cast_btn.clone(), trick_sheets: RefCell::new(Default::default()), cast_banner, sb_ignore: RefCell::new(Vec::new()), cast: RefCell::new(None),
@@ -704,7 +702,7 @@ fn begin(app: &Rc<App>, item: Item, plan: PlaybackPlan, segments: Vec<Segment>, 
     view.remaining.set_visible(!live);
     *view.pb.borrow_mut() = Some(Playback {
         item, plan, session, start_secs, prerolled: false, started: false, last_report: None, segments,
-        retried_transcode: retried, ended: false,
+        retried_transcode: retried,
     });
 
     // Developer hook (debug builds only): open the cast popover (read-only discovery; selects nothing).
