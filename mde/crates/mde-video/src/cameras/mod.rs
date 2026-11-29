@@ -48,6 +48,7 @@ pub mod towns;
 pub mod terrain;
 pub mod text;
 pub mod theme;
+pub mod tour;
 pub mod trails;
 pub mod viewer_text;
 pub mod zoom;
