@@ -37,6 +37,13 @@ install_prefix() {
       && cp -a "$fonts_src/." "$prefix/share/fonts/mde/Selawik/" 2>/dev/null \
       && { command -v fc-cache >/dev/null 2>&1 && fc-cache -f "$prefix/share/fonts/mde" 2>/dev/null || true; }
   fi
+  # Cameras: IBM Plex Mono, the technical face for instrument-style screens.
+  local mono_src="$ROOT/mde/assets/fonts/IBMPlexMonoGF"
+  if [[ -d "$mono_src" ]]; then
+    mkdir -p "$prefix/share/fonts/mde/IBMPlexMonoGF" 2>/dev/null \
+      && cp -a "$mono_src/." "$prefix/share/fonts/mde/IBMPlexMonoGF/" 2>/dev/null \
+      && { command -v fc-cache >/dev/null 2>&1 && fc-cache -f "$prefix/share/fonts/mde" 2>/dev/null || true; }
+  fi
   local tmp; tmp="$(mktemp)"
   sed -e "/--leanback/!s|^Exec=.*|Exec=$bin_dir/$BIN|" -e "s|^TryExec=.*|TryExec=$bin_dir/$BIN|" \
       "$DATA/neighbourhood-video.desktop" >"$tmp"

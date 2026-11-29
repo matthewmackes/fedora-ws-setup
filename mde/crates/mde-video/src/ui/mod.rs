@@ -1,6 +1,7 @@
 //! Application shell: window, navigation, shared state and async helpers.
 
 mod bufview;
+mod cameras;
 mod detail;
 mod dlna_page;
 mod downloads_page;
@@ -522,6 +523,102 @@ pub fn demo_zoom() -> glib::ExitCode {
         show();
         glib::timeout_add_local(std::time::Duration::from_secs(12), move || {
             show();
+            glib::ControlFlow::Continue
+        });
+    });
+    app.run_with_args::<&str>(&[])
+}
+
+/// `neighbourhood-video --demo-cameras`: the map-first Cameras screen with sample cameras, driven by
+/// the keyboard, so the map can be seen and screenshotted before real sources are wired in.
+pub fn demo_cameras() -> glib::ExitCode {
+    use nv::cameras::model::{Camera, CameraKind, Media, SourceClass};
+    let cam = |id: &str, name: &str, kind: CameraKind, lat: f64, lon: f64| Camera {
+        id: id.into(), name: name.into(), kind, source: "demo".into(), class: SourceClass::Official, lat, lon, state: "NY".into(), county: None,
+        media: Media::Still { url: "https://example.invalid/a.jpg".into(), every_secs: 10 },
+    };
+    let cams = vec![
+        cam("dt1", "I-190 at Church St", CameraKind::Traffic, 42.8864, -78.8784),
+        cam("dt2", "Skyway", CameraKind::Traffic, 42.8790, -78.8700),
+        cam("dt3", "Canalside", CameraKind::Scenic, 42.8780, -78.8760),
+        cam("harbor", "Outer Harbor", CameraKind::Harbour, 42.8500, -78.8900),
+        cam("peace", "Peace Bridge plaza", CameraKind::Traffic, 42.9066, -78.9055),
+        cam("niagara", "Niagara Falls Blvd", CameraKind::Traffic, 43.0962, -79.0377),
+        cam("fortniagara", "Fort Niagara lighthouse", CameraKind::Scenic, 43.2620, -79.0630),
+        cam("lockport", "Lockport locks", CameraKind::Scenic, 43.1706, -78.6903),
+        cam("kbski", "Kissing Bridge", CameraKind::Weather, 42.5890, -78.6430),
+        cam("holival", "Holiday Valley", CameraKind::Weather, 42.2660, -78.6690),
+        cam("dunkirk", "Dunkirk pier", CameraKind::Harbour, 42.4895, -79.3349),
+        cam("batavia", "Batavia Thruway", CameraKind::Traffic, 42.9980, -78.1870),
+    ];
+    let app = adw::Application::builder().application_id("org.mde.NeighbourhoodVideoCamerasDemo").build();
+    app.connect_activate(move |app| {
+        let display = gdk::Display::default().expect("a display");
+        let m = leanback::view::metrics_for_display(&display);
+        let _theme = leanback::view::install_theme(&display, &m);
+        let win = adw::ApplicationWindow::builder().application(app).default_width(1100).default_height(1000).title("Cameras").build();
+        let screen = std::rc::Rc::new(std::cell::RefCell::new(nv::cameras::map_screen::MapScreen::new(cams.clone(), 900.0)));
+        let view = std::rc::Rc::new(cameras::MapView::new(screen.clone()));
+        let caption = gtk::Label::new(None);
+        caption.add_css_class("lb-heading");
+        caption.add_css_class("lb-tech");
+        caption.set_margin_bottom(8);
+        let col = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        col.append(view.widget());
+        view.widget().set_vexpand(true);
+        col.append(&caption);
+        win.set_content(Some(&col));
+        let upd = {
+            let (screen, view, caption) = (screen.clone(), view.clone(), caption.clone());
+            move || {
+                let s = screen.borrow();
+                let text = match s.open_list() {
+                    Some((n, cur)) => format!("{} cameras here: {}", n.members.len(), n.members.iter().enumerate().map(|(i, &c)| format!("{}{}", if i == cur { "> " } else { "" }, s.cameras()[c].name)).collect::<Vec<_>>().join(" | ")),
+                    None => s.focused_camera().map(|c| format!("{}  ·  {}", c.name, nv::cameras::map_screen::miles_label(c.pos().unwrap()))).unwrap_or_default(),
+                };
+                caption.set_text(&text);
+                view.update();
+            }
+        };
+        upd();
+        let keys = gtk::EventControllerKey::new();
+        {
+            let (screen, upd) = (screen.clone(), upd.clone());
+            keys.connect_key_pressed(move |_, key, _, _| {
+                use leanback::screen::Screen;
+                if let Some(a) = leanback::view::key_to_action(key, false, false) {
+                    let _ = screen.borrow_mut().handle(a, 0);
+                    upd();
+                    return glib::Propagation::Stop;
+                }
+                glib::Propagation::Proceed
+            });
+        }
+        win.add_controller(keys);
+        win.present();
+        // Live NOAA radar under the pins, fetched off the UI thread (W905/W914).
+        let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
+        std::thread::spawn(move || {
+            let url = nv::cameras::weather::radar_url(nv::cameras::weather::area_bbox(), 900);
+            let r = ureq::get(&url).set("User-Agent", nv::cameras::weather::USER_AGENT).timeout(std::time::Duration::from_secs(20)).call();
+            if let Err(e) = &r { eprintln!("radar fetch failed: {e}"); }
+            if let Ok(resp) = r {
+                let mut buf = Vec::new();
+                use std::io::Read;
+                if resp.into_reader().take(8_000_000).read_to_end(&mut buf).is_ok() {
+                    let _ = tx.send(buf);
+                }
+            }
+        });
+        let view2 = view.clone();
+        glib::timeout_add_local(std::time::Duration::from_millis(250), move || {
+            if let Ok(bytes) = rx.try_recv() {
+                match gdk::Texture::from_bytes(&glib::Bytes::from_owned(bytes)) {
+                    Ok(tex) => view2.set_radar(Some(&tex)),
+                    Err(e) => eprintln!("radar decode failed: {e}"),
+                }
+                return glib::ControlFlow::Break;
+            }
             glib::ControlFlow::Continue
         });
     });

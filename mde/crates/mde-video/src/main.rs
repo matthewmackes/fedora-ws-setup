@@ -12,6 +12,9 @@ fn main() -> gtk4::glib::ExitCode {
     if std::env::args().any(|a| a == "--demo-zoom") {
         return ui::demo_zoom();
     }
+    if std::env::args().any(|a| a == "--demo-cameras") {
+        return ui::demo_cameras();
+    }
     if std::env::args().any(|a| a == "--demo-guide") {
         return ui::demo_guide();
     }

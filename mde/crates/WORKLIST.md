@@ -3624,7 +3624,7 @@ Opened **2026-11-28** from a 25-question interview. Code lives in `mde-video/src
 
 **Status key:** `todo` · `partial` · `verify` · `done` · `blocked` (needs something outside the app, named in the row)
 
-### Locked decisions (Q1–Q24; Q25 placement pending at the time of writing)
+### Locked decisions (Q1–Q25)
 
 | # | Decision |
 |---|---|
@@ -3648,6 +3648,8 @@ Opened **2026-11-28** from a 25-question interview. Code lives in `mde-video/src
 | Q22 | A **Dashboard mode** on the map: full-screen, hands-off, rotating cameras, radar, scanner audio and alert banners; any key returns. |
 | Q23 | **Border crossings get their own pins** with CBP wait times. |
 | Q24 | **NITTEC: a button that opens its own map in the browser.** Its terms license no automated use, so none of its data is used. |
+| Q25 | **Both places**: a Cameras tab beside Home, Live and YouTube in the desktop UI, and a Cameras section in the Lean Back menu; both open the same map-first screen. |
+| Font | **Technical font for the Cameras interface: IBM Plex Mono** (bundled in `mde/assets/fonts/IBMPlexMonoGF`, installed by the Video installer; CSS class `lb-tech`, slashed zero and tabular digits; the map's own labels use it too). The rest of Lean Back stays Selawik. |
 | Extra | **Add all suggested real-time layers** (lake/buoy/water level, ice, snowfall, satellite, lightning, FAA delays and METAR, border times, road conditions, Thruway advisories, NFTA live transit, USGS river gauges, power outages, sun/moon, air quality, earthquakes). Each is verified before building; any that cannot be done cleanly is marked `blocked` with the reason, never faked. |
 
 ### Rules
@@ -3667,7 +3669,7 @@ Opened **2026-11-28** from a 25-question interview. Code lives in `mde-video/src
 | W902 | `mapdata.rs` + `data/cameras/water.json`: Lake Erie, Lake Ontario and the Niagara River from Natural Earth (public domain), 4 KB, point-in-water checks, distance rings (6 tests) | verify — 2026-11-28 |
 | W903 | `feeds.rs`: police and fire feeds that cover a camera, nearest first, ties by source reliability (5 tests) | verify — 2026-11-28 |
 | W904 | `weather.rs`: NWS stations, conditions (unit conversion, missing stays missing), alerts filtered to the WNY counties and ranked, lake-effect detection, NOAA radar URL (6 tests; the radar and NWS endpoints were checked live) | verify — 2026-11-28 |
-| W905 | Radar image placement by the same projection as the pins (`radar_rect`) | verify — 2026-11-28 |
+| W905 | Radar image placement by the same projection as the pins (`radar_rect`) | verify — 2026-11-28. Radar placement checked on screen with the live NOAA image: the echoes sit over Lake Ontario and the Lockport/Niagara shore as they should, under the pins |
 | W906 | `map_screen.rs`: clusters, D-pad between nodes, cluster list, Channel Up/Down by distance, bands pop-up (7 tests, R2 reachability) | verify — 2026-11-28 |
 | W907 | `refresh.rs`: per-source limits, global budget, focused camera first, hide after 3 failures, backoff to 15 min (6 tests) | verify — 2026-11-28 |
 | W908 | `border.rs`: CBP wait times for Peace, Rainbow and Whirlpool bridges, pending/N-A stays unknown (5 tests; the real feeds were fetched) | verify — 2026-11-28 |
@@ -3678,9 +3680,9 @@ Opened **2026-11-28** from a 25-question interview. Code lives in `mde-video/src
 |----|------|--------|
 | W910 | **Source verification, one by one** (feed shape, terms, key need, rate limit, a real response): 511NY (needs a free developer key and access request), NYS Mesonet camera images (station list is on the state GIS service), Peace Bridge authority cameras, Fort Niagara lighthouse cam, Holiday Valley and Kissing Bridge, other official or network cameras found in discovery; record each outcome here | todo |
 | W911 | Camera catalogue: bundled list with coordinates, live refresh from the verified sources, kept entry when a source is down, health hiding (uses W907) | todo |
-| W912 | Map view (GTK): water outline, rings, clusters and pins, radar overlay under the pins, alert shading by county, per-camera conditions badges, focus ring | todo |
+| W912 | Map view (GTK): water outline, rings, clusters and pins, radar overlay under the pins, alert shading by county, per-camera conditions badges, focus ring | partial — 2026-11-28. `ui/cameras.rs` `MapView` (GTK/cairo): water outline, Niagara River, 10/25/50-mile rings, clusters with counts, pins coloured by kind, red focus ring, radar layer under the pins; `neighbourhood-video --demo-cameras` runs it with sample cameras and the keyboard (arrows, OK, Page Up/Down, Blue) and was screenshot-checked. Not done: alert shading by county, per-camera conditions badges, feed and border pins, real cameras, the desktop tab and Lean Back section |
 | W913 | Camera viewer: still that refreshes, or a stream, one at a time, with the bottom info bar (name, source, distance, conditions, border wait where relevant) | todo |
-| W914 | Weather layers: radar fetch and cache, conditions badges, alerts, lake-effect/snowfall layer | todo |
+| W914 | Weather layers: radar fetch and cache, conditions badges, alerts, lake-effect/snowfall layer | partial — 2026-11-28. Live NOAA radar is fetched off the UI thread and drawn under the pins in the demo. Not done: refresh every 5 min, conditions badges, alerts, lake-effect/snowfall layer |
 | W915 | Scanner panel (Green): feeds for the focused area (police, fire), Broadcastify link-out, optional in-app playback with the user's account, OpenMHz clips, direct streams; says plainly when none covers the area | todo |
 | W916 | Feed pins on the map and border-crossing pins with wait times (Q11, Q23) | todo |
 | W917 | Dashboard mode: full-screen map, rotating cameras, radar, scanner audio, alert banners; any key returns; optional start after idle | todo |

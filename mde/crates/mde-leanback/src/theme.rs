@@ -2,6 +2,10 @@
 
 use crate::metrics::Metrics;
 
+/// The technical face for instrument-style screens (Cameras, weather, scanner): fixed-width digits that
+/// line up, and a readout look. IBM Plex Mono is bundled; the others are fallbacks.
+pub const TECH_FONT_FAMILY: &str = "\"IBM Plex Mono\", \"Share Tech Mono\", \"JetBrains Mono\", \"DejaVu Sans Mono\", monospace";
+
 pub const FONT_FAMILY: &str = "Selawik, \"Segoe UI\", Cantarell, \"Noto Sans\", sans-serif";
 pub const ACCENT: &str = "#e5484d";
 pub const BG: &str = "#0b0d10";
@@ -47,6 +51,7 @@ window.lb-window, .lb-root {{ background: {BG}; color: {TEXT}; font-family: {FON
 .lb-key-cap {{ min-width: {tw2}px; min-height: {row_h}px; background: alpha(white, 0.1); border-radius: {rad}px; }}
 .lb-key-cap.lb-focused {{ background: alpha({ACCENT}, 0.5); outline: {ring}px solid {ACCENT}; }}
 .lb-suggestion {{ padding: 0 {gap}px; }}
+.lb-tech, .lb-tech * {{ font-family: {TECH}; font-feature-settings: "tnum" 1, "zero" 1; letter-spacing: 0.01em; }}
 .lb-badge {{ background: alpha(white, 0.16); border-radius: {rad_s}px; padding: 0 {pad}px; font-size: {small}px; }}
 .lb-badge-live {{ background: {ACCENT}; color: white; font-weight: 700; }}
 /* --- guide block (W850-W856): Timeline, Shelf, focus panel, mini guide --- */
@@ -70,6 +75,7 @@ window.lb-window, .lb-root {{ background: {BG}; color: {TEXT}; font-family: {FON
 .lb-guide-mini {{ background: alpha(black, 0.8); padding: {pad}px {gap}px; }}
 .lb-guide-prompt {{ background: alpha(black, 0.88); border: {ring}px solid {ACCENT}; border-radius: {rad}px; padding: {gap}px; }}
 "#,
+        TECH = TECH_FONT_FAMILY,
         title = m.title_px,
         small = m.small_px,
         mx = m.margin_x,
@@ -101,6 +107,14 @@ mod tests {
         assert!(c.contains("Selawik"));
         assert!(c.contains("font-size: 28px"));
         assert!(c.contains("tnum"), "tabular numerals for times");
+    }
+
+    #[test]
+    fn the_technical_font_class_exists_for_instrument_screens() {
+        let c = css(&Metrics::default());
+        assert!(c.contains(".lb-tech"));
+        assert!(c.contains("IBM Plex Mono"));
+        assert!(c.contains("\"zero\" 1"), "slashed zero so 0 and O differ in readouts");
     }
 
     #[test]
