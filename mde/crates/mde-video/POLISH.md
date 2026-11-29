@@ -124,3 +124,17 @@ Round 6 (10 passes) complete.
 | 7.10 | Docs | README: how to test a remote and map unmapped keys |
 
 Round 7 (10 passes) complete.
+
+## Round 8: races, real hardware
+
+| Pass | Focus | Result |
+|---|---|---|
+| 8.1 | Music genre art (W870 leftover) | Genre tiles show the server's picture when the genre has a Primary image tag, never a broken image otherwise. Test |
+| 8.2 | Reconnect race | A delayed Pluto reconnect no longer starts a channel after the viewer left the player or changed channel during the wait |
+| 8.3 | Stale tune answers | Every tune bumps a counter; a slow session or recording-buffer start for an earlier channel is dropped instead of overriding the newer tune |
+| 8.4 | Recording cushion | Test: unknown until the player asks for its first segment, then counts everything recorded ahead of the playhead, never negative |
+| 8.5 | Saved cache in Settings | Settings → Live shows what channel list and guide are saved (age and size) and has a Clear button. Test for the summary text |
+| 8.6 | **Real remote captured** | Tested on the user's Microsoft Media Center remote through `--remote-test`: Up, Down, Left, Right, Back, Esc (Back/Clear), Play, Pause, Stop, Rewind, Fast forward, Skip back, Skip forward, Record (Red), Vol +/-, Ch +/-, digits 1 to 9 all map correctly. Two codes were unmapped and are now fixed: 362 (KEY_PROGRAM, the Guide button) and 130 (KEY_PROPS, More / Details). Not yet pressed: Mute, 0, the green Windows button, Live TV, DVD menu |
+| 8.7 | `--remote-test` output | OK shows as "Ok (acts when released)" instead of looking unmapped; modifiers and truly unmapped codes are labelled apart |
+
+Round 8 is in progress (7 of 10).

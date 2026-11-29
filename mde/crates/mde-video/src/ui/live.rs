@@ -34,6 +34,8 @@ pub struct LiveData {
     pub stats_at: (i64, nv::player::LiveStats),
     /// The guide in `guide` reaches this far ahead (unix seconds), so it is not fetched again on every open.
     pub guide_until: i64,
+    /// Bumped on every tune, so a slow answer for an earlier channel can tell it has been overtaken.
+    pub tune_gen: u64,
     pub cur_channel: Option<String>,
     pub prev_channel: Option<String>,
 }

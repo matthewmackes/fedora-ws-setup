@@ -98,7 +98,16 @@ pub fn remote_test(secs: u64) -> i32 {
         if r.ev.ty == EV_KEY && r.ev.value == 1 {
             presses += 1;
             let acts = hub.raw(r, now);
-            println!("press code {:>3} -> {}", r.ev.code, if acts.is_empty() { "(modifier, combo part or unmapped)".to_string() } else { acts.iter().map(|a| a.name()).collect::<Vec<_>>().join(", ") });
+            let what = if !acts.is_empty() {
+                acts.iter().map(|a| a.name()).collect::<Vec<_>>().join(", ")
+            } else if matches!(r.ev.code, 28 | 352 | 353) {
+                "Ok (acts when released)".to_string() // OK waits for the release to tell a short press from a long one
+            } else if matches!(r.ev.code, 29 | 97 | 42 | 54) {
+                "(modifier: Ctrl or Shift, part of a combination)".to_string()
+            } else {
+                "UNMAPPED (add it to keymap.json)".to_string()
+            };
+            println!("press code {:>3} -> {}", r.ev.code, what);
         } else {
             let _ = hub.raw(r, now); // releases and modifiers keep the hub's state right
         }

@@ -106,6 +106,16 @@ impl DiskCache {
         }
     }
 
+    /// A sentence for Settings: what is saved and how big it is.
+    pub fn summary(&self, now: i64) -> String {
+        let parts: Vec<String> = Kind::ALL.iter().filter_map(|&k| self.load(k, now).map(|c| format!("{} {} old", k.label().to_lowercase(), fmt_age(c.age_secs)))).collect();
+        if parts.is_empty() {
+            "Nothing saved yet".to_string()
+        } else {
+            format!("Saved: {} ({:.0} KB)", parts.join(", "), self.bytes() as f64 / 1024.0)
+        }
+    }
+
     /// Bytes on disk (for the report).
     pub fn bytes(&self) -> u64 {
         Kind::ALL.iter().filter_map(|k| std::fs::metadata(self.root.join(k.file())).ok()).map(|m| m.len()).sum()
@@ -518,6 +528,17 @@ mod tests {
         assert!(!stale.fresh, "an hour-old guide is stale but still usable");
         assert!(c.load(Kind::Guide, 1000 + 13 * 3600).is_none(), "a guide older than 12h is not shown");
         assert!(c.load(Kind::Channels, 1000).is_none(), "other kinds are separate");
+        let _ = std::fs::remove_dir_all(&c.root);
+    }
+
+    #[test]
+    fn the_summary_says_what_is_saved() {
+        let c = tmp();
+        assert_eq!(c.summary(0), "Nothing saved yet");
+        c.store(Kind::Channels, "{\"data\":[]}", 1000).unwrap();
+        c.store(Kind::Guide, "[]", 1000).unwrap();
+        let s = c.summary(1000 + 7200);
+        assert!(s.starts_with("Saved: channels 2h 0m old, guide") && s.ends_with("KB)"), "{s}");
         let _ = std::fs::remove_dir_all(&c.root);
     }
 

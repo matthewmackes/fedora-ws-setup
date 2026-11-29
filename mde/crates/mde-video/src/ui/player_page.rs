@@ -1751,7 +1751,16 @@ fn reconnect_pluto(app: &Rc<App>, item: &Item, why: &str) -> bool {
     let app2 = app.clone();
     // First retry reuses the session (a network blip); later ones boot a new one (a rejected session).
     let new_session = n >= 1;
-    glib::timeout_add_local_once(Duration::from_millis(delay), move || start_live_inner(&app2, &ch, new_session));
+    let item_id = item.id.clone();
+    glib::timeout_add_local_once(Duration::from_millis(delay), move || {
+        // The viewer may have left the player or changed channel during the wait: then there is nothing to reconnect.
+        let still_here = app2.player_view.borrow().as_ref().is_some_and(|v| {
+            app2.nav.visible_page().as_ref() == Some(&v.page) && v.pb.borrow().as_ref().is_some_and(|p| p.item.id == item_id)
+        });
+        if still_here {
+            start_live_inner(&app2, &ch, new_session);
+        }
+    });
     true
 }
 
@@ -2155,7 +2164,14 @@ fn start_live_inner(app: &Rc<App>, ch: &nv::pluto::Channel, force_new_session: b
     };
     app.toast(&format!("Tuning to {}…", ch.name));
     let app2 = app.clone();
+    let tune_gen = {
+        let mut l = app.live.borrow_mut();
+        l.tune_gen += 1;
+        l.tune_gen
+    };
     super::live::stream_url(app, &ch.id, force_new_session, move |res| match res {
+        // A newer tune started while this one was still waiting: this answer is out of date.
+        _ if app2.live.borrow().tune_gen != tune_gen => {}
         Ok(url) => {
             // A hand-edited settings file must not ask for more than Pluto keeps (about 25 s).
             let secs = app2.settings.borrow().pluto_buffer_secs.min(25);
@@ -2176,6 +2192,8 @@ fn start_live_inner(app: &Rc<App>, ch: &nv::pluto::Channel, force_new_session: b
             // record (or a failure) falls back to the channel itself.
             let direct = url.clone();
             bg(move || nv::timeshift::Recorder::start(&url, nv::timeshift::Config { delay_secs: secs, ..Default::default() }).map_err(|e| format!("{e:#}")), move |res| match res {
+                // Overtaken by a newer tune while the recorder was starting: drop it (its threads stop).
+                _ if app2.live.borrow().tune_gen != tune_gen => {}
                 Ok(rec) => {
                     let local = rec.url().to_string();
                     app2.live.borrow_mut().recorder = Some(rec);
@@ -2465,6 +2483,20 @@ pub fn settings_dialog(app: &Rc<App>) {
         }
     });
     live_g.add(&bufrow);
+    // The saved channel list and guide: show what is kept and let the viewer clear it.
+    let cache_row = adw::ActionRow::new();
+    cache_row.set_title("Saved channel list and guide");
+    cache_row.set_subtitle(&app.live.borrow().cache.summary(chrono::Utc::now().timestamp()));
+    let clear = gtk::Button::with_label("Clear");
+    clear.set_valign(gtk::Align::Center);
+    let (a, row) = (app.clone(), cache_row.clone());
+    clear.connect_clicked(move |_| {
+        a.live.borrow().cache.clear();
+        row.set_subtitle("Nothing saved yet");
+        a.toast("Cleared. Live channels will be fetched again next time");
+    });
+    cache_row.add_suffix(&clear);
+    live_g.add(&cache_row);
     live_g.add(&sw("Network bar in the player", "Shows the source, buffer, Wi-Fi signal and round-trip time along the top while a video plays", app.settings.borrow().show_net_bar, Box::new(|a, v| a.settings.borrow_mut().show_net_bar = v)));
     if allow_external { page.add(&live_g); }
 

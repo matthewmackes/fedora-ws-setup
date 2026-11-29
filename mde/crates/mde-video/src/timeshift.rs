@@ -1032,6 +1032,23 @@ mod tests {
     }
 
     #[test]
+    fn the_cushion_is_unknown_until_the_player_asks_and_then_counts_everything_recorded_ahead() {
+        let o = origin(20);
+        let rec = Recorder::start(&format!("http://127.0.0.1:{}/master.m3u8", o.port), Config { delay_secs: 25, ..Default::default() }).unwrap();
+        let t0 = Instant::now();
+        while rec.stats().segments < 5 && t0.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert_eq!(rec.ahead_secs(0.0), None, "nothing has been played yet");
+        assert_eq!(get_local(&rec, "/v/0.ts").0, 200);
+        let a = rec.ahead_secs(0.0).unwrap();
+        assert!((a - 25.0).abs() < 0.01, "5 segments of 5 s recorded, playhead at the start: {a}");
+        let later = rec.ahead_secs(10.0).unwrap();
+        assert!((later - 15.0).abs() < 0.01, "10 s in, 15 s are still ahead: {later}");
+        assert_eq!(rec.ahead_secs(999.0), Some(0.0), "never negative");
+    }
+
+    #[test]
     fn keeps_serving_through_an_origin_outage_and_catches_up_after() {
         let o = origin(20);
         let rec = Recorder::start(&format!("http://127.0.0.1:{}/master.m3u8", o.port), Config { delay_secs: 25, ..Default::default() }).unwrap();
