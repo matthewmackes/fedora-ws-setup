@@ -1513,6 +1513,19 @@ impl ChyronBar {
                 cr.translate(BUG_W, 0.0);
                 for p in ticker.borrow().layout(lane) {
                     let width = p.text.chars().count() as f64 * CHYRON_CHAR_PX;
+                    // A small dim diamond in the middle of the gap before each item.
+                    {
+                        let gap = CHYRON_CHAR_PX * nv::cameras::chyron::SEPARATOR.chars().count() as f64;
+                        let (dx, dy, r) = (p.x - gap / 2.0, h as f64 / 2.0, 4.0);
+                        cr.new_path();
+                        cr.move_to(dx, dy - r);
+                        cr.line_to(dx + r, dy);
+                        cr.line_to(dx, dy + r);
+                        cr.line_to(dx - r, dy);
+                        cr.close_path();
+                        cr.set_source_rgba(0.55, 0.62, 0.72, 0.7);
+                        let _ = cr.fill();
+                    }
                     if p.alert.is_some() {
                         // An alert is a red tag with white text; the worse the alert, the redder.
                         let sev = match p.alert { Some(nv::cameras::weather::Severity::Extreme) => (0.80, 0.05, 0.10), Some(nv::cameras::weather::Severity::Severe) => (0.85, 0.15, 0.15), _ => (0.80, 0.45, 0.10) };
