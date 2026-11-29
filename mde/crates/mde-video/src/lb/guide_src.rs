@@ -509,4 +509,35 @@ mod tests {
         let p = pluto_guide(Default::default());
         assert_eq!(merge_timeline(&[&s, &p]).len(), 3);
     }
+
+    /// Live check against the real Pluto feed: `cargo test -p mde-video live_pluto_guide -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn live_pluto_guide() {
+        let now = chrono::Utc::now().timestamp();
+        let sess = pluto::start_session(now).expect("Pluto session");
+        let chans = sess.channels().expect("Pluto channels");
+        assert!(chans.len() > 50, "got {} channels", chans.len());
+        let sess2 = sess.clone();
+        let loader: PlutoLoader = Box::new(move |ids, from, to| {
+            let start = chrono::DateTime::<chrono::Utc>::from_timestamp(from, 0).unwrap();
+            sess2.guide(ids, start, ((to - from) / 60).max(1) as u32)
+        });
+        let g = PlutoGuide::new(&chans, loader, Box::new(move || now));
+        let listed = g.channels();
+        let streamable: Vec<_> = listed.iter().filter(|c| c.streamable).take(8).collect();
+        assert!(!streamable.is_empty());
+        let t0 = std::time::Instant::now();
+        let mut with_programmes = 0;
+        for c in &streamable {
+            let p = g.programmes(&c.id, now, now + 4 * 3600, 50);
+            println!("{:>4} {:<28} {} programmes, first: {:?}", c.number.unwrap_or(0), c.name, p.len(), p.first().map(|x| (&x.title, x.end - x.start)));
+            if !p.is_empty() {
+                assert!(p.windows(2).all(|w| w[0].start <= w[1].start), "sorted by start");
+                with_programmes += 1;
+            }
+        }
+        println!("{} channels listed, {} with programmes, {:?}", listed.len(), with_programmes, t0.elapsed());
+        assert!(with_programmes >= 4, "most channels should have a guide");
+    }
 }
