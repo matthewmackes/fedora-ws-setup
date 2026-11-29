@@ -574,6 +574,11 @@ pub fn demo_cameras() -> glib::ExitCode {
             // In the app the Home page owns the tab; here nothing does, so keep it alive for the run.
             std::mem::forget(tab.clone());
             tab.ensure_loaded();
+            // `--keydialog`: open the 511NY key dialog by itself (for screenshots).
+            if std::env::args().any(|a| a == "--keydialog") {
+                let t = tab.clone();
+                glib::timeout_add_local_once(std::time::Duration::from_secs(5), move || t.key_dialog());
+            }
             // `--viewer`: open the first sample camera by itself.
             if std::env::args().any(|a| a == "--viewer") {
                 let t = tab.clone();

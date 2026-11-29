@@ -3,6 +3,7 @@
 //! `MapScreen` model; all behaviour lives in the model.
 
 use gtk4 as gtk;
+use libadwaita as adw;
 use gtk::cairo;
 use gtk::prelude::*;
 use nv::cameras::aircraft::{altitude_label, trend, Aircraft};
@@ -584,7 +585,8 @@ pub fn build_tab_with(cameras: Vec<nv::cameras::model::Camera>) -> Rc<CamerasTab
     notice.set_margin_start(12);
     notice.set_margin_end(12);
     // The "no sources yet" note is only true while there are no cameras.
-    notice.set_visible(screen.borrow().cameras().is_empty());
+    let cameras_empty = screen.borrow().cameras().is_empty();
+    notice.set_visible(cameras_empty);
     let caption = gtk::Label::new(None);
     caption.add_css_class("lb-heading");
     caption.add_css_class("lb-tech");
@@ -595,6 +597,12 @@ pub fn build_tab_with(cameras: Vec<nv::cameras::model::Camera>) -> Rc<CamerasTab
     col.append(chyron.widget());
     col.append(&caption);
     col.append(&notice);
+    let keys_btn = gtk::Button::with_label("Add your 511NY key…");
+    keys_btn.set_halign(gtk::Align::Start);
+    keys_btn.set_margin_start(12);
+    keys_btn.set_margin_bottom(8);
+    keys_btn.set_visible(cameras_empty);
+    col.append(&keys_btn);
     // Keys: the same actions as Lean Back; the map takes focus when the tab opens.
     view.widget().set_focusable(true);
     let tab = Rc::new(CamerasTab { widget: col.upcast(), started: std::cell::Cell::new(false), view: view.clone(), screen, caption, chyron, notice, dash: RefCell::new(None), alerts: Rc::default(), feeds, panel: RefCell::new(None), playing: RefCell::new(None), viewing: RefCell::new(None) });
@@ -607,6 +615,14 @@ pub fn build_tab_with(cameras: Vec<nv::cameras::model::Camera>) -> Rc<CamerasTab
         });
     }
     view.widget().add_controller(keys);
+    {
+        let tab = Rc::downgrade(&tab);
+        keys_btn.connect_clicked(move |_| {
+            if let Some(t) = tab.upgrade() {
+                t.key_dialog();
+            }
+        });
+    }
     tab
 }
 
@@ -692,6 +708,61 @@ impl CamerasTab {
             t.view.set_banner(d.banner(now));
             gtk::glib::ControlFlow::Continue
         });
+    }
+
+    /// The 511NY key dialog (W919): a private entry, saved owner-only; the key is never shown back in full.
+    pub(crate) fn key_dialog(self: &Rc<Self>) {
+        use adw::prelude::*;
+        use nv::cameras::config::{default_path, mask, CameraConfig};
+        let Some(path) = default_path() else {
+            self.caption.set_text("No config folder was found, so the key cannot be saved.");
+            return;
+        };
+        let current = CameraConfig::load(&path);
+        let body = match current.key_511() {
+            Some(k) => format!("A key is saved ({}). Paste a new one to replace it, or remove it. The key stays on this computer and is sent only to 511NY.", mask(k)),
+            None => "511NY gives traffic cameras to people with a free developer key. Paste it here. It stays on this computer (readable only by you) and is sent only to 511NY.".to_string(),
+        };
+        let d = adw::AlertDialog::new(Some("511NY developer key"), Some(&body));
+        let entry = gtk::PasswordEntry::new();
+        entry.set_show_peek_icon(true);
+        entry.set_activates_default(true);
+        d.set_extra_child(Some(&entry));
+        d.add_responses(&[("cancel", "Cancel"), ("remove", "Remove key"), ("save", "Save")]);
+        d.set_response_appearance("save", adw::ResponseAppearance::Suggested);
+        d.set_response_appearance("remove", adw::ResponseAppearance::Destructive);
+        d.set_response_enabled("remove", current.has_511());
+        d.set_default_response(Some("save"));
+        d.set_close_response("cancel");
+        let this = self.clone();
+        d.connect_response(None, move |_, id| {
+            let mut cfg = CameraConfig::load(&path);
+            let msg = match id {
+                "save" => {
+                    let k = entry.text().trim().to_string();
+                    if k.is_empty() {
+                        "Nothing was entered, so nothing was saved.".to_string()
+                    } else {
+                        cfg.ny511_key = Some(k);
+                        match cfg.save(&path) {
+                            Ok(()) => "511NY key saved. Traffic cameras will appear once the 511NY connection is added.".to_string(),
+                            Err(e) => format!("The key could not be saved: {e}"),
+                        }
+                    }
+                }
+                "remove" => {
+                    cfg.ny511_key = None;
+                    match cfg.save(&path) {
+                        Ok(()) => "511NY key removed.".to_string(),
+                        Err(e) => format!("The key could not be removed: {e}"),
+                    }
+                }
+                _ => return,
+            };
+            this.caption.set_text(&msg);
+        });
+        let win = self.widget.root().and_then(|r| r.downcast::<gtk::Window>().ok());
+        d.present(win.as_ref());
     }
 
     /// Green: the police and fire feeds that cover the focused spot (a camera or a pin), nearest first.
