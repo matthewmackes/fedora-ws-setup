@@ -249,17 +249,17 @@ mod tests {
     }
 
     #[test]
-    fn maps_factories_to_codecs_and_flags_hardware() {
+    fn maps_factories_to_codecs_and_flags_hardware_and_factories_that_exist_without_hardware_are_not_coun() {
+        // Merged from `maps_factories_to_codecs_and_flags_hardware` and `factories_that_exist_without_hardware_are_not_counted_as_hardware`; each runs in its own closure.
+        (|| {
         let c = caps(&["avdec_h264", "vah265dec", "vavp9dec", "dav1d", "avdec_mpeg2video", "faad", "avdec_ac3", "flacdec", "matroskademux", "qtdemux", "h264parse", "x264enc"]);
         assert!(c.video.contains("h264") && c.video.contains("hevc") && c.video.contains("vp9") && c.video.contains("av1") && c.video.contains("mpeg2video"));
         assert_eq!(c.video_hw.iter().cloned().collect::<Vec<_>>(), vec!["hevc", "vp9"], "only va* are hardware");
         assert!(c.audio.contains("aac") && c.audio.contains("ac3") && c.audio.contains("flac"));
         assert!(c.containers.contains("mkv") && c.containers.contains("mp4"));
         assert!(!c.video.contains("x264enc"), "encoders and parsers are not decoders");
-    }
-
-    #[test]
-    fn factories_that_exist_without_hardware_are_not_counted_as_hardware() {
+    })();
+        (|| {
         // These are all registered on a box whose GPU only decodes MPEG-2/VP9 (seen on this seat).
         let c = caps(&["msdkh264dec", "msdkh265dec", "msdkav1dec", "v4l2h264dec", "qsvh264dec", "avdec_h264", "libde265dec", "vampeg2dec", "vavp9dec"]);
         assert!(c.video.contains("h264") && c.video.contains("hevc"), "they still decode (in software)");
@@ -267,10 +267,13 @@ mod tests {
         let p = device_profile(&c, 0);
         let h264 = p["CodecProfiles"].as_array().unwrap().iter().find(|e| e["Codec"] == "h264").unwrap();
         assert_eq!(h264["Conditions"][0]["Value"], "1920", "software h264 is capped so 4K transcodes instead of stuttering");
+    })();
     }
 
     #[test]
-    fn direct_play_only_lists_what_is_decodable() {
+    fn direct_play_only_lists_what_is_decodable_and_software_decode_is_capped_hardware_is_not() {
+        // Merged from `direct_play_only_lists_what_is_decodable` and `software_decode_is_capped_hardware_is_not`; each runs in its own closure.
+        (|| {
         let c = caps(&["avdec_h264", "faad", "matroskademux", "qtdemux"]);
         let p = device_profile(&c, 0);
         let dp = p["DirectPlayProfiles"].as_array().unwrap();
@@ -280,19 +283,20 @@ mod tests {
         assert!(!dp.iter().any(|e| e["Container"] == "ts"), "no ts demuxer, no ts entry");
         // webm needs vp9/av1, which are missing, so it must not appear.
         assert!(dp.iter().all(|e| e["Container"] != "webm"));
-    }
-
-    #[test]
-    fn software_decode_is_capped_hardware_is_not() {
+    })();
+        (|| {
         let c = caps(&["avdec_h264", "vah265dec", "faad", "matroskademux"]);
         let p = device_profile(&c, 0);
         let by = |codec: &str| p["CodecProfiles"].as_array().unwrap().iter().find(|e| e["Codec"] == codec).unwrap().clone();
         assert_eq!(by("h264")["Conditions"][0]["Value"], "1920");
         assert_eq!(by("hevc")["Conditions"][0]["Value"], "3840");
+    })();
     }
 
     #[test]
-    fn hdr_sources_are_never_direct_played() {
+    fn hdr_sources_are_never_direct_played_and_the_chromecast_profile_is_conservative_and_indepen() {
+        // Merged from `hdr_sources_are_never_direct_played` and `the_chromecast_profile_is_conservative_and_independent_of_local_decoders`; each runs in its own closure.
+        (|| {
         let c = caps(&["avdec_h264", "vah265dec", "vavp9dec", "dav1d", "faad", "matroskademux"]);
         let p = device_profile(&c, 0);
         for codec in ["h264", "hevc", "vp9", "av1"] {
@@ -301,10 +305,8 @@ mod tests {
             assert_eq!((range["Condition"].as_str(), range["Value"].as_str()), (Some("EqualsAny"), Some("SDR")), "{codec}");
             assert_eq!(range["IsRequired"], false, "{codec}: only applies when the source reports a range");
         }
-    }
-
-    #[test]
-    fn the_chromecast_profile_is_conservative_and_independent_of_local_decoders() {
+    })();
+        (|| {
         let p = chromecast_profile(0);
         let dp = p["DirectPlayProfiles"].as_array().unwrap();
         assert_eq!(dp.len(), 1);
@@ -317,21 +319,23 @@ mod tests {
         assert!(p["SubtitleProfiles"].as_array().unwrap().iter().all(|s| s["Method"] == "Encode"), "subtitles are burnt in");
         assert_eq!(p["MaxStreamingBitrate"], 20_000_000u64);
         assert_eq!(chromecast_profile(8_000_000)["MaxStreamingBitrate"], 8_000_000u64);
+    })();
     }
 
     #[test]
-    fn bitrate_cap_and_empty_registry() {
+    fn bitrate_cap_and_empty_registry_and_profile_snapshot_is_stable_json() {
+        // Merged from `bitrate_cap_and_empty_registry` and `profile_snapshot_is_stable_json`; each runs in its own closure.
+        (|| {
         assert_eq!(device_profile(&caps(&["avdec_h264", "faad", "matroskademux"]), 20_000_000)["MaxStreamingBitrate"], 20_000_000);
         let none = device_profile(&Capabilities::default(), 0);
         assert_eq!(none["DirectPlayProfiles"], json!([]), "nothing decodable, so always transcode");
         assert_eq!(none["TranscodingProfiles"][0]["Protocol"], "hls");
-    }
-
-    #[test]
-    fn profile_snapshot_is_stable_json() {
+    })();
+        (|| {
         // Deterministic ordering (BTreeSet) so a registry hash can cache it.
         let c = caps(&["avdec_h264", "avdec_ac3", "faad", "matroskademux", "qtdemux"]);
         assert_eq!(device_profile(&c, 0), device_profile(&c, 0));
+    })();
     }
 
     #[test]

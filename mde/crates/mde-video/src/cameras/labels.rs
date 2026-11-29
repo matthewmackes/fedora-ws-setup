@@ -77,61 +77,65 @@ mod tests {
     }
 
     #[test]
-    fn a_label_goes_to_the_right_of_its_marker() {
+    fn a_label_goes_to_the_right_of_its_marker_and_near_the_right_edge_the_label_flips_to_the_left_in() {
+        // Merged from `a_label_goes_to_the_right_of_its_marker` and `near_the_right_edge_the_label_flips_to_the_left_instead_of_being_cut_off`; each runs in its own closure.
+        (|| {
         let r = place(&[want(100.0, 100.0, 0)], 800.0, &[])[0].unwrap();
         assert!((r.x - 112.0).abs() < 1e-9 && (r.y - 88.0).abs() < 1e-9);
-    }
-
-    #[test]
-    fn near_the_right_edge_the_label_flips_to_the_left_instead_of_being_cut_off() {
+    })();
+        (|| {
         let r = place(&[want(780.0, 100.0, 0)], 800.0, &[])[0].unwrap();
         assert!(r.x + r.w <= 800.0, "{r:?}");
         assert!(r.x + r.w < 780.0, "it sits left of the marker");
+    })();
     }
 
     #[test]
-    fn overlapping_labels_are_dropped_lowest_priority_first() {
+    fn overlapping_labels_are_dropped_lowest_priority_fir_and_an_emergency_label_is_never_dropped_for_an_ordinar() {
+        // Merged from `overlapping_labels_are_dropped_lowest_priority_first` and `an_emergency_label_is_never_dropped_for_an_ordinary_one`; each runs in its own closure.
+        (|| {
         let w = vec![want(100.0, 100.0, 0), want(110.0, 104.0, 5)];
         let p = place(&w, 800.0, &[]);
         assert!(p[1].is_some(), "the higher-priority label is placed first");
         assert!(p[0].is_none() || !p[0].unwrap().overlaps(&p[1].unwrap()), "and the other never lands on it");
-    }
-
-    #[test]
-    fn an_emergency_label_is_never_dropped_for_an_ordinary_one() {
+    })();
+        (|| {
         let w = vec![want(200.0, 200.0, 0), want(205.0, 202.0, 100)];
         let p = place(&w, 800.0, &[]);
         assert!(p[1].is_some());
+    })();
     }
 
     #[test]
-    fn labels_stay_clear_of_reserved_pins() {
+    fn labels_stay_clear_of_reserved_pins_and_labels_stay_inside_a_window_that_is_part_of_a_larger_map() {
+        // Merged from `labels_stay_clear_of_reserved_pins` and `labels_stay_inside_a_window_that_is_part_of_a_larger_map`; each runs in its own closure.
+        (|| {
         let pin = Rect { x: 105.0, y: 90.0, w: 40.0, h: 20.0 };
         let r = place(&[want(100.0, 100.0, 0)], 800.0, &[pin]);
         if let Some(l) = r[0] {
             assert!(!l.overlaps(&pin), "{l:?}");
         }
-    }
-
-    #[test]
-    fn labels_stay_inside_a_window_that_is_part_of_a_larger_map() {
+    })();
+        (|| {
         // A zoomed map: the window shows x 1000..1800, y 500..1100 of the map.
         let w = Want { x: 1795.0, y: 800.0, w: 60.0, h: 24.0, priority: 0 };
         let r = place_in(&[w], (1000.0, 500.0, 800.0, 600.0), &[])[0].unwrap();
         assert!(r.x + r.w <= 1800.0 && r.x >= 1000.0, "{r:?}: flipped left, not off the window");
         let off = Want { x: 100.0, y: 100.0, w: 60.0, h: 24.0, priority: 0 };
         assert_eq!(place_in(&[off], (1000.0, 500.0, 800.0, 600.0), &[]), vec![None], "a marker outside the window gets no label");
+    })();
     }
 
     #[test]
-    fn nothing_fits_in_a_tiny_map_and_nothing_panics() {
+    fn nothing_fits_in_a_tiny_map_and_nothing_panics_and_widths() {
+        // Merged from `nothing_fits_in_a_tiny_map_and_nothing_panics` and `widths`; each runs in its own closure.
+        (|| {
         assert_eq!(place(&[want(10.0, 10.0, 0)], 30.0, &[]), vec![None]);
         assert!(place(&[], 800.0, &[]).is_empty());
-    }
-
-    #[test]
-    fn widths() {
+    })();
+        (|| {
         assert!((mono_width("POE2449", 11.0) - 46.2).abs() < 1e-9);
         assert_eq!(mono_width("", 11.0), 0.0);
+    })();
     }
 }

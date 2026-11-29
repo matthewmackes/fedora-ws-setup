@@ -147,7 +147,9 @@ mod tests {
     }
 
     #[test]
-    fn us_only_is_decided_by_state_not_coordinates() {
+    fn us_only_is_decided_by_state_not_coordinates_and_out_of_area_and_unusable_urls_are_dropped() {
+        // Merged from `us_only_is_decided_by_state_not_coordinates` and `out_of_area_and_unusable_urls_are_dropped`; each runs in its own closure.
+        (|| {
         // Fort Erie, Ontario is ~ 8 miles from Buffalo, inside the circle, but Canadian.
         let fort_erie = cam("fe", 42.9, -78.93, "ON", "https://x/a.jpg");
         assert!(fort_erie.band().is_some(), "inside the 50-mile circle");
@@ -155,18 +157,19 @@ mod tests {
         assert!(!keep(&fort_erie), "Q5: no Canada");
         assert!(keep(&cam("b", 42.89, -78.88, "NY", "https://x/b.jpg")));
         assert!(cam("b", 42.89, -78.88, "ny", "https://x/b.jpg").is_us(), "case-insensitive");
-    }
-
-    #[test]
-    fn out_of_area_and_unusable_urls_are_dropped() {
+    })();
+        (|| {
         assert!(!keep(&cam("roc", 43.1566, -77.6088, "NY", "https://x/r.jpg")), "Rochester is beyond 50 miles");
         assert!(!keep(&cam("bad", 42.89, -78.88, "NY", "file:///etc/passwd")), "only http(s)/rtsp");
         assert!(!keep(&cam("bad2", 42.89, -78.88, "NY", "javascript:alert(1)")));
         assert!(keep(&cam("ok", 42.89, -78.88, "NY", "rtsp://x/stream")));
+    })();
     }
 
     #[test]
-    fn grouped_by_band_nearest_first() {
+    fn grouped_by_band_nearest_first_and_empty_bands_are_omitted() {
+        // Merged from `grouped_by_band_nearest_first` and `empty_bands_are_omitted`; each runs in its own closure.
+        (|| {
         let cams = vec![
             cam("far", 42.4895, -79.3349, "NY", "https://x/1.jpg"),  // Dunkirk ~ 35 mi
             cam("near2", 42.95, -78.85, "NY", "https://x/2.jpg"),
@@ -177,13 +180,12 @@ mod tests {
         let g = by_band(&cams);
         let names: Vec<(Band, Vec<&str>)> = g.iter().map(|(b, v)| (*b, v.iter().map(|c| c.id.as_str()).collect())).collect();
         assert_eq!(names, vec![(Band::Near, vec!["near1", "near2"]), (Band::Mid, vec!["mid"]), (Band::Far, vec!["far"])]);
-    }
-
-    #[test]
-    fn empty_bands_are_omitted() {
+    })();
+        (|| {
         let cams = [cam("n", 42.89, -78.88, "NY", "https://x/1.jpg")];
         let g = by_band(&cams);
         assert_eq!(g.len(), 1);
+    })();
     }
 
     #[test]

@@ -251,21 +251,24 @@ mod tests {
     }
 
     #[test]
-    fn typing_with_the_dpad_edits_the_text() {
+    fn typing_with_the_dpad_edits_the_text_and_the_number_and_back_deletes_a_character_and_leaves_only_when_empt() {
+        // Merged from `typing_with_the_dpad_edits_the_text_and_the_number_keys_type_digits` and `back_deletes_a_character_and_leaves_only_when_empty_and_shift_capitalises_one_letter`; each runs in its own closure.
+        (|| {
+        // Merged from `typing_with_the_dpad_edits_the_text` and `the_number_keys_type_digits`; each runs in its own closure.
+        (|| {
         let mut h = kb(&[]);
         h.run("Ok Right Ok");
         assert_eq!(typed(&h), vec!["a", "ab"]);
-    }
-
-    #[test]
-    fn the_number_keys_type_digits() {
+    })();
+        (|| {
         let mut h = kb(&[]);
         h.run("Digit4 Digit2");
         assert_eq!(typed(&h).last().map(String::as_str), Some("42"));
-    }
-
-    #[test]
-    fn back_deletes_a_character_and_leaves_only_when_empty() {
+    })();
+    })();
+        (|| {
+        // Merged from `back_deletes_a_character_and_leaves_only_when_empty` and `shift_capitalises_one_letter`; each runs in its own closure.
+        (|| {
         // Back with text removes a character first.
         let mut h = kb(&[]);
         h.run("Ok Ok Back");
@@ -275,57 +278,60 @@ mod tests {
         // Now empty: Back goes to the Navigator (root => leave prompt).
         h.run("Back");
         assert!(h.took(&Effect::AskLeave), "an empty keyboard lets Back through");
-    }
-
-    #[test]
-    fn shift_capitalises_one_letter() {
+    })();
+        (|| {
         let mut h = kb(&[]);
         h.run("Yellow Ok Ok");
         assert_eq!(typed(&h), vec!["A", "Aa"]);
+    })();
+    })();
     }
 
     #[test]
-    fn symbols_swap_the_grid() {
+    fn symbols_swap_the_grid_and_red_clears_green_spaces_and_search_submits_the_trimmed_text_and_empty_text_doe() {
+        // Merged from `symbols_swap_the_grid_and_red_clears_green_spaces` and `search_submits_the_trimmed_text_and_empty_text_doe_and_w840_accept_news_in_at_most_twelve_presses_with_su`; each runs in its own closure.
+        (|| {
+        // Merged from `symbols_swap_the_grid` and `red_clears_green_spaces`; each runs in its own closure.
+        (|| {
         let mut h = kb(&[]);
         h.run("Blue Ok");
         assert_eq!(typed(&h), vec!["1"]);
-    }
-
-    #[test]
-    fn red_clears_green_spaces() {
+    })();
+        (|| {
         let mut h = kb(&[]);
         h.run("Ok Green Ok Red");
         assert_eq!(typed(&h), vec!["a", "a ", "a a", ""]);
-    }
-
-    #[test]
-    fn search_submits_the_trimmed_text_and_empty_text_does_not() {
+    })();
+    })();
+        (|| {
+        // Merged from `search_submits_the_trimmed_text_and_empty_text_does_not` and `w840_accept_news_in_at_most_twelve_presses_with_suggestions`; each runs in its own closure.
+        (|| {
         let mut h = kb(&[]);
         h.run("Search");
         assert!(!h.effects.iter().any(|e| matches!(e, Effect::Custom(s) if s.starts_with("submit:"))));
         h.run("Ok Green Search");
         assert!(h.took(&Effect::Custom("submit:a".into())));
-    }
-
-    #[test]
-    fn w840_accept_news_in_at_most_twelve_presses_with_suggestions() {
+    })();
+        (|| {
         let mut h = kb(&["news", "newsroom", "nature"]);
         // n: Down, Left (wrap to the row end) ... then the suggestion row sits above the grid.
         let presses = "Down Left Ok Up Left Left Ok Up Ok";
         h.run(presses);
         assert!(presses.split_whitespace().count() <= 12);
         assert!(h.took(&Effect::Custom("submit:news".into())), "effects: {:?}", h.effects);
+    })();
+    })();
     }
 
     #[test]
-    fn every_key_is_reachable_by_dpad_alone() {
+    fn every_key_is_reachable_by_dpad_alone_and_suggestions_appear_after_typing_and_are_reachable() {
+        // Merged from `every_key_is_reachable_by_dpad_alone` and `suggestions_appear_after_typing_and_are_reachable`; each runs in its own closure.
+        (|| {
         let k = KeyboardScreen::new(Box::new(|_| vec![]));
         let ids: Vec<u32> = (0..k.cells().len() as u32).collect();
         assert!(crate::testkit::dpad_reachability_failures(&k.graph, &ids).is_empty());
-    }
-
-    #[test]
-    fn suggestions_appear_after_typing_and_are_reachable() {
+    })();
+        (|| {
         let mut h = kb(&["news"]);
         h.run("Down Left Ok Up Left Left Ok");
         let k = h.nav.top();
@@ -333,5 +339,6 @@ mod tests {
         // Up from the key row lands on the first suggestion.
         h.run("Up");
         assert_eq!(h.focused(), Some(SUGGESTION_BASE));
+    })();
     }
 }

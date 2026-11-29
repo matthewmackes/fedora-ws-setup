@@ -521,14 +521,14 @@ mod tests {
     }
 
     #[test]
-    fn eos_pauses_podcasts_and_steps_radio() {
+    fn eos_pauses_podcasts_and_steps_radio_and_radio_wraps_and_eq_insert_still_reaches_eos_and_seek() {
+        // Merged from `eos_pauses_podcasts_and_steps_radio` and `radio_wraps_and_eq_insert_still_reaches_eos_and_seek`; each runs in its own closure.
+        (|| {
         assert_eq!(eos_action(false, true), EosAction::Pause);
         assert_eq!(eos_action(true, false), EosAction::NextStation);
         assert_eq!(eos_action(false, false), EosAction::Advance);
-    }
-
-    #[test]
-    fn radio_wraps_and_eq_insert_still_reaches_eos_and_seek() {
+    })();
+        (|| {
         let player = Player::new().expect("player");
         player.set_queue(vec![track("one"), track("two")], 0);
         assert_eq!(player.next_in_order().unwrap().id, "two");
@@ -589,5 +589,6 @@ mod tests {
         let pos = player.position_secs();
         let _ = std::fs::remove_file(&path);
         assert!(pos >= 1, "position after seek was {pos}");
+    })();
     }
 }

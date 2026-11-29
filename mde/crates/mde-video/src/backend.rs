@@ -582,7 +582,9 @@ mod tests {
     }
 
     #[test]
-    fn maps_a_full_movie() {
+    fn maps_a_full_movie_and_maps_episode_and_season_numbering() {
+        // Merged from `maps_a_full_movie` and `maps_episode_and_season_numbering`; each runs in its own closure.
+        (|| {
         let it = item_from_json(&movie_json(), "jf1");
         assert_eq!((it.id.as_str(), it.kind, it.title.as_str(), it.year), ("m1", ItemKind::Movie, "Sintel", Some(2010)));
         assert_eq!(it.runtime_secs, Some(528));
@@ -598,27 +600,26 @@ mod tests {
         assert_eq!(it.people[0].name, "Halina Reijn");
         assert!(it.added > 1_700_000_000);
         assert_eq!(it.backend_id, "jf1");
-    }
-
-    #[test]
-    fn maps_episode_and_season_numbering() {
+    })();
+        (|| {
         let ep = item_from_json(&json!({"Id":"e","Type":"Episode","Name":"Pilot","SeriesName":"Show","SeriesId":"sr","ParentIndexNumber":1,"IndexNumber":2}), "b");
         assert_eq!(ep.episode_label().as_deref(), Some("S1E2"));
         let season = item_from_json(&json!({"Id":"s","Type":"Season","Name":"Season 3","IndexNumber":3}), "b");
         assert_eq!((season.season_number, season.episode_number), (Some(3), None));
+    })();
     }
 
     #[test]
-    fn tolerates_sparse_and_odd_json() {
+    fn tolerates_sparse_and_odd_json_and_watched_state_filters_map_to_server_parameters() {
+        // Merged from `tolerates_sparse_and_odd_json` and `watched_state_filters_map_to_server_parameters`; each runs in its own closure.
+        (|| {
         let it = item_from_json(&json!({"Id":"x"}), "b");
         assert_eq!(it.kind, ItemKind::Unknown);
         assert!(it.title.is_empty() && it.genres.is_empty() && it.runtime_secs.is_none() && it.added == 0);
         let _ = item_from_json(&json!(null), "b");
         let _ = item_from_json(&json!({"Genres": "notalist", "MediaSources": 5, "People": {}}), "b");
-    }
-
-    #[test]
-    fn watched_state_filters_map_to_server_parameters() {
+    })();
+        (|| {
         let q = |f: &dyn Fn(&mut ItemQuery)| { let mut q = ItemQuery::default(); f(&mut q); query_string(&q) };
         assert!(q(&|x| x.played_only = true).contains("IsPlayed=true"));
         assert!(q(&|x| x.unplayed_only = true).contains("IsPlayed=false"));
@@ -629,6 +630,7 @@ mod tests {
         assert!(!none.contains("IsPlayed") && !none.contains("IsResumable"));
         let g = q(&|x| x.genres = vec!["Sci-Fi".into(), "Action & Adventure".into()]);
         assert!(g.contains("Genres=Sci-Fi%7CAction%20%26%20Adventure"), "{g}");
+    })();
     }
 
     #[test]
@@ -669,21 +671,22 @@ mod tests {
     }
 
     #[test]
-    fn auto_prefers_direct_play_when_the_server_allows_it() {
+    fn auto_prefers_direct_play_when_the_server_allows_it_and_transcode_url_and_reasons_are_parsed() {
+        // Merged from `auto_prefers_direct_play_when_the_server_allows_it` and `transcode_url_and_reasons_are_parsed`; each runs in its own closure.
+        (|| {
         let plan = plan_from_playback_info(&playback_info(true, None), "m1", "http://h", "TOK", &PlayOpts::default()).unwrap();
         assert_eq!(plan.method, PlayMethod::DirectPlay);
         assert_eq!(plan.url, "http://h/Videos/m1/stream?static=true&mediaSourceId=ms1&api_key=TOK");
         assert_eq!(plan.play_session_id, "ps1");
         assert_eq!(plan.runtime_secs, Some(528));
-    }
-
-    #[test]
-    fn transcode_url_and_reasons_are_parsed() {
+    })();
+        (|| {
         let t = "/videos/m1/master.m3u8?MediaSourceId=ms1&TranscodeReasons=VideoCodecNotSupported,AudioCodecNotSupported";
         let plan = plan_from_playback_info(&playback_info(false, Some(t)), "m1", "http://h", "TOK", &PlayOpts::default()).unwrap();
         assert_eq!(plan.method, PlayMethod::Transcode);
         assert!(plan.url.starts_with("http://h/videos/m1/master.m3u8?") && plan.url.ends_with("&api_key=TOK"));
         assert_eq!(plan.transcode_reasons, vec!["VideoCodecNotSupported", "AudioCodecNotSupported"]);
+    })();
     }
 
     use mde_media_core::jellyfin::{ClientInfo, Error, Http, Request, Response};
@@ -699,7 +702,9 @@ mod tests {
     }
 
     #[test]
-    fn progress_reports_hit_the_right_endpoints_with_ticks_and_session_ids() {
+    fn progress_reports_hit_the_right_endpoints_with_ticks_and_session_ids_and_api_key_is_never_duplicated() {
+        // Merged from `progress_reports_hit_the_right_endpoints_with_ticks_and_session_ids` and `api_key_is_never_duplicated`; each runs in its own closure.
+        (|| {
         let rec = Arc::new(Rec(Mutex::new(vec![])));
         let client = Client::with_http("http://h", ClientInfo::new("T", "d"), rec.clone()).with_session("TOK", "UID");
         let be = JellyfinVideo::new("b", client);
@@ -727,10 +732,8 @@ mod tests {
         assert!(seen[0].body.as_ref().unwrap().get("IsPaused").is_none(), "start has no pause flag");
         assert_eq!(seen[2].body.as_ref().unwrap()["PositionTicks"], 1_250_000_000u64);
         assert!(seen.iter().all(|r| r.headers.iter().any(|(k, v)| k == "X-Emby-Token" && v == "TOK")), "all authenticated");
-    }
-
-    #[test]
-    fn api_key_is_never_duplicated() {
+    })();
+        (|| {
         assert_eq!(with_api_key("http://h/x", "T"), "http://h/x?api_key=T");
         assert_eq!(with_api_key("http://h/x?a=1", "T"), "http://h/x?a=1&api_key=T");
         // The server's transcode URL already has one: leave it alone (a duplicate gives a 401).
@@ -742,20 +745,21 @@ mod tests {
         let plan = plan_from_playback_info(&playback_info(false, Some(t)), "m1", "http://h", "TOK", &PlayOpts::default()).unwrap();
         assert_eq!(plan.url.matches("api_key=").count(), 1, "{}", plan.url);
         assert_eq!(plan.transcode_reasons, vec!["DirectPlayError"]);
+    })();
     }
 
     #[test]
-    fn forced_modes_override_auto() {
+    fn forced_modes_override_auto_and_tracks_and_sidecar_subtitles() {
+        // Merged from `forced_modes_override_auto` and `tracks_and_sidecar_subtitles`; each runs in its own closure.
+        (|| {
         let t = "/videos/m1/master.m3u8?x=1";
         let forced = PlayOpts { mode: TranscodeMode::Transcode, ..Default::default() };
         assert_eq!(plan_from_playback_info(&playback_info(true, Some(t)), "m1", "http://h", "T", &forced).unwrap().method, PlayMethod::Transcode);
         let direct = PlayOpts { mode: TranscodeMode::Direct, ..Default::default() };
         assert_eq!(plan_from_playback_info(&playback_info(false, Some(t)), "m1", "http://h", "T", &direct).unwrap().method, PlayMethod::DirectPlay);
         assert!(plan_from_playback_info(&playback_info(false, None), "m1", "http://h", "T", &PlayOpts::default()).is_err(), "no way to play");
-    }
-
-    #[test]
-    fn tracks_and_sidecar_subtitles() {
+    })();
+        (|| {
         let plan = plan_from_playback_info(&playback_info(true, None), "m1", "http://h", "TOK", &PlayOpts::default()).unwrap();
         assert_eq!(plan.audio.len(), 2);
         assert!(plan.audio[0].default && !plan.audio[0].description);
@@ -764,6 +768,7 @@ mod tests {
         assert_eq!(plan.subtitles[0].external_url.as_deref(), Some("http://h/Videos/m1/ms1/Subtitles/3/0/Stream.srt?api_key=TOK"));
         assert!(plan.subtitles[0].is_text);
         assert!(plan.subtitles[1].forced && !plan.subtitles[1].is_text && plan.subtitles[1].external_url.is_none());
+    })();
     }
 
     #[test]

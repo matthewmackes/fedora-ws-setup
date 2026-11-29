@@ -101,27 +101,30 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_layer_that_never_loaded_says_loading_then_unavailable() {
+    fn a_layer_that_never_loaded_says_loading_then_unavailable_and_a_loaded_layer_shows_its_age_or_its_detail() {
+        // Merged from `a_layer_that_never_loaded_says_loading_then_unavailable` and `a_loaded_layer_shows_its_age_or_its_detail`; each runs in its own closure.
+        (|| {
         let mut s = LayerStatus::default();
         assert_eq!(s.line(Layer::Radar, 0.0), "radar loading…");
         s.failed(Layer::Radar);
         assert_eq!(s.line(Layer::Radar, 0.0), "radar loading…", "one failure is not yet a verdict");
         s.failed(Layer::Radar);
         assert_eq!(s.line(Layer::Radar, 0.0), "radar unavailable");
-    }
-
-    #[test]
-    fn a_loaded_layer_shows_its_age_or_its_detail() {
+    })();
+        (|| {
         let mut s = LayerStatus::default();
         s.ok(Layer::Radar, 100.0, None);
         s.ok(Layer::Aircraft, 100.0, Some("14".into()));
         assert_eq!(s.line(Layer::Radar, 110.0), "radar just now");
         assert_eq!(s.line(Layer::Radar, 100.0 + 125.0), "radar 2 min ago");
         assert_eq!(s.line(Layer::Aircraft, 105.0), "aircraft 14");
+    })();
     }
 
     #[test]
-    fn stale_data_is_labelled_stale_not_presented_as_fresh() {
+    fn stale_data_is_labelled_stale_not_presented_as_fresh_and_a_workers_failure_count_drives_the_verdict() {
+        // Merged from `stale_data_is_labelled_stale_not_presented_as_fresh` and `a_workers_failure_count_drives_the_verdict`; each runs in its own closure.
+        (|| {
         let mut s = LayerStatus::default();
         s.ok(Layer::Weather, 0.0, None);
         s.failed(Layer::Weather);
@@ -129,29 +132,29 @@ mod tests {
         assert_eq!(s.line(Layer::Weather, 600.0), "weather 10 min ago (stale, retrying)");
         s.ok(Layer::Weather, 700.0, None);
         assert_eq!(s.line(Layer::Weather, 701.0), "weather just now", "a success clears it");
-    }
-
-    #[test]
-    fn a_workers_failure_count_drives_the_verdict() {
+    })();
+        (|| {
         let mut s = LayerStatus::default();
         s.set_fails(Layer::News, 3);
         assert_eq!(s.line(Layer::News, 0.0), "news unavailable");
         s.set_fails(Layer::News, 0);
         assert_eq!(s.line(Layer::News, 0.0), "news loading…");
+    })();
     }
 
     #[test]
-    fn the_summary_joins_layers_in_the_order_given() {
+    fn the_summary_joins_layers_in_the_order_given_and_age_wording() {
+        // Merged from `the_summary_joins_layers_in_the_order_given` and `age_wording`; each runs in its own closure.
+        (|| {
         let mut s = LayerStatus::default();
         s.ok(Layer::Radar, 0.0, None);
         assert_eq!(s.summary(&[Layer::Radar, Layer::News], 10.0), "radar just now  ·  news loading…");
-    }
-
-    #[test]
-    fn age_wording() {
+    })();
+        (|| {
         assert_eq!(ago(10.0), "just now");
         assert_eq!(ago(60.0), "1 min ago");
         assert_eq!(ago(3600.0 * 2.0), "2 h ago");
         assert_eq!(ago(-5.0), "just now");
+    })();
     }
 }

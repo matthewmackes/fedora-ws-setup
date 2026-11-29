@@ -89,14 +89,14 @@ mod tests {
     }
 
     #[test]
-    fn the_headline_has_kind_colour_name_source_and_distance_and_escapes_markup() {
+    fn the_headline_has_kind_colour_name_source_and_dista_and_freshness_goes_from_loading_to_updated_to_old() {
+        // Merged from `the_headline_has_kind_colour_name_source_and_distance_and_escapes_markup` and `freshness_goes_from_loading_to_updated_to_old`; each runs in its own closure.
+        (|| {
         let h = headline(&cam(), 0.44);
         assert!(h.contains("#f2bf33") && h.contains("Traffic") && h.contains("511NY") && h.contains("0.4 mi"));
         assert!(h.contains("Church St &amp; Elm"), "{h}");
-    }
-
-    #[test]
-    fn freshness_goes_from_loading_to_updated_to_old() {
+    })();
+        (|| {
         let c = cam();
         assert_eq!(freshness(&c, None, true), "Loading…");
         assert_eq!(freshness(&c, None, false), "Waiting for the first picture…");
@@ -107,22 +107,24 @@ mod tests {
         assert!(freshness(&c, Some(40.0), false).contains("40 s old"), "never \"old (just now)\"");
         assert_eq!(picture_age(12.0), "12 s old");
         assert_eq!(picture_age(7200.0), "2 h old");
+    })();
     }
 
     #[test]
-    fn a_live_stream_just_says_live() {
+    fn a_live_stream_just_says_live_and_the_scanner_hint_counts_each_feed_once() {
+        // Merged from `a_live_stream_just_says_live` and `the_scanner_hint_counts_each_feed_once`; each runs in its own closure.
+        (|| {
         let mut c = cam();
         c.media = Media::Stream("https://x/s.m3u8".into());
         assert_eq!(freshness(&c, Some(1.0), false), "Live");
-    }
-
-    #[test]
-    fn the_scanner_hint_counts_each_feed_once() {
+    })();
+        (|| {
         let c = cam();
         assert_eq!(scanner_hint(&[], &c), None);
         assert_eq!(scanner_hint(&[feed("a", Service::Police)], &c).as_deref(), Some("1 scanner feed covers this area (F2)"));
         // A combined feed covers police and fire but is one feed.
         assert_eq!(scanner_hint(&[feed("a", Service::Combined), feed("b", Service::Fire)], &c).as_deref(), Some("2 scanner feeds cover this area (F2)"));
+    })();
     }
 
     #[test]

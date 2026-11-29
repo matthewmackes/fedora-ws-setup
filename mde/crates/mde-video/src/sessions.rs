@@ -200,7 +200,9 @@ mod tests {
     }
 
     #[test]
-    fn commands_hit_the_documented_endpoints_with_ticks() {
+    fn commands_hit_the_documented_endpoints_with_ticks_and_session_state_maps_to_cast_state() {
+        // Merged from `commands_hit_the_documented_endpoints_with_ticks` and `session_state_maps_to_cast_state`; each runs in its own closure.
+        (|| {
         let rec = Arc::new(Rec(Mutex::new(vec![])));
         let c = Client::with_http("http://jf", ClientInfo::new("T", "d"), rec.clone()).with_session("t", "u");
         play_on(&c, "S1", "ITEM", 90.5).unwrap();
@@ -215,10 +217,8 @@ mod tests {
         assert_eq!(log[3].1, "http://jf/Sessions/S1/Playing/Seek?seekPositionTicks=300000000");
         assert_eq!(log[4].1, "http://jf/Sessions/S1/Playing/Stop");
         assert!(command(&c, "S1", "Seek", None).is_err() && command(&c, "S1", "Format", None).is_err(), "unknown or incomplete commands are refused");
-    }
-
-    #[test]
-    fn session_state_maps_to_cast_state() {
+    })();
+        (|| {
         let playing: Value = serde_json::from_str(r#"{"NowPlayingItem":{"Id":"i","RunTimeTicks":6000000000},"PlayState":{"PositionTicks":1200000000,"IsPaused":false,"VolumeLevel":40}}"#).unwrap();
         let st = state_from_session(&playing).unwrap();
         assert_eq!((st.player_state.as_str(), st.current_time, st.duration, st.volume), ("PLAYING", 120.0, Some(600.0), Some(0.4)));
@@ -226,5 +226,6 @@ mod tests {
         assert_eq!(state_from_session(&paused).unwrap().player_state, "PAUSED");
         assert!(state_from_session(&serde_json::json!({"NowPlayingItem": null})).is_none());
         assert!(state_from_session(&serde_json::json!({})).is_none());
+    })();
     }
 }

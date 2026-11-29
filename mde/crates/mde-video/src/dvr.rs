@@ -84,7 +84,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn timers_parse_sorted_soonest_first_and_skip_idless() {
+    fn timers_parse_sorted_soonest_first_and_skip_idless_and_when_labels_use_the_given_offset() {
+        // Merged from `timers_parse_sorted_soonest_first_and_skip_idless` and `when_labels_use_the_given_offset`; each runs in its own closure.
+        (|| {
         let v = serde_json::json!({"Items": [
             {"Id":"b","Name":"News","ChannelName":"ONE","StartDate":"2026-12-02T21:00:00.0000000Z","EndDate":"2026-12-02T22:00:00.0000000Z","Status":"New","SeriesTimerId":"s1"},
             {"Id":"a","Name":"Film","StartDate":"2026-12-01T20:00:00Z","EndDate":"2026-12-01T22:00:00Z"},
@@ -94,12 +96,11 @@ mod tests {
         assert_eq!((t[1].channel.as_str(), t[1].series_timer_id.as_deref(), t[0].status.as_str()), ("ONE", Some("s1"), "New"));
         assert_eq!(t[0].end - t[0].start, 7200);
         assert!(parse_timers(&serde_json::json!({})).is_empty());
-    }
-
-    #[test]
-    fn when_labels_use_the_given_offset() {
+    })();
+        (|| {
         let t = Timer { id: "a".into(), name: "x".into(), channel: String::new(), start: unix("2026-12-01T20:00:00Z"), end: unix("2026-12-01T22:30:00Z"), status: String::new(), series_timer_id: None };
         assert_eq!(when_label(&t, 0), "Tue 01 Dec 20:00–22:30");
         assert_eq!(when_label(&t, 3600), "Tue 01 Dec 21:00–23:30");
+    })();
     }
 }

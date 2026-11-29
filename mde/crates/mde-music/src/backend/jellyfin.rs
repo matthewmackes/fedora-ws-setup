@@ -784,20 +784,21 @@ mod genre_tests {
     use super::*;
 
     #[test]
-    fn parses_music_genres() {
+    fn parses_music_genres_and_only_genres_with_a_primary_image_get_a_cover() {
+        // Merged from `parses_music_genres` and `only_genres_with_a_primary_image_get_a_cover`; each runs in its own closure.
+        (|| {
         let v = json!({"Items":[{"Id":"g1","Name":"Rock","AlbumCount":4},{"Id":"g2","Name":" "},{"Name":"NoId"},{"Id":"g3","Name":"Jazz","SongCount":9}]});
         let g = parse_genres(&v, &|id| Some(format!("img/{id}")));
         assert_eq!(g.len(), 2);
         assert_eq!((g[0].id.as_str(), g[0].name.as_str(), g[0].album_count), ("g1", "Rock", Some(4)));
         assert_eq!(g[1].song_count, Some(9));
         assert!(parse_genres(&json!({}), &|_| None).is_empty());
-    }
-
-    #[test]
-    fn only_genres_with_a_primary_image_get_a_cover() {
+    })();
+        (|| {
         let v = json!({"Items":[{"Id":"g1","Name":"Rock","ImageTags":{"Primary":"abc"}},{"Id":"g2","Name":"Jazz","ImageTags":{}},{"Id":"g3","Name":"Folk"},{"Id":"g4","Name":"Soul","ImageTags":{"Primary":""}}]});
         let g = parse_genres(&v, &|id| Some(format!("img/{id}")));
         assert_eq!(g[0].cover_url.as_deref(), Some("img/g1"));
         assert!(g[1].cover_url.is_none() && g[2].cover_url.is_none() && g[3].cover_url.is_none(), "no tag, no picture: never a broken tile image");
+    })();
     }
 }

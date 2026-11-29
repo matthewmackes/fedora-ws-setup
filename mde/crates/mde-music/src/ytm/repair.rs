@@ -403,7 +403,9 @@ mod tests {
     }
 
     #[test]
-    fn rotate_makes_the_next_client_active() {
+    fn rotate_makes_the_next_client_active_and_fixpack_replaces_clients_and_ignores_an_empty_pack() {
+        // Merged from `rotate_makes_the_next_client_active` and `fixpack_replaces_clients_and_ignores_an_empty_pack`; each runs in its own closure.
+        (|| {
         let mut rules = RepairRules {
             version: 1,
             clients: vec![client("WEB_REMIX"), client("ANDROID_MUSIC"), client("IOS")],
@@ -418,10 +420,8 @@ mod tests {
             ..rules
         };
         assert_eq!(rotate_rules(&mut one), "WEB_REMIX");
-    }
-
-    #[test]
-    fn fixpack_replaces_clients_and_ignores_an_empty_pack() {
+    })();
+        (|| {
         let current = RepairRules {
             version: 2,
             clients: vec![client("WEB_REMIX")],
@@ -445,5 +445,6 @@ mod tests {
         );
         assert_eq!(kept.clients[0].name, "WEB_REMIX");
         assert_eq!(kept.version, 2);
+    })();
     }
 }

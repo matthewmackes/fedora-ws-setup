@@ -245,7 +245,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn downmix_matrices_fold_5_1_and_7_1_without_clipping() {
+    fn downmix_matrices_fold_5_1_and_7_1_without_clipping_and_subtitle_style_maps_to_pango_and_offsets() {
+        // Merged from `downmix_matrices_fold_5_1_and_7_1_without_clipping` and `subtitle_style_maps_to_pango_and_offsets`; each runs in its own closure.
+        (|| {
         assert!(Downmix::Off.matrix(6).is_none() && Downmix::Standard.matrix(2).is_none() && Downmix::Standard.matrix(1).is_none());
         for mode in [Downmix::Standard, Downmix::DialogueForward] {
             for ch in [6u32, 8] {
@@ -260,10 +262,8 @@ mod tests {
         }
         let (std, dia) = (Downmix::Standard.matrix(6).unwrap(), Downmix::DialogueForward.matrix(6).unwrap());
         assert!(dia[0][2] / dia[0][4] > std[0][2] / std[0][4], "dialogue mode favours the centre over the rears");
-    }
-
-    #[test]
-    fn subtitle_style_maps_to_pango_and_offsets() {
+    })();
+        (|| {
         let mut st = SubtitleStyle::default();
         assert_eq!(st.font_desc(), "Sans 22");
         st.size_pct = 190;
@@ -283,10 +283,13 @@ mod tests {
         assert!(SIZE_PRESETS.iter().any(|p| p.1 == 100));
         let back: SubtitleStyle = serde_json::from_str("{\"font\":\"Mono\"}").unwrap();
         assert_eq!(back.delay_ms, 0, "old settings files still load");
+    })();
     }
 
     #[test]
-    fn round_trips_and_defaults_on_missing_or_corrupt() {
+    fn round_trips_and_defaults_on_missing_or_corrupt_and_the_new_network_settings_round_trip_and_old_files_() {
+        // Merged from `round_trips_and_defaults_on_missing_or_corrupt` and `the_new_network_settings_round_trip_and_old_files_get_sensible_defaults`; each runs in its own closure.
+        (|| {
         let d = tempfile::tempdir().unwrap();
         let p = d.path().join("s.json");
         assert_eq!(Settings::load_from(&p), Settings::default());
@@ -298,10 +301,8 @@ mod tests {
         assert_eq!(Settings::load_from(&p), s);
         std::fs::write(&p, "{ not json").unwrap();
         assert_eq!(Settings::load_from(&p), Settings::default());
-    }
-
-    #[test]
-    fn the_new_network_settings_round_trip_and_old_files_get_sensible_defaults() {
+    })();
+        (|| {
         let d = tempfile::tempdir().unwrap();
         let p = d.path().join("s.json");
         std::fs::write(&p, r#"{"quality": 2}"#).unwrap();
@@ -313,10 +314,13 @@ mod tests {
         s.save_to(&p).unwrap();
         let back = Settings::load_from(&p);
         assert_eq!((back.pluto_buffer_secs, back.show_net_bar), (0, false));
+    })();
     }
 
     #[test]
-    fn old_files_missing_new_fields_keep_what_they_have() {
+    fn old_files_missing_new_fields_keep_what_they_have_and_quality_presets_map_to_bitrate_and_clamp() {
+        // Merged from `old_files_missing_new_fields_keep_what_they_have` and `quality_presets_map_to_bitrate_and_clamp`; each runs in its own closure.
+        (|| {
         let d = tempfile::tempdir().unwrap();
         let p = d.path().join("s.json");
         std::fs::write(&p, r#"{"night_mode": true, "quality": 2}"#).unwrap();
@@ -324,15 +328,14 @@ mod tests {
         assert!(s.night_mode && s.quality == 2);
         assert!(s.autoplay_next, "missing field falls back to its default");
         assert_eq!(s.control_port, 3848);
-    }
-
-    #[test]
-    fn quality_presets_map_to_bitrate_and_clamp() {
+    })();
+        (|| {
         let mut s = Settings::default();
         assert_eq!(s.max_bitrate(), 0);
         s.quality = 4;
         assert_eq!(s.max_bitrate(), 4_000_000);
         s.quality = 999;
         assert_eq!(s.max_bitrate(), 0, "out-of-range index is 'Original', not a panic");
+    })();
     }
 }

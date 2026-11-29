@@ -122,17 +122,17 @@ mod tests {
     }
 
     #[test]
-    fn the_map_banner_shows_a_new_severe_alert_for_thirty_seconds_then_leaves_it_to_the_chyron() {
+    fn the_map_banner_shows_a_new_severe_alert_for_thirty_and_an_amber_alert_always_banners_and_the_worst_new_al() {
+        // Merged from `the_map_banner_shows_a_new_severe_alert_for_thirty_seconds_then_leaves_it_to_the_chyron` and `an_amber_alert_always_banners_and_the_worst_new_alert_wins`; each runs in its own closure.
+        (|| {
         let mut w = BannerWatch::new(Severity::Severe);
         let alerts = vec![(Severity::Severe, "LAKE EFFECT SNOW WARNING: Erie".to_string()), (Severity::Minor, "WIND ADVISORY: Erie".to_string())];
         assert_eq!(w.tick(1.0, &alerts), Some("LAKE EFFECT SNOW WARNING: Erie"), "the minor alert never banners");
         assert_eq!(w.tick(20.0, &alerts), Some("LAKE EFFECT SNOW WARNING: Erie"), "still up");
         assert_eq!(w.tick(32.0, &alerts), None, "gone after 30 s; the same alert does not come back");
         assert_eq!(w.tick(500.0, &alerts), None);
-    }
-
-    #[test]
-    fn an_amber_alert_always_banners_and_the_worst_new_alert_wins() {
+    })();
+        (|| {
         let mut w = BannerWatch::new(Severity::Severe);
         let both = vec![(Severity::Severe, "GALE WARNING: Lake Erie".to_string()), (Severity::Extreme, "CHILD ABDUCTION EMERGENCY: Erie, NY".to_string())];
         assert_eq!(w.tick(0.0, &both), Some("CHILD ABDUCTION EMERGENCY: Erie, NY"));
@@ -140,52 +140,56 @@ mod tests {
         let mut more = both.clone();
         more.push((Severity::Extreme, "TORNADO WARNING: Niagara".to_string()));
         assert_eq!(w.tick(5.0, &more), Some("TORNADO WARNING: Niagara"));
+    })();
     }
 
     #[test]
-    fn nothing_to_show_means_no_banner() {
+    fn nothing_to_show_means_no_banner_and_cameras_rotate_and_wrap() {
+        // Merged from `nothing_to_show_means_no_banner` and `cameras_rotate_and_wrap`; each runs in its own closure.
+        (|| {
         let mut w = BannerWatch::new(Severity::Severe);
         assert_eq!(w.tick(0.0, &[]), None);
         assert_eq!(w.tick(1.0, &[(Severity::Moderate, "WINTER STORM WATCH".into())]), None, "below the threshold");
-    }
-
-    #[test]
-    fn cameras_rotate_and_wrap() {
+    })();
+        (|| {
         let mut d = Dashboard::new(3, 0.0);
         assert!(d.tick(19.0, &[]).is_empty());
         assert_eq!(d.tick(20.0, &[]), vec![DashEvent::Show(1)]);
         assert_eq!(d.tick(40.0, &[]), vec![DashEvent::Show(2)]);
         assert_eq!(d.tick(60.0, &[]), vec![DashEvent::Show(0)], "wraps");
+    })();
     }
 
     #[test]
-    fn a_new_serious_alert_raises_one_banner() {
+    fn a_new_serious_alert_raises_one_banner_and_minor_alerts_do_not_interrupt() {
+        // Merged from `a_new_serious_alert_raises_one_banner` and `minor_alerts_do_not_interrupt`; each runs in its own closure.
+        (|| {
         let mut d = Dashboard::new(2, 0.0);
         let a = [alert("a1", Severity::Severe)];
         assert_eq!(d.tick(1.0, &a), vec![DashEvent::Banner("Lake Effect Snow Warning".into())]);
         assert!(d.banner(2.0).unwrap().contains("Erie"));
         assert!(d.tick(2.0, &a).is_empty(), "the same alert never banners twice");
         assert!(d.banner(32.0).is_none(), "the banner goes quiet after 30 s");
-    }
-
-    #[test]
-    fn minor_alerts_do_not_interrupt() {
+    })();
+        (|| {
         let mut d = Dashboard::new(2, 0.0);
         assert!(d.tick(1.0, &[alert("w", Severity::Minor)]).is_empty());
+    })();
     }
 
     #[test]
-    fn any_key_leaves_and_is_consumed_once() {
+    fn any_key_leaves_and_is_consumed_once_and_an_empty_rotation_is_harmless() {
+        // Merged from `any_key_leaves_and_is_consumed_once` and `an_empty_rotation_is_harmless`; each runs in its own closure.
+        (|| {
         let mut d = Dashboard::new(2, 0.0);
         assert!(d.key(), "the first key only leaves the dashboard");
         assert!(!d.is_active());
         assert!(!d.key(), "the next key is a normal key");
         assert!(d.tick(100.0, &[]).is_empty(), "an inactive dashboard does nothing");
-    }
-
-    #[test]
-    fn an_empty_rotation_is_harmless() {
+    })();
+        (|| {
         let mut d = Dashboard::new(0, 0.0);
         assert!(d.tick(500.0, &[]).is_empty());
+    })();
     }
 }

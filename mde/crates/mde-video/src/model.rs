@@ -299,7 +299,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn progress_and_labels() {
+    fn progress_and_labels_and_resolution_buckets() {
+        // Merged from `progress_and_labels` and `resolution_buckets`; each runs in its own closure.
+        (|| {
         let mut it = Item { runtime_secs: Some(200), resume_secs: 50, ..Default::default() };
         assert_eq!(it.progress(), Some(0.25));
         it.resume_secs = 0;
@@ -315,10 +317,8 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(ep.display_title(), "Show — S1E2 · Pilot");
-    }
-
-    #[test]
-    fn resolution_buckets() {
+    })();
+        (|| {
         let m = |w, h| MediaSummary { width: Some(w), height: Some(h), ..Default::default() };
         assert_eq!(m(3840, 2160).resolution_label(), Some("4K"));
         assert_eq!(m(1920, 1080).resolution_label(), Some("1080p"));
@@ -326,6 +326,7 @@ mod tests {
         assert_eq!(m(1280, 720).resolution_label(), Some("720p"));
         assert_eq!(m(720, 480).resolution_label(), Some("SD"));
         assert_eq!(MediaSummary::default().resolution_label(), None);
+    })();
     }
 
     #[test]

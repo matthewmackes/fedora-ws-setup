@@ -335,7 +335,9 @@ mod tests {
 
     /// Codes captured from the user's real remote (2026-11-28), pushed through the whole hub (map, dedupe, long press).
     #[test]
-    fn the_real_remote_captured_codes_drive_the_hub() {
+    fn the_real_remote_captured_codes_drive_the_hub_and_a_usb_remote_press_seen_by_evdev_and_gtk_acts_once() {
+        // Merged from `the_real_remote_captured_codes_drive_the_hub` and `a_usb_remote_press_seen_by_evdev_and_gtk_acts_once`; each runs in its own closure.
+        (|| {
         let mut h = InputHub::new(KeyMap::default());
         let mut t = 0u64;
         for (code, want) in [(362u16, Action::Guide), (130, Action::Info), (167, Action::Red), (119, Action::Pause), (166, Action::Stop), (168, Action::SeekBack), (208, Action::SeekForward), (402, Action::ChannelUp), (403, Action::ChannelDown), (158, Action::Back), (1, Action::Back), (3, Action::Digit(2))] {
@@ -347,27 +349,26 @@ mod tests {
         t += 3000;
         assert!(h.evdev(28, 1, t).is_empty(), "nothing on the way down");
         assert_eq!(h.evdev(28, 0, t + 80), vec![Action::Ok]);
-    }
-
-    #[test]
-    fn a_usb_remote_press_seen_by_evdev_and_gtk_acts_once() {
+    })();
+        (|| {
         let mut h = hub();
         assert_eq!(h.evdev(402, 1, 1000), vec![Action::ChannelUp]);
         assert!(h.gtk(Action::ChannelUp, true, false, 1012).is_empty(), "R4: the GTK copy is dropped");
         // A real second press later passes.
         assert_eq!(h.gtk(Action::ChannelUp, true, false, 1400), vec![Action::ChannelUp]);
+    })();
     }
 
     #[test]
-    fn holding_an_arrow_repeats_through() {
+    fn holding_an_arrow_repeats_through_and_ok_is_short_on_release_and_long_when_held() {
+        // Merged from `holding_an_arrow_repeats_through` and `ok_is_short_on_release_and_long_when_held`; each runs in its own closure.
+        (|| {
         let mut h = hub();
         assert_eq!(h.evdev(106, 1, 0), vec![Action::Right]);
         assert_eq!(h.evdev(106, 2, 30), vec![Action::Right]);
         assert_eq!(h.evdev(106, 2, 60), vec![Action::Right]);
-    }
-
-    #[test]
-    fn ok_is_short_on_release_and_long_when_held() {
+    })();
+        (|| {
         let mut h = hub();
         assert!(h.evdev(28, 1, 0).is_empty(), "OK down alone does nothing yet");
         assert_eq!(h.evdev(28, 0, 200), vec![Action::Ok]);
@@ -375,28 +376,32 @@ mod tests {
         assert!(h.tick(1400).is_empty());
         assert_eq!(h.tick(1500), vec![Action::OkLong]);
         assert!(h.evdev(28, 0, 1700).is_empty(), "release after a long press is silent");
+    })();
     }
 
     #[test]
-    fn ok_from_evdev_and_gtk_at_once_is_one_ok() {
+    fn ok_from_evdev_and_gtk_at_once_is_one_ok_and_remap_file_changes_what_a_code_does() {
+        // Merged from `ok_from_evdev_and_gtk_at_once_is_one_ok` and `remap_file_changes_what_a_code_does`; each runs in its own closure.
+        (|| {
         let mut h = hub();
         h.evdev(28, 1, 0);
         h.gtk(Action::Ok, true, false, 8);
         let mut got = h.evdev(28, 0, 120);
         got.extend(h.gtk(Action::Ok, false, false, 125));
         assert_eq!(got, vec![Action::Ok]);
-    }
-
-    #[test]
-    fn remap_file_changes_what_a_code_does() {
+    })();
+        (|| {
         let (km, err) = (KeyMap::from_json(r#"{"402":"Next"}"#).unwrap(), None::<String>);
         assert!(err.is_none());
         let mut h = InputHub::new(km);
         assert_eq!(h.evdev(402, 1, 0), vec![Action::Next]);
+    })();
     }
 
     #[test]
-    fn a_broken_remap_file_falls_back_to_defaults_and_says_so() {
+    fn a_broken_remap_file_falls_back_to_defaults_and_says_so_and_gtk_keys_map_and_keyboard_home_stays_a_plain_key() {
+        // Merged from `a_broken_remap_file_falls_back_to_defaults_and_says_so` and `gtk_keys_map_and_keyboard_home_stays_a_plain_key`; each runs in its own closure.
+        (|| {
         let d = tempfile::tempdir().unwrap();
         let p = d.path().join("k.json");
         assert_eq!(load_keymap(&p).1, None, "no file is fine");
@@ -406,10 +411,8 @@ mod tests {
         assert_eq!(km.map(402), Some(Action::ChannelUp));
         std::fs::write(&p, "{\"402\":\"Next\"}").unwrap();
         assert_eq!(load_keymap(&p).0.map(402), Some(Action::Next));
-    }
-
-    #[test]
-    fn gtk_keys_map_and_keyboard_home_stays_a_plain_key() {
+    })();
+        (|| {
         assert_eq!(gtk_action("Up", false), Some(Action::Up));
         assert_eq!(gtk_action("Return", false), Some(Action::Ok));
         assert_eq!(gtk_action("l", true), Some(Action::ToggleLeanBack));
@@ -421,10 +424,13 @@ mod tests {
         assert_eq!(gtk_action("XF86AudioRaiseVolume", false), Some(Action::VolumeUp));
         assert_eq!(gtk_action("F3", false), Some(Action::Yellow));
         assert_eq!(gtk_action("q", false), None);
+    })();
     }
 
     #[test]
-    fn gamepad_buttons_hat_and_stick() {
+    fn gamepad_buttons_hat_and_stick_and_gamepads_are_found_and_keyboards_are_not() {
+        // Merged from `gamepad_buttons_hat_and_stick` and `gamepads_are_found_and_keyboards_are_not`; each runs in its own closure.
+        (|| {
         let mut h = hub();
         assert_eq!(h.gamepad_button(0x137, 1, 0), vec![Action::ChannelUp]);
         assert_eq!(h.gamepad_button(0x13c, 1, 500), vec![Action::ToggleLeanBack], "Guide button toggles");
@@ -434,18 +440,19 @@ mod tests {
         assert!(h.gamepad_axis(0x00, 31000, 2050).is_empty(), "still deflected: no new press");
         assert!(h.gamepad_axis(0x00, 0, 2100).is_empty());
         assert_eq!(h.gamepad_axis(0x01, -20000, 3000), vec![Action::Up]);
-    }
-
-    #[test]
-    fn gamepads_are_found_and_keyboards_are_not() {
+    })();
+        (|| {
         let t = "N: Name=\"Microsoft X-Box One pad\"\nH: Handlers=js0 event12\n\nN: Name=\"Logitech Gamepad F310\"\nH: Handlers=js1 event13\n\nN: Name=\"AT Translated Set 2 keyboard\"\nH: Handlers=kbd event3\n\nN: Name=\"Sony Interactive Entertainment DualSense Wireless Controller Motion Sensors\"\nH: Handlers=event15\n";
         assert_eq!(gamepad_devices(t), vec!["/dev/input/event13".to_string()]);
         assert!(looks_like_gamepad("Xbox Wireless Controller"));
         assert!(!looks_like_gamepad("Logitech USB Receiver Keyboard"));
+    })();
     }
 
     #[test]
-    fn raw_events_dispatch_by_source() {
+    fn raw_events_dispatch_by_source_and_mpris_commands_are_deduped_against_a_key_press() {
+        // Merged from `raw_events_dispatch_by_source` and `mpris_commands_are_deduped_against_a_key_press`; each runs in its own closure.
+        (|| {
         let mut h = hub();
         let ev = |ty, code, value| RawEvent { ty, code, value };
         assert_eq!(h.raw(Raw { source: Source::Evdev, ev: ev(EV_KEY, 103, 1) }, 0), vec![Action::Up]);
@@ -456,13 +463,12 @@ mod tests {
         b[18] = 103;
         b[20] = 1;
         assert_eq!(parse_raw(&b), ev(1, 103, 1));
-    }
-
-    #[test]
-    fn mpris_commands_are_deduped_against_a_key_press() {
+    })();
+        (|| {
         let mut h = hub();
         assert_eq!(h.evdev(164, 1, 0), vec![Action::PlayPause]);
         assert!(h.mpris(Action::PlayPause, 20).is_empty(), "the desktop media-key path and evdev are one press");
         assert_eq!(h.mpris(Action::Next, 40), vec![Action::Next]);
+    })();
     }
 }

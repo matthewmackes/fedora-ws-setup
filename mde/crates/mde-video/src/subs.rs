@@ -86,30 +86,31 @@ mod tests {
     }
 
     #[test]
-    fn language_aliases_match() {
+    fn language_aliases_match_and_audio_prefers_language_then_default_then_first() {
+        // Merged from `language_aliases_match` and `audio_prefers_language_then_default_then_first`; each runs in its own closure.
+        (|| {
         assert!(lang_matches(Some("en"), "eng") && lang_matches(Some("fre"), "fra") && lang_matches(Some("GER"), "de"));
         assert!(!lang_matches(Some("eng"), "fra") && !lang_matches(None, "eng") && !lang_matches(Some("eng"), ""));
-    }
-
-    #[test]
-    fn audio_prefers_language_then_default_then_first() {
+    })();
+        (|| {
         let t = [a(1, "jpn", true, false), a(2, "eng", false, false), a(3, "eng", true, false)];
         assert_eq!(pick_audio(&t, "eng", false), Some(3), "default-flagged within the language");
         assert_eq!(pick_audio(&t, "fra", false), Some(1), "no match: the file's default");
         assert_eq!(pick_audio(&[a(7, "jpn", false, false)], "fra", false), Some(7));
         assert_eq!(pick_audio(&[], "eng", false), None);
+    })();
     }
 
     #[test]
-    fn audio_description_only_when_asked() {
+    fn audio_description_only_when_asked_and_subtitle_modes() {
+        // Merged from `audio_description_only_when_asked` and `subtitle_modes`; each runs in its own closure.
+        (|| {
         let t = [a(1, "eng", true, false), a(2, "eng", false, true)];
         assert_eq!(pick_audio(&t, "eng", false), Some(1));
         assert_eq!(pick_audio(&t, "eng", true), Some(2));
         assert_eq!(pick_audio(&[a(5, "eng", true, true)], "eng", false), Some(5), "only an AD track exists: use it");
-    }
-
-    #[test]
-    fn subtitle_modes() {
+    })();
+        (|| {
         let t = [s(10, "eng", false, true), s(11, "eng", true, true), s(12, "fra", false, true), s(13, "eng", false, false)];
         assert_eq!(pick_subtitle(&t, SubtitleMode::Off, "eng", Some("jpn")), None);
         assert_eq!(pick_subtitle(&t, SubtitleMode::Forced, "eng", Some("eng")), Some(11));
@@ -120,6 +121,7 @@ mod tests {
         assert_eq!(pick_subtitle(&t, SubtitleMode::Always, "eng", Some("eng")), Some(11));
         assert_eq!(pick_subtitle(&[s(1, "eng", false, true)], SubtitleMode::Always, "eng", Some("eng")), None);
         assert_eq!(pick_subtitle(&[], SubtitleMode::Always, "eng", None), None);
+    })();
     }
 
     #[test]

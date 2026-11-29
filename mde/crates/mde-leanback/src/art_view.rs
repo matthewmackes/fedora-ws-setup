@@ -156,50 +156,54 @@ mod tests {
     }
 
     #[test]
-    fn big_images_shrink_to_the_box_and_keep_their_shape() {
+    fn big_images_shrink_to_the_box_and_keep_their_shape__and_garbage_does_not_decode_and_the_placeholder_is_det() {
+        // Merged from `big_images_shrink_to_the_box_and_keep_their_shape_and_small_images_are_never_enlarged` and `garbage_does_not_decode_and_the_placeholder_is_deterministic_and_dark`; each runs in its own closure.
+        (|| {
+        // Merged from `big_images_shrink_to_the_box_and_keep_their_shape` and `small_images_are_never_enlarged`; each runs in its own closure.
+        (|| {
         let d = decode_scaled(&png(2000, 3000), 220, 330).unwrap();
         assert_eq!((d.width, d.height), (220, 330));
         assert_eq!(d.rgba.len(), 220 * 330 * 4);
-    }
-
-    #[test]
-    fn small_images_are_never_enlarged() {
+    })();
+        (|| {
         let d = decode_scaled(&png(100, 150), 220, 330).unwrap();
         assert_eq!((d.width, d.height), (100, 150));
-    }
-
-    #[test]
-    fn garbage_does_not_decode() {
+    })();
+    })();
+        (|| {
+        // Merged from `garbage_does_not_decode` and `the_placeholder_is_deterministic_and_dark`; each runs in its own closure.
+        (|| {
         assert!(decode_scaled(b"not an image", 220, 330).is_none());
-    }
-
-    #[test]
-    fn the_placeholder_is_deterministic_and_dark() {
+    })();
+        (|| {
         let a = placeholder("Columbo");
         assert_eq!(a, placeholder("Columbo"));
         assert_ne!(a, placeholder("Cheers"));
         assert!(a.rgba.chunks(4).all(|p| p[0] < 120 && p[1] < 120 && p[2] < 120 && p[3] == 255));
+    })();
+    })();
     }
 
     #[test]
-    fn the_budget_evicts_least_recently_used_first() {
+    fn the_budget_evicts_least_recently_used_first_and_on_and_decoding_happens_off_the_ui_thread_and_arrives_as_() {
+        // Merged from `the_budget_evicts_least_recently_used_first_and_one_oversize_item_is_kept_not_looped_forever` and `decoding_happens_off_the_ui_thread_and_arrives_as_a_texture`; each runs in its own closure.
+        (|| {
+        // Merged from `the_budget_evicts_least_recently_used_first` and `one_oversize_item_is_kept_not_looped_forever`; each runs in its own closure.
+        (|| {
         let mut b = Budget::new(1000);
         assert!(b.touch("a", 400).is_empty());
         assert!(b.touch("b", 400).is_empty());
         assert!(b.touch("a", 400).is_empty(), "touching a makes b the oldest");
         assert_eq!(b.touch("c", 400), vec!["b".to_string()]);
         assert!(b.used() <= 1000);
-    }
-
-    #[test]
-    fn one_oversize_item_is_kept_not_looped_forever() {
+    })();
+        (|| {
         let mut b = Budget::new(100);
         assert!(b.touch("huge", 5000).is_empty(), "the only item is never evicted");
         assert_eq!(b.touch("next", 50), vec!["huge".to_string()]);
-    }
-
-    #[test]
-    fn decoding_happens_off_the_ui_thread_and_arrives_as_a_texture() {
+    })();
+    })();
+        (|| {
         let _ = crate::view::on_gtk(|| {
             let mut c = ArtCache::new(50 * 1024 * 1024);
             c.request("poster", png(1000, 1500), 220, 330);
@@ -217,5 +221,6 @@ mod tests {
             assert_eq!((t.width(), t.height()), (220, 330));
             assert_eq!(c.used_bytes(), 220 * 330 * 4);
         });
+    })();
     }
 }

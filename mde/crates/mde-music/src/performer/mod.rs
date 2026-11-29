@@ -370,19 +370,20 @@ mod bio_tests {
     use super::clip_bio;
 
     #[test]
-    fn keeps_whole_paragraphs_under_the_cap() {
+    fn keeps_whole_paragraphs_under_the_cap_and_cuts_one_long_paragraph_at_a_sentence() {
+        // Merged from `keeps_whole_paragraphs_under_the_cap` and `cuts_one_long_paragraph_at_a_sentence`; each runs in its own closure.
+        (|| {
         let a = "A".repeat(900);
         let b = "B".repeat(900);
         let c = "C".repeat(900);
         let t = clip_bio(&format!("{a}\n\n{b}\n\n{c}"));
         assert!(t.contains(&a) && t.contains(&b) && !t.contains(&c));
-    }
-
-    #[test]
-    fn cuts_one_long_paragraph_at_a_sentence() {
+    })();
+        (|| {
         let para = format!("{} End here. {}", "word ".repeat(300), "tail ".repeat(400));
         let t = clip_bio(&para);
         assert!(t.chars().count() <= 1800);
         assert!(t.ends_with('.'), "{t}");
+    })();
     }
 }

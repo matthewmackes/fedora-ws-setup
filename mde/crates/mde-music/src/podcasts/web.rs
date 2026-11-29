@@ -389,22 +389,23 @@ mod tests {
     use super::*;
 
     #[test]
-    fn chapters_come_from_timestamped_notes() {
+    fn chapters_come_from_timestamped_notes_and_vtt_cues_are_timed() {
+        // Merged from `chapters_come_from_timestamped_notes` and `vtt_cues_are_timed`; each runs in its own closure.
+        (|| {
         let notes = "<p>Intro</p><p>00:00 Cold open</p><p>03:15 The news</p><p>1:02:10 Wrap up</p>";
         let list = chapters_from_notes(notes);
         assert_eq!(list.len(), 3);
         assert_eq!(list[1].start, 195);
         assert_eq!(list[2].title, "Wrap up");
         assert!(chapters_from_notes("<p>00:10 only one</p>").is_empty());
-    }
-
-    #[test]
-    fn vtt_cues_are_timed() {
+    })();
+        (|| {
         let vtt = "WEBVTT\n\n00:00:01.000 --> 00:00:03.000\nHello <b>there</b>\n\n00:01:05.500 --> 00:01:07.000\nSecond";
         let lines = transcript_cues(vtt);
         assert_eq!(lines.len(), 2);
         assert_eq!(lines[0].start, Some(1));
         assert_eq!(lines[0].text, "Hello there");
         assert_eq!(lines[1].start, Some(65));
+    })();
     }
 }

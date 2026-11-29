@@ -84,14 +84,14 @@ mod tests {
     }
 
     #[test]
-    fn a_combined_feed_covers_both_police_and_fire() {
+    fn a_combined_feed_covers_both_police_and_fire_and_the_bundled_catalogue_is_valid_and_covers_downtown_buffalo() {
+        // Merged from `a_combined_feed_covers_both_police_and_fire` and `the_bundled_catalogue_is_valid_and_covers_downtown_buffalo`; each runs in its own closure.
+        (|| {
         let f = vec![feed("both", Service::Combined, FeedSource::Broadcastify, 42.89, -78.88, 5.0)];
         let (police, fire) = for_camera(&f, &cam(42.89, -78.88));
         assert_eq!((police.len(), fire.len()), (1, 1));
-    }
-
-    #[test]
-    fn the_bundled_catalogue_is_valid_and_covers_downtown_buffalo() {
+    })();
+        (|| {
         let c = catalogue();
         assert!(c.len() >= 20, "{}", c.len());
         let mut ids: Vec<&str> = c.iter().map(|f| f.id.as_str()).collect();
@@ -104,10 +104,13 @@ mod tests {
         let (police, fire) = for_camera(&c, &downtown);
         assert!(police.iter().any(|p| p.feed.name.contains("Buffalo")), "a Buffalo police feed covers downtown");
         assert!(fire.iter().any(|p| p.feed.name.contains("Buffalo")), "and a Buffalo fire feed");
+    })();
     }
 
     #[test]
-    fn only_feeds_whose_area_contains_the_camera_count() {
+    fn only_feeds_whose_area_contains_the_camera_count_and_a_camera_far_from_a_city_gets_the_county_feed_only() {
+        // Merged from `only_feeds_whose_area_contains_the_camera_count` and `a_camera_far_from_a_city_gets_the_county_feed_only`; each runs in its own closure.
+        (|| {
         let f = sample();
         // A downtown Buffalo camera: Buffalo PD and the county sheriff, not Niagara Falls PD.
         let (police, fire) = for_camera(&f, &cam(42.89, -78.88));
@@ -115,31 +118,31 @@ mod tests {
         assert_eq!(names, vec!["buffalo-police", "erie-county-sheriff"], "nearest centre first: the city feed is about half a mile away, the sheriff's centre a little further");
         assert_eq!(fire.len(), 1);
         assert_eq!(fire[0].feed.id, "buffalo-fire");
-    }
-
-    #[test]
-    fn a_camera_far_from_a_city_gets_the_county_feed_only() {
+    })();
+        (|| {
         let f = sample();
         let (police, fire) = for_camera(&f, &cam(42.60, -78.60));
         assert_eq!(police.iter().map(|c| c.feed.id.as_str()).collect::<Vec<_>>(), vec!["erie-county-sheriff"]);
         assert!(fire.is_empty(), "no fire feed covers it: the UI says so instead of guessing");
+    })();
     }
 
     #[test]
-    fn ties_prefer_the_more_reliable_source_then_the_name() {
+    fn ties_prefer_the_more_reliable_source_then_the_name_and_clip_only_feeds_are_not_continuous() {
+        // Merged from `ties_prefer_the_more_reliable_source_then_the_name` and `clip_only_feeds_are_not_continuous`; each runs in its own closure.
+        (|| {
         let f = vec![feed("b-clips", Service::Police, FeedSource::OpenMhz, 42.9, -78.9, 10.0), feed("a-stream", Service::Police, FeedSource::Broadcastify, 42.9, -78.9, 10.0), feed("direct", Service::Police, FeedSource::Direct, 42.9, -78.9, 10.0)];
         let c = covering(&f, LatLon::new(42.9, -78.9).unwrap(), Service::Police);
         assert_eq!(c.iter().map(|x| x.feed.id.as_str()).collect::<Vec<_>>(), vec!["direct", "a-stream", "b-clips"]);
-    }
-
-    #[test]
-    fn clip_only_feeds_are_not_continuous() {
+    })();
+        (|| {
         let mut clips = feed("c", Service::Fire, FeedSource::OpenMhz, 42.9, -78.9, 5.0);
         assert!(!is_continuous(&clips));
         clips.source = FeedSource::Broadcastify;
         assert!(is_continuous(&clips));
         clips.stream_url = None;
         assert!(!is_continuous(&clips), "no URL, no stream");
+    })();
     }
 
     #[test]

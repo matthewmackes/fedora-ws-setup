@@ -57,34 +57,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn typing_12_then_ok_tunes_12() {
+    fn typing_12_then_ok_tunes_12_and_a_pause_commits_by__and_each_digit_restarts_the_timer_and_at_most_four_dig() {
+        // Merged from `typing_12_then_ok_tunes_12_and_a_pause_commits_by_itself` and `each_digit_restarts_the_timer_and_at_most_four_digits_and_backspace_works`; each runs in its own closure.
+        (|| {
+        // Merged from `typing_12_then_ok_tunes_12` and `a_pause_commits_by_itself`; each runs in its own closure.
+        (|| {
         let mut d = DigitEntry::default();
         d.push(1, 0);
         d.push(2, 300);
         assert_eq!(d.text(), "12");
         assert_eq!(d.confirm(), Some(12));
         assert!(!d.is_active());
-    }
-
-    #[test]
-    fn a_pause_commits_by_itself() {
+    })();
+        (|| {
         let mut d = DigitEntry::default();
         d.push(7, 0);
         assert_eq!(d.tick(COMMIT_AFTER_MS - 1), None);
         assert_eq!(d.tick(COMMIT_AFTER_MS), Some(7));
-    }
-
-    #[test]
-    fn each_digit_restarts_the_timer() {
+    })();
+    })();
+        (|| {
+        // Merged from `each_digit_restarts_the_timer` and `at_most_four_digits_and_backspace_works`; each runs in its own closure.
+        (|| {
         let mut d = DigitEntry::default();
         d.push(1, 0);
         d.push(2, 1400);
         assert_eq!(d.tick(2000), None, "600 ms since the last digit");
         assert_eq!(d.tick(1400 + COMMIT_AFTER_MS), Some(12));
-    }
-
-    #[test]
-    fn at_most_four_digits_and_backspace_works() {
+    })();
+        (|| {
         let mut d = DigitEntry::default();
         for n in [1, 2, 3, 4, 5] {
             d.push(n, 0);
@@ -94,6 +95,8 @@ mod tests {
         assert_eq!(d.text(), "123");
         d.cancel();
         assert!(!d.backspace());
+    })();
+    })();
     }
 
     #[test]

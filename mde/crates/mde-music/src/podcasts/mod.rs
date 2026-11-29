@@ -941,7 +941,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn apple_result_keeps_feed_and_skips_episodes() {
+    fn apple_result_keeps_feed_and_skips_episodes_and_fee_and_live_apple_podcasts_when_requested_and_favorites_r() {
+        // Merged from `apple_result_keeps_feed_and_skips_episodes_and_feed_episodes_are_newest_first` and `live_apple_podcasts_when_requested_and_favorites_roundtrip`; each runs in its own closure.
+        (|| {
+        // Merged from `apple_result_keeps_feed_and_skips_episodes` and `feed_episodes_are_newest_first`; each runs in its own closure.
+        (|| {
         let value = serde_json::json!({
             "results": [
                 {
@@ -968,10 +972,8 @@ mod tests {
         assert_eq!(shows[0].feed_url, "https://example.com/feed.xml");
         assert!(shows[0].subtitle().contains("Ada"));
         assert!(shows[0].subtitle().contains("World news today"));
-    }
-
-    #[test]
-    fn feed_episodes_are_newest_first() {
+    })();
+        (|| {
         let xml = br#"<?xml version="1.0"?>
         <rss version="2.0">
           <channel>
@@ -1018,10 +1020,11 @@ mod tests {
         let track = episodes[0].to_track(&show);
         assert!(track.id.starts_with("pc:"));
         assert!(is_podcast_track(&track));
-    }
-
-    #[test]
-    fn live_apple_podcasts_when_requested() {
+    })();
+    })();
+        (|| {
+        // Merged from `live_apple_podcasts_when_requested` and `favorites_roundtrip`; each runs in its own closure.
+        (|| {
         if std::env::var_os("MDE_MUSIC_LIVE").is_none() {
             return;
         }
@@ -1047,10 +1050,8 @@ mod tests {
         let episodes = episodes_for_feed(show).expect("episodes");
         assert!(episodes.len() >= 1, "feed had no episodes");
         assert!(episodes[0].stream_url.contains("://"));
-    }
-
-    #[test]
-    fn favorites_roundtrip() {
+    })();
+        (|| {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("podcast-favorites.json");
         let show = Show {
@@ -1063,5 +1064,7 @@ mod tests {
         };
         save_favorites_to(&path, &[show.clone()]).unwrap();
         assert_eq!(load_favorites_from(&path), vec![show]);
+    })();
+    })();
     }
 }

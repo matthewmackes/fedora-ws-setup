@@ -365,7 +365,9 @@ mod tests {
     }
 
     #[test]
-    fn the_real_server_gets_tonemapping_and_throttling_and_asks_about_the_gpu() {
+    fn the_real_server_gets_tonemapping_and_throttling_an_and_nothing_to_recommend_on_an_already_tuned_server() {
+        // Merged from `the_real_server_gets_tonemapping_and_throttling_and_asks_about_the_gpu` and `nothing_to_recommend_on_an_already_tuned_server`; each runs in its own closure.
+        (|| {
         let r = recommend(&state(real_world_encoding(), true), ServerGpu::Unknown);
         assert_eq!(ids(&r), vec!["tonemapping", "throttling", "hardware", "downmix"]);
         let tm = &r[0];
@@ -373,20 +375,21 @@ mod tests {
         assert_eq!(tm.changes[0], Change { key: "EnableTonemapping".into(), from: json!(false), to: json!(true) });
         assert_eq!(r[2].severity, Severity::NeedsInput);
         assert!(r[2].changes.is_empty(), "never guesses the GPU");
-    }
-
-    #[test]
-    fn nothing_to_recommend_on_an_already_tuned_server() {
+    })();
+        (|| {
         let mut e = real_world_encoding();
         for (k, v) in [("EnableTonemapping", json!(true)), ("EnableThrottling", json!(true)), ("EnableSegmentDeletion", json!(true)), ("DownMixStereoAlgorithm", json!("Dave750")), ("HardwareAccelerationType", json!("vaapi"))] {
             e[k] = v;
         }
         e["EnableVppTonemapping"] = json!(true);
         assert!(recommend(&state(e, true), ServerGpu::Vaapi).is_empty());
+    })();
     }
 
     #[test]
-    fn hardware_is_only_enabled_when_the_user_names_the_gpu() {
+    fn hardware_is_only_enabled_when_the_user_names_the_gpu_and_intel_hardware_adds_vpp_tonemapping() {
+        // Merged from `hardware_is_only_enabled_when_the_user_names_the_gpu` and `intel_hardware_adds_vpp_tonemapping`; each runs in its own closure.
+        (|| {
         let r = recommend(&state(real_world_encoding(), true), ServerGpu::Vaapi);
         let hw = r.iter().find(|x| x.id == "hardware").unwrap();
         assert_eq!(hw.severity, Severity::Recommended);
@@ -397,19 +400,20 @@ mod tests {
         assert_eq!(ty.to, json!("vaapi"));
         let none = recommend(&state(real_world_encoding(), true), ServerGpu::None);
         assert!(none.iter().all(|x| x.id != "hardware"), "user said no GPU: stay on software, say nothing more");
-    }
-
-    #[test]
-    fn intel_hardware_adds_vpp_tonemapping() {
+    })();
+        (|| {
         let mut e = real_world_encoding();
         e["HardwareAccelerationType"] = json!("vaapi");
         let r = recommend(&state(e, true), ServerGpu::Unknown);
         let tm = r.iter().find(|x| x.id == "tonemapping").unwrap();
         assert!(tm.changes.iter().any(|c| c.key == "EnableVppTonemapping"));
+    })();
     }
 
     #[test]
-    fn non_admins_get_no_recommendations_and_cannot_apply() {
+    fn non_admins_get_no_recommendations_and_cannot_apply_and_policy_problems_are_reported_but_never_edited() {
+        // Merged from `non_admins_get_no_recommendations_and_cannot_apply` and `policy_problems_are_reported_but_never_edited`; each runs in its own closure.
+        (|| {
         assert!(recommend(&state(Value::Null, false), ServerGpu::Unknown).is_empty());
         let s = state(real_world_encoding(), false);
         let rec = Recommendation { id: "x", title: String::new(), why: String::new(), severity: Severity::Recommended, changes: vec![Change { key: "EnableThrottling".into(), from: json!(false), to: json!(true) }] };
@@ -417,10 +421,8 @@ mod tests {
         let client = Client::with_http("http://h", ClientInfo::new("T", "d"), Arc::new(Rec::new(vec![]))).with_session("t", "u");
         let err = apply(&client, "srv", &s, &rec_ref, std::env::temp_dir().as_path(), 1).unwrap_err();
         assert!(format!("{err}").contains("not a Jellyfin administrator"));
-    }
-
-    #[test]
-    fn policy_problems_are_reported_but_never_edited() {
+    })();
+        (|| {
         let mut s = state(real_world_encoding(), true);
         s.policy["EnableVideoPlaybackTranscoding"] = json!(false);
         s.policy["RemoteClientBitrateLimit"] = json!(2_000_000);
@@ -428,10 +430,13 @@ mod tests {
         let p = r.iter().find(|x| x.id == "policy").unwrap();
         assert_eq!((p.severity, p.changes.len()), (Severity::NeedsInput, 0));
         assert!(r.iter().find(|x| x.id == "bitrate").unwrap().why.contains("2.0 Mbps"));
+    })();
     }
 
     #[test]
-    fn merge_changes_only_the_selected_keys() {
+    fn merge_changes_only_the_selected_keys_and_describe_reads_well() {
+        // Merged from `merge_changes_only_the_selected_keys` and `describe_reads_well`; each runs in its own closure.
+        (|| {
         let orig = real_world_encoding();
         let r = recommend(&state(orig.clone(), true), ServerGpu::Unknown);
         let only_tm = [&r[0]];
@@ -442,12 +447,11 @@ mod tests {
         expect["EnableTonemapping"] = json!(true);
         assert_eq!(m, expect, "every other key is byte-for-byte the original");
         assert_eq!(merged(&orig, &[]), orig);
-    }
-
-    #[test]
-    fn describe_reads_well() {
+    })();
+        (|| {
         assert_eq!(describe(&Change { key: "EnableTonemapping".into(), from: json!(false), to: json!(true) }), "EnableTonemapping: false → true");
         assert_eq!(describe(&Change { key: "VaapiDevice".into(), from: Value::Null, to: json!("/dev/dri/renderD128") }), "VaapiDevice: unset → /dev/dri/renderD128");
+    })();
     }
 
     // ---- apply / revert against a stateful fake server ----
@@ -494,7 +498,9 @@ mod tests {
     }
 
     #[test]
-    fn apply_backs_up_first_writes_only_selected_keys_and_verifies() {
+    fn apply_backs_up_first_writes_only_selected_keys_and_verifies_and_revert_restores_the_original_exactly() {
+        // Merged from `apply_backs_up_first_writes_only_selected_keys_and_verifies` and `revert_restores_the_original_exactly`; each runs in its own closure.
+        (|| {
         let (client, rec) = fake(Rec::new(vec![]));
         let dir = tempfile::tempdir().unwrap();
         let s = state(real_world_encoding(), true);
@@ -512,10 +518,8 @@ mod tests {
         assert_eq!(std::os::unix::fs::PermissionsExt::mode(&std::fs::metadata(&done.backup).unwrap().permissions()) & 0o777, 0o600);
         let log = rec.log.lock().unwrap();
         assert_eq!(log.iter().filter(|l| l.starts_with("POST")).count(), 1, "exactly one write");
-    }
-
-    #[test]
-    fn revert_restores_the_original_exactly() {
+    })();
+        (|| {
         let (client, rec) = fake(Rec::new(vec![]));
         let dir = tempfile::tempdir().unwrap();
         let s = state(real_world_encoding(), true);
@@ -526,10 +530,13 @@ mod tests {
         revert(&client, &done.backup).unwrap();
         assert_eq!(*rec.enc.lock().unwrap(), real_world_encoding(), "back to exactly what it was");
         assert_eq!(latest_backup(dir.path(), "srv").unwrap(), done.backup);
+    })();
     }
 
     #[test]
-    fn a_refusing_server_is_left_untouched_and_reported() {
+    fn a_refusing_server_is_left_untouched_and_reported_and_settings_the_server_silently_ignores_are_reported_() {
+        // Merged from `a_refusing_server_is_left_untouched_and_reported` and `settings_the_server_silently_ignores_are_reported_not_claimed`; each runs in its own closure.
+        (|| {
         let (client, rec) = fake(Rec { reject_posts: true, ..Rec::new(vec![]) });
         let dir = tempfile::tempdir().unwrap();
         let s = state(real_world_encoding(), true);
@@ -537,10 +544,8 @@ mod tests {
         let err = apply(&client, "srv", &s, &[&recs[0]], dir.path(), 1).unwrap_err();
         assert!(format!("{err:#}").contains("nothing was changed"), "{err:#}");
         assert_eq!(*rec.enc.lock().unwrap(), real_world_encoding());
-    }
-
-    #[test]
-    fn settings_the_server_silently_ignores_are_reported_not_claimed() {
+    })();
+        (|| {
         let (client, _rec) = fake(Rec { sticky: vec!["EnableTonemapping"], ..Rec::new(vec![]) });
         let dir = tempfile::tempdir().unwrap();
         let s = state(real_world_encoding(), true);
@@ -548,10 +553,13 @@ mod tests {
         let done = apply(&client, "srv", &s, &[&recs[0]], dir.path(), 1).unwrap();
         assert_eq!(done.not_applied, vec!["EnableTonemapping"]);
         assert!(done.changed_keys.is_empty());
+    })();
     }
 
     #[test]
-    fn nothing_selected_and_damaged_backups_are_errors() {
+    fn nothing_selected_and_damaged_backups_are_errors_and_backups_do_not_overwrite_each_other_and_latest_is_newest() {
+        // Merged from `nothing_selected_and_damaged_backups_are_errors` and `backups_do_not_overwrite_each_other_and_latest_is_newest`; each runs in its own closure.
+        (|| {
         let (client, _) = fake(Rec::new(vec![]));
         let dir = tempfile::tempdir().unwrap();
         let s = state(real_world_encoding(), true);
@@ -563,10 +571,8 @@ mod tests {
         assert!(revert(&client, &bad).is_err());
         std::fs::write(&bad, r#"{"server":"s","created_unix":1,"server_version":"","encoding":null,"applied":[]}"#).unwrap();
         assert!(revert(&client, &bad).is_err(), "a backup with no settings is refused");
-    }
-
-    #[test]
-    fn backups_do_not_overwrite_each_other_and_latest_is_newest() {
+    })();
+        (|| {
         let dir = tempfile::tempdir().unwrap();
         let s = state(real_world_encoding(), true);
         let a = write_backup(dir.path(), "172.20.0.2", &s, &["x"], 100).unwrap();
@@ -575,5 +581,6 @@ mod tests {
         assert!(write_backup(dir.path(), "172.20.0.2", &s, &["y"], 200).is_err(), "never clobbers an existing backup");
         assert_eq!(latest_backup(dir.path(), "172.20.0.2").unwrap(), b);
         assert!(latest_backup(dir.path(), "other").is_none());
+    })();
     }
 }

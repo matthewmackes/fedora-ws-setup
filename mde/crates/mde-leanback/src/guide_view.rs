@@ -555,7 +555,11 @@ mod tests {
     const T0: i64 = 1_700_000_000;
 
     #[test]
-    fn the_theme_css_including_the_guide_block_parses() {
+    fn the_theme_css_including_the_guide_block_parses_and_and_the_timeline_view_hides_unused_rows_when_filtered_() {
+        // Merged from `the_theme_css_including_the_guide_block_parses_and_the_timeline_view_is_virtualised_and_follows_the_model` and `the_timeline_view_hides_unused_rows_when_filtered_and_the_shelf_view_builds_only_visible_cards`; each runs in its own closure.
+        (|| {
+        // Merged from `the_theme_css_including_the_guide_block_parses` and `the_timeline_view_is_virtualised_and_follows_the_model`; each runs in its own closure.
+        (|| {
         let _ = on_gtk(|| {
             for (w, h) in [(1920, 1080), (3840, 2160), (1366, 768)] {
                 let errors: Rc<RefCell<Vec<String>>> = Rc::default();
@@ -568,10 +572,8 @@ mod tests {
                 assert!(errors.borrow().is_empty(), "{w}x{h}: {:?}", errors.borrow());
             }
         });
-    }
-
-    #[test]
-    fn the_timeline_view_is_virtualised_and_follows_the_model() {
+    })();
+        (|| {
         let _ = on_gtk(|| {
             let (src, _) = FakeSource::timeline(400, 1800, floor_col(T0) - 3 * DAY_SECS);
             let mut g = TimelineGuide::new(Box::new(src), T0);
@@ -589,10 +591,11 @@ mod tests {
             assert_eq!(v.row_widgets(), 8, "scrolling reuses the pool");
             assert!(v.cell_widgets() <= 8 * 9 && n > 0);
         });
-    }
-
-    #[test]
-    fn the_timeline_view_hides_unused_rows_when_filtered() {
+    })();
+    })();
+        (|| {
+        // Merged from `the_timeline_view_hides_unused_rows_when_filtered` and `the_shelf_view_builds_only_visible_cards`; each runs in its own closure.
+        (|| {
         let _ = on_gtk(|| {
             let (src, _) = FakeSource::timeline(5, 1800, floor_col(T0) - DAY_SECS);
             let mut g = TimelineGuide::new(Box::new(src), T0);
@@ -602,10 +605,8 @@ mod tests {
             v.update(&g);
             assert_eq!(v.rows.iter().filter(|r| r.root.is_visible()).count(), 1);
         });
-    }
-
-    #[test]
-    fn the_shelf_view_builds_only_visible_cards() {
+    })();
+        (|| {
         let _ = on_gtk(|| {
             let (src, _) = FakeSource::shelf(100, 40);
             let mut g = ShelfGuide::new(Box::new(src));
@@ -615,10 +616,14 @@ mod tests {
             assert_eq!(v.row_widgets(), 4);
             assert_eq!(v.card_widgets(), 4 * 5);
         });
+    })();
+    })();
     }
 
     #[test]
-    fn the_panel_shows_a_skeleton_then_content_with_the_web_label() {
+    fn the_panel_shows_a_skeleton_then_content_with_the_web_label_and_the_mini_guide_view_builds() {
+        // Merged from `the_panel_shows_a_skeleton_then_content_with_the_web_label` and `the_mini_guide_view_builds`; each runs in its own closure.
+        (|| {
         let _ = on_gtk(|| {
             let (src, _) = FakeSource::timeline(1, 1800, floor_col(T0) - DAY_SECS);
             let g = TimelineGuide::new(Box::new(src), T0);
@@ -635,10 +640,8 @@ mod tests {
             assert_eq!(v.desc.text(), "A plot");
             assert!(v.extra.text().contains("PG"));
         });
-    }
-
-    #[test]
-    fn the_mini_guide_view_builds() {
+    })();
+        (|| {
         let _ = on_gtk(|| {
             let (src, _) = FakeSource::timeline(10, 1800, floor_col(T0) - DAY_SECS);
             let g = crate::guide_model::MiniGuide::new(Box::new(src), "c3", T0);
@@ -646,5 +649,6 @@ mod tests {
             v.update(&g);
             assert_eq!(v.rows.len(), 5);
         });
+    })();
     }
 }

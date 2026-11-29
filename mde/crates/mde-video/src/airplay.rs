@@ -92,19 +92,20 @@ mod tests {
     const PLIST: &str = r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>duration</key><real>5400.5</real><key>position</key><real>123.25</real><key>rate</key><real>1.0</real><key>readyToPlay</key><true/></dict></plist>"#;
 
     #[test]
-    fn the_play_body_uses_a_fraction_of_the_duration() {
+    fn the_play_body_uses_a_fraction_of_the_duration_and_playback_info_becomes_state() {
+        // Merged from `the_play_body_uses_a_fraction_of_the_duration` and `playback_info_becomes_state`; each runs in its own closure.
+        (|| {
         assert_eq!(play_body("http://h/v.mp4", 900.0, Some(3600.0)), "Content-Location: http://h/v.mp4\nStart-Position: 0.250000\n");
         assert!(play_body("u", 5.0, None).contains("Start-Position: 0.000000"), "unknown length starts from the beginning");
         assert!(play_body("u", 9999.0, Some(100.0)).contains("Start-Position: 0.999000"), "clamped below the end");
-    }
-
-    #[test]
-    fn playback_info_becomes_state() {
+    })();
+        (|| {
         let s = parse_playback_info(PLIST);
         assert_eq!((s.player_state.as_str(), s.current_time, s.duration), ("PLAYING", 123.25, Some(5400.5)));
         assert_eq!(parse_playback_info(&PLIST.replace("<real>1.0</real>", "<real>0.0</real>")).player_state, "PAUSED");
         assert_eq!(parse_playback_info("<plist><dict/></plist>").player_state, "IDLE");
         assert_eq!(parse_playback_info("garbage").player_state, "IDLE");
+    })();
     }
 
     /// A fake receiver that records each request line and body, answering 200.
@@ -146,7 +147,9 @@ mod tests {
     }
 
     #[test]
-    fn the_controller_sends_the_legacy_airplay_requests() {
+    fn the_controller_sends_the_legacy_airplay_requests_and_a_receiver_that_refuses_is_named_as_airplay_2_only() {
+        // Merged from `the_controller_sends_the_legacy_airplay_requests` and `a_receiver_that_refuses_is_named_as_airplay_2_only`; each runs in its own closure.
+        (|| {
         let (port, log) = fake_receiver(200);
         let ctl = AirPlayCtl::start("TV", "127.0.0.1", port, "http://server/v.mp4", 60.0, Some(600.0)).unwrap();
         assert_eq!(ctl.state().player_state, "PLAYING");
@@ -159,12 +162,11 @@ mod tests {
         for want in ["GET /playback-info", "POST /rate?value=0.000000", "POST /rate?value=1.000000", "POST /scrub?position=75.500", "POST /stop"] {
             assert!(l.iter().any(|x| x.starts_with(want)), "{want} in {l:?}");
         }
-    }
-
-    #[test]
-    fn a_receiver_that_refuses_is_named_as_airplay_2_only() {
+    })();
+        (|| {
         let (port, _) = fake_receiver(403);
         let e = AirPlayCtl::start("Living Room", "127.0.0.1", port, "http://s/v.mp4", 0.0, None).err().unwrap();
         assert!(format!("{e}").contains("only supports AirPlay 2"), "{e}");
+    })();
     }
 }

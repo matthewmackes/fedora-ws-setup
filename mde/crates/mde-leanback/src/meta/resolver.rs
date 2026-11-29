@@ -323,45 +323,50 @@ mod tests {
     }
 
     #[test]
-    fn normalisation() {
+    fn normalisation_and_tvmaze_picks_the_exact_title_and_and_tvmaze_year_must_fall_inside_the_run_and_tvmaze_pa() {
+        // Merged from `normalisation_and_tvmaze_picks_the_exact_title_and_cleans_the_summary` and `tvmaze_year_must_fall_inside_the_run_and_tvmaze_partial_title_is_not_a_match`; each runs in its own closure.
+        (|| {
+        // Merged from `normalisation` and `tvmaze_picks_the_exact_title_and_cleans_the_summary`; each runs in its own closure.
+        (|| {
         assert_eq!(normalise("The  Office!"), "office");
         assert_eq!(normalise("Law & Order"), "law and order");
         assert_eq!(normalise("  "), "");
-    }
-
-    #[test]
-    fn tvmaze_picks_the_exact_title_and_cleans_the_summary() {
+    })();
+        (|| {
         let m = parse_tvmaze(TVMAZE_COLUMBO.as_bytes(), &show("Columbo", None)).unwrap().unwrap();
         assert_eq!((m.title.as_str(), m.year, m.rating), ("Columbo", Some(1971), Some(8.6)));
         assert_eq!(m.description.as_deref(), Some("Columbo is a homicide detective & a rumpled genius."));
         assert!(m.poster_url.unwrap().starts_with("https://"), "http upgraded");
         assert_eq!(m.genres, vec!["Drama", "Crime", "Mystery"]);
-    }
-
-    #[test]
-    fn tvmaze_year_must_fall_inside_the_run() {
+    })();
+    })();
+        (|| {
+        // Merged from `tvmaze_year_must_fall_inside_the_run` and `tvmaze_partial_title_is_not_a_match`; each runs in its own closure.
+        (|| {
         assert!(parse_tvmaze(TVMAZE_COLUMBO.as_bytes(), &show("Columbo", Some(1985))).unwrap().is_some());
         assert!(parse_tvmaze(TVMAZE_COLUMBO.as_bytes(), &show("Columbo", Some(1960))).unwrap().is_none(), "before premiere");
         assert!(parse_tvmaze(TVMAZE_COLUMBO.as_bytes(), &show("Columbo", Some(2010))).unwrap().is_none(), "after it ended");
-    }
-
-    #[test]
-    fn tvmaze_partial_title_is_not_a_match() {
+    })();
+        (|| {
         assert!(parse_tvmaze(TVMAZE_COLUMBO.as_bytes(), &show("Columbo Files Extra", None)).unwrap().is_none());
         assert!(parse_tvmaze(TVMAZE_COLUMBO.as_bytes(), &show("Colum", None)).unwrap().is_none());
+    })();
+    })();
     }
 
     #[test]
-    fn ambiguous_title_without_year_is_rejected_with_year_it_resolves() {
+    fn ambiguous_title_without_year_is_rejected_with_year_and_wikipedia_film_match_and_year_check_and_wikipedia_() {
+        // Merged from `ambiguous_title_without_year_is_rejected_with_year_it_resolves_and_tvmaze_strict_shape` and `wikipedia_film_match_and_year_check_and_wikipedia_disambiguation_and_wrong_topic_are_rejected`; each runs in its own closure.
+        (|| {
+        // Merged from `ambiguous_title_without_year_is_rejected_with_year_it_resolves` and `tvmaze_strict_shape`; each runs in its own closure.
+        (|| {
         assert!(parse_tvmaze(TVMAZE_SHAMELESS.as_bytes(), &show("Shameless", None)).unwrap().is_none());
         let uk = parse_tvmaze(TVMAZE_SHAMELESS.as_bytes(), &show("Shameless", Some(2005))).unwrap().unwrap();
         assert_eq!(uk.description.as_deref(), Some("UK."));
         let both = parse_tvmaze(TVMAZE_SHAMELESS.as_bytes(), &show("Shameless", Some(2012))).unwrap().unwrap();
         assert_eq!(both.year, Some(2004), "overlap: the higher-scored show wins");
-    }
-
-    #[test]
-    fn tvmaze_strict_shape() {
+    })();
+        (|| {
         assert!(parse_tvmaze(b"{}", &show("A", None)).is_err());
         assert!(parse_tvmaze(b"garbage", &show("A", None)).is_err());
         assert!(parse_tvmaze(br#"[{"score":1}]"#, &show("A", None)).is_err());
@@ -369,10 +374,11 @@ mod tests {
         // A matching show with neither image nor summary is useless.
         let bare = br#"[{"score":1,"show":{"name":"A","premiered":"2000-01-01","image":null,"summary":null}}]"#;
         assert_eq!(parse_tvmaze(bare, &show("A", None)).unwrap(), None);
-    }
-
-    #[test]
-    fn wikipedia_film_match_and_year_check() {
+    })();
+    })();
+        (|| {
+        // Merged from `wikipedia_film_match_and_year_check` and `wikipedia_disambiguation_and_wrong_topic_are_rejected`; each runs in its own closure.
+        (|| {
         let m = parse_wikipedia(WIKI_FILM.as_bytes(), &film("The Shining", Some(1980))).unwrap().unwrap();
         assert_eq!(m.source, Source::Wikipedia);
         assert_eq!(m.title, "The Shining");
@@ -381,43 +387,44 @@ mod tests {
         assert!(parse_wikipedia(WIKI_FILM.as_bytes(), &film("The Shining", Some(1997))).unwrap().is_none(), "wrong year");
         assert!(parse_wikipedia(WIKI_FILM.as_bytes(), &show("The Shining", None)).unwrap().is_none(), "wrong kind");
         assert!(parse_wikipedia(WIKI_FILM.as_bytes(), &film("Shining Time Station", None)).unwrap().is_none(), "wrong title");
-    }
-
-    #[test]
-    fn wikipedia_disambiguation_and_wrong_topic_are_rejected() {
+    })();
+        (|| {
         assert!(parse_wikipedia(WIKI_DISAMBIG.as_bytes(), &film("Crash", None)).unwrap().is_none());
         assert!(parse_wikipedia(WIKI_WRONG_THING.as_bytes(), &film("Heat", None)).unwrap().is_none());
         assert!(parse_wikipedia(b"[]", &film("Heat", None)).is_err());
+    })();
+    })();
     }
 
     #[test]
-    fn show_falls_back_to_wikipedia_when_tvmaze_has_nothing() {
+    fn show_falls_back_to_wikipedia_when_tvmaze_has_nothi_and_nothing_found_everywhere_is_a_clean_miss_but_outag() {
+        // Merged from `show_falls_back_to_wikipedia_when_tvmaze_has_nothing_and_tvmaze_first_for_shows_and_stops_there` and `nothing_found_everywhere_is_a_clean_miss_but_outages_are_errors_and_requests_contain_only_title_year_and_kind`; each runs in its own closure.
+        (|| {
+        // Merged from `show_falls_back_to_wikipedia_when_tvmaze_has_nothing` and `tvmaze_first_for_shows_and_stops_there`; each runs in its own closure.
+        (|| {
         let http = FakeHttp::default().route("api.tvmaze.com", Ok("[]")).route("(film)", Err(HttpError::Status(404))).route("The_Shining", Ok(WIKI_FILM));
         // A film query never touches TVmaze.
         let r = Resolver::new(http.clone()).resolve(&film("The Shining", Some(1980))).unwrap().unwrap();
         assert_eq!(r.source, Source::Wikipedia);
         assert!(http.urls().iter().all(|u| !u.contains("tvmaze")));
-    }
-
-    #[test]
-    fn tvmaze_first_for_shows_and_stops_there() {
+    })();
+        (|| {
         let http = FakeHttp::default().route("api.tvmaze.com", Ok(TVMAZE_COLUMBO));
         let r = Resolver::new(http.clone()).resolve(&show("Columbo", Some(1971))).unwrap().unwrap();
         assert_eq!(r.source, Source::Tvmaze);
         assert_eq!(http.urls().len(), 1);
-    }
-
-    #[test]
-    fn nothing_found_everywhere_is_a_clean_miss_but_outages_are_errors() {
+    })();
+    })();
+        (|| {
+        // Merged from `nothing_found_everywhere_is_a_clean_miss_but_outages_are_errors` and `requests_contain_only_title_year_and_kind`; each runs in its own closure.
+        (|| {
         let miss = FakeHttp::default().route("tvmaze", Ok("[]"));
         assert_eq!(Resolver::new(miss).resolve(&show("Zzzz", None)), Ok(None));
         let down = FakeHttp::default().route("tvmaze", Err(HttpError::Transport("x".into()))).route("wikipedia", Err(HttpError::Transport("x".into())));
         assert!(Resolver::new(down).resolve(&show("Zzzz", None)).is_err());
         assert_eq!(Resolver::new(FakeHttp::default()).resolve(&show("  ", None)), Ok(None), "empty title makes no request");
-    }
-
-    #[test]
-    fn requests_contain_only_title_year_and_kind() {
+    })();
+        (|| {
         // R8: whatever else exists, the only request inputs are the query's own fields.
         let http = FakeHttp::default().route("tvmaze", Ok("[]"));
         let r = Resolver::new(http.clone());
@@ -435,6 +442,8 @@ mod tests {
         }
         assert!(urls.iter().any(|u| u.contains("%281971_TV_series%29")));
         assert!(urls.iter().any(|u| u.contains("%281995_film%29")));
+    })();
+    })();
     }
 
     #[test]

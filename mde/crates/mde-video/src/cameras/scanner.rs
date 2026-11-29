@@ -229,39 +229,43 @@ mod tests {
     }
 
     #[test]
-    fn broadcastify_links_out_by_default_and_plays_with_an_account() {
+    fn broadcastify_links_out_by_default_and_plays_with_an_account_and_nothing_plays_until_the_user_asks() {
+        // Merged from `broadcastify_links_out_by_default_and_plays_with_an_account` and `nothing_plays_until_the_user_asks`; each runs in its own closure.
+        (|| {
         let p = ScannerPanel::for_camera(&feeds(), &cam(), Access::default(), None);
         let b = p.rows().iter().find(|r| r.feed_id == "bcfy:1775").unwrap();
         assert_eq!(b.action, RowAction::LinkOut("https://www.broadcastify.com/listen/feed/1775".into()));
         let p = ScannerPanel::for_camera(&feeds(), &cam(), Access { broadcastify_account: true }, None);
         assert_eq!(p.rows().iter().find(|r| r.feed_id == "bcfy:1775").unwrap().action, RowAction::Play);
-    }
-
-    #[test]
-    fn nothing_plays_until_the_user_asks() {
+    })();
+        (|| {
         let p = ScannerPanel::for_camera(&feeds(), &cam(), Access::default(), None);
         assert_eq!(p.playing(), None, "Q20: silent until asked");
+    })();
     }
 
     #[test]
-    fn ok_on_a_direct_feed_plays_it_and_red_stops_it() {
+    fn ok_on_a_direct_feed_plays_it_and_red_stops_it_and_a_playing_feed_survives_a_camera_change() {
+        // Merged from `ok_on_a_direct_feed_plays_it_and_red_stops_it` and `a_playing_feed_survives_a_camera_change`; each runs in its own closure.
+        (|| {
         let mut h = Harness::new(Box::new(ScannerPanel::for_camera(&feeds(), &cam(), Access::default(), None)));
         // Rows are police first (nearest, ties by reliability), then fire: the direct fire feed is last.
         h.run("Down Down Ok");
         assert!(h.effects.iter().any(|e| matches!(e, Effect::Custom(c) if c == "scanner:play:direct-1")), "{:?}", h.effects);
         h.run("Red");
         assert!(h.took(&Effect::Custom("scanner:stop".into())));
-    }
-
-    #[test]
-    fn a_playing_feed_survives_a_camera_change() {
+    })();
+        (|| {
         let p = ScannerPanel::for_camera(&feeds(), &cam(), Access::default(), Some("direct-1".into()));
         assert_eq!(p.playing(), Some("direct-1"));
         assert_eq!(p.legend().red.as_deref(), Some("Stop audio"));
+    })();
     }
 
     #[test]
-    fn an_uncovered_area_says_so_plainly() {
+    fn an_uncovered_area_says_so_plainly_and_a_feed_with_no_stream_and_no_page_cannot_be_played() {
+        // Merged from `an_uncovered_area_says_so_plainly` and `a_feed_with_no_stream_and_no_page_cannot_be_played`; each runs in its own closure.
+        (|| {
         let mut far = cam();
         far.lat = 42.30;
         far.lon = -79.0;
@@ -271,14 +275,13 @@ mod tests {
         let mut h = Harness::new(Box::new(p));
         h.run("Ok Down Up");
         assert!(h.effects.is_empty(), "nothing to select, nothing happens");
-    }
-
-    #[test]
-    fn a_feed_with_no_stream_and_no_page_cannot_be_played() {
+    })();
+        (|| {
         let f = vec![feed("odd", Service::Fire, FeedSource::Direct, 42.89, -78.88, None)];
         let mut h = Harness::new(Box::new(ScannerPanel::for_camera(&f, &cam(), Access::default(), None)));
         h.run("Ok");
         assert!(h.effects.iter().any(|e| matches!(e, Effect::Toast(_))));
+    })();
     }
 
     #[test]
@@ -295,7 +298,9 @@ mod tests {
     }
 
     #[test]
-    fn the_panel_text_has_title_numbers_colour_tags_and_the_delay_note() {
+    fn the_panel_text_has_title_numbers_colour_tags_and_t_and_long_lists_show_a_window_around_the_cursor_with_co() {
+        // Merged from `the_panel_text_has_title_numbers_colour_tags_and_the_delay_note` and `long_lists_show_a_window_around_the_cursor_with_counts`; each runs in its own closure.
+        (|| {
         let p = ScannerPanel::for_camera(&feeds(), &cam(), Access::default(), Some("direct-1".into()));
         let m = panel_markup(&p, "Peace Bridge & Co");
         assert!(m.contains("near Peace Bridge &amp; Co"), "{m}");
@@ -303,10 +308,8 @@ mod tests {
         assert!(m.contains("#5999fa") && m.contains("#ed544d"), "police blue and fire red tags");
         assert!(m.contains("♪ ") , "the playing feed is marked");
         assert!(m.contains("behind real time"));
-    }
-
-    #[test]
-    fn long_lists_show_a_window_around_the_cursor_with_counts() {
+    })();
+        (|| {
         let f = many_feeds(25);
         let mut p = ScannerPanel::for_camera(&f, &cam(), Access::default(), None);
         let first = panel_markup(&p, "x");
@@ -323,37 +326,40 @@ mod tests {
         }
         let end = panel_markup(&p, "x");
         assert!(end.contains("↑ 15 more") && !end.contains("↓"), "{end}");
+    })();
     }
 
     #[test]
-    fn an_uncovered_place_says_so_and_offers_a_way_forward() {
+    fn an_uncovered_place_says_so_and_offers_a_way_forward_and_a_combined_feed_is_listed_once() {
+        // Merged from `an_uncovered_place_says_so_and_offers_a_way_forward` and `a_combined_feed_is_listed_once`; each runs in its own closure.
+        (|| {
         let mut far = cam();
         far.lat = 42.30;
         far.lon = -79.0;
         let m = panel_markup(&ScannerPanel::for_camera(&feeds(), &far, Access::default(), None), "Lake Erie");
         assert!(m.contains("No police feed covers this area. Try a pin nearby.") && m.contains("No fire feed"), "{m}");
         assert!(!m.contains("behind real time"), "no delay note when there is nothing to listen to");
-    }
-
-    #[test]
-    fn a_combined_feed_is_listed_once() {
+    })();
+        (|| {
         let f = vec![feed("bcfy:26933", Service::Combined, FeedSource::Broadcastify, 42.89, -78.88, None)];
         let p = ScannerPanel::for_camera(&f, &cam(), Access::default(), None);
         assert_eq!(p.rows().len(), 1);
         assert!(p.empty_notes().is_empty(), "it covers both, so neither is empty");
+    })();
     }
 
     #[test]
-    fn openmhz_is_marked_as_recent_calls() {
+    fn openmhz_is_marked_as_recent_calls_and_only_numeric_broadcastify_ids_become_links() {
+        // Merged from `openmhz_is_marked_as_recent_calls` and `only_numeric_broadcastify_ids_become_links`; each runs in its own closure.
+        (|| {
         let p = ScannerPanel::for_camera(&feeds(), &cam(), Access::default(), None);
         assert!(p.rows().iter().find(|r| r.feed_id == "omhz-1").unwrap().clips_only);
         assert!(!p.rows().iter().find(|r| r.feed_id == "bcfy:1775").unwrap().clips_only);
-    }
-
-    #[test]
-    fn only_numeric_broadcastify_ids_become_links() {
+    })();
+        (|| {
         let f = vec![feed("bcfy:12;rm -rf", Service::Police, FeedSource::Broadcastify, 42.89, -78.88, None)];
         let p = ScannerPanel::for_camera(&f, &cam(), Access::default(), None);
         assert_eq!(p.rows()[0].action, RowAction::None, "a malformed id never becomes a URL");
+    })();
     }
 }

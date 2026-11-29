@@ -93,7 +93,9 @@ mod tests {
     }
 
     #[test]
-    fn known_distances_from_buffalo() {
+    fn known_distances_from_buffalo_and_distance_is_symmetric_and_zero_at_the_centre() {
+        // Merged from `known_distances_from_buffalo` and `distance_is_symmetric_and_zero_at_the_centre`; each runs in its own closure.
+        (|| {
         // Niagara Falls NY ~ 17 mi, Rochester ~ 65 mi, Jamestown ~ 62 mi, Lockport ~ 23 mi.
         let niagara = miles_from_buffalo(p(43.0962, -79.0377));
         assert!((14.0..=18.0).contains(&niagara), "{niagara}");
@@ -102,17 +104,18 @@ mod tests {
         assert!(miles_from_buffalo(p(43.1566, -77.6088)) > 55.0, "Rochester is outside");
         assert!(!in_area(p(42.0970, -79.2353)), "Jamestown is outside");
         assert!(in_area(p(42.4895, -79.3349)), "Dunkirk is inside");
-    }
-
-    #[test]
-    fn distance_is_symmetric_and_zero_at_the_centre() {
+    })();
+        (|| {
         let a = p(42.9, -78.7);
         assert!((miles_between(a, BUFFALO) - miles_between(BUFFALO, a)).abs() < 1e-9);
         assert!(miles_from_buffalo(BUFFALO) < 1e-9);
+    })();
     }
 
     #[test]
-    fn bands_split_at_ten_and_twenty_five_miles() {
+    fn bands_split_at_ten_and_twenty_five_miles_and_bad_coordinates_are_rejected() {
+        // Merged from `bands_split_at_ten_and_twenty_five_miles` and `bad_coordinates_are_rejected`; each runs in its own closure.
+        (|| {
         assert_eq!(Band::of(0.0), Some(Band::Near));
         assert_eq!(Band::of(10.0), Some(Band::Near));
         assert_eq!(Band::of(10.01), Some(Band::Mid));
@@ -122,31 +125,31 @@ mod tests {
         assert_eq!(Band::of(50.01), None);
         assert_eq!(Band::of(-1.0), None);
         assert_eq!(Band::of(f64::NAN), None);
-    }
-
-    #[test]
-    fn bad_coordinates_are_rejected() {
+    })();
+        (|| {
         assert!(LatLon::new(91.0, 0.0).is_none());
         assert!(LatLon::new(0.0, 181.0).is_none());
+    })();
     }
 
     #[test]
-    fn projection_puts_buffalo_in_the_middle_and_north_up() {
+    fn projection_puts_buffalo_in_the_middle_and_north_up_and_the_map_edge_is_fifty_miles() {
+        // Merged from `projection_puts_buffalo_in_the_middle_and_north_up` and `the_map_edge_is_fifty_miles`; each runs in its own closure.
+        (|| {
         let (x, y) = to_pixels(BUFFALO, 800.0).unwrap();
         assert!((x - 400.0).abs() < 1e-6 && (y - 400.0).abs() < 1e-6);
         let (_, ny) = to_pixels(p(43.0962, -79.0377), 800.0).unwrap();
         assert!(ny < 400.0, "Niagara Falls is north of Buffalo, so higher on screen");
         let (ex, _) = to_pixels(p(42.8864, -78.5), 800.0).unwrap();
         assert!(ex > 400.0, "east is to the right");
-    }
-
-    #[test]
-    fn the_map_edge_is_fifty_miles() {
+    })();
+        (|| {
         // ~50 miles due north of Buffalo lands on the top edge.
         let dlat = RADIUS_MILES / EARTH_MILES.to_radians();
         // Just inside the edge (exactly 50.000 miles can round to a hair outside).
         let (_, y) = to_pixels(p(BUFFALO.lat + dlat * 0.999, BUFFALO.lon), 800.0).unwrap();
         assert!(y.abs() < 1.5, "{y}");
         assert!(to_pixels(p(BUFFALO.lat + dlat * 1.2, BUFFALO.lon), 800.0).is_none(), "beyond the edge");
+    })();
     }
 }

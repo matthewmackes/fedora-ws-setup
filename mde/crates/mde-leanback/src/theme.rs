@@ -106,45 +106,49 @@ mod tests {
     use super::*;
 
     #[test]
-    fn css_uses_selawik_and_the_scaled_size() {
+    fn css_uses_selawik_and_the_scaled_size_and_the_techn_and_css_scales_with_the_output_and_focus_ring_is_thick() {
+        // Merged from `css_uses_selawik_and_the_scaled_size_and_the_technical_font_class_exists_for_instrument_screens` and `css_scales_with_the_output_and_focus_ring_is_thick_and_has_a_scrim`; each runs in its own closure.
+        (|| {
+        // Merged from `css_uses_selawik_and_the_scaled_size` and `the_technical_font_class_exists_for_instrument_screens`; each runs in its own closure.
+        (|| {
         let c = css(&Metrics::for_output(1920, 1080));
         assert!(c.contains("Selawik"));
         assert!(c.contains("font-size: 28px"));
         assert!(c.contains("tnum"), "tabular numerals for times");
-    }
-
-    #[test]
-    fn the_technical_font_class_exists_for_instrument_screens() {
+    })();
+        (|| {
         let c = css(&Metrics::default());
         assert!(c.contains(".lb-tech"));
         assert!(c.contains("IBM Plex Mono"));
         assert!(c.contains("\"zero\" 1"), "slashed zero so 0 and O differ in readouts");
-    }
-
-    #[test]
-    fn css_scales_with_the_output() {
+    })();
+    })();
+        (|| {
+        // Merged from `css_scales_with_the_output` and `focus_ring_is_thick_and_has_a_scrim`; each runs in its own closure.
+        (|| {
         let c = css(&Metrics::for_output(3840, 2160));
         assert!(c.contains("font-size: 56px"));
-    }
-
-    #[test]
-    fn focus_ring_is_thick_and_has_a_scrim() {
+    })();
+        (|| {
         let c = css(&Metrics::default());
         assert!(c.contains("outline: 4px solid"));
         assert!(c.contains("alpha(black, 0.75)"), "scrim under the ring (R10)");
+    })();
+    })();
     }
 
     #[test]
-    fn all_four_legend_colours_exist() {
+    fn all_four_legend_colours_exist_and_braces_balance() {
+        // Merged from `all_four_legend_colours_exist` and `braces_balance`; each runs in its own closure.
+        (|| {
         let c = css(&Metrics::default());
         for k in ["lb-key-red", "lb-key-green", "lb-key-yellow", "lb-key-blue"] {
             assert!(c.contains(k), "{k}");
         }
-    }
-
-    #[test]
-    fn braces_balance() {
+    })();
+        (|| {
         let c = css(&Metrics::default());
         assert_eq!(c.matches('{').count(), c.matches('}').count());
+    })();
     }
 }

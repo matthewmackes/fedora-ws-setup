@@ -241,49 +241,51 @@ mod tests {
     }
 
     #[test]
-    fn watched_threshold_and_credits() {
+    fn watched_threshold_and_credits_and_resume_prompts_only_in_the_meaningful_range() {
+        // Merged from `watched_threshold_and_credits` and `resume_prompts_only_in_the_meaningful_range`; each runs in its own closure.
+        (|| {
         assert!(!is_watched(100.0, 1000.0, None));
         assert!(is_watched(900.0, 1000.0, None));
         assert!(is_watched(700.0, 1000.0, Some(650.0)), "credits reached counts as watched");
         assert!(!is_watched(600.0, 1000.0, Some(650.0)));
         assert!(!is_watched(5.0, 0.0, None), "unknown runtime is never 'watched'");
-    }
-
-    #[test]
-    fn resume_prompts_only_in_the_meaningful_range() {
+    })();
+        (|| {
         let mk = |rt, pos| Item { runtime_secs: Some(rt), resume_secs: pos, ..Default::default() };
         assert_eq!(resume_decision(&mk(1000, 0)), Resume::FromStart);
         assert_eq!(resume_decision(&mk(1000, 10)), Resume::FromStart, "1% is an accidental start");
         assert_eq!(resume_decision(&mk(1000, 500)), Resume::Prompt(500));
         assert_eq!(resume_decision(&mk(1000, 950)), Resume::FromStart, "nearly finished: start over");
         assert_eq!(resume_decision(&Item::default()), Resume::FromStart);
+    })();
     }
 
     #[test]
-    fn report_cadence() {
+    fn report_cadence_and_stall_detection_excuses_buffering_and_pause() {
+        // Merged from `report_cadence` and `stall_detection_excuses_buffering_and_pause`; each runs in its own closure.
+        (|| {
         assert!(should_report(None, 0, false));
         assert!(!should_report(Some(100), 105, false));
         assert!(should_report(Some(100), 110, false));
         assert!(should_report(Some(100), 101, true), "pause/seek force a report");
-    }
-
-    #[test]
-    fn stall_detection_excuses_buffering_and_pause() {
+    })();
+        (|| {
         assert!(is_stalled(true, false, 0, 11_000, 10_000), "playing, no progress for 11 s");
         assert!(!is_stalled(true, false, 0, 9_000, 10_000), "not yet");
         assert!(!is_stalled(true, true, 0, 60_000, 10_000), "buffering is allowed to take time");
         assert!(!is_stalled(false, false, 0, 60_000, 10_000), "paused is not a stall");
+    })();
     }
 
     #[test]
-    fn clock_format() {
+    fn clock_format_and_queue_keeps_only_latest_progress_and_replays_in_order() {
+        // Merged from `clock_format` and `queue_keeps_only_latest_progress_and_replays_in_order`; each runs in its own closure.
+        (|| {
         assert_eq!(format_clock(65), "1:05");
         assert_eq!(format_clock(2530), "42:10");
         assert_eq!(format_clock(3723), "1:02:03");
-    }
-
-    #[test]
-    fn queue_keeps_only_latest_progress_and_replays_in_order() {
+    })();
+        (|| {
         let q = OfflineQueue::in_memory().unwrap();
         q.push(&rep(ReportKind::Start, 0, 1)).unwrap();
         for (i, pos) in [10, 20, 30, 40].into_iter().enumerate() {
@@ -296,10 +298,13 @@ mod tests {
         assert_eq!(n, 3);
         assert_eq!(seen, vec![(ReportKind::Start, 0), (ReportKind::Progress, 40), (ReportKind::Stop, 45)]);
         assert!(q.is_empty());
+    })();
     }
 
     #[test]
-    fn replay_stops_at_first_failure_and_keeps_the_rest() {
+    fn replay_stops_at_first_failure_and_keeps_the_rest_and_queues_are_per_server_and_survive_reopen() {
+        // Merged from `replay_stops_at_first_failure_and_keeps_the_rest` and `queues_are_per_server_and_survive_reopen`; each runs in its own closure.
+        (|| {
         let q = OfflineQueue::in_memory().unwrap();
         q.push(&rep(ReportKind::Start, 0, 1)).unwrap();
         q.push(&rep(ReportKind::Stop, 50, 2)).unwrap();
@@ -308,10 +313,8 @@ mod tests {
         assert_eq!(n, 1);
         assert_eq!(q.len(), 1, "the undelivered stop is still queued");
         assert_eq!(q.pending("s").unwrap()[0].kind, ReportKind::Stop);
-    }
-
-    #[test]
-    fn queues_are_per_server_and_survive_reopen() {
+    })();
+        (|| {
         let d = tempfile::tempdir().unwrap();
         let p = d.path().join("q.db");
         {
@@ -322,5 +325,6 @@ mod tests {
         let q = OfflineQueue::open(&p).unwrap();
         assert_eq!(q.pending("s").unwrap().len(), 1);
         assert_eq!(q.pending("other").unwrap()[0].position_secs, 6);
+    })();
     }
 }

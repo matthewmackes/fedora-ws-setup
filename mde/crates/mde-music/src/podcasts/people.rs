@@ -370,34 +370,37 @@ mod tests {
     }
 
     #[test]
-    fn title_patterns_find_guests() {
+    fn title_patterns_find_guests_and_ordinary_titles_fin_and_description_needs_a_strong_marker_and_host_is_not_() {
+        // Merged from `title_patterns_find_guests_and_ordinary_titles_find_nobody` and `description_needs_a_strong_marker_and_host_is_not_a_guest`; each runs in its own closure.
+        (|| {
+        // Merged from `title_patterns_find_guests` and `ordinary_titles_find_nobody`; each runs in its own closure.
+        (|| {
         assert_eq!(names("The Future of AI with Fei-Fei Li", ""), ["Fei-Fei Li"]);
         assert_eq!(
             names("Ep 12: Markets feat. Jane Doe and John Smith", ""),
             ["Jane Doe", "John Smith"]
         );
         assert_eq!(names("Interview with Ludwig van Beethoven | Live", ""), ["Ludwig van Beethoven"]);
-    }
-
-    #[test]
-    fn ordinary_titles_find_nobody() {
+    })();
+        (|| {
         assert!(names("Living with the weather", "").is_empty());
         assert!(names("Why we sleep", "A look at rest.").is_empty());
         assert!(names("Dinner with Friends", "").is_empty());
-    }
-
-    #[test]
-    fn description_needs_a_strong_marker() {
+    })();
+    })();
+        (|| {
+        // Merged from `description_needs_a_strong_marker` and `host_is_not_a_guest`; each runs in its own closure.
+        (|| {
         assert_eq!(
             names("Episode 9", "This week the host is joined by Maya Angelou to talk poetry."),
             ["Maya Angelou"]
         );
         assert!(names("Episode 9", "We went with the plan we had.").is_empty());
-    }
-
-    #[test]
-    fn host_is_not_a_guest() {
+    })();
+        (|| {
         assert!(guests_from_text("Chat with Jane Doe", "", "Jane Doe").is_empty());
+    })();
+    })();
     }
 
     #[test]

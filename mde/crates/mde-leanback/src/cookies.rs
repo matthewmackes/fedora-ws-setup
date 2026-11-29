@@ -226,24 +226,27 @@ mod tests {
     }
 
     #[test]
-    fn nothing_installed_is_none() {
+    fn nothing_installed_is_none_and_firefox_wins_over_ch_and_chrome_then_chromium_when_no_firefox_and_a_firefox() {
+        // Merged from `nothing_installed_is_none_and_firefox_wins_over_chrome` and `chrome_then_chromium_when_no_firefox_and_a_firefox_dir_without_cookies_is_skipped`; each runs in its own closure.
+        (|| {
+        // Merged from `nothing_installed_is_none` and `firefox_wins_over_chrome`; each runs in its own closure.
+        (|| {
         let h = Home::new();
         assert_eq!(detect(&h.0, None), None);
         assert_eq!(detect(&h.0, Some("chrome")), None);
-    }
-
-    #[test]
-    fn firefox_wins_over_chrome() {
+    })();
+        (|| {
         let h = Home::new();
         h.touch(".mozilla/firefox/abc.default-release/cookies.sqlite");
         h.touch(".config/google-chrome/Default/Cookies");
         let d = detect(&h.0, None).unwrap();
         assert_eq!(d.browser, Browser::Firefox);
         assert!(d.ytdlp_arg().starts_with("firefox:") && d.ytdlp_arg().ends_with("abc.default-release"));
-    }
-
-    #[test]
-    fn chrome_then_chromium_when_no_firefox() {
+    })();
+    })();
+        (|| {
+        // Merged from `chrome_then_chromium_when_no_firefox` and `a_firefox_dir_without_cookies_is_skipped`; each runs in its own closure.
+        (|| {
         let h = Home::new();
         h.touch(".config/chromium/Default/Cookies");
         assert_eq!(detect(&h.0, Some("auto")).unwrap().browser, Browser::Chromium);
@@ -251,18 +254,22 @@ mod tests {
         let d = detect(&h.0, Some("")).unwrap();
         assert_eq!(d.browser, Browser::Chrome, "Chrome is tried before Chromium");
         assert!(d.profile.ends_with("Default"));
-    }
-
-    #[test]
-    fn a_firefox_dir_without_cookies_is_skipped() {
+    })();
+        (|| {
         let h = Home::new();
         fs::create_dir_all(h.0.join(".mozilla/firefox/empty.profile")).unwrap();
         h.touch(".config/chromium/Default/Cookies");
         assert_eq!(detect(&h.0, None).unwrap().browser, Browser::Chromium);
+    })();
+    })();
     }
 
     #[test]
-    fn profiles_ini_default_beats_other_profiles() {
+    fn profiles_ini_default_beats_other_profiles_and_inst_and_without_profiles_ini_the_newest_cookie_db_wins_and() {
+        // Merged from `profiles_ini_default_beats_other_profiles_and_install_section_default_wins` and `without_profiles_ini_the_newest_cookie_db_wins_and_override_forces_one_browser_with_no_fallback`; each runs in its own closure.
+        (|| {
+        // Merged from `profiles_ini_default_beats_other_profiles` and `install_section_default_wins`; each runs in its own closure.
+        (|| {
         let h = Home::new();
         h.touch(".mozilla/firefox/old.profile/cookies.sqlite");
         h.touch(".mozilla/firefox/main.default/cookies.sqlite");
@@ -273,10 +280,8 @@ mod tests {
         )
         .unwrap();
         assert!(detect(&h.0, Some("firefox")).unwrap().profile.ends_with("main.default"));
-    }
-
-    #[test]
-    fn install_section_default_wins() {
+    })();
+        (|| {
         let h = Home::new();
         h.touch(".mozilla/firefox/a.default/cookies.sqlite");
         h.touch(".mozilla/firefox/b.release/cookies.sqlite");
@@ -286,45 +291,47 @@ mod tests {
         )
         .unwrap();
         assert!(detect(&h.0, None).unwrap().profile.ends_with("b.release"));
-    }
-
-    #[test]
-    fn without_profiles_ini_the_newest_cookie_db_wins() {
+    })();
+    })();
+        (|| {
+        // Merged from `without_profiles_ini_the_newest_cookie_db_wins` and `override_forces_one_browser_with_no_fallback`; each runs in its own closure.
+        (|| {
         let h = Home::new();
         let old = h.touch(".mozilla/firefox/a.old/cookies.sqlite");
         std::thread::sleep(std::time::Duration::from_millis(30));
         h.touch(".mozilla/firefox/b.new/cookies.sqlite");
         assert!(detect(&h.0, None).unwrap().profile.ends_with("b.new"));
         let _ = old;
-    }
-
-    #[test]
-    fn override_forces_one_browser_with_no_fallback() {
+    })();
+        (|| {
         let h = Home::new();
         h.touch(".mozilla/firefox/abc.default/cookies.sqlite");
         h.touch(".config/chromium/Default/Cookies");
         assert_eq!(detect(&h.0, Some("chromium")).unwrap().browser, Browser::Chromium);
         assert_eq!(detect(&h.0, Some("chrome")), None, "forced Chrome is not replaced by another browser");
         assert_eq!(detect(&h.0, Some("netscape")), None);
+    })();
+    })();
     }
 
     #[test]
-    fn explicit_profile_override_must_hold_a_cookie_db() {
+    fn explicit_profile_override_must_hold_a_cookie_db_and_flatpak_and_snap_layouts_are_found() {
+        // Merged from `explicit_profile_override_must_hold_a_cookie_db` and `flatpak_and_snap_layouts_are_found`; each runs in its own closure.
+        (|| {
         let h = Home::new();
         h.touch("custom/ff/cookies.sqlite");
         let spec = format!("firefox:{}", h.0.join("custom/ff").display());
         assert_eq!(detect(&h.0, Some(&spec)).unwrap().profile, h.0.join("custom/ff"));
         let bad = format!("chrome:{}", h.0.join("nowhere").display());
         assert_eq!(detect(&h.0, Some(&bad)), None);
-    }
-
-    #[test]
-    fn flatpak_and_snap_layouts_are_found() {
+    })();
+        (|| {
         let h = Home::new();
         h.touch(".var/app/org.mozilla.firefox/.mozilla/firefox/x.default/cookies.sqlite");
         assert_eq!(detect(&h.0, None).unwrap().browser, Browser::Firefox);
         let h2 = Home::new();
         h2.touch("snap/chromium/common/chromium/Default/Cookies");
         assert_eq!(detect(&h2.0, None).unwrap().browser, Browser::Chromium);
+    })();
     }
 }

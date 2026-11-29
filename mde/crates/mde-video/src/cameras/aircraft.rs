@@ -213,7 +213,9 @@ mod tests {
       {"flight":"NOHEX","lat":42.9,"lon":-78.9}]}"#;
 
     #[test]
-    fn parses_adsbfi_and_skips_planes_without_position_or_id() {
+    fn parses_adsbfi_and_skips_planes_without_position_or_id_and_parses_the_adsblol_shape_too() {
+        // Merged from `parses_adsbfi_and_skips_planes_without_position_or_id` and `parses_the_adsblol_shape_too`; each runs in its own closure.
+        (|| {
         let a = parse(FI);
         assert_eq!(a.len(), 3, "the plane with no position and the one with no hex are skipped");
         let p = &a[0];
@@ -221,19 +223,20 @@ mod tests {
         assert_eq!(p.altitude_ft, Some(6925));
         assert_eq!(p.vertical_rate_fpm, Some(-1152));
         assert!(!p.emergency);
-    }
-
-    #[test]
-    fn parses_the_adsblol_shape_too() {
+    })();
+        (|| {
         let a = parse(r#"{"ac":[{"hex":"c060b3","flight":"POE2449 ","lat":43.4,"lon":-79.6,"alt_baro":6925}]}"#);
         assert_eq!(a.len(), 1);
         assert_eq!(a[0].callsign, "POE2449");
         assert!(parse("not json").is_empty());
         assert!(parse("{}").is_empty());
+    })();
     }
 
     #[test]
-    fn ground_and_emergency_are_recognised() {
+    fn ground_and_emergency_are_recognised_and_altitude_labels() {
+        // Merged from `ground_and_emergency_are_recognised` and `altitude_labels`; each runs in its own closure.
+        (|| {
         let a = parse(FI);
         let g = a.iter().find(|p| p.hex == "a1b2c3").unwrap();
         assert!(g.on_ground);
@@ -241,45 +244,45 @@ mod tests {
         let e = a.iter().find(|p| p.hex == "abcdef").unwrap();
         assert!(e.emergency, "squawk 7700 is a general emergency");
         assert!(caption(e).contains("EMERGENCY"));
-    }
-
-    #[test]
-    fn altitude_labels() {
+    })();
+        (|| {
         let mk = |ft| Aircraft { altitude_ft: Some(ft), ..parse(FI)[0].clone() };
         assert_eq!(altitude_label(&mk(6925)), "6,925 ft");
         assert_eq!(altitude_label(&mk(900)), "900 ft");
         assert_eq!(altitude_label(&mk(24000)), "FL240");
         assert_eq!(altitude_label(&Aircraft { altitude_ft: None, on_ground: false, ..parse(FI)[0].clone() }), "alt ?");
+    })();
     }
 
     #[test]
-    fn dead_reckoning_moves_along_the_heading() {
+    fn dead_reckoning_moves_along_the_heading_and_a_plane_on_the_ground_or_without_a_heading_stays_put() {
+        // Merged from `dead_reckoning_moves_along_the_heading` and `a_plane_on_the_ground_or_without_a_heading_stays_put`; each runs in its own closure.
+        (|| {
         let p = parse(FI)[0].clone(); // 218 kt due east
         let moved = dead_reckon(&p, 60.0);
         assert!(moved.lon > p.pos.lon, "east");
         assert!((moved.lat - p.pos.lat).abs() < 1e-3, "no north-south drift");
         let miles = crate::cameras::geo::miles_between(p.pos, moved);
         assert!((miles - 4.2).abs() < 0.2, "218 kt for a minute is about 4.2 miles, got {miles}");
-    }
-
-    #[test]
-    fn a_plane_on_the_ground_or_without_a_heading_stays_put() {
+    })();
+        (|| {
         let g = parse(FI).into_iter().find(|p| p.hex == "a1b2c3").unwrap();
         assert_eq!(dead_reckon(&g, 60.0), g.pos);
         let mut p = parse(FI)[0].clone();
         p.track_deg = None;
         assert_eq!(dead_reckon(&p, 60.0), p.pos);
+    })();
     }
 
     #[test]
-    fn only_planes_in_the_fifty_mile_area_are_kept() {
+    fn only_planes_in_the_fifty_mile_area_are_kept_and_the_tracker_glides_and_forgets_stale_planes() {
+        // Merged from `only_planes_in_the_fifty_mile_area_are_kept` and `the_tracker_glides_and_forgets_stale_planes`; each runs in its own closure.
+        (|| {
         let far = r#"{"ac":[{"hex":"1","lat":45.5,"lon":-75.7},{"hex":"2","lat":42.94,"lon":-78.73}]}"#;
         let kept = in_area(parse(far));
         assert_eq!(kept.iter().map(|a| a.hex.as_str()).collect::<Vec<_>>(), vec!["2"]);
-    }
-
-    #[test]
-    fn the_tracker_glides_and_forgets_stale_planes() {
+    })();
+        (|| {
         let mut t = Tracker::default();
         t.update(parse(FI), 0.0);
         assert_eq!(t.len(), 3);
@@ -291,6 +294,7 @@ mod tests {
         assert!(t.now(30.0).iter().any(|(a, _)| a.hex == "c060b3"), "still shown after 30 s");
         t.update(vec![], 200.0);
         assert!(t.is_empty(), "dropped once stale");
+    })();
     }
 
     #[test]

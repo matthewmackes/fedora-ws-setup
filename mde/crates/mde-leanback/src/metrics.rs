@@ -55,33 +55,36 @@ mod tests {
     use super::*;
 
     #[test]
-    fn reference_1080p() {
+    fn reference_1080p_and_scales_with_height_and_scale_is_bounded_and_focus_ring_never_vanishes_on_small_panels() {
+        // Merged from `reference_1080p_and_scales_with_height` and `scale_is_bounded_and_focus_ring_never_vanishes_on_small_panels`; each runs in its own closure.
+        (|| {
+        // Merged from `reference_1080p` and `scales_with_height`; each runs in its own closure.
+        (|| {
         let m = Metrics::for_output(1920, 1080);
         assert_eq!(m.font_px, 28.0);
         assert!(m.tile_w >= 200 && m.tile_h >= 300, "tiles at least 200x300");
         assert_eq!(m.margin_x, 96);
         assert_eq!(m.margin_y, 54);
         assert!(m.ring_px >= 3);
-    }
-
-    #[test]
-    fn scales_with_height() {
+    })();
+        (|| {
         let uhd = Metrics::for_output(3840, 2160);
         assert_eq!(uhd.font_px, 56.0);
         assert_eq!(uhd.tile_w, 440);
         let small = Metrics::for_output(1366, 768);
         assert!(small.font_px < 28.0 && small.font_px > 18.0);
         assert!(small.tile_w >= 150, "still usable on the T480 panel");
-    }
-
-    #[test]
-    fn scale_is_bounded() {
+    })();
+    })();
+        (|| {
+        // Merged from `scale_is_bounded` and `focus_ring_never_vanishes_on_small_panels`; each runs in its own closure.
+        (|| {
         assert_eq!(Metrics::for_output(100, 100).scale, 0.6);
         assert_eq!(Metrics::for_output(20000, 20000).scale, 3.0);
-    }
-
-    #[test]
-    fn focus_ring_never_vanishes_on_small_panels() {
+    })();
+        (|| {
         assert!(Metrics::for_output(800, 480).ring_px >= 3);
+    })();
+    })();
     }
 }

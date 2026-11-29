@@ -135,29 +135,31 @@ mod tests {
     const GB: u64 = 1_000_000_000;
 
     #[test]
-    fn nothing_evicted_when_it_fits() {
+    fn nothing_evicted_when_it_fits_and_watched_go_before_unwatched_and_oldest_first() {
+        // Merged from `nothing_evicted_when_it_fits` and `watched_go_before_unwatched_and_oldest_first`; each runs in its own closure.
+        (|| {
         assert_eq!(plan_eviction(&[st("a", 5, 1, true, false, false)], 50 * GB, 10 * GB), Ok(vec![]));
-    }
-
-    #[test]
-    fn watched_go_before_unwatched_and_oldest_first() {
+    })();
+        (|| {
         let s = [st("unwatched-old", 10, 1, false, false, false), st("watched-new", 10, 9, true, false, false), st("watched-old", 10, 2, true, false, false)];
         assert_eq!(plan_eviction(&s, 30 * GB, 10 * GB).unwrap(), vec!["watched-old"]);
         assert_eq!(plan_eviction(&s, 30 * GB, 20 * GB).unwrap(), vec!["watched-old", "watched-new"]);
         assert_eq!(plan_eviction(&s, 30 * GB, 30 * GB).unwrap(), vec!["watched-old", "watched-new", "unwatched-old"]);
+    })();
     }
 
     #[test]
-    fn in_progress_and_pinned_survive_even_when_that_means_failing() {
+    fn in_progress_and_pinned_survive_even_when_that_means_failing_and_evicts_no_more_than_needed() {
+        // Merged from `in_progress_and_pinned_survive_even_when_that_means_failing` and `evicts_no_more_than_needed`; each runs in its own closure.
+        (|| {
         let s = [st("mid", 20, 1, false, true, false), st("keep", 20, 2, true, false, true)];
         assert_eq!(plan_eviction(&s, 45 * GB, 10 * GB), Err(EvictionError::NotEnoughSpace { short_by: 5 * GB }));
         assert_eq!(plan_eviction(&s, 5 * GB, 10 * GB), Err(EvictionError::TooBigForCap));
-    }
-
-    #[test]
-    fn evicts_no_more_than_needed() {
+    })();
+        (|| {
         let s = [st("a", 10, 1, true, false, false), st("b", 10, 2, true, false, false), st("c", 10, 3, true, false, false)];
         assert_eq!(plan_eviction(&s, 35 * GB, 10 * GB).unwrap(), vec!["a"]);
+    })();
     }
 
     #[test]
@@ -196,7 +198,9 @@ mod tests {
     }
 
     #[test]
-    fn download_resumes_from_a_part_file_and_finishes_intact() {
+    fn download_resumes_from_a_part_file_and_finishes_intact_and_fresh_download_and_complete_part_and_cancel() {
+        // Merged from `download_resumes_from_a_part_file_and_finishes_intact` and `fresh_download_and_complete_part_and_cancel`; each runs in its own closure.
+        (|| {
         let data: Vec<u8> = (0..1_000_000u32).map(|i| (i % 251) as u8).collect();
         let url = serve(data.clone());
         let d = tempfile::tempdir().unwrap();
@@ -209,10 +213,8 @@ mod tests {
         assert_eq!(std::fs::read(&dest).unwrap(), data, "bytes are identical after resume");
         assert!(!dest.with_extension("part").exists());
         assert_eq!(last, (1_000_000, Some(1_000_000)));
-    }
-
-    #[test]
-    fn fresh_download_and_complete_part_and_cancel() {
+    })();
+        (|| {
         let data: Vec<u8> = (0..500_000u32).map(|i| (i % 7) as u8).collect();
         let url = serve(data.clone());
         let d = tempfile::tempdir().unwrap();
@@ -227,5 +229,6 @@ mod tests {
         let dest3 = d.path().join("c.bin");
         let r = fetch_resumable(&url, &dest3, |_, _| {}, || true).unwrap();
         assert!(matches!(r, Fetch::Cancelled { .. }) && !dest3.exists() && dest3.with_extension("part").exists());
+    })();
     }
 }

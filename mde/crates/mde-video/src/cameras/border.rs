@@ -106,7 +106,9 @@ mod tests {
     const RAINBOW: &str = "<rss><channel><item><title>Buffalo/Niagara Falls - Rainbow Bridge</title><description>Hours: 24 hrs/day <br/> <h4><b> Commercial Vehicles </b></h4>  Maximum Lanes: N/A <br/>General Lanes:  N/A  <br/> <h4><b> Passenger Vehicles </b></h4>  Maximum Lanes: 16 <br/>General Lanes: At 10:37 pm EST 6 min delay 2 lane(s) open  <br/>Nexus Lanes:  N/A  <br/> <h4><b> Pedestrian </b></h4>  Maximum Lanes: 1 <br/>General Lanes:  Lanes Closed  <br/></description></item></channel></rss>";
 
     #[test]
-    fn the_peace_bridge_feed_parses() {
+    fn the_peace_bridge_feed_parses_and_pending_and_not_available_are_unknown_not_zero() {
+        // Merged from `the_peace_bridge_feed_parses` and `pending_and_not_available_are_unknown_not_zero`; each runs in its own closure.
+        (|| {
         let c = parse(PEACE).unwrap();
         assert_eq!(c.name, "Peace Bridge");
         assert_eq!(c.hours, "24 hrs/day");
@@ -114,10 +116,8 @@ mod tests {
         assert_eq!(c.nexus, Wait::Delay { minutes: 2, lanes_open: 1 });
         assert_eq!(c.commercial, Wait::Delay { minutes: 3, lanes_open: 4 });
         assert_eq!(c.updated.as_deref(), Some("Sat, 28 Nov 2026 22:49:01 EST"));
-    }
-
-    #[test]
-    fn pending_and_not_available_are_unknown_not_zero() {
+    })();
+        (|| {
         let c = parse(WHIRLPOOL).unwrap();
         assert_eq!(c.hours, "7 am-11 pm");
         assert_eq!((c.passenger.clone(), c.nexus.clone(), c.commercial.clone()), (Wait::Unknown, Wait::Unknown, Wait::Unknown));
@@ -125,19 +125,21 @@ mod tests {
         let r = parse(RAINBOW).unwrap();
         assert_eq!(r.nexus, Wait::Unknown);
         assert_eq!(r.passenger, Wait::Delay { minutes: 6, lanes_open: 2 });
+    })();
     }
 
     #[test]
-    fn labels() {
+    fn labels_and_garbage_is_none() {
+        // Merged from `labels` and `garbage_is_none`; each runs in its own closure.
+        (|| {
         assert_eq!(label(&Wait::Delay { minutes: 12, lanes_open: 1 }), "12 min");
         assert_eq!(label(&Wait::Delay { minutes: 0, lanes_open: 3 }), "No delay");
         assert_eq!(label(&Wait::Closed), "Closed");
-    }
-
-    #[test]
-    fn garbage_is_none() {
+    })();
+        (|| {
         assert!(parse("not xml").is_none());
         assert!(parse("<rss></rss>").is_none());
+    })();
     }
 
     #[test]

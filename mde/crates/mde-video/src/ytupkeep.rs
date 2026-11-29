@@ -111,17 +111,17 @@ mod tests {
       {"name":"SHA2-256SUMS","browser_download_url":"https://g/SHA2-256SUMS"}]}"#;
 
     #[test]
-    fn release_assets_are_picked_for_this_cpu() {
+    fn release_assets_are_picked_for_this_cpu_and_checksums_are_read_exactly() {
+        // Merged from `release_assets_are_picked_for_this_cpu` and `checksums_are_read_exactly`; each runs in its own closure.
+        (|| {
         let r = parse_release(REL, "yt-dlp_linux").unwrap();
         assert_eq!((r.tag.as_str(), r.binary_url.as_str(), r.sums_url.as_str()), ("2026.11.20", "https://g/yt-dlp_linux", "https://g/SHA2-256SUMS"));
         assert_eq!(parse_release(REL, "yt-dlp_linux_aarch64").unwrap().binary_url, "https://g/yt-dlp_linux_aarch64");
         assert!(parse_release(REL, "yt-dlp_riscv").is_none(), "no build for this machine");
         assert!(parse_release(r#"{"tag_name":"x","assets":[{"name":"yt-dlp_linux","browser_download_url":"u"}]}"#, "yt-dlp_linux").is_none(), "no checksum file: refuse");
         assert!(parse_release("junk", "x").is_none());
-    }
-
-    #[test]
-    fn checksums_are_read_exactly() {
+    })();
+        (|| {
         let h = "a".repeat(64);
         let sums = format!("{h}  yt-dlp_linux\n{}  yt-dlp\n{} *yt-dlp_macos\nshort  yt-dlp_bad\n", "b".repeat(64), "c".repeat(64));
         assert_eq!(expected_sum(&sums, "yt-dlp_linux"), Some(h));
@@ -130,6 +130,7 @@ mod tests {
         assert_eq!(expected_sum(&sums, "yt-dlp_bad"), None, "a malformed hash is ignored");
         assert_eq!(expected_sum(&sums, "missing"), None);
         assert_eq!(sha256_hex(b"abc"), "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
+    })();
     }
 
     #[test]

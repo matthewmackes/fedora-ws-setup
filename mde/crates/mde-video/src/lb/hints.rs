@@ -47,7 +47,9 @@ pub fn empty_message(route: &str) -> &'static str {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn reminders_survive_a_restart_and_a_bad_file_is_just_empty() {
+    fn reminders_survive_a_restart_and_a_bad_file_is_just_and_every_empty_screen_has_a_plain_message_with_the_ne() {
+        // Merged from `reminders_survive_a_restart_and_a_bad_file_is_just_empty` and `every_empty_screen_has_a_plain_message_with_the_next_step`; each runs in its own closure.
+        (|| {
         let d = std::env::temp_dir().join(format!("nv-rem-{}", std::process::id()));
         let p = d.join("reminders.json");
         assert_eq!(load_reminders(&p), Default::default(), "no file yet");
@@ -57,30 +59,30 @@ mod tests {
         std::fs::write(&p, "{ not json").unwrap();
         assert_eq!(load_reminders(&p), Default::default());
         let _ = std::fs::remove_dir_all(d);
-    }
-
-    #[test]
-    fn every_empty_screen_has_a_plain_message_with_the_next_step() {
+    })();
+        (|| {
         for r in ["live", "youtube", "bookmarks", "movies", "shows", "other"] {
             let m = super::empty_message(r);
             assert!(!m.is_empty() && m.len() < 100, "{r}: {m}");
         }
         assert!(super::empty_message("bookmarks").contains("Yellow"));
         assert_eq!(super::empty_message("zzz"), "Nothing here yet");
+    })();
     }
 
     use super::*;
 
     #[test]
-    fn hints_stop_after_three_playbacks() {
+    fn hints_stop_after_three_playbacks_and_live_and_on_demand_get_different_keys() {
+        // Merged from `hints_stop_after_three_playbacks` and `live_and_on_demand_get_different_keys`; each runs in its own closure.
+        (|| {
         assert!(playback_hint(true, 0).unwrap().contains("change channel"));
         assert!(playback_hint(false, 2).unwrap().contains("skip"));
         assert_eq!(playback_hint(true, 3), None);
         assert_eq!(playback_hint(false, 99), None);
-    }
-
-    #[test]
-    fn live_and_on_demand_get_different_keys() {
+    })();
+        (|| {
         assert_ne!(playback_hint(true, 0), playback_hint(false, 0));
+    })();
     }
 }

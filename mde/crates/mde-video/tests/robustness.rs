@@ -16,7 +16,9 @@ impl Lcg {
 const HLS_BITS: &[&str] = &["#EXTM3U\n", "#EXTINF:5,\n", "#EXTINF:abc,\n", "#EXT-X-KEY:METHOD=AES-128,URI=\"k\"\n", "#EXT-X-KEY:\n", "#EXT-X-MEDIA-SEQUENCE:99999999999999999999\n", "#EXT-X-MEDIA:TYPE=AUDIO,URI=\"a\"\n", "#EXT-X-STREAM-INF:BANDWIDTH=x\n", "seg.ts\n", "\"", ",", "=", "#EXT-X-DISCONTINUITY\n", "#EXT-X-TARGETDURATION:-4\n", "\u{0}", "é", "\r\n"];
 
 #[test]
-fn hls_parsers_never_panic_on_garbage() {
+fn hls_parsers_never_panic_on_garbage_and_network_parsers_never_panic_on_garbage() {
+    // Merged from `hls_parsers_never_panic_on_garbage` and `network_parsers_never_panic_on_garbage`; each runs in its own closure.
+    (|| {
     let mut r = Lcg(7);
     for _ in 0..3000 {
         let n = (r.next() % 30) as usize;
@@ -27,10 +29,8 @@ fn hls_parsers_never_panic_on_garbage() {
         let _ = timeshift::resolve(&t, &t);
         let _ = timeshift::resolve("https://h/p?q", &t);
     }
-}
-
-#[test]
-fn network_parsers_never_panic_on_garbage() {
+})();
+    (|| {
     let mut r = Lcg(11);
     let bits: &[&str] = &["Connected to ", "SSID: ", "signal: ", "-70 dBm", "freq: ", "5745.0", "tx retries:\t", "99", "\n", "\t", "rx bitrate: ", "x", "Iface\t", "00000000", "FFFFFFFF", "0003"];
     for _ in 0..3000 {
@@ -41,19 +41,20 @@ fn network_parsers_never_panic_on_garbage() {
         let _ = netinfo::iface_for_ip(&t, std::net::Ipv4Addr::new(10, 0, 0, 1));
         let _ = netinfo::host_port(&t);
     }
+})();
 }
 
 #[test]
-fn host_port_handles_odd_urls() {
+fn host_port_handles_odd_urls_and_pluto_parsers_survive_garbled_json() {
+    // Merged from `host_port_handles_odd_urls` and `pluto_parsers_survive_garbled_json`; each runs in its own closure.
+    (|| {
     assert_eq!(netinfo::host_port("http://[::1]:8096/x"), Some(("::1".into(), 8096)), "brackets are stripped so the resolver accepts it");
     assert_eq!(netinfo::host_port("https://[2001:db8::1]/x"), Some(("2001:db8::1".into(), 443)));
     assert_eq!(netinfo::host_port("http://host:99999999/x"), None, "an impossible port is not a host");
     assert_eq!(netinfo::host_port("http:///x"), None);
     assert_eq!(netinfo::host_port("ftp://h/x"), Some(("h".into(), 80)));
-}
-
-#[test]
-fn pluto_parsers_survive_garbled_json() {
+})();
+    (|| {
     let mut r = Lcg(3);
     let bits: &[&str] = &["{", "}", "[", "]", "\"data\"", ":", ",", "\"id\":\"c1\"", "\"name\":\"x\"", "null", "1e999", "\"images\":[{}]", "\"categoryIDs\":5", "\"timelines\":[{\"channelId\":\"c\",\"episodes\":[{}]}]"];
     for _ in 0..3000 {
@@ -64,10 +65,13 @@ fn pluto_parsers_survive_garbled_json() {
         let _ = pluto::parse_timelines(&t);
         let _ = pluto::parse_boot(&t, 0);
     }
+})();
 }
 
 #[test]
-fn the_buffering_screen_stays_in_bounds_under_any_input_sequence() {
+fn the_buffering_screen_stays_in_bounds_under_any_input_sequence_and_health_tolerates_odd_readings() {
+    // Merged from `the_buffering_screen_stays_in_bounds_under_any_input_sequence` and `health_tolerates_odd_readings`; each runs in its own closure.
+    (|| {
     let mut r = Lcg(5);
     let mut b = bufscreen::BufferScreen::default();
     let mut now = 0u64;
@@ -88,10 +92,8 @@ fn the_buffering_screen_stays_in_bounds_under_any_input_sequence() {
         }
         let _ = b.take_timeout(now);
     }
-}
-
-#[test]
-fn health_tolerates_odd_readings() {
+})();
+    (|| {
     let mut h = plutocache::Health::new(0);
     for (i, pos) in [f64::NAN, f64::INFINITY, -5.0, 0.0, 1e12].into_iter().enumerate() {
         h.sample(pos, true, Some(f64::NAN), Some(-1.0), u64::MAX, i as u64 * 1000);
@@ -100,6 +102,7 @@ fn health_tolerates_odd_readings() {
     h.sample(1.0, true, None, None, 0, 5); // time going backwards
     let (t, _) = plutocache::bar_text("x", &h, Some(f64::NAN), &netinfo::Snapshot::default());
     assert!(!t.is_empty());
+})();
 }
 
 #[test]
@@ -149,16 +152,17 @@ mod screens {
     }
 
     #[test]
-    fn home_and_browse_survive_any_key_sequence_empty_or_not() {
+    fn home_and_browse_survive_any_key_sequence_empty_or_not_and_search_survives_any_key_sequence() {
+        // Merged from `home_and_browse_survive_any_key_sequence_empty_or_not` and `search_survives_any_key_sequence`; each runs in its own closure.
+        (|| {
         hammer(Box::new(HomeScreen::new(&HomeInputs::default(), true)), 1);
         hammer(Box::new(HomeScreen::new(&HomeInputs::default(), false)), 2);
         hammer(Box::new(BrowseScreen::new(leanback::screen::Route::Home, vec![], 4)), 3);
-    }
-
-    #[test]
-    fn search_survives_any_key_sequence() {
+    })();
+        (|| {
         hammer(Box::new(nv::lb::search::SearchScreen::new(Box::new(|_| vec!["news".into()]), true)), 4);
         hammer(Box::new(nv::lb::search::SearchScreen::new(Box::new(|_| vec![]), false)), 5);
+    })();
     }
 
     #[test]

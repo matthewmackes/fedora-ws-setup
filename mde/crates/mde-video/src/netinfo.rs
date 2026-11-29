@@ -443,7 +443,9 @@ mod tests {
     const IW_LINK: &str = "Connected to fe:92:bf:5b:77:12 (on wlp3s0)\n\tSSID: FRANKS-REDHOTS\n\tfreq: 5745.0\n\tRX: 414587367 bytes (6033758 packets)\n\tTX: 1340276635 bytes (5296399 packets)\n\tsignal: -70 dBm\n\trx bitrate: 175.5 MBit/s VHT-MCS 4 80MHz VHT-NSS 1\n\ttx bitrate: 585.1 MBit/s VHT-MCS 6 80MHz short GI VHT-NSS 2\n";
 
     #[test]
-    fn iw_link_gives_ssid_band_signal_and_rates() {
+    fn iw_link_gives_ssid_band_signal_and_rates_and_a_hidden_ssid_is_not_invented() {
+        // Merged from `iw_link_gives_ssid_band_signal_and_rates` and `a_hidden_ssid_is_not_invented`; each runs in its own closure.
+        (|| {
         let l = parse_iw_link(IW_LINK).unwrap();
         assert_eq!((l.ssid.as_deref(), l.freq_mhz, l.signal_dbm), (Some("FRANKS-REDHOTS"), Some(5745), Some(-70)));
         assert_eq!((l.rx_mbps, l.tx_mbps), (Some(175.5), Some(585.1)));
@@ -452,12 +454,11 @@ mod tests {
         assert_eq!(band(5745), "5 GHz");
         assert_eq!(band(2437), "2.4 GHz");
         assert_eq!(band(6115), "6 GHz");
-    }
-
-    #[test]
-    fn a_hidden_ssid_is_not_invented() {
+    })();
+        (|| {
         let l = parse_iw_link("Connected to aa:bb (on w0)\n\tfreq: 2412\n\tsignal: -50 dBm\n").unwrap();
         assert_eq!(l.ssid, None);
+    })();
     }
 
     #[test]
@@ -470,15 +471,15 @@ mod tests {
     const ROUTE: &str = "Iface\tDestination\tGateway \tFlags\tRefCnt\tUse\tMetric\tMask\t\tMTU\tWindow\tIRTT\nwlp3s0\t00000000\t010014AC\t0003\t0\t0\t600\t00000000\t0\t0\t0\npan1\t008F4B0A\t00000000\t0001\t0\t0\t0\t00FFFFFF\t0\t0\t0\nwlp3s0\t000014AC\t00000000\t0001\t0\t0\t600\t0000FFFF\t0\t0\t0\n";
 
     #[test]
-    fn the_route_table_picks_the_interface_by_longest_prefix() {
+    fn the_route_table_picks_the_interface_by_longest_prefix_and_signal_and_latency_set_the_quality() {
+        // Merged from `the_route_table_picks_the_interface_by_longest_prefix` and `signal_and_latency_set_the_quality`; each runs in its own closure.
+        (|| {
         assert_eq!(iface_for_ip(ROUTE, Ipv4Addr::new(172, 20, 0, 2)).as_deref(), Some("wlp3s0"));
         assert_eq!(iface_for_ip(ROUTE, Ipv4Addr::new(10, 75, 143, 9)).as_deref(), Some("pan1"), "the more specific route wins over the default");
         assert_eq!(iface_for_ip(ROUTE, Ipv4Addr::new(8, 8, 8, 8)).as_deref(), Some("wlp3s0"), "default route");
         assert_eq!(iface_for_ip("Iface\tDestination\n", Ipv4Addr::new(1, 1, 1, 1)), None);
-    }
-
-    #[test]
-    fn signal_and_latency_set_the_quality() {
+    })();
+        (|| {
         assert_eq!(signal_quality(-55), Quality::Good);
         assert_eq!(signal_quality(-70), Quality::Weak);
         assert_eq!(signal_quality(-80), Quality::Bad);
@@ -492,10 +493,13 @@ mod tests {
         s.signal_dbm = Some(-50);
         s.loss_pct = 34;
         assert_eq!(s.quality(), Quality::Bad, "a lost probe in three is bad");
+    })();
     }
 
     #[test]
-    fn the_text_says_what_a_viewer_needs() {
+    fn the_text_says_what_a_viewer_needs_and_host_and_port_come_out_of_urls_without_credentials() {
+        // Merged from `the_text_says_what_a_viewer_needs` and `host_and_port_come_out_of_urls_without_credentials`; each runs in its own closure.
+        (|| {
         let s = Snapshot {
             iface: "wlp3s0".into(), kind: LinkKind::Wifi, ssid: Some("FRANKS-REDHOTS".into()), freq_mhz: Some(5745), signal_dbm: Some(-70),
             rx_link_mbps: Some(175.5), tx_link_mbps: Some(585.1), retry_pct: Some(3.4), rtt_ms: Some(12.4), jitter_ms: Some(7.0), loss_pct: 0, valid: true, host: "h".into(), ..Default::default()
@@ -506,18 +510,19 @@ mod tests {
         assert_eq!(w.link_text(), "Ethernet 1000 Mbps");
         assert_eq!(Snapshot { valid: true, host: "x".into(), ..Default::default() }.rtt_text(), "RTT unreachable");
         assert_eq!(Snapshot::default().rtt_text(), "RTT …");
-    }
-
-    #[test]
-    fn host_and_port_come_out_of_urls_without_credentials() {
+    })();
+        (|| {
         assert_eq!(host_port("http://172.20.0.2:8096/Videos/abc/stream?api_key=SECRET"), Some(("172.20.0.2".into(), 8096)));
         assert_eq!(host_port("https://rr3---sn.googlevideo.com/videoplayback?x=1"), Some(("rr3---sn.googlevideo.com".into(), 443)));
         assert_eq!(host_port("http://user:pw@host.example/p"), Some(("host.example".into(), 80)));
         assert_eq!(host_port("not a url"), None);
+    })();
     }
 
     #[test]
-    fn clearing_the_target_empties_the_snapshot_and_stops_probing() {
+    fn clearing_the_target_empties_the_snapshot_and_stops_probing_and_hints_name_the_likely_cause() {
+        // Merged from `clearing_the_target_empties_the_snapshot_and_stops_probing` and `hints_name_the_likely_cause`; each runs in its own closure.
+        (|| {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = l.local_addr().unwrap().port();
         std::thread::spawn(move || for _ in l.incoming().take(40) {});
@@ -538,10 +543,8 @@ mod tests {
             std::thread::sleep(Duration::from_millis(100));
         }
         assert!(m.snapshot().valid);
-    }
-
-    #[test]
-    fn hints_name_the_likely_cause() {
+    })();
+        (|| {
         let base = Snapshot { kind: LinkKind::Wifi, signal_dbm: Some(-50), rtt_ms: Some(10.0), valid: true, host: "h".into(), ..Default::default() };
         assert_eq!(base.hint(), None, "a healthy link says nothing");
         assert!(Snapshot { signal_dbm: Some(-72), ..base.clone() }.hint().unwrap().contains("Weak Wi-Fi signal (-72 dBm)"));
@@ -550,16 +553,17 @@ mod tests {
         assert!(Snapshot { loss_pct: 34, ..base.clone() }.hint().unwrap().contains("losing packets"));
         assert_eq!(Snapshot::default().hint(), None, "no sample yet: no guess");
         assert_eq!(Snapshot { kind: LinkKind::Ethernet, signal_dbm: Some(-90), rtt_ms: Some(5.0), valid: true, host: "h".into(), ..Default::default() }.hint(), None);
+    })();
     }
 
     #[test]
-    fn the_median_ignores_one_slow_connect() {
+    fn the_median_ignores_one_slow_connect_and_the_monitor_measures_a_local_listener() {
+        // Merged from `the_median_ignores_one_slow_connect` and `the_monitor_measures_a_local_listener`; each runs in its own closure.
+        (|| {
         assert_eq!(median(vec![10.0, 12.0, 900.0]), Some(12.0));
         assert_eq!(median(vec![]), None);
-    }
-
-    #[test]
-    fn the_monitor_measures_a_local_listener() {
+    })();
+        (|| {
         let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let port = l.local_addr().unwrap().port();
         std::thread::spawn(move || for _ in l.incoming().take(40) {});
@@ -572,5 +576,6 @@ mod tests {
         let s = m.snapshot();
         assert!(s.valid && s.rtt_ms.is_some() && s.loss_pct == 0, "{s:?}");
         assert_eq!(s.host, "127.0.0.1");
+    })();
     }
 }

@@ -293,15 +293,17 @@ mod tests {
     }
 
     #[test]
-    fn starts_on_the_menu_with_artists() {
+    fn starts_on_the_menu_with_artists_and_menu_moves_swi_and_the_menu_remembers_the_tile_per_section_and_up_and() {
+        // Merged from `starts_on_the_menu_with_artists_and_menu_moves_switch_the_section_and_right_enters_the_tiles` and `the_menu_remembers_the_tile_per_section_and_up_and_down_never_jump_between_menu_and_tiles`; each runs in its own closure.
+        (|| {
+        // Merged from `starts_on_the_menu_with_artists` and `menu_moves_switch_the_section_and_right_enters_the_tiles`; each runs in its own closure.
+        (|| {
         let (hn, h) = home();
         assert_eq!(hn.focused(), Some(MENU_BASE));
         assert!(h.borrow().in_menu());
         assert_eq!(h.borrow().section(), Section::Artists);
-    }
-
-    #[test]
-    fn menu_moves_switch_the_section_and_right_enters_the_tiles() {
+    })();
+        (|| {
         let (mut hn, h) = home();
         hn.run("Down");
         assert_eq!(h.borrow().section(), Section::Albums);
@@ -315,20 +317,19 @@ mod tests {
         hn.run("Left");
         assert!(h.borrow().in_menu(), "Left from the first column goes back to the menu");
         assert_eq!(h.borrow().section(), Section::Albums, "and stays on the section");
-    }
-
-    #[test]
-    fn the_menu_remembers_the_tile_per_section() {
+    })();
+    })();
+        (|| {
+        // Merged from `the_menu_remembers_the_tile_per_section` and `up_and_down_never_jump_between_menu_and_tiles`; each runs in its own closure.
+        (|| {
         let (mut hn, _h) = home();
         hn.run("Right Right Right Left Left Left Left");
         hn.run("Right");
         assert_eq!(hn.focused(), Some(0), "tile 0 after going back through the menu");
         hn.run("Right Right Left Left Left Down Up Right");
         assert!(hn.focused().unwrap() < MENU_BASE);
-    }
-
-    #[test]
-    fn up_and_down_never_jump_between_menu_and_tiles() {
+    })();
+        (|| {
         let (mut hn, h) = home();
         hn.run("Up");
         assert!(h.borrow().in_menu());
@@ -338,10 +339,16 @@ mod tests {
         assert_eq!(hn.focused(), Some(MENU_BASE + 3), "Genres is the last menu item");
         hn.run("Down");
         assert!(h.borrow().in_menu());
+    })();
+    })();
     }
 
     #[test]
-    fn ok_on_a_tile_opens_it_and_on_the_menu_enters_it() {
+    fn ok_on_a_tile_opens_it_and_on_the_menu_enters_it_an_and_the_backdrop_follows_focus_and_digits_jump_to_item() {
+        // Merged from `ok_on_a_tile_opens_it_and_on_the_menu_enters_it_and_an_empty_section_still_navigates` and `the_backdrop_follows_focus_and_digits_jump_to_item_n_and_report_missing_ones`; each runs in its own closure.
+        (|| {
+        // Merged from `ok_on_a_tile_opens_it_and_on_the_menu_enters_it` and `an_empty_section_still_navigates`; each runs in its own closure.
+        (|| {
         let (mut hn, _h) = home();
         hn.run("Ok");
         assert_eq!(hn.focused(), Some(0), "OK on the menu goes into the tiles");
@@ -349,28 +356,25 @@ mod tests {
         assert!(hn.took(&Effect::Push(Route::Other("artist:ar1".into()))));
         hn.run("Left Left Down Right Ok");
         assert!(hn.took(&Effect::Push(Route::Other("album:al0".into()))) || hn.took(&Effect::Push(Route::Other("album:al1".into()))));
-    }
-
-    #[test]
-    fn an_empty_section_still_navigates() {
+    })();
+        (|| {
         let (mut hn, h) = home();
         hn.run("Down Down Down");
         assert_eq!(h.borrow().section(), Section::Genres);
         hn.run("Right Ok");
         assert_eq!(hn.focused(), Some(MENU_BASE + 3));
         assert_eq!(h.borrow().backdrop(), None);
-    }
-
-    #[test]
-    fn the_backdrop_follows_focus() {
+    })();
+    })();
+        (|| {
+        // Merged from `the_backdrop_follows_focus` and `digits_jump_to_item_n_and_report_missing_ones`; each runs in its own closure.
+        (|| {
         let (mut hn, h) = home();
         assert_eq!(h.borrow().backdrop().as_deref(), Some("http://art/ar0"), "menu shows the section's first art");
         hn.run("Right Right Right");
         assert_eq!(h.borrow().backdrop().as_deref(), Some("http://art/ar2"), "the first Right enters tile 0");
-    }
-
-    #[test]
-    fn digits_jump_to_item_n_and_report_missing_ones() {
+    })();
+        (|| {
         let (mut hn, h) = home();
         hn.run("Digit4");
         assert_eq!(h.borrow().focused_tile_index(), Some(3));
@@ -384,45 +388,52 @@ mod tests {
         let (mut hn, _h) = home();
         hn.run("Down Down Down Digit5");
         assert!(hn.took(&Effect::Toast("No item 5".into())), "genres are empty");
+    })();
+    })();
     }
 
     #[test]
-    fn transport_and_volume_keys_work_from_home() {
+    fn transport_and_volume_keys_work_from_home_and_page__and_options_open_with_ok_long_menu_and_info_and_back_a() {
+        // Merged from `transport_and_volume_keys_work_from_home_and_page_keys_move_three_rows` and `options_open_with_ok_long_menu_and_info_and_back_asks_to_leave_then_leaves_and_home_key_leaves_at_the_root`; each runs in its own closure.
+        (|| {
+        // Merged from `transport_and_volume_keys_work_from_home` and `page_keys_move_three_rows`; each runs in its own closure.
+        (|| {
         let (mut hn, _h) = home();
         hn.run("ChannelUp ChannelDown Next Previous VolumeUp VolumeDown Mute PlayPause Search");
         for e in [Effect::Step(1), Effect::Step(-1), Effect::VolumeStep(1), Effect::VolumeStep(-1), Effect::VolumeMute, Effect::TogglePause, Effect::OpenSearch] {
             assert!(hn.took(&e), "{e:?}");
         }
-    }
-
-    #[test]
-    fn page_keys_move_three_rows() {
+    })();
+        (|| {
         let (mut hn, h) = home();
         hn.run("Right PageDown");
         assert_eq!(h.borrow().focused_tile_index(), Some(11), "clamped to the last tile");
         hn.run("PageUp");
         assert_eq!(h.borrow().focused_tile_index(), Some(0));
-    }
-
-    #[test]
-    fn options_open_with_ok_long_menu_and_info() {
+    })();
+    })();
+        (|| {
+        // Merged from `options_open_with_ok_long_menu_and_info` and `back_asks_to_leave_then_leaves_and_home_key_leaves_at_the_root`; each runs in its own closure.
+        (|| {
         let (mut hn, _h) = home();
         hn.run("OkLong Menu Info");
         assert_eq!(hn.effects.iter().filter(|e| **e == Effect::OpenOptions).count(), 3);
-    }
-
-    #[test]
-    fn back_asks_to_leave_then_leaves_and_home_key_leaves_at_the_root() {
+    })();
+        (|| {
         let (mut hn, _h) = home();
         hn.run("Back Back");
         assert!(hn.took(&Effect::AskLeave) && hn.took(&Effect::LeaveLeanBack));
         let (mut hn, _h) = home();
         hn.run("Home");
         assert!(hn.took(&Effect::LeaveLeanBack));
+    })();
+    })();
     }
 
     #[test]
-    fn r2_every_tile_and_menu_entry_is_reachable_by_dpad() {
+    fn r2_every_tile_and_menu_entry_is_reachable_by_dpad_and_r2_every_colour_action_is_also_in_the_options_panel() {
+        // Merged from `r2_every_tile_and_menu_entry_is_reachable_by_dpad` and `r2_every_colour_action_is_also_in_the_options_panel`; each runs in its own closure.
+        (|| {
         let (_hn, h) = home();
         let h = h.borrow();
         let mut ids: Vec<u32> = (0..4).map(|i| MENU_BASE + i).collect();
@@ -433,10 +444,8 @@ mod tests {
             assert!(g.unreachable_from(s).is_empty(), "from {s}: {:?}", g.unreachable_from(s));
         }
         assert!(dpad_reachability_failures(g, &ids).is_empty());
-    }
-
-    #[test]
-    fn r2_every_colour_action_is_also_in_the_options_panel() {
+    })();
+        (|| {
         let h = MusicHome::new(5);
         let opts = h.options();
         let l = h.legend();
@@ -445,5 +454,6 @@ mod tests {
         }
         // and the colour key and the option run the same effect
         assert!(opts.iter().any(|o| o.effect == Effect::OpenSearch));
+    })();
     }
 }

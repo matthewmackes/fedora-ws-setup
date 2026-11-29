@@ -107,55 +107,59 @@ mod tests {
     const JPEG: &[u8] = &[0xFF, 0xD8, 0xFF, 0xE0, 0, 16, b'J', b'F', b'I', b'F', 0, 1, 1, 0, 0, 1, 0, 1, 0, 0];
 
     #[test]
-    fn a_picture_comes_back_with_its_etag() {
+    fn a_picture_comes_back_with_its_etag_and_an_unchanged_picture_is_a_cheap_304() {
+        // Merged from `a_picture_comes_back_with_its_etag` and `an_unchanged_picture_is_a_cheap_304`; each runs in its own closure.
+        (|| {
         let url = serve(vec![http("200 OK", "Content-Type: image/jpeg\r\nETag: \"abc\"\r\n", JPEG)]);
         assert_eq!(fetch(&url, None), Ok(Fetched::Image { bytes: JPEG.to_vec(), etag: Some("\"abc\"".into()) }));
-    }
-
-    #[test]
-    fn an_unchanged_picture_is_a_cheap_304() {
+    })();
+        (|| {
         let url = serve(vec![http("304 Not Modified", "", b"")]);
         assert_eq!(fetch(&url, Some("\"abc\"")), Ok(Fetched::Unchanged));
+    })();
     }
 
     #[test]
-    fn an_error_page_is_not_shown_as_a_picture() {
+    fn an_error_page_is_not_shown_as_a_picture_and_a_network_failure_reads_plainly_without_technical_detail() {
+        // Merged from `an_error_page_is_not_shown_as_a_picture` and `a_network_failure_reads_plainly_without_technical_detail`; each runs in its own closure.
+        (|| {
         let url = serve(vec![http("200 OK", "Content-Type: text/html\r\n", b"<html>please log in</html>")]);
         assert_eq!(fetch(&url, None), Err(StillError::NotAnImage), "the bytes decide, not the content type");
-    }
-
-    #[test]
-    fn a_network_failure_reads_plainly_without_technical_detail() {
+    })();
+        (|| {
         let e = StillError::Network("http://127.0.0.1:1/x: Connection Failed: Connect error: refused".into());
         assert_eq!(e.to_string(), "could not reach the camera");
+    })();
     }
 
     #[test]
-    fn http_errors_are_reported_plainly() {
+    fn http_errors_are_reported_plainly_and_oversize_bodies_are_refused() {
+        // Merged from `http_errors_are_reported_plainly` and `oversize_bodies_are_refused`; each runs in its own closure.
+        (|| {
         let url = serve(vec![http("503 Service Unavailable", "", b"")]);
         assert_eq!(fetch(&url, None), Err(StillError::Http(503)));
         assert!(StillError::Http(503).to_string().contains("503"));
-    }
-
-    #[test]
-    fn oversize_bodies_are_refused() {
+    })();
+        (|| {
         let mut big = JPEG.to_vec();
         big.resize(MAX_BYTES as usize + 10, 0);
         let url = serve(vec![http("200 OK", "", &big)]);
         assert_eq!(fetch(&url, None), Err(StillError::TooLarge));
+    })();
     }
 
     #[test]
-    fn only_http_and_https_urls_are_fetched() {
+    fn only_http_and_https_urls_are_fetched_and_image_magic_bytes() {
+        // Merged from `only_http_and_https_urls_are_fetched` and `image_magic_bytes`; each runs in its own closure.
+        (|| {
         for bad in ["file:///etc/passwd", "ftp://x/a.jpg", "javascript:alert(1)", "https://x/a b.jpg", ""] {
             assert_eq!(fetch(bad, None), Err(StillError::BadUrl), "{bad}");
         }
         assert!(url_ok("https://x/a.jpg") && url_ok("http://127.0.0.1:8/a.jpg"));
-    }
-
-    #[test]
-    fn image_magic_bytes() {
+    })();
+        (|| {
         assert!(looks_like_image(JPEG) && looks_like_image(&[0x89, b'P', b'N', b'G', 1]) && looks_like_image(b"GIF89a"));
         assert!(!looks_like_image(b"<html>") && !looks_like_image(b""));
+    })();
     }
 }

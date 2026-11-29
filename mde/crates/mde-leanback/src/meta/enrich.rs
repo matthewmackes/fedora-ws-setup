@@ -179,7 +179,11 @@ mod tests {
     }
 
     #[test]
-    fn panel_meta_carries_genre_rating_and_fanart() {
+    fn panel_meta_carries_genre_rating_and_fanart_and_ext_and_fills_gaps_and_marks_web_and_provider_data_wins_an() {
+        // Merged from `panel_meta_carries_genre_rating_and_fanart_and_extras_are_returned_even_when_the_provider_data_is_complete` and `fills_gaps_and_marks_web_and_provider_data_wins_and_skips_lookup`; each runs in its own closure.
+        (|| {
+        // Merged from `panel_meta_carries_genre_rating_and_fanart` and `extras_are_returned_even_when_the_provider_data_is_complete`; each runs in its own closure.
+        (|| {
         let mut m = some_meta();
         m.genres = vec!["Drama".into(), "Crime".into(), "Mystery".into(), "Extra".into()];
         m.rating = Some(8.04);
@@ -189,10 +193,8 @@ mod tests {
         assert_eq!(pm.rating.as_deref(), Some("8.0/10"));
         assert_eq!(pm.fanart_url.as_deref(), Some("https://w/f.jpg"));
         assert_eq!(panel_meta(&some_meta()), PanelMeta::default(), "nothing to show when the web had nothing");
-    }
-
-    #[test]
-    fn extras_are_returned_even_when_the_provider_data_is_complete() {
+    })();
+        (|| {
         let mut m = some_meta();
         m.genres = vec!["Drama".into()];
         let l = Fixed(Some(m), Cell::new(0));
@@ -204,18 +206,17 @@ mod tests {
         assert_eq!(extras.len(), 1, "keyed by programme id; both share an id here");
         assert_eq!(extras["Columbo"].genre.as_deref(), Some("Drama"));
         assert_eq!(l.1.get(), 1, "one lookup per distinct query");
-    }
-
-    #[test]
-    fn fills_gaps_and_marks_web() {
+    })();
+    })();
+        (|| {
+        // Merged from `fills_gaps_and_marks_web` and `provider_data_wins_and_skips_lookup`; each runs in its own closure.
+        (|| {
         let l = Fixed(Some(some_meta()), Cell::new(0));
         let out = enrich_programmes(&l, vec![prog("A", 30)]);
         assert_eq!(out[0].description.as_deref(), Some("Web plot"));
         assert_eq!((out[0].description_from, out[0].poster_from), (Provenance::Web, Provenance::Web));
-    }
-
-    #[test]
-    fn provider_data_wins_and_skips_lookup() {
+    })();
+        (|| {
         let mut p = prog("A", 30);
         p.description = Some("Pluto text".into());
         p.poster_url = Some("pluto.png".into());
@@ -229,25 +230,30 @@ mod tests {
         assert_eq!(out[0].poster_url.as_deref(), Some("pluto.png"));
         assert_eq!(out[0].description.as_deref(), Some("Web plot"));
         assert_eq!(out[0].poster_from, Provenance::Provider);
+    })();
+    })();
     }
 
     #[test]
-    fn repeated_titles_are_looked_up_once() {
+    fn repeated_titles_are_looked_up_once_and_a_panicking_and_network_failure_degrades_and_is_not_cached_as_a_mi() {
+        // Merged from `repeated_titles_are_looked_up_once_and_a_panicking_lookup_is_contained` and `network_failure_degrades_and_is_not_cached_as_a_miss_and_miss_is_cached_and_not_requeried`; each runs in its own closure.
+        (|| {
+        // Merged from `repeated_titles_are_looked_up_once` and `a_panicking_lookup_is_contained`; each runs in its own closure.
+        (|| {
         let l = Fixed(None, Cell::new(0));
         let out = enrich_programmes(&l, vec![prog("A", 30), prog("A", 30), prog("A", 30)]);
         assert_eq!(l.1.get(), 1);
         assert!(out.iter().all(|p| p.description.is_none()), "no match keeps provider state");
-    }
-
-    #[test]
-    fn a_panicking_lookup_is_contained() {
+    })();
+        (|| {
         let out = enrich_programmes(&Panics, vec![prog("A", 30)]);
         assert_eq!(out.len(), 1);
         assert!(out[0].description.is_none());
-    }
-
-    #[test]
-    fn network_failure_degrades_and_is_not_cached_as_a_miss() {
+    })();
+    })();
+        (|| {
+        // Merged from `network_failure_degrades_and_is_not_cached_as_a_miss` and `miss_is_cached_and_not_requeried`; each runs in its own closure.
+        (|| {
         let td = TempDir::new();
         let http = FakeHttp::default().route("tvmaze", Err(HttpError::Transport("down".into()))).route("wikipedia", Err(HttpError::Transport("down".into())));
         let c = CachedResolver::new(Resolver::new(http.clone()), Some(DiskCache::new(td.path().into(), Box::new(FakeClock::new(1)), u64::MAX)));
@@ -256,10 +262,8 @@ mod tests {
         let n = http.urls().len();
         enrich_programmes(&c, vec![prog("Columbo", 50)]);
         assert!(http.urls().len() > n, "errors are retried, not cached");
-    }
-
-    #[test]
-    fn miss_is_cached_and_not_requeried() {
+    })();
+        (|| {
         let td = TempDir::new();
         let http = FakeHttp::default().route("tvmaze", Ok("[]")).route("wikipedia", Err(HttpError::Status(404)));
         let c = CachedResolver::new(Resolver::new(http.clone()), Some(DiskCache::new(td.path().into(), Box::new(FakeClock::new(1)), u64::MAX)));
@@ -268,6 +272,8 @@ mod tests {
         assert!(n >= 1);
         enrich_programmes(&c, vec![prog("Nothing Here", 30)]);
         assert_eq!(http.urls().len(), n);
+    })();
+    })();
     }
 
     #[test]

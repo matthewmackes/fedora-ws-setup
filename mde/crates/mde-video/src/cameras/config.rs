@@ -85,7 +85,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn keys_round_trip_through_a_private_file() {
+    fn keys_round_trip_through_a_private_file_and_a_missing_or_damaged_file_means_no_keys() {
+        // Merged from `keys_round_trip_through_a_private_file` and `a_missing_or_damaged_file_means_no_keys`; each runs in its own closure.
+        (|| {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("sub").join("cameras.json");
         let c = CameraConfig { ny511_key: Some(" abc123 ".into()), broadcastify_user: Some("me".into()), broadcastify_password: Some("pw".into()), home: Some(HomePlace { label: "Home".into(), lat: 43.0, lon: -78.75 }), zoom: Some(25.0), chyron_off: false };
@@ -98,33 +100,33 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600, "owner-only");
         }
-    }
-
-    #[test]
-    fn a_missing_or_damaged_file_means_no_keys() {
+    })();
+        (|| {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("cameras.json");
         assert_eq!(CameraConfig::load(&p), CameraConfig::default());
         std::fs::write(&p, "not json {{").unwrap();
         assert_eq!(CameraConfig::load(&p), CameraConfig::default());
         assert!(!CameraConfig::default().has_511() && !CameraConfig::default().has_broadcastify());
+    })();
     }
 
     #[test]
-    fn a_blank_key_is_no_key() {
+    fn a_blank_key_is_no_key_and_saving_over_an_existing_file_keeps_it_private_and_replaces_it() {
+        // Merged from `a_blank_key_is_no_key` and `saving_over_an_existing_file_keeps_it_private_and_replaces_it`; each runs in its own closure.
+        (|| {
         let c = CameraConfig { ny511_key: Some("   ".into()), ..Default::default() };
         assert!(!c.has_511());
         assert_eq!(c.key_511(), None);
-    }
-
-    #[test]
-    fn saving_over_an_existing_file_keeps_it_private_and_replaces_it() {
+    })();
+        (|| {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("cameras.json");
         CameraConfig { ny511_key: Some("one".into()), ..Default::default() }.save(&p).unwrap();
         CameraConfig { ny511_key: Some("two".into()), ..Default::default() }.save(&p).unwrap();
         assert_eq!(CameraConfig::load(&p).ny511_key.as_deref(), Some("two"));
         assert!(!p.with_extension("json.tmp").exists(), "no temp file left behind");
+    })();
     }
 
     #[test]

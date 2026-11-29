@@ -79,47 +79,51 @@ mod tests {
     use super::*;
 
     #[test]
-    fn global_keys() {
+    fn global_keys_and_single_digit_jumps_at_once_and_zer_and_two_digits_within_the_window_make_one_number_and_a() {
+        // Merged from `global_keys_and_single_digit_jumps_at_once_and_zero_is_ten` and `two_digits_within_the_window_make_one_number_and_a_pause_starts_a_new_number`; each runs in its own closure.
+        (|| {
+        // Merged from `global_keys` and `single_digit_jumps_at_once_and_zero_is_ten`; each runs in its own closure.
+        (|| {
         assert_eq!(global(Action::ChannelUp), Some(Effect::Step(1)));
         assert_eq!(global(Action::ChannelDown), Some(Effect::Step(-1)));
         assert_eq!(global(Action::VolumeUp), Some(Effect::VolumeStep(1)));
         assert_eq!(global(Action::Left), None);
-    }
-
-    #[test]
-    fn single_digit_jumps_at_once_and_zero_is_ten() {
+    })();
+        (|| {
         let mut j = NumberJump::default();
         assert_eq!(j.press(5, 20, 0).0, Jump::To(4));
         assert_eq!(j.press(0, 20, 5_000).0, Jump::To(9));
-    }
-
-    #[test]
-    fn two_digits_within_the_window_make_one_number() {
+    })();
+    })();
+        (|| {
+        // Merged from `two_digits_within_the_window_make_one_number` and `a_pause_starts_a_new_number`; each runs in its own closure.
+        (|| {
         let mut j = NumberJump::default();
         assert_eq!(j.press(1, 30, 0).0, Jump::To(0));
         assert_eq!(j.press(2, 30, 400).0, Jump::To(11));
-    }
-
-    #[test]
-    fn a_pause_starts_a_new_number() {
+    })();
+        (|| {
         let mut j = NumberJump::default();
         j.press(1, 30, 0);
         assert_eq!(j.press(2, 30, 2_000).0, Jump::To(1));
+    })();
+    })();
     }
 
     #[test]
-    fn a_number_past_the_end_restarts_with_the_last_digit() {
+    fn a_number_past_the_end_restarts_with_the_last_digit_and_missing_items_are_reported() {
+        // Merged from `a_number_past_the_end_restarts_with_the_last_digit` and `missing_items_are_reported`; each runs in its own closure.
+        (|| {
         let mut j = NumberJump::default();
         j.press(1, 15, 0);
         assert_eq!(j.press(9, 15, 100).0, Jump::To(8), "19 does not exist, so 9");
-    }
-
-    #[test]
-    fn missing_items_are_reported() {
+    })();
+        (|| {
         let mut j = NumberJump::default();
         let (r, text) = j.press(7, 3, 0);
         assert_eq!(r, Jump::Missing("7".into()));
         assert_eq!(text, "7");
         assert_eq!(NumberJump::default().press(3, 0, 0).0, Jump::Missing("3".into()), "empty list");
+    })();
     }
 }

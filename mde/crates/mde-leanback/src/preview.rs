@@ -89,16 +89,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_preview_starts_only_after_focus_settles() {
+    fn a_preview_starts_only_after_focus_settles_and_fast_and_moving_focus_stops_the_running_preview_and_there_i() {
+        // Merged from `a_preview_starts_only_after_focus_settles_and_fast_scrolling_starts_no_streams` and `moving_focus_stops_the_running_preview_and_there_i_and_refocusing_the_same_channel_changes_nothing`; each runs in its own closure.
+        (|| {
+        // Merged from `a_preview_starts_only_after_focus_settles` and `fast_scrolling_starts_no_streams`; each runs in its own closure.
+        (|| {
         let mut p = PreviewController::new(true);
         p.focus(Some("a"), 0);
         assert_eq!(p.tick(SETTLE_MS - 1), None);
         assert_eq!(p.tick(SETTLE_MS), Some(PreviewCommand::Start("a".into())));
         assert_eq!(p.playing(), Some("a"));
-    }
-
-    #[test]
-    fn fast_scrolling_starts_no_streams() {
+    })();
+        (|| {
         let mut p = PreviewController::new(true);
         let mut started = 0;
         for (i, ch) in ["a", "b", "c", "d", "e", "f"].iter().enumerate() {
@@ -108,10 +110,11 @@ mod tests {
             }
         }
         assert_eq!(started, 0, "focus moved every 200 ms");
-    }
-
-    #[test]
-    fn moving_focus_stops_the_running_preview_and_there_is_at_most_one() {
+    })();
+    })();
+        (|| {
+        // Merged from `moving_focus_stops_the_running_preview_and_there_is_at_most_one` and `refocusing_the_same_channel_changes_nothing`; each runs in its own closure.
+        (|| {
         let mut p = PreviewController::new(true);
         p.focus(Some("a"), 0);
         p.tick(1000);
@@ -119,19 +122,21 @@ mod tests {
         assert_eq!(p.playing(), None, "nothing plays while the new focus settles");
         assert_eq!(p.tick(1100 + SETTLE_MS), Some(PreviewCommand::Start("b".into())));
         assert_eq!(p.playing(), Some("b"));
-    }
-
-    #[test]
-    fn refocusing_the_same_channel_changes_nothing() {
+    })();
+        (|| {
         let mut p = PreviewController::new(true);
         p.focus(Some("a"), 0);
         p.tick(1000);
         assert_eq!(p.focus(Some("a"), 1500), None);
         assert_eq!(p.playing(), Some("a"));
+    })();
+    })();
     }
 
     #[test]
-    fn disabled_or_busy_decoder_means_no_preview() {
+    fn disabled_or_busy_decoder_means_no_preview_and_turning_it_off_or_closing_stops_a_running_preview() {
+        // Merged from `disabled_or_busy_decoder_means_no_preview` and `turning_it_off_or_closing_stops_a_running_preview`; each runs in its own closure.
+        (|| {
         let mut p = PreviewController::new(false);
         p.focus(Some("a"), 0);
         assert_eq!(p.tick(5000), None);
@@ -141,10 +146,8 @@ mod tests {
         assert_eq!(p.tick(5000), None, "decoder busy: show a still instead");
         p.set_decoder_busy(false);
         assert_eq!(p.tick(5000), Some(PreviewCommand::Start("a".into())));
-    }
-
-    #[test]
-    fn turning_it_off_or_closing_stops_a_running_preview() {
+    })();
+        (|| {
         let mut p = PreviewController::new(true);
         p.focus(Some("a"), 0);
         p.tick(1000);
@@ -154,5 +157,6 @@ mod tests {
         p.tick(1000);
         assert_eq!(p.close(), Some(PreviewCommand::Stop));
         assert_eq!(p.tick(9999), None);
+    })();
     }
 }

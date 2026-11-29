@@ -236,7 +236,9 @@ mod tests {
     }
 
     #[test]
-    fn it_appears_at_once_and_fades_in_over_250_ms() {
+    fn it_appears_at_once_and_fades_in_over_250_ms_and_reduced_motion_cuts_instead_of_fading_but_keeps_the_hold() {
+        // Merged from `it_appears_at_once_and_fades_in_over_250_ms` and `reduced_motion_cuts_instead_of_fading_but_keeps_the_hold`; each runs in its own closure.
+        (|| {
         let mut b = BufferScreen::default();
         b.update(0, true, Step::ReachingSource);
         assert!(!b.is_active(), "nothing yet at t=0");
@@ -246,10 +248,8 @@ mod tests {
         run(&mut b, 144, 300, true);
         assert_eq!(b.opacity(), 1.0);
         assert!(b.is_active());
-    }
-
-    #[test]
-    fn reduced_motion_cuts_instead_of_fading_but_keeps_the_hold() {
+    })();
+        (|| {
         let mut b = BufferScreen { reduce_motion: true, ..Default::default() };
         b.update(0, true, Step::ReachingSource);
         b.update(16, true, Step::ReachingSource);
@@ -258,10 +258,13 @@ mod tests {
         assert_eq!(b.opacity(), 1.0, "the minimum hold still applies, so it does not flash");
         b.update(700, false, Step::ReachingSource);
         assert_eq!(b.opacity(), 0.0, "out at once after the hold");
+    })();
     }
 
     #[test]
-    fn it_stays_at_least_600_ms_even_if_the_wait_ends_at_once() {
+    fn it_stays_at_least_600_ms_even_if_the_wait_ends_at__and_a_very_short_wait_never_shows_a_half_faded_flash_t() {
+        // Merged from `it_stays_at_least_600_ms_even_if_the_wait_ends_at_once` and `a_very_short_wait_never_shows_a_half_faded_flash_that_sticks`; each runs in its own closure.
+        (|| {
         let mut b = BufferScreen::default();
         run(&mut b, 0, 260, true); // fully in at ~250
         let full = b.full_since.unwrap();
@@ -274,20 +277,21 @@ mod tests {
         run(&mut b, full + 600, full + 600 + 420, false);
         assert_eq!(b.opacity(), 0.0, "gone after the 400 ms fade");
         assert!(!b.is_active());
-    }
-
-    #[test]
-    fn a_very_short_wait_never_shows_a_half_faded_flash_that_sticks() {
+    })();
+        (|| {
         let mut b = BufferScreen::default();
         run(&mut b, 0, 100, true); // only 100 ms in: partly faded in
         let mid = b.opacity();
         assert!(mid > 0.0 && mid < 1.0);
         run(&mut b, 116, 900, false);
         assert_eq!(b.opacity(), 0.0, "it fades back out, nothing stays on screen");
+    })();
     }
 
     #[test]
-    fn the_fade_out_takes_400_ms() {
+    fn the_fade_out_takes_400_ms_and_audio_goes_down_with_the_picture_and_comes_back() {
+        // Merged from `the_fade_out_takes_400_ms` and `audio_goes_down_with_the_picture_and_comes_back`; each runs in its own closure.
+        (|| {
         let mut b = BufferScreen::default();
         run(&mut b, 0, 1500, true);
         assert_eq!(b.opacity(), 1.0);
@@ -297,20 +301,21 @@ mod tests {
         assert!(o > 0.1 && o < 0.9, "partway out at ~200 ms: {o}");
         run(&mut b, 1716, 1950, false);
         assert_eq!(b.opacity(), 0.0);
-    }
-
-    #[test]
-    fn audio_goes_down_with_the_picture_and_comes_back() {
+    })();
+        (|| {
         let mut b = BufferScreen::default();
         assert_eq!(b.audio_gain(), 1.0);
         run(&mut b, 0, 400, true);
         assert_eq!(b.audio_gain(), 0.0);
         run(&mut b, 416, 2000, false);
         assert_eq!(b.audio_gain(), 1.0);
+    })();
     }
 
     #[test]
-    fn the_countdown_runs_from_the_start_of_the_wait_and_gives_up_once_at_12_s() {
+    fn the_countdown_runs_from_the_start_of_the_wait_and_gives_up_once_at_12_s_and_ok_restarts_the_countdown() {
+        // Merged from `the_countdown_runs_from_the_start_of_the_wait_and_gives_up_once_at_12_s` and `ok_restarts_the_countdown`; each runs in its own closure.
+        (|| {
         let mut b = BufferScreen::default();
         b.update(1000, true, Step::ReachingSource);
         assert_eq!(b.countdown_secs(1000), Some(12));
@@ -321,10 +326,8 @@ mod tests {
         b.update(13_000, true, Step::ReachingSource);
         assert!(b.take_timeout(13_000));
         assert!(!b.take_timeout(13_500), "fires once per wait");
-    }
-
-    #[test]
-    fn ok_restarts_the_countdown() {
+    })();
+        (|| {
         let mut b = BufferScreen::default();
         b.update(0, true, Step::ReachingSource);
         b.update(9000, true, Step::ReachingSource);
@@ -334,10 +337,13 @@ mod tests {
         assert!(!b.take_timeout(20_000), "11 s since the retry");
         b.update(21_100, true, Step::ReachingSource);
         assert!(b.take_timeout(21_100));
+    })();
     }
 
     #[test]
-    fn flapping_does_not_postpone_the_give_up() {
+    fn flapping_does_not_postpone_the_give_up_and_a_new_wait_after_the_screen_left_gets_a_fresh_countdown() {
+        // Merged from `flapping_does_not_postpone_the_give_up` and `a_new_wait_after_the_screen_left_gets_a_fresh_countdown`; each runs in its own closure.
+        (|| {
         let mut b = BufferScreen::default();
         run(&mut b, 0, 5000, true);
         // a brief recovery (shorter than the hold) and the wait comes back; the screen never fully left
@@ -347,20 +353,21 @@ mod tests {
         assert!(!b.take_timeout(11_990));
         b.update(12_000, true, Step::CapturingBuffer);
         assert!(b.take_timeout(12_000), "still counted from the first moment");
-    }
-
-    #[test]
-    fn a_new_wait_after_the_screen_left_gets_a_fresh_countdown() {
+    })();
+        (|| {
         let mut b = BufferScreen::default();
         run(&mut b, 0, 3000, true);
         run(&mut b, 3016, 6000, false);
         assert!(!b.is_active());
         b.update(20_000, true, Step::CapturingBuffer);
         assert_eq!(b.countdown_secs(20_000), Some(12));
+    })();
     }
 
     #[test]
-    fn cancel_fades_out_and_does_not_time_out() {
+    fn cancel_fades_out_and_does_not_time_out_and_steps_follow_what_the_player_has_done() {
+        // Merged from `cancel_fades_out_and_does_not_time_out` and `steps_follow_what_the_player_has_done`; each runs in its own closure.
+        (|| {
         let mut b = BufferScreen::default();
         run(&mut b, 0, 1000, true);
         b.cancel();
@@ -372,10 +379,8 @@ mod tests {
         run(&mut b, 1716, 1800, false);
         run(&mut b, 1816, 2000, true);
         assert!(b.waiting() && b.is_active(), "a later wait is a new episode");
-    }
-
-    #[test]
-    fn steps_follow_what_the_player_has_done() {
+    })();
+        (|| {
         let none = Signals::default();
         assert_eq!(pick_step(&none), Step::ReachingSource);
         assert_eq!(pick_step(&Signals { prerolled: true, ..none }), Step::CapturingBuffer);
@@ -383,24 +388,26 @@ mod tests {
         assert_eq!(pick_step(&Signals { prerolled: true, started: true, stalled: true, ..none }), Step::CapturingBuffer, "a stall mid-playback refills the buffer");
         assert_eq!(pick_step(&Signals { prerolled: true, started: true, reconnect: Some((2, 4)), ..none }), Step::Reconnecting);
         assert_eq!(pick_step(&Signals { reconnect: Some((1, 4)), ..none }), Step::Reconnecting);
+    })();
     }
 
     #[test]
-    fn the_names_are_the_requested_ones_without_numbers() {
+    fn the_names_are_the_requested_ones_without_numbers_and_the_detail_lines_say_what_is_happening() {
+        // Merged from `the_names_are_the_requested_ones_without_numbers` and `the_detail_lines_say_what_is_happening`; each runs in its own closure.
+        (|| {
         for s in [Step::ReachingSource, Step::CapturingBuffer, Step::StartingPlayback, Step::Reconnecting] {
             assert!(!s.label().chars().any(|c| c.is_ascii_digit()), "{}", s.label());
         }
         assert_eq!(Step::ReachingSource.label(), "Reaching Source");
         assert_eq!(Step::CapturingBuffer.label(), "Capturing Buffer");
         assert_eq!(Step::StartingPlayback.label(), "Starting Playback");
-    }
-
-    #[test]
-    fn the_detail_lines_say_what_is_happening() {
+    })();
+        (|| {
         assert_eq!(detail(Step::ReachingSource, "172.20.0.2", None, None, None), "Contacting 172.20.0.2");
         assert_eq!(detail(Step::ReachingSource, "", None, None, None), "Contacting the source");
         assert_eq!(detail(Step::CapturingBuffer, "", Some(6.0), Some(20), None), "Filling the buffer: 6 of 20 seconds");
         assert_eq!(detail(Step::Reconnecting, "", None, None, Some((2, 4))), "The connection dropped: attempt 2 of 4");
+    })();
     }
 
     #[test]

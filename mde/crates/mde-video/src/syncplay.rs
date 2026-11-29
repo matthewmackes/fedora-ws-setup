@@ -169,15 +169,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn groups_parse() {
+    fn groups_parse_and_socket_messages_become_actions() {
+        // Merged from `groups_parse` and `socket_messages_become_actions`; each runs in its own closure.
+        (|| {
         let v = json!([{"GroupId":"g1","GroupName":"Movie night","Participants":["ann","bob"],"State":"Idle"},{"GroupName":"no id"}]);
         let g = parse_groups(&v);
         assert_eq!(g, vec![Group { id: "g1".into(), name: "Movie night".into(), members: vec!["ann".into(), "bob".into()] }]);
         assert!(parse_groups(&json!({})).is_empty());
-    }
-
-    #[test]
-    fn socket_messages_become_actions() {
+    })();
+        (|| {
         let play = json!({"MessageType":"Play","Data":{"PlayCommand":"PlayNow","ItemIds":["abc"],"StartPositionTicks":300000000}});
         assert_eq!(route(&play), Some(Action::PlayItem { item_id: "abc".into(), start_secs: 30.0 }));
         assert_eq!(route(&json!({"MessageType":"Play","Data":{"PlayCommand":"PlayNext","ItemIds":["abc"]}})), None, "queue-only plays are ignored");
@@ -188,10 +188,13 @@ mod tests {
         assert_eq!(route(&json!({"MessageType":"Playstate","Data":{"Command":"NextTrack"}})), None);
         assert_eq!(route(&json!({"MessageType":"KeepAlive"})), None);
         assert_eq!(route(&json!({"Data":{}})), None);
+    })();
     }
 
     #[test]
-    fn syncplay_commands_and_group_updates_become_actions() {
+    fn syncplay_commands_and_group_updates_become_actions_and_drift_is_nudged_when_small_and_jumped_when_large() {
+        // Merged from `syncplay_commands_and_group_updates_become_actions` and `drift_is_nudged_when_small_and_jumped_when_large`; each runs in its own closure.
+        (|| {
         let un = json!({"MessageType":"SyncPlayCommand","Data":{"Command":"Unpause","When":"2026-12-01T20:00:05.500Z","PositionTicks":100000000,"GroupId":"g"}});
         match route(&un) {
             Some(Action::GroupUnpause { position, at }) => {
@@ -206,15 +209,14 @@ mod tests {
         assert_eq!(route(&q), Some(Action::GroupPlay { item_id: "b".into(), playlist_item_id: "pl-b".into(), position: 2.0, playing: true }));
         assert_eq!(route(&json!({"MessageType":"SyncPlayGroupUpdate","Data":{"Type":"GroupJoined","Data":{"GroupName":"Night"}}})), Some(Action::GroupJoined { name: "Night".into() }));
         assert_eq!(route(&json!({"MessageType":"SyncPlayGroupUpdate","Data":{"Type":"NotInGroup"}})), Some(Action::GroupLeft));
-    }
-
-    #[test]
-    fn drift_is_nudged_when_small_and_jumped_when_large() {
+    })();
+        (|| {
         assert_eq!(correction(0.05, 100.0), Correction::None);
         assert_eq!(correction(-0.4, 100.0), Correction::Rate(1.05), "behind: speed up");
         assert_eq!(correction(0.4, 100.0), Correction::Rate(0.95), "ahead: slow down");
         assert_eq!(correction(2.5, 100.0), Correction::Seek(100.0));
         assert_eq!(correction(-30.0, 55.0), Correction::Seek(55.0));
+    })();
     }
 
     #[test]

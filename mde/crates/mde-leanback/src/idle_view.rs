@@ -113,7 +113,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn prompt_counts_down_then_hides() {
+    fn prompt_counts_down_then_hides_and_screensaver_shows_and_hides() {
+        // Merged from `prompt_counts_down_then_hides` and `screensaver_shows_and_hides`; each runs in its own closure.
+        (|| {
         let _ = crate::view::on_gtk(|| {
             let v = StillWatchingView::new();
             assert!(v.render(StillWatchingResult::Waiting { seconds_left: 42 }));
@@ -121,10 +123,8 @@ mod tests {
             assert!(!v.render(StillWatchingResult::TimedOut));
             assert!(!v.widget().is_visible());
         });
-    }
-
-    #[test]
-    fn screensaver_shows_and_hides() {
+    })();
+        (|| {
         let _ = crate::view::on_gtk(|| {
             let s = Screensaver::new();
             s.show(None, "21:05");
@@ -132,5 +132,6 @@ mod tests {
             s.hide();
             assert!(!s.widget().is_visible());
         });
+    })();
     }
 }

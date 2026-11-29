@@ -120,24 +120,27 @@ mod tests {
     const NOW: i64 = 1_800_000_000;
 
     #[test]
-    fn watching_scifi_recommends_scifi() {
+    fn watching_scifi_recommends_scifi_and_seen_and_played_items_are_never_recommended() {
+        // Merged from `watching_scifi_recommends_scifi` and `seen_and_played_items_are_never_recommended`; each runs in its own closure.
+        (|| {
         let t = Taste::build(&[ev(it("a", &["Sci-Fi"], 2010), Signal::Completed, NOW), ev(it("b", &["Sci-Fi", "Action"], 2012), Signal::Completed, NOW)], NOW);
         let rec = t.recommend(&[it("rom", &["Romance"], 2011), it("sf", &["Sci-Fi"], 2013), it("war", &["War"], 2011)], 3);
         assert_eq!(rec[0].id, "sf");
-    }
-
-    #[test]
-    fn seen_and_played_items_are_never_recommended() {
+    })();
+        (|| {
         let seen = it("a", &["Sci-Fi"], 2010);
         let t = Taste::build(&[ev(seen.clone(), Signal::Completed, NOW)], NOW);
         let mut watched = it("w", &["Sci-Fi"], 2010);
         watched.played = true;
         let rec = t.recommend(&[seen, watched, it("new", &["Sci-Fi"], 2010)], 10);
         assert_eq!(rec.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(), vec!["new"]);
+    })();
     }
 
     #[test]
-    fn favourites_outweigh_completions_and_abandoning_hurts() {
+    fn favourites_outweigh_completions_and_abandoning_hurts_and_old_signals_fade() {
+        // Merged from `favourites_outweigh_completions_and_abandoning_hurts` and `old_signals_fade`; each runs in its own closure.
+        (|| {
         let t = Taste::build(&[
             ev(it("f", &["Comedy"], 2000), Signal::Favourited, NOW),
             ev(it("c", &["Drama"], 2000), Signal::Completed, NOW),
@@ -145,14 +148,13 @@ mod tests {
         ], NOW);
         assert!(t.score(&it("n1", &["Comedy"], 2000)) > t.score(&it("n2", &["Drama"], 2000)));
         assert!(t.score(&it("n3", &["Horror"], 2000)) < 0.0, "abandoned genre scores negative");
-    }
-
-    #[test]
-    fn old_signals_fade() {
+    })();
+        (|| {
         let old = NOW - 400 * 86_400;
         let t = Taste::build(&[ev(it("old", &["Western"], 1970), Signal::Completed, old), ev(it("new", &["Sci-Fi"], 2020), Signal::Completed, NOW)], NOW);
         assert!(t.score(&it("a", &["Sci-Fi"], 2020)) > 5.0 * t.score(&it("b", &["Western"], 1970)).abs());
         assert!((decay(60 * 86_400) - 0.5).abs() < 1e-9, "half-life");
+    })();
     }
 
     #[test]

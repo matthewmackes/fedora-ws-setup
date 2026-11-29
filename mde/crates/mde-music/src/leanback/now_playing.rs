@@ -313,14 +313,16 @@ mod tests {
     }
 
     #[test]
-    fn channel_keys_and_next_previous_skip_tracks() {
+    fn channel_keys_and_next_previous_skip_tracks_and_ok__and_seeking_accelerates_and_updates_the_position_and_s() {
+        // Merged from `channel_keys_and_next_previous_skip_tracks_and_ok_pauses_and_play_pause_follow_the_state` and `seeking_accelerates_and_updates_the_position_and_seeking_never_leaves_the_track`; each runs in its own closure.
+        (|| {
+        // Merged from `channel_keys_and_next_previous_skip_tracks` and `ok_pauses_and_play_pause_follow_the_state`; each runs in its own closure.
+        (|| {
         let (mut h, _) = np(10, 2);
         h.run("ChannelUp ChannelDown Next Previous");
         assert_eq!(h.effects, vec![Effect::Step(1), Effect::Step(-1), Effect::Step(1), Effect::Step(-1)]);
-    }
-
-    #[test]
-    fn ok_pauses_and_play_pause_follow_the_state() {
+    })();
+        (|| {
         let (mut h, s) = np(10, 2);
         h.run("Ok");
         assert!(h.took(&Effect::TogglePause));
@@ -335,10 +337,11 @@ mod tests {
         h.effects.clear();
         h.run("Pause Play PlayPause");
         assert_eq!(h.effects, vec![Effect::TogglePause, Effect::TogglePause]);
-    }
-
-    #[test]
-    fn seeking_accelerates_and_updates_the_position() {
+    })();
+    })();
+        (|| {
+        // Merged from `seeking_accelerates_and_updates_the_position` and `seeking_never_leaves_the_track`; each runs in its own closure.
+        (|| {
         let (mut h, s) = np(10, 2);
         h.press(&[Action::Right, Action::Right, Action::Right]);
         let seeks: Vec<i64> = h.effects.iter().filter_map(|e| if let Effect::Seek { seconds } = e { Some(*seconds) } else { None }).collect();
@@ -347,10 +350,8 @@ mod tests {
         h.wait(3000).run("Left");
         assert!(h.took(&Effect::Seek { seconds: -10 }), "a pause resets to 10 s");
         assert!(h.effects.iter().any(|e| matches!(e, Effect::Osd(OsdModel::Seek { .. }))));
-    }
-
-    #[test]
-    fn seeking_never_leaves_the_track() {
+    })();
+        (|| {
         let (mut h, s) = np(3, 0);
         for _ in 0..8 {
             h.press(&[Action::Right]);
@@ -360,10 +361,16 @@ mod tests {
             h.press(&[Action::Left]);
         }
         assert_eq!(s.borrow().snapshot().position_secs, 0);
+    })();
+    })();
     }
 
     #[test]
-    fn up_next_and_queue_peek() {
+    fn up_next_and_queue_peek_and_down_enters_the_queue_o_and_the_peek_window_scrolls_with_the_cursor_and_digits() {
+        // Merged from `up_next_and_queue_peek_and_down_enters_the_queue_ok_plays_there_and_up_returns` and `the_peek_window_scrolls_with_the_cursor_and_digits_jump_to_queue_item_n`; each runs in its own closure.
+        (|| {
+        // Merged from `up_next_and_queue_peek` and `down_enters_the_queue_ok_plays_there_and_up_returns`; each runs in its own closure.
+        (|| {
         let (_, s) = np(10, 2);
         let s = s.borrow();
         assert_eq!(s.up_next().unwrap().title, "Song 3");
@@ -372,10 +379,8 @@ mod tests {
         let (_, last) = np(3, 2);
         assert!(last.borrow().up_next().is_none());
         assert!(last.borrow().queue_peek().is_empty());
-    }
-
-    #[test]
-    fn down_enters_the_queue_ok_plays_there_and_up_returns() {
+    })();
+        (|| {
         let (mut h, s) = np(10, 2);
         h.run("Down Down Ok");
         assert_eq!(s.borrow().zone(), Zone::Queue);
@@ -385,10 +390,11 @@ mod tests {
         h.effects.clear();
         h.run("Ok");
         assert_eq!(h.effects, vec![Effect::TogglePause], "back on the transport OK pauses");
-    }
-
-    #[test]
-    fn the_peek_window_scrolls_with_the_cursor() {
+    })();
+    })();
+        (|| {
+        // Merged from `the_peek_window_scrolls_with_the_cursor` and `digits_jump_to_queue_item_n`; each runs in its own closure.
+        (|| {
         let (mut h, s) = np(20, 0);
         for _ in 0..8 {
             h.run("Down");
@@ -397,10 +403,8 @@ mod tests {
         let p: Vec<usize> = s.queue_peek().iter().map(|(i, _)| *i).collect();
         assert_eq!(s.queue_cursor(), 8);
         assert!(p.contains(&8) && p.len() == PEEK, "{p:?}");
-    }
-
-    #[test]
-    fn digits_jump_to_queue_item_n() {
+    })();
+        (|| {
         let (mut h, s) = np(12, 0);
         h.run("Digit4");
         assert_eq!(s.borrow().queue_cursor(), 3);
@@ -411,10 +415,16 @@ mod tests {
         let (mut h, _) = np(2, 0);
         h.run("Digit7");
         assert!(h.took(&Effect::Toast("No track 7".into())));
+    })();
+    })();
     }
 
     #[test]
-    fn lyrics_follow_the_position_and_ignore_stale_results() {
+    fn lyrics_follow_the_position_and_ignore_stale_result_and_plain_lyrics_follow_by_estimate_and_say_so_and_inf() {
+        // Merged from `lyrics_follow_the_position_and_ignore_stale_result_and_missing_lyrics_are_remembered_so_they_are_not_refe` and `plain_lyrics_follow_by_estimate_and_say_so_and_info_shows_the_bar_then_opens_options_and_menu_and_ok_long_too`; each runs in its own closure.
+        (|| {
+        // Merged from `lyrics_follow_the_position_and_ignore_stale_results` and `missing_lyrics_are_remembered_so_they_are_not_refetched`; each runs in its own closure.
+        (|| {
         let (_, s) = np(5, 1);
         let mut s = s.borrow_mut();
         assert_eq!(s.needs_lyrics(), Some("t1"));
@@ -432,19 +442,18 @@ mod tests {
         assert!(s.lyric_lines(1, 1).is_empty());
         s.set_snapshot(snap(5, 2));
         assert!(s.lyrics().is_empty(), "a new track clears the lyrics");
-    }
-
-    #[test]
-    fn missing_lyrics_are_remembered_so_they_are_not_refetched() {
+    })();
+        (|| {
         let (_, s) = np(5, 0);
         let mut s = s.borrow_mut();
         s.set_lyrics("t0", None);
         assert_eq!(s.needs_lyrics(), None);
         assert!(s.lyric_lines(2, 2).is_empty());
-    }
-
-    #[test]
-    fn plain_lyrics_follow_by_estimate_and_say_so() {
+    })();
+    })();
+        (|| {
+        // Merged from `plain_lyrics_follow_by_estimate_and_say_so` and `info_shows_the_bar_then_opens_options_and_menu_and_ok_long_too`; each runs in its own closure.
+        (|| {
         let (_, s) = np(5, 0);
         let mut s = s.borrow_mut();
         s.set_lyrics("t0", Some("aaaa aaaa\nbbbb bbbb\ncccc cccc\ndddd dddd"));
@@ -455,39 +464,44 @@ mod tests {
         assert_eq!(s.lyric_lines(0, 0)[0].text, "dddd dddd");
         s.set_lyrics("t0", Some("[00:10.00]x"));
         assert!(!s.lyrics_estimated());
-    }
-
-    #[test]
-    fn info_shows_the_bar_then_opens_options_and_menu_and_ok_long_too() {
+    })();
+        (|| {
         let (mut h, _) = np(5, 0);
         h.run("Info");
         assert!(matches!(h.effects.last(), Some(Effect::Osd(OsdModel::Info(b))) if b.title == "Song 0" && b.next.as_deref().unwrap().contains("Song 1")));
         h.effects.clear();
         h.run("Info Menu OkLong");
         assert_eq!(h.effects, vec![Effect::OpenOptions; 3]);
+    })();
+    })();
     }
 
     #[test]
-    fn volume_and_mute_work_here_too() {
+    fn volume_and_mute_work_here_too_and_back_goes_to_browse_and_blue_toggles_lyrics() {
+        // Merged from `volume_and_mute_work_here_too` and `back_goes_to_browse_and_blue_toggles_lyrics`; each runs in its own closure.
+        (|| {
         let (mut h, _) = np(5, 0);
         h.run("VolumeUp VolumeDown Mute");
         assert_eq!(h.effects, vec![Effect::VolumeStep(1), Effect::VolumeStep(-1), Effect::VolumeMute]);
-    }
-
-    #[test]
-    fn back_goes_to_browse_and_blue_toggles_lyrics() {
+    })();
+        (|| {
         let (mut h, s) = np(5, 0);
         h.run("Blue");
         assert!(!s.borrow().lyrics_visible());
         assert_eq!(s.borrow().legend().blue.as_deref(), Some("Show lyrics"));
         h.run("Back");
         assert_eq!(h.route(), Route::MusicHome);
+    })();
     }
 
     // ---- R2 / R3 ----
 
     #[test]
-    fn r2_every_colour_action_is_also_in_the_options_panel() {
+    fn r2_every_colour_action_is_also_in_the_options_pane_and_an_empty_queue_is_safe() {
+        // Merged from `r2_every_colour_action_is_also_in_the_options_panel_and_r3_nothing_is_unreachable_while_playing` and `an_empty_queue_is_safe`; each runs in its own closure.
+        (|| {
+        // Merged from `r2_every_colour_action_is_also_in_the_options_panel` and `r3_nothing_is_unreachable_while_playing`; each runs in its own closure.
+        (|| {
         let (_, s) = np(5, 0);
         let s = s.borrow();
         let lg = s.legend();
@@ -495,10 +509,8 @@ mod tests {
         for label in [&lg.red, &lg.green, &lg.yellow, &lg.blue].into_iter().flatten() {
             assert!(opts.iter().any(|o| &o.label == label), "{label}");
         }
-    }
-
-    #[test]
-    fn r3_nothing_is_unreachable_while_playing() {
+    })();
+        (|| {
         // Options reachable three ways, skipping with the arrow route too, and Back always leaves.
         let (mut h, _) = np(6, 1);
         for k in ["Menu", "OkLong", "Info Info"] {
@@ -513,13 +525,13 @@ mod tests {
         assert_eq!(h.route(), Route::MusicHome);
         h.run("Back Back");
         assert!(h.took(&Effect::LeaveLeanBack));
-    }
-
-    #[test]
-    fn an_empty_queue_is_safe() {
+    })();
+    })();
+        (|| {
         let s = Rc::new(RefCell::new(NowPlaying::new()));
         let mut h = Harness::new(Box::new(super::super::Shared(s.clone())));
         h.run("Down Up Ok Left Right Digit3 Info Blue Red");
         assert!(s.borrow().queue_peek().is_empty());
+    })();
     }
 }

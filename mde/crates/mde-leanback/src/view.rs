@@ -172,7 +172,11 @@ mod tests {
 
     /// The CSS must parse cleanly in real GTK (a bad rule is only reported at load time).
     #[test]
-    fn the_theme_css_parses_without_errors() {
+    fn the_theme_css_parses_without_errors_and_the_shared_gtk_key_map_and_the_legend_bar_shows_only_used_keys() {
+        // Merged from `the_theme_css_parses_without_errors_and_the_shared_gtk_key_map` and `the_legend_bar_shows_only_used_keys`; each runs in its own closure.
+        (|| {
+        // Merged from `the_theme_css_parses_without_errors` and `the_shared_gtk_key_map`; each runs in its own closure.
+        (|| {
         let _ = on_gtk(|| {
             for (w, h) in [(1920, 1080), (3840, 2160), (1366, 768)] {
                 let errors: Rc<RefCell<Vec<String>>> = Rc::default();
@@ -183,10 +187,8 @@ mod tests {
                 assert!(errors.borrow().is_empty(), "{w}x{h}: {:?}", errors.borrow());
             }
         });
-    }
-
-    #[test]
-    fn the_shared_gtk_key_map() {
+    })();
+        (|| {
         use crate::Action as A;
         use gtk::gdk::Key as K;
         assert_eq!(key_to_action(K::l, true, false), Some(A::ToggleLeanBack));
@@ -198,10 +200,9 @@ mod tests {
         assert_eq!(key_to_action(K::Home, false, true), None, "Home edits text in a text field");
         assert_eq!(key_to_action(K::HomePage, false, true), Some(A::ToggleLeanBack), "the remote's Home always toggles");
         assert_eq!(key_to_action(K::q, false, false), None);
-    }
-
-    #[test]
-    fn the_legend_bar_shows_only_used_keys() {
+    })();
+    })();
+        (|| {
         let _ = on_gtk(|| {
             let bar = LegendBar::new();
             bar.set(&Legend { red: Some("Guide".into()), blue: Some("Settings".into()), ..Default::default() });
@@ -210,6 +211,7 @@ mod tests {
             bar.set(&Legend::default());
             assert!(!bar.widget().is_visible(), "no legend, no bar");
         });
+    })();
     }
 
     /// When a display is configured the GTK tests must actually run, not silently skip.

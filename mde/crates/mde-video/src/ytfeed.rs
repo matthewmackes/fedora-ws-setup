@@ -203,7 +203,9 @@ mod tests {
 </feed>"#;
 
     #[test]
-    fn parses_entries_decodes_entities_and_drops_incomplete_ones() {
+    fn parses_entries_decodes_entities_and_drops_incomplete_ones_and_merge_sorts_newest_first_dedupes_and_caps() {
+        // Merged from `parses_entries_decodes_entities_and_drops_incomplete_ones` and `merge_sorts_newest_first_dedupes_and_caps`; each runs in its own closure.
+        (|| {
         let e = parse_rss(RSS);
         assert_eq!(e.len(), 2, "an empty id and a missing date are dropped");
         assert_eq!(e[0].video_id, "AAA");
@@ -213,30 +215,30 @@ mod tests {
         assert_eq!(e[1].views, None, "views are optional");
         assert!(e[0].published > e[1].published);
         assert!(parse_rss("junk").is_empty() && parse_rss("").is_empty());
-    }
-
-    #[test]
-    fn merge_sorts_newest_first_dedupes_and_caps() {
+    })();
+        (|| {
         let mk = |id: &str, t: i64| Entry { video_id: id.into(), title: id.into(), channel: "c".into(), channel_id: "u".into(), published: t, views: None };
         let m = merge(vec![mk("a", 10), mk("b", 30), mk("a", 10), mk("c", 20), mk("d", 5)], 3);
         assert_eq!(m.iter().map(|e| e.video_id.as_str()).collect::<Vec<_>>(), vec!["b", "c", "a"], "newest first, one per video, capped at 3");
         assert!(merge(vec![], 5).is_empty());
+    })();
     }
 
     #[test]
-    fn items_carry_channel_date_and_watched_state() {
+    fn items_carry_channel_date_and_watched_state_and_urls_encode_the_channel_id() {
+        // Merged from `items_carry_channel_date_and_watched_state` and `urls_encode_the_channel_id`; each runs in its own closure.
+        (|| {
         let e = parse_rss(RSS);
         let watched: HashSet<String> = ["BBB".to_string()].into();
         let items = to_items(&e, &watched);
         assert_eq!((items[0].id.as_str(), items[0].kind, items[0].played, items[1].played), ("yt:AAA", ItemKind::YouTube, false, true));
         assert_eq!(items[0].overview, "Blender & Co");
         assert!(items[0].added > 1_700_000_000);
-    }
-
-    #[test]
-    fn urls_encode_the_channel_id() {
+    })();
+        (|| {
         assert_eq!(rss_url("UC123"), "https://www.youtube.com/feeds/videos.xml?channel_id=UC123");
         assert!(!rss_url("a&b").contains("a&b"), "a hostile id cannot add parameters");
+    })();
     }
 
     #[test]

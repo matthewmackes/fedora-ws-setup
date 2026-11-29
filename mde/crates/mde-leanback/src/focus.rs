@@ -229,7 +229,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn moves_through_a_grid() {
+    fn moves_through_a_grid_and_edges_stop_without_wrap_and_rows_wrap_when_asked_and_ragged_last_row_goes_to_t() {
+        // Merged from `moves_through_a_grid_and_edges_stop_without_wrap` and `rows_wrap_when_asked_and_ragged_last_row_goes_to_the_nearest_tile`; each runs in its own closure.
+        (|| {
+        // Merged from `moves_through_a_grid` and `edges_stop_without_wrap`; each runs in its own closure.
+        (|| {
         let mut g = grid(&[3, 3], 100, 150, 10);
         assert_eq!(g.focused(), Some(0));
         assert!(g.move_focus(Dir::Right));
@@ -239,20 +243,19 @@ mod tests {
         assert!(g.move_focus(Dir::Left));
         assert!(g.move_focus(Dir::Up));
         assert_eq!(g.focused(), Some(0));
-    }
-
-    #[test]
-    fn edges_stop_without_wrap() {
+    })();
+        (|| {
         let mut g = grid(&[3], 100, 150, 10);
         assert!(!g.move_focus(Dir::Left));
         assert!(!g.move_focus(Dir::Up));
         g.set_focus(2);
         assert!(!g.move_focus(Dir::Right));
         assert_eq!(g.focused(), Some(2));
-    }
-
-    #[test]
-    fn rows_wrap_when_asked() {
+    })();
+    })();
+        (|| {
+        // Merged from `rows_wrap_when_asked` and `ragged_last_row_goes_to_the_nearest_tile`; each runs in its own closure.
+        (|| {
         let mut g = grid(&[4], 100, 150, 10);
         g.wrap_h = true;
         g.set_focus(3);
@@ -260,20 +263,24 @@ mod tests {
         assert_eq!(g.focused(), Some(0));
         assert!(g.move_focus(Dir::Left));
         assert_eq!(g.focused(), Some(3));
-    }
-
-    #[test]
-    fn ragged_last_row_goes_to_the_nearest_tile() {
+    })();
+        (|| {
         // Row 0 has 4 tiles, row 1 has 2. From the far-right top tile, Down lands on the last tile
         // that exists below, not nowhere.
         let mut g = grid(&[4, 2], 100, 150, 10);
         g.set_focus(3);
         assert!(g.move_focus(Dir::Down), "something exists below");
         assert_eq!(g.focused(), Some(5));
+    })();
+    })();
     }
 
     #[test]
-    fn menu_and_rows_layout_is_fully_reachable() {
+    fn menu_and_rows_layout_is_fully_reachable_and_a_floa_and_empty_graph_never_panics() {
+        // Merged from `menu_and_rows_layout_is_fully_reachable_and_a_floating_node_is_reported_unreachable_only_if_it_really_is` and `empty_graph_never_panics`; each runs in its own closure.
+        (|| {
+        // Merged from `menu_and_rows_layout_is_fully_reachable` and `a_floating_node_is_reported_unreachable_only_if_it_really_is`; each runs in its own closure.
+        (|| {
         // A left menu column (ids 100..104) beside three widget rows (ids 0..): the Estuary shape.
         let mut g = grid(&[5, 5, 5], 200, 300, 20);
         for i in 0..5 {
@@ -286,21 +293,19 @@ mod tests {
         g.set_focus(0);
         assert!(g.move_focus(Dir::Left));
         assert!(g.focused().unwrap() >= 100);
-    }
-
-    #[test]
-    fn a_floating_node_is_reported_unreachable_only_if_it_really_is() {
+    })();
+        (|| {
         let mut g = grid(&[2], 100, 150, 10);
         // Far diagonal node: still reachable by chaining moves because it is "ahead" of something.
         g.add(50, Rect::new(5000, 5000, 100, 100));
         assert!(g.unreachable_from(0).is_empty());
-    }
-
-    #[test]
-    fn empty_graph_never_panics() {
+    })();
+    })();
+        (|| {
         let mut g = FocusGraph::new();
         assert!(!g.move_focus(Dir::Down));
         assert_eq!(g.focused(), None);
         assert!(!g.set_focus(3));
+    })();
     }
 }

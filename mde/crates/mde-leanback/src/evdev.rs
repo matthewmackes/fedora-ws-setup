@@ -204,33 +204,34 @@ I: Bus=0000\nN: Name=\"vc4-hdmi CEC\"\nH: Handlers=kbd event11\n";
     }
 
     #[test]
-    fn decodes_a_kernel_event() {
+    fn decodes_a_kernel_event_and_remote_keys_become_down_and_the_remap_file_applies_to_remotes_and_gamepad_butt() {
+        // Merged from `decodes_a_kernel_event_and_remote_keys_become_down_repeat_up_edges` and `the_remap_file_applies_to_remotes_and_gamepad_buttons_and_hat`; each runs in its own closure.
+        (|| {
+        // Merged from `decodes_a_kernel_event` and `remote_keys_become_down_repeat_up_edges`; each runs in its own closure.
+        (|| {
         let mut b = [0u8; 24];
         b[16..18].copy_from_slice(&1u16.to_le_bytes());
         b[18..20].copy_from_slice(&402u16.to_le_bytes());
         b[20..24].copy_from_slice(&1i32.to_le_bytes());
         assert_eq!(decode(&b), ev(1, 402, 1));
-    }
-
-    #[test]
-    fn remote_keys_become_down_repeat_up_edges() {
+    })();
+        (|| {
         let mut t = Translator::new(DeviceKind::Remote, KeyMap::default());
         assert_eq!(t.translate(ev(EV_KEY, 402, 1)), vec![Edge { action: Action::ChannelUp, down: true, repeat: false }]);
         assert_eq!(t.translate(ev(EV_KEY, 108, 2)), vec![Edge { action: Action::Down, down: true, repeat: true }]);
         assert_eq!(t.translate(ev(EV_KEY, 28, 0)), vec![Edge { action: Action::Ok, down: false, repeat: false }]);
         assert!(t.translate(ev(EV_KEY, 30, 1)).is_empty(), "letters are not remote keys");
         assert!(t.translate(ev(0, 0, 0)).is_empty(), "sync events are ignored");
-    }
-
-    #[test]
-    fn the_remap_file_applies_to_remotes() {
+    })();
+    })();
+        (|| {
+        // Merged from `the_remap_file_applies_to_remotes` and `gamepad_buttons_and_hat`; each runs in its own closure.
+        (|| {
         let km = KeyMap::from_json(r#"{"402":"Next"}"#).unwrap();
         let mut t = Translator::new(DeviceKind::Remote, km);
         assert_eq!(t.translate(ev(EV_KEY, 402, 1))[0].action, Action::Next);
-    }
-
-    #[test]
-    fn gamepad_buttons_and_hat() {
+    })();
+        (|| {
         let mut t = Translator::new(DeviceKind::Gamepad, KeyMap::default());
         assert_eq!(t.translate(ev(EV_KEY, 0x130, 1))[0].action, Action::Ok);
         assert_eq!(t.translate(ev(EV_KEY, 0x137, 1))[0].action, Action::ChannelUp);
@@ -243,6 +244,8 @@ I: Bus=0000\nN: Name=\"vc4-hdmi CEC\"\nH: Handlers=kbd event11\n";
         assert_eq!(e.len(), 2);
         assert_eq!((e[0].action, e[0].down), (Action::Up, false));
         assert_eq!((e[1].action, e[1].down), (Action::Down, true));
+    })();
+    })();
     }
 
     #[test]

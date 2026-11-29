@@ -149,16 +149,16 @@ mod tests {
     }
 
     #[test]
-    fn the_bundled_water_loads_and_is_small() {
+    fn the_bundled_water_loads_and_is_small_and_the_four_requested_roads_are_bundled_and_run_where_they_should() {
+        // Merged from `the_bundled_water_loads_and_is_small` and `the_four_requested_roads_are_bundled_and_run_where_they_should`; each runs in its own closure.
+        (|| {
         let w = water();
         let names: Vec<&str> = w.lakes.iter().map(|l| l.name.as_str()).collect();
         assert!(names.contains(&"Lake Erie") && names.contains(&"Lake Ontario"));
         assert!(w.rivers.iter().any(|r| r.name == "Niagara River" && r.line.len() >= 3));
         assert!(WATER_JSON.len() < 20_000, "an offline map should stay tiny: {} bytes", WATER_JSON.len());
-    }
-
-    #[test]
-    fn the_four_requested_roads_are_bundled_and_run_where_they_should() {
+    })();
+        (|| {
         let r = roads();
         let names: Vec<&str> = r.iter().map(|x| x.name.as_str()).collect();
         for want in ["Transit Road", "Maple Road", "Sheridan Drive", "Niagara Falls Boulevard"] {
@@ -173,75 +173,82 @@ mod tests {
         assert!(lat_span(get("Niagara Falls Boulevard")) > 0.12, "Niagara Falls Boulevard runs toward the Falls");
         assert!(r.iter().all(|x| x.lines.iter().flatten().all(|p| LatLon::new(p[1], p[0]).is_some_and(super::super::geo::in_area))), "every point is inside the 50-mile area");
         assert!(ROADS_JSON.len() < 60_000, "still small: {} bytes", ROADS_JSON.len());
+    })();
     }
 
     #[test]
-    fn the_first_ring_is_the_default_view_and_home_can_widen_it() {
+    fn the_first_ring_is_the_default_view_and_home_can_wi_and_zooming_steps_through_the_three_levels_and_stops_a() {
+        // Merged from `the_first_ring_is_the_default_view_and_home_can_widen_it` and `zooming_steps_through_the_three_levels_and_stops_at_the_ends`; each runs in its own closure.
+        (|| {
         assert_eq!(zoom_for(None), 10.0, "zoomed to the first ring");
         assert_eq!(zoom_for(Some(6.0)), 10.0);
         assert_eq!(zoom_for(Some(9.0)), 25.0, "9 mi + margin does not fit the 10 mi view");
         assert_eq!(zoom_for(Some(20.0)), 25.0);
         assert_eq!(zoom_for(Some(30.0)), 50.0);
         assert_eq!(zoom_for(Some(80.0)), 50.0, "never wider than the whole area");
-    }
-
-    #[test]
-    fn zooming_steps_through_the_three_levels_and_stops_at_the_ends() {
+    })();
+        (|| {
         assert_eq!(zoom_step(10.0, true), 10.0);
         assert_eq!(zoom_step(10.0, false), 25.0);
         assert_eq!(zoom_step(25.0, false), 50.0);
         assert_eq!(zoom_step(50.0, false), 50.0);
         assert_eq!(zoom_step(50.0, true), 25.0);
+    })();
     }
 
     #[test]
-    fn the_map_side_grows_as_the_view_closes_in() {
+    fn the_map_side_grows_as_the_view_closes_in_and_road_labels_are_short() {
+        // Merged from `the_map_side_grows_as_the_view_closes_in` and `road_labels_are_short`; each runs in its own closure.
+        (|| {
         assert_eq!(side_for(700.0, 50.0), 700.0, "the whole area fits the short side");
         assert_eq!(side_for(700.0, 10.0), 3500.0, "the first ring fills it: five times larger");
-    }
-
-    #[test]
-    fn road_labels_are_short() {
+    })();
+        (|| {
         assert_eq!(road_label("Niagara Falls Boulevard"), "Niagara Falls Blvd");
         assert_eq!(road_label("Transit Road"), "Transit Rd");
         assert_eq!(road_label("Sheridan Drive"), "Sheridan Dr");
+    })();
     }
 
     #[test]
-    fn a_road_label_goes_at_the_point_nearest_the_viewer() {
+    fn a_road_label_goes_at_the_point_nearest_the_viewer_and_open_lake_is_water_and_inland_is_land() {
+        // Merged from `a_road_label_goes_at_the_point_nearest_the_viewer` and `open_lake_is_water_and_inland_is_land`; each runs in its own closure.
+        (|| {
         let r = roads();
         let transit = r.iter().find(|x| x.name == "Transit Road").unwrap();
         let near_south = nearest_point(transit, p(42.75, -78.70)).unwrap();
         let near_north = nearest_point(transit, p(43.30, -78.70)).unwrap();
         assert!(near_south.lat < near_north.lat, "the label follows where you look");
-    }
-
-    #[test]
-    fn open_lake_is_water_and_inland_is_land() {
+    })();
+        (|| {
         let w = water();
         assert!(is_water(&w, p(42.72, -79.25)), "open Lake Erie between Dunkirk and Fort Erie");
         assert!(!is_water(&w, p(42.55, -79.05)), "Hamburg shore is land");
         assert!(is_water(&w, p(43.45, -78.80)), "open Lake Ontario off Olcott");
         assert!(!is_water(&w, p(42.70, -78.60)), "East Aurora is land");
         assert!(!is_water(&w, p(43.17, -78.69)), "Lockport is land");
+    })();
     }
 
     #[test]
-    fn rings_are_ten_twenty_five_and_fifty_miles() {
+    fn rings_are_ten_twenty_five_and_fifty_miles_and_lake_erie_runs_along_the_south_west_of_the_map() {
+        // Merged from `rings_are_ten_twenty_five_and_fifty_miles` and `lake_erie_runs_along_the_south_west_of_the_map`; each runs in its own closure.
+        (|| {
         let r = ring_radii(1000.0);
         assert_eq!(r, [100.0, 250.0, 500.0]);
-    }
-
-    #[test]
-    fn lake_erie_runs_along_the_south_west_of_the_map() {
+    })();
+        (|| {
         let w = water();
         let erie = w.lakes.iter().find(|l| l.name == "Lake Erie").unwrap();
         let px = to_screen(&erie.ring, 800.0);
         assert!(px.iter().any(|(x, y)| *x < 400.0 && *y > 400.0), "water south-west of Buffalo");
+    })();
     }
 
     #[test]
-    fn the_radar_image_is_placed_by_the_same_projection() {
+    fn the_radar_image_is_placed_by_the_same_projection_and_pins_use_the_same_projection_as_the_outlines() {
+        // Merged from `the_radar_image_is_placed_by_the_same_projection` and `pins_use_the_same_projection_as_the_outlines`; each runs in its own closure.
+        (|| {
         let (x, y, w, h) = radar_rect(800.0);
         assert!(x < 0.0 && y < 0.0, "a little larger than the map on every side: {:?}", (x, y));
         assert!(x + w > 800.0 && y + h > 800.0);
@@ -249,12 +256,11 @@ mod tests {
         assert!((x + w / 2.0 - 400.0).abs() < 1.0 && (y + h / 2.0 - 400.0).abs() < 1.0);
         // About 5 % margin, from the bbox padding.
         assert!((w / 800.0 - 1.05).abs() < 0.02, "{}", w / 800.0);
-    }
-
-    #[test]
-    fn pins_use_the_same_projection_as_the_outlines() {
+    })();
+        (|| {
         let (x, y) = pin(p(42.8864, -78.8784), 800.0).unwrap();
         assert!((x - 400.0).abs() < 1e-6 && (y - 400.0).abs() < 1e-6);
         assert!(pin(p(45.0, -78.88), 800.0).is_none(), "north of the map");
+    })();
     }
 }

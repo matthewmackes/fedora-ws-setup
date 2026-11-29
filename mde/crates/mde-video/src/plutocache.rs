@@ -519,7 +519,9 @@ mod tests {
     }
 
     #[test]
-    fn stored_data_comes_back_fresh_then_stale_then_expires() {
+    fn stored_data_comes_back_fresh_then_stale_then_expires_and_the_summary_says_what_is_saved() {
+        // Merged from `stored_data_comes_back_fresh_then_stale_then_expires` and `the_summary_says_what_is_saved`; each runs in its own closure.
+        (|| {
         let c = tmp();
         c.store(Kind::Guide, "{\"x\":1}", 1000).unwrap();
         let fresh = c.load(Kind::Guide, 1000 + 60).unwrap();
@@ -529,10 +531,8 @@ mod tests {
         assert!(c.load(Kind::Guide, 1000 + 13 * 3600).is_none(), "a guide older than 12h is not shown");
         assert!(c.load(Kind::Channels, 1000).is_none(), "other kinds are separate");
         let _ = std::fs::remove_dir_all(&c.root);
-    }
-
-    #[test]
-    fn the_summary_says_what_is_saved() {
+    })();
+        (|| {
         let c = tmp();
         assert_eq!(c.summary(0), "Nothing saved yet");
         c.store(Kind::Channels, "{\"data\":[]}", 1000).unwrap();
@@ -540,10 +540,13 @@ mod tests {
         let s = c.summary(1000 + 7200);
         assert!(s.starts_with("Saved: channels 2h 0m old, guide") && s.ends_with("KB)"), "{s}");
         let _ = std::fs::remove_dir_all(&c.root);
+    })();
     }
 
     #[test]
-    fn a_corrupt_file_is_a_miss_not_a_crash() {
+    fn a_corrupt_file_is_a_miss_not_a_crash_and_store_overwrites_and_leaves_no_temp_file() {
+        // Merged from `a_corrupt_file_is_a_miss_not_a_crash` and `store_overwrites_and_leaves_no_temp_file`; each runs in its own closure.
+        (|| {
         let c = tmp();
         std::fs::create_dir_all(&c.root).unwrap();
         std::fs::write(c.root.join("channels.json"), b"{not json").unwrap();
@@ -551,10 +554,8 @@ mod tests {
         std::fs::write(c.root.join("channels.json"), br#"{"saved_at":1,"body":""}"#).unwrap();
         assert!(c.load(Kind::Channels, 5).is_none(), "an empty body is never served");
         let _ = std::fs::remove_dir_all(&c.root);
-    }
-
-    #[test]
-    fn store_overwrites_and_leaves_no_temp_file() {
+    })();
+        (|| {
         let c = tmp();
         c.store(Kind::Channels, "one", 10).unwrap();
         c.store(Kind::Channels, "two", 20).unwrap();
@@ -564,10 +565,13 @@ mod tests {
         c.clear();
         assert!(c.load(Kind::Channels, 20).is_none());
         let _ = std::fs::remove_dir_all(&c.root);
+    })();
     }
 
     #[test]
-    fn stats_report_where_each_kind_came_from() {
+    fn stats_report_where_each_kind_came_from_and_banner_explains_stale_and_failing_data() {
+        // Merged from `stats_report_where_each_kind_came_from` and `banner_explains_stale_and_failing_data`; each runs in its own closure.
+        (|| {
         let s = Stats::default();
         s.note_served(Kind::Channels, &Cached { body: "x".into(), age_secs: 7200, fresh: true });
         s.note_served(Kind::Guide, &Cached { body: "x".into(), age_secs: 1800, fresh: false });
@@ -581,10 +585,8 @@ mod tests {
         s.note_refreshed(Kind::Guide);
         let r = s.report(0);
         assert_eq!((r.kinds[2].source, r.kinds[2].age_secs), (Source::Network, Some(0)));
-    }
-
-    #[test]
-    fn banner_explains_stale_and_failing_data() {
+    })();
+        (|| {
         let s = Stats::default();
         assert!(s.report(0).banner().is_none(), "nothing loaded, nothing to say");
         s.note_served(Kind::Guide, &Cached { body: "x".into(), age_secs: 3000, fresh: false });
@@ -596,18 +598,19 @@ mod tests {
         assert!(s.report(0).banner().is_none(), "recovered");
         let lines = s.report(0).lines().join("\n");
         assert!(lines.contains("Guide") && lines.contains("live from Pluto"), "{lines}");
+    })();
     }
 
     #[test]
-    fn buffer_target_grows_with_stalls_and_is_capped() {
+    fn buffer_target_grows_with_stalls_and_is_capped_and_a_frozen_position_is_one_stall_and_it_is_timed() {
+        // Merged from `buffer_target_grows_with_stalls_and_is_capped` and `a_frozen_position_is_one_stall_and_it_is_timed`; each runs in its own closure.
+        (|| {
         assert_eq!(target_for(0), 30);
         assert_eq!(target_for(1), 45);
         assert_eq!(target_for(2), 60);
         assert_eq!(target_for(50), MAX_TARGET_SECS);
-    }
-
-    #[test]
-    fn a_frozen_position_is_one_stall_and_it_is_timed() {
+    })();
+        (|| {
         let mut h = Health::new(0);
         h.sample(10.0, true, Some(2.0), None, 3_000_000, 100);
         h.sample(10.5, true, Some(20.0), None, 3_000_000, 600);
@@ -625,10 +628,13 @@ mod tests {
         assert_eq!(h.level(), Level::Low);
         assert!(h.stalled_ms >= 3000, "{}", h.stalled_ms);
         assert!(h.badge().contains("1 stall"));
+    })();
     }
 
     #[test]
-    fn reconnects_are_limited_backed_off_and_forgiven() {
+    fn reconnects_are_limited_backed_off_and_forgiven_and_health_log_appends_and_trims() {
+        // Merged from `reconnects_are_limited_backed_off_and_forgiven` and `health_log_appends_and_trims`; each runs in its own closure.
+        (|| {
         let mut h = Health::new(0);
         for n in 0..MAX_RECONNECTS {
             assert!(h.can_reconnect(), "attempt {n}");
@@ -647,10 +653,8 @@ mod tests {
         assert!(h.can_reconnect() && h.reconnects_total == MAX_RECONNECTS);
         let next = h.next_channel(t);
         assert_eq!((next.reconnects, next.target_secs), (0, h.target_secs));
-    }
-
-    #[test]
-    fn health_log_appends_and_trims() {
+    })();
+        (|| {
         let d = std::env::temp_dir().join(format!("nv-health-{}", std::process::id()));
         append_health_log(&d, "first");
         append_health_log(&d, "second");
@@ -664,19 +668,20 @@ mod tests {
         let t = std::fs::read_to_string(d.join("health.log")).unwrap();
         assert!(t.len() < 400_000 && t.trim_end().ends_with("last"), "{}", t.len());
         let _ = std::fs::remove_dir_all(d);
+    })();
     }
 
     #[test]
-    fn stalled_for_counts_from_the_freeze() {
+    fn stalled_for_counts_from_the_freeze_and_the_bar_combines_buffer_stream_and_network() {
+        // Merged from `stalled_for_counts_from_the_freeze` and `the_bar_combines_buffer_stream_and_network`; each runs in its own closure.
+        (|| {
         let mut h = Health::new(0);
         h.sample(1.0, true, Some(2.0), None, 0, 100);
         h.sample(1.0, true, Some(0.0), None, 0, 2000);
         assert!(h.stalled_for_ms(5100) >= 5000 - 100);
         assert_eq!(Health::new(0).stalled_for_ms(9999), 0);
-    }
-
-    #[test]
-    fn the_bar_combines_buffer_stream_and_network() {
+    })();
+        (|| {
         use crate::netinfo::{LinkKind, Snapshot};
         let mut h = Health::new(0);
         h.sample(1.0, true, Some(2.0), None, 34_000_000, 10);
@@ -691,10 +696,13 @@ mod tests {
         h.sample(1.0, true, Some(0.0), None, 0, 3000);
         let (t, c) = bar_text("Jellyfin", &h, None, &net);
         assert!(t.contains("REBUFFERING") && c == "nv-cache-bad", "{t}");
+    })();
     }
 
     #[test]
-    fn on_demand_video_is_not_flagged_for_a_normal_decoder_queue() {
+    fn on_demand_video_is_not_flagged_for_a_normal_decoder_queue_and_pausing_is_not_a_stall() {
+        // Merged from `on_demand_video_is_not_flagged_for_a_normal_decoder_queue` and `pausing_is_not_a_stall`; each runs in its own closure.
+        (|| {
         let mut h = Health::new(0);
         h.sample(1.0, true, Some(0.9), None, 0, 10);
         assert_eq!(h.level(), Level::Low, "live: 0.9 s is thin");
@@ -704,16 +712,15 @@ mod tests {
         assert_eq!(h.level(), Level::Low);
         h.sample(3.0, true, Some(0.05), None, 0, 30);
         assert_eq!(h.level(), Level::Critical);
-    }
-
-    #[test]
-    fn pausing_is_not_a_stall() {
+    })();
+        (|| {
         let mut h = Health::new(0);
         h.sample(5.0, true, Some(20.0), None, 0, 100);
         for t in 1..20u64 {
             h.sample(5.0, false, Some(20.0), None, 0, 100 + t * 1000);
         }
         assert_eq!(h.stalls, 0);
+    })();
     }
 
     #[test]

@@ -339,7 +339,9 @@ mod tests {
 
     /// What `ui/lb.rs::push_timeline` builds: the Live tab's loaded guide behind a loader, no network.
     #[test]
-    fn the_loaded_guide_drives_the_timeline_and_ok_tunes_by_number() {
+    fn the_loaded_guide_drives_the_timeline_and_ok_tunes__and_a_later_window_extends_the_guide_without_duplicati() {
+        // Merged from `the_loaded_guide_drives_the_timeline_and_ok_tunes_by_number` and `a_later_window_extends_the_guide_without_duplicating`; each runs in its own closure.
+        (|| {
         use leanback::screen::{Effect, Screen};
         let now = 100_000i64;
         let mut snapshot: HashMap<String, Vec<pluto::Program>> = HashMap::new();
@@ -353,10 +355,8 @@ mod tests {
         g.handle(leanback::Action::Down, 10);
         let fx = g.handle(leanback::Action::Ok, 20);
         assert!(fx.contains(&Effect::Tune(5)), "{fx:?}");
-    }
-
-    #[test]
-    fn a_later_window_extends_the_guide_without_duplicating() {
+    })();
+        (|| {
         let mut base: HashMap<String, Vec<pluto::Program>> = HashMap::new();
         base.insert("c1".into(), vec![prog("A", 0, 100), prog("B", 100, 200)]);
         let mut extra: HashMap<String, Vec<pluto::Program>> = HashMap::new();
@@ -366,6 +366,7 @@ mod tests {
         let titles: Vec<&str> = base["c1"].iter().map(|p| p.title.as_str()).collect();
         assert_eq!(titles, ["A", "B", "C"], "the overlap keeps the original; the new one is appended in order");
         assert_eq!(base["c2"].len(), 1);
+    })();
     }
 
     #[test]
@@ -380,7 +381,9 @@ mod tests {
 
     /// W857 acceptance: no full 24 h fetch for all channels at once.
     #[test]
-    fn pluto_loads_only_the_visible_window_for_the_visible_channels() {
+    fn pluto_loads_only_the_visible_window_for_the_visible_channels_and_pluto_caches_windows_and_never_refetches() {
+        // Merged from `pluto_loads_only_the_visible_window_for_the_visible_channels` and `pluto_caches_windows_and_never_refetches`; each runs in its own closure.
+        (|| {
         let calls: Calls = Default::default();
         let g = pluto_guide(calls.clone());
         let w = window_of(100_000);
@@ -390,10 +393,8 @@ mod tests {
         assert_eq!(c[0].0, vec!["c1".to_string(), "c2".to_string()]);
         assert_eq!(c[0].1, w);
         assert_eq!(g.cached_windows(), 2, "c3 was never asked for");
-    }
-
-    #[test]
-    fn pluto_caches_windows_and_never_refetches() {
+    })();
+        (|| {
         let calls: Calls = Default::default();
         let g = pluto_guide(calls.clone());
         let w = window_of(100_000);
@@ -402,10 +403,13 @@ mod tests {
         assert_eq!(a, b);
         assert_eq!(calls.lock().unwrap().len(), 1);
         assert!(a.iter().any(|p| p.title == "A"));
+    })();
     }
 
     #[test]
-    fn pluto_programmes_are_sorted_deduped_across_window_edges() {
+    fn pluto_programmes_are_sorted_deduped_across_window_edges_and_a_far_window_costs_one_more_request_only() {
+        // Merged from `pluto_programmes_are_sorted_deduped_across_window_edges` and `a_far_window_costs_one_more_request_only`; each runs in its own closure.
+        (|| {
         let calls: Calls = Default::default();
         let g = pluto_guide(calls);
         let w = window_of(100_000);
@@ -417,16 +421,15 @@ mod tests {
         let mut uniq = starts.clone();
         uniq.dedup();
         assert_eq!(uniq, starts, "a programme spanning two windows appears once");
-    }
-
-    #[test]
-    fn a_far_window_costs_one_more_request_only() {
+    })();
+        (|| {
         let calls: Calls = Default::default();
         let g = pluto_guide(calls.clone());
         let w = window_of(100_000);
         g.programmes("c1", w, w + 600, 0);
         g.programmes("c1", w + 24 * 3600, w + 24 * 3600 + 600, 0);
         assert_eq!(calls.lock().unwrap().len(), 2);
+    })();
     }
 
     fn entry(vid: &str, ch: &str, t: i64) -> Entry {
@@ -443,7 +446,9 @@ mod tests {
     }
 
     #[test]
-    fn shelf_rows_are_newest_first_with_positions_as_numbers_and_watched_marks() {
+    fn shelf_rows_are_newest_first_with_positions_as_numb_and_ok_on_a_row_plays_the_newest_unwatched() {
+        // Merged from `shelf_rows_are_newest_first_with_positions_as_numbers_and_watched_marks` and `ok_on_a_row_plays_the_newest_unwatched`; each runs in its own closure.
+        (|| {
         let s = shelf();
         assert_eq!(s.layout(), GuideLayout::Shelf);
         let ch = s.channels();
@@ -452,25 +457,24 @@ mod tests {
         assert_eq!(v.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), vec!["v3", "v2", "v1"]);
         assert!(v[0].watched && !v[1].watched);
         assert_eq!(s.programmes("UC1", 0, 0, 2).len(), 2, "limit");
-    }
-
-    #[test]
-    fn ok_on_a_row_plays_the_newest_unwatched() {
+    })();
+        (|| {
         let s = shelf();
         assert_eq!(s.newest_unwatched("UC1"), Some("v2"), "v3 is newest but watched");
         assert_eq!(s.newest_unwatched("UC2"), Some("w1"));
         assert_eq!(s.newest_unwatched("nope"), None);
+    })();
     }
 
     #[test]
-    fn when_everything_is_watched_the_newest_plays() {
+    fn when_everything_is_watched_the_newest_plays_and_jellyfin_programs_parse_with_badges() {
+        // Merged from `when_everything_is_watched_the_newest_plays` and `jellyfin_programs_parse_with_badges`; each runs in its own closure.
+        (|| {
         let acct = Account { channels: vec![YtChannel { id: "UC1".into(), name: "One".into() }], watched: vec!["a".into(), "b".into()], ..Default::default() };
         let s = YouTubeShelf::new(&acct, vec![entry("a", "UC1", 1), entry("b", "UC1", 2)]);
         assert_eq!(s.newest_unwatched("UC1"), Some("b"));
-    }
-
-    #[test]
-    fn jellyfin_programs_parse_with_badges() {
+    })();
+        (|| {
         let v = serde_json::json!({"Items":[
             {"Id":"p1","Name":"News","StartDate":"2026-11-28T10:00:00.0000000Z","EndDate":"2026-11-28T11:00:00.0000000Z","Overview":"Top","IsNew":true,"IsHD":true},
             {"Id":"p2","Name":"Bad","StartDate":"nope","EndDate":"x"},
@@ -480,10 +484,13 @@ mod tests {
         assert_eq!(p[0].end - p[0].start, 3600);
         assert!(p[0].badges.new && p[0].badges.hd && !p[0].badges.repeat);
         assert_eq!(p[0].description.as_deref(), Some("Top"));
+    })();
     }
 
     #[test]
-    fn jellyfin_guide_loads_per_channel_window_once_and_merges_beside_pluto() {
+    fn jellyfin_guide_loads_per_channel_window_once_and_m_and_shelf_sources_are_not_part_of_the_timeline_merge() {
+        // Merged from `jellyfin_guide_loads_per_channel_window_once_and_merges_beside_pluto` and `shelf_sources_are_not_part_of_the_timeline_merge`; each runs in its own closure.
+        (|| {
         let n = Arc::new(AtomicUsize::new(0));
         let n2 = n.clone();
         let loader: JellyfinLoader = Box::new(move |id, from, _| {
@@ -501,13 +508,12 @@ mod tests {
         let merged = merge_timeline(&[&p, &j]);
         let order: Vec<_> = merged.iter().map(|c| (c.source.as_str(), c.number)).collect();
         assert_eq!(order, vec![("Pluto", Some(4)), ("Pluto", Some(5)), ("Jellyfin", Some(5)), ("Pluto", Some(6)), ("Jellyfin", None)]);
-    }
-
-    #[test]
-    fn shelf_sources_are_not_part_of_the_timeline_merge() {
+    })();
+        (|| {
         let s = shelf();
         let p = pluto_guide(Default::default());
         assert_eq!(merge_timeline(&[&s, &p]).len(), 3);
+    })();
     }
 
     /// Live check against the real Pluto feed: `cargo test -p mde-video live_pluto_guide -- --ignored --nocapture`.

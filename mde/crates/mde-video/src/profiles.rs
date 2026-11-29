@@ -198,15 +198,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn public_users_parse() {
+    fn public_users_parse_and_restrictions_come_from_the_servers_policy() {
+        // Merged from `public_users_parse` and `restrictions_come_from_the_servers_policy`; each runs in its own closure.
+        (|| {
         let j = r#"[{"Name":"root","Id":"a1","HasPassword":true},{"Name":"kid","Id":"b2","HasPassword":false},{"Name":"x"},{"Id":"nonames"}]"#;
         let u = parse_public_users(j);
         assert_eq!(u.iter().map(|x| (x.name.as_str(), x.has_password)).collect::<Vec<_>>(), vec![("root", true), ("kid", false)]);
         assert!(parse_public_users("junk").is_empty() && parse_public_users("{}").is_empty());
-    }
-
-    #[test]
-    fn restrictions_come_from_the_servers_policy() {
+    })();
+        (|| {
         let admin = Restrictions::from_policy(&serde_json::json!({"IsAdministrator": true, "MaxParentalRating": null, "BlockedTags": []}));
         assert!(!admin.is_restricted() && admin.allows_external_sources() && admin.allows_server_tuning());
         let kid = Restrictions::from_policy(&serde_json::json!({"IsAdministrator": false, "MaxParentalRating": 7}));
@@ -217,20 +217,21 @@ mod tests {
         let restricted_admin = Restrictions::from_policy(&serde_json::json!({"IsAdministrator": true, "MaxParentalRating": 10}));
         assert!(!restricted_admin.allows_server_tuning(), "a restricted account never tunes the server, even an admin one");
         assert_eq!(Restrictions::from_policy(&serde_json::json!(null)), Restrictions::default());
+    })();
     }
 
     #[test]
-    fn pins_are_valid_only_as_four_to_eight_digits() {
+    fn pins_are_valid_only_as_four_to_eight_digits_and_a_pin_verifies_and_wrong_guesses_are_counted_then_locked_out() {
+        // Merged from `pins_are_valid_only_as_four_to_eight_digits` and `a_pin_verifies_and_wrong_guesses_are_counted_then_locked_out`; each runs in its own closure.
+        (|| {
         for ok in ["1234", "00000000", "9876543"] {
             assert!(valid_pin(ok), "{ok}");
         }
         for bad in ["", "123", "123456789", "12a4", "12 34", "١٢٣٤"] {
             assert!(!valid_pin(bad), "{bad:?}");
         }
-    }
-
-    #[test]
-    fn a_pin_verifies_and_wrong_guesses_are_counted_then_locked_out() {
+    })();
+        (|| {
         let mut s = PinStore::default();
         assert_eq!(s.verify("http://h", "kid", "1234", 0), PinCheck::NoPin);
         s.set_pin("http://h", "kid", "4321").unwrap();
@@ -244,16 +245,17 @@ mod tests {
         assert_eq!(s.verify("http://h", "kid", "4321", 110), PinCheck::Locked { secs: 20 }, "even the RIGHT pin is refused while locked");
         assert_eq!(s.verify("http://h", "kid", "4321", 131), PinCheck::Ok, "after the wait the right pin works and resets the count");
         assert_eq!(s.verify("http://h", "kid", "0000", 200), PinCheck::Wrong { attempts_left: FREE_ATTEMPTS - 1 });
+    })();
     }
 
     #[test]
-    fn the_lockout_grows_and_is_capped() {
+    fn the_lockout_grows_and_is_capped_and_the_pin_is_stored_hashed_salted_and_private() {
+        // Merged from `the_lockout_grows_and_is_capped` and `the_pin_is_stored_hashed_salted_and_private`; each runs in its own closure.
+        (|| {
         assert_eq!((lockout_secs(4), lockout_secs(5), lockout_secs(6), lockout_secs(7)), (0, 30, 60, 120));
         assert_eq!(lockout_secs(50), MAX_LOCKOUT_SECS, "capped at 15 minutes");
-    }
-
-    #[test]
-    fn the_pin_is_stored_hashed_salted_and_private() {
+    })();
+        (|| {
         use std::os::unix::fs::PermissionsExt;
         let d = tempfile::tempdir().unwrap();
         let p = d.path().join("pins.json");
@@ -271,6 +273,7 @@ mod tests {
         assert_ne!(a.hash, b.hash);
         std::fs::write(&p, "junk").unwrap();
         assert!(!PinStore::load(&p).has_pin("http://h", "kid"), "a corrupt file is empty, not a crash");
+    })();
     }
 
     #[test]

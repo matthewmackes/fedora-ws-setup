@@ -595,7 +595,9 @@ mod tests {
     ]}"#;
 
     #[test]
-    fn search_results_become_items() {
+    fn search_results_become_items_and_live_listing_keeps_only_streams_that_are_live_now() {
+        // Merged from `search_results_become_items` and `live_listing_keeps_only_streams_that_are_live_now`; each runs in its own closure.
+        (|| {
         let v = parse_search(SEARCH);
         assert_eq!(v.len(), 3, "entries without an id are dropped");
         assert_eq!((v[0].id.as_str(), v[0].kind, v[0].title.as_str()), ("yt:HOfdboHvshg", ItemKind::YouTube, "\"Sintel\" Trailer"));
@@ -605,10 +607,8 @@ mod tests {
         assert_eq!(v[1].runtime_secs, Some(82));
         assert_eq!(v[2].runtime_secs, None, "live streams have no duration");
         assert!(parse_search("garbage").is_empty() && parse_search("{}").is_empty());
-    }
-
-    #[test]
-    fn live_listing_keeps_only_streams_that_are_live_now() {
+    })();
+        (|| {
         let j = r#"{"entries":[
           {"id":"L1","title":"LIVE: News","live_status":"is_live","channel":"NBC News","concurrent_view_count":1098},
           {"id":"U1","title":"Upcoming premiere","live_status":"is_upcoming","channel":"X"},
@@ -621,23 +621,25 @@ mod tests {
         assert_eq!(v[0].overview, "NBC News · 1.1K watching");
         assert_eq!(v[1].overview, "Someone · live now", "no viewer count reported");
         assert!(parse_live("junk").is_empty() && parse_live("{}").is_empty());
+    })();
     }
 
     #[test]
-    fn viewer_counts_read_naturally() {
+    fn viewer_counts_read_naturally_and_ids_round_trip_and_never_collide_with_server_ids() {
+        // Merged from `viewer_counts_read_naturally` and `ids_round_trip_and_never_collide_with_server_ids`; each runs in its own closure.
+        (|| {
         assert_eq!(watching_label(0), "live now");
         assert_eq!(watching_label(14), "14 watching");
         assert_eq!(watching_label(1098), "1.1K watching");
         assert_eq!(watching_label(2000), "2K watching");
         assert_eq!(watching_label(1_250_000), "1.2M watching");
-    }
-
-    #[test]
-    fn ids_round_trip_and_never_collide_with_server_ids() {
+    })();
+        (|| {
         assert_eq!(video_id(&item_id("abc")), Some("abc"));
         assert_eq!(video_id("fb16385248ad140d89c0853fcd73385b"), None);
         assert_eq!(video_id("yt:"), None);
         assert!(thumbnail_url("abc").ends_with("/abc/hqdefault.jpg"));
+    })();
     }
 
     #[test]
@@ -672,74 +674,80 @@ mod tests {
     }
 
     #[test]
-    fn hardware_vp9_gets_4k_and_av1_in_software_is_never_chosen() {
+    fn hardware_vp9_gets_4k_and_av1_in_software_is_never_chosen_and_software_only_machines_stay_on_1080p_h264() {
+        // Merged from `hardware_vp9_gets_4k_and_av1_in_software_is_never_chosen` and `software_only_machines_stay_on_1080p_h264`; each runs in its own closure.
+        (|| {
         // This seat: VA decode for H.264, HEVC, VP9; AV1 only in software.
         let c = caps(&["vah264dec", "vah265dec", "vavp9dec", "dav1d", "avdec_aac"]);
         let policy = HwPolicy::from_caps(&c, 0);
         let ch = choose(&table(), &policy, false).unwrap();
         assert_eq!((ch.video_id.as_str(), ch.height, ch.family.as_str()), ("313", 2160, "vp9"), "4K SDR VP9, not the HDR one and not AV1");
         assert_eq!(ch.audio_id.as_deref(), Some("140"), "AAC beats opus even at a similar bitrate");
-    }
-
-    #[test]
-    fn software_only_machines_stay_on_1080p_h264() {
+    })();
+        (|| {
         let policy = HwPolicy::from_caps(&caps(&["avdec_h264", "avdec_aac", "dav1d", "libde265dec"]), 0);
         let ch = choose(&table(), &policy, false).unwrap();
         assert_eq!((ch.video_id.as_str(), ch.height, ch.family.as_str()), ("137", 1080, "h264"));
+    })();
     }
 
     #[test]
-    fn the_users_cap_lowers_the_ceiling() {
+    fn the_users_cap_lowers_the_ceiling_and_equal_height_prefers_h264_the_cheapest_to_decode() {
+        // Merged from `the_users_cap_lowers_the_ceiling` and `equal_height_prefers_h264_the_cheapest_to_decode`; each runs in its own closure.
+        (|| {
         let c = caps(&["vah264dec", "vavp9dec"]);
         assert_eq!(choose(&table(), &HwPolicy::from_caps(&c, 1440), false).unwrap().height, 1440);
         assert_eq!(choose(&table(), &HwPolicy::from_caps(&c, 720), false).unwrap().height, 144, "no 720p in this table: the best that fits");
-    }
-
-    #[test]
-    fn equal_height_prefers_h264_the_cheapest_to_decode() {
+    })();
+        (|| {
         let c = caps(&["vah264dec", "vavp9dec"]);
         let t: Vec<Fmt> = table().into_iter().filter(|f| matches!(f.id.as_str(), "137" | "248" | "140")).collect();
         assert_eq!(choose(&t, &HwPolicy::from_caps(&c, 0), false).unwrap().video_id, "137");
+    })();
     }
 
     #[test]
-    fn hdr_only_videos_are_skipped_with_a_clear_reason() {
+    fn hdr_only_videos_are_skipped_with_a_clear_reason_and_audio_only_or_empty_tables_fail_cleanly() {
+        // Merged from `hdr_only_videos_are_skipped_with_a_clear_reason` and `audio_only_or_empty_tables_fail_cleanly`; each runs in its own closure.
+        (|| {
         let c = caps(&["vah264dec", "vavp9dec"]);
         let hdr_only: Vec<Fmt> = table().into_iter().filter(|f| matches!(f.id.as_str(), "337" | "140")).collect();
         assert_eq!(choose(&hdr_only, &HwPolicy::from_caps(&c, 0), false), Err(Skip::HdrOnly));
         assert!(Skip::HdrOnly.message().contains("HDR"));
         let hdr_plus_software_av1: Vec<Fmt> = table().into_iter().filter(|f| matches!(f.id.as_str(), "337" | "401" | "140")).collect();
         assert_eq!(choose(&hdr_plus_software_av1, &HwPolicy::from_caps(&c, 0), false), Err(Skip::HdrOnly), "AV1 is not allowed here, so HDR VP9 is the only candidate");
-    }
-
-    #[test]
-    fn audio_only_or_empty_tables_fail_cleanly() {
+    })();
+        (|| {
         let c = caps(&["vah264dec"]);
         let audio: Vec<Fmt> = table().into_iter().filter(|f| f.vcodec.is_none()).collect();
         assert_eq!(choose(&audio, &HwPolicy::from_caps(&c, 0), false), Err(Skip::NoPlayableVideo));
         assert_eq!(choose(&[], &HwPolicy::from_caps(&c, 0), false), Err(Skip::NoFormats));
+    })();
     }
 
     #[test]
-    fn a_muxed_file_is_used_when_nothing_separate_fits() {
+    fn a_muxed_file_is_used_when_nothing_separate_fits_and_live_streams_pick_muxed_hls_within_the_ceiling() {
+        // Merged from `a_muxed_file_is_used_when_nothing_separate_fits` and `live_streams_pick_muxed_hls_within_the_ceiling`; each runs in its own closure.
+        (|| {
         let c = caps(&["vah264dec"]);
         let muxed = vec![fmt("18", Some("avc1.42001e"), Some("mp4a.40.2"), 360, Some("SDR"), 96.0)];
         let ch = choose(&muxed, &HwPolicy::from_caps(&c, 0), false).unwrap();
         assert_eq!((ch.video_id.as_str(), ch.streams.audio), ("18", None));
-    }
-
-    #[test]
-    fn live_streams_pick_muxed_hls_within_the_ceiling() {
+    })();
+        (|| {
         let c = caps(&["vah264dec"]);
         let hls = |id: &str, h: u32| Fmt { protocol: "m3u8_native".into(), ..fmt(id, Some("avc1.64001f"), Some("mp4a.40.2"), h, Some("SDR"), 128.0) };
         let t = vec![hls("91", 144), hls("95", 720), hls("96", 1080), hls("300", 2160)];
         let ch = choose(&t, &HwPolicy::from_caps(&c, 0), true).unwrap();
         assert_eq!((ch.video_id.as_str(), ch.height, ch.streams.audio), ("96", 1080, None), "live is capped at 1080p");
         assert_eq!(choose(&table(), &HwPolicy::from_caps(&c, 0), true), Err(Skip::NoPlayableVideo), "no HLS in a normal video's table");
+    })();
     }
 
     #[test]
-    fn live_with_separate_video_and_audio_renditions_uses_the_master_manifest() {
+    fn live_with_separate_video_and_audio_renditions_uses_and_formats_parse_from_ytdlp_json_and_none_codecs_are_() {
+        // Merged from `live_with_separate_video_and_audio_renditions_uses_the_master_manifest` and `formats_parse_from_ytdlp_json_and_none_codecs_are_absent`; each runs in its own closure.
+        (|| {
         let c = caps(&["vah264dec"]);
         // The shape YouTube really serves for a live stream: video-only and audio-only HLS renditions.
         let m = |id: &str, v: Option<&str>, a: Option<&str>, h: u32| Fmt { protocol: "m3u8_native".into(), manifest_url: Some("https://m.example/master.m3u8".into()), ..fmt(id, v, a, h, if v.is_some() { Some("SDR") } else { None }, 0.0) };
@@ -749,10 +757,8 @@ mod tests {
         // A manifest-less table cannot be played as live.
         let no_manifest: Vec<Fmt> = t.iter().cloned().map(|mut f| { f.manifest_url = None; f }).collect();
         assert_eq!(choose(&no_manifest, &HwPolicy::from_caps(&c, 0), true), Err(Skip::NoPlayableVideo));
-    }
-
-    #[test]
-    fn formats_parse_from_ytdlp_json_and_none_codecs_are_absent() {
+    })();
+        (|| {
         let v: Value = serde_json::json!({"formats": [
             {"format_id": "137", "url": "https://a/b", "vcodec": "avc1.640028", "acodec": "none", "height": 1080, "fps": 24, "dynamic_range": "SDR", "tbr": 3000.5, "protocol": "https"},
             {"format_id": "sb0", "url": "https://a/c", "vcodec": "none", "acodec": "none", "protocol": "mhtml"},
@@ -764,10 +770,13 @@ mod tests {
         assert_eq!((f[0].vcodec.as_deref(), f[0].acodec.as_deref(), f[0].height), (Some("avc1.640028"), None, 1080));
         assert!(!f[1].has_video() && !f[1].has_audio(), "storyboards have neither");
         assert_eq!(f[2].abr, 129.5);
+    })();
     }
 
     #[test]
-    fn info_parses_live_flag_and_captions_with_uploaded_before_auto() {
+    fn info_parses_live_flag_and_captions_with_uploaded_b_and_captions_become_tracks_with_uploaded_first_and_def() {
+        // Merged from `info_parses_live_flag_and_captions_with_uploaded_before_auto` and `captions_become_tracks_with_uploaded_first_and_default`; each runs in its own closure.
+        (|| {
         let j = serde_json::json!({
             "id": "abc", "title": "T", "channel": "C", "duration": 61.0, "live_status": "not_live", "formats": [],
             "subtitles": {"en": [{"ext": "json3", "url": "https://s/en.json3"}, {"ext": "vtt", "url": "https://s/en.vtt", "name": "English"}], "fr": [{"ext": "vtt", "url": "https://s/fr.vtt"}]},
@@ -783,10 +792,8 @@ mod tests {
         assert!(pick_caption(&i.captions, "jpn").is_none());
         assert!(parse_info("{}").is_none() && parse_info("junk").is_none());
         assert!(parse_info(r#"{"id":"x","live_status":"is_live"}"#).unwrap().is_live);
-    }
-
-    #[test]
-    fn captions_become_tracks_with_uploaded_first_and_default() {
+    })();
+        (|| {
         let caps = vec![
             Caption { lang: "en-orig".into(), name: "English (auto)".into(), url: "https://s/a".into(), auto: true },
             Caption { lang: "en".into(), name: "English".into(), url: "https://s/u".into(), auto: false },
@@ -797,10 +804,13 @@ mod tests {
         // the shared picker therefore prefers the uploaded one in the same language
         let pick = crate::subs::pick_subtitle(&t, crate::settings::SubtitleMode::Always, "eng", Some("jpn")).unwrap();
         assert_eq!(pick, 0);
+    })();
     }
 
     #[test]
-    fn cache_reuses_until_five_minutes_before_expiry_and_keys_on_policy() {
+    fn cache_reuses_until_five_minutes_before_expiry_and_keys_on_policy_and_failures_are_explained() {
+        // Merged from `cache_reuses_until_five_minutes_before_expiry_and_keys_on_policy` and `failures_are_explained`; each runs in its own closure.
+        (|| {
         let c = ResolveCache::default();
         let mk = |v: &str, a: &str| Resolved {
             info: VideoInfo::default(),
@@ -820,28 +830,28 @@ mod tests {
         assert!(c.get("v", ka, 0).is_none());
         c.put("w", ka, &mk("https://h/p", "https://h/a"));
         assert!(c.get("w", ka, now_secs()).is_some() && c.get("w", ka, now_secs() + 3600).is_none(), "no expiry in the URL: a short life, not forever");
-    }
-
-    #[test]
-    fn failures_are_explained() {
+    })();
+        (|| {
         assert_eq!(classify_failure("ERROR: Video unavailable. This video is private"), Failure::Unavailable);
         assert_eq!(classify_failure("ERROR: [youtube] x: Sign in to confirm your age"), Failure::Unavailable);
         assert_eq!(classify_failure("ERROR: Unable to extract nsig function"), Failure::NeedsUpdate);
         assert_eq!(classify_failure("HTTP Error 403: Forbidden"), Failure::NeedsUpdate);
         assert!(matches!(classify_failure("weird\n\nlast line\n"), Failure::Other(m) if m == "last line"));
         assert!(Failure::NotInstalled.message().contains("dnf install yt-dlp"));
+    })();
     }
 
     #[test]
-    fn staleness_is_judged_from_the_version_date() {
+    fn staleness_is_judged_from_the_version_date_and_a_non_youtube_item_cannot_make_a_plan() {
+        // Merged from `staleness_is_judged_from_the_version_date` and `a_non_youtube_item_cannot_make_a_plan`; each runs in its own closure.
+        (|| {
         assert!(!is_stale("2026.10.21", (2026, 11, 28), 90));
         assert!(is_stale("2026.01.05", (2026, 11, 28), 90));
         assert!(!is_stale("not.a.version", (2026, 11, 28), 90), "unknown format is not flagged");
-    }
-
-    #[test]
-    fn a_non_youtube_item_cannot_make_a_plan() {
+    })();
+        (|| {
         let it = Item { id: "serverid".into(), ..Default::default() };
         assert!(plan(&ResolveCache::default(), &it, &PlayOpts::default(), &HwPolicy { allow: vec![("h264", 1080)], user_cap: 0 }).is_err());
+    })();
     }
 }

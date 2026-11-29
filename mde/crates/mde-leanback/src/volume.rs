@@ -126,53 +126,58 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_wpctl_output() {
+    fn parses_wpctl_output_and_one_press_is_one_five_perc_and_steps_snap_to_the_five_percent_grid_and_the_ends_a() {
+        // Merged from `parses_wpctl_output_and_one_press_is_one_five_percent_step` and `steps_snap_to_the_five_percent_grid_and_the_ends_are_clamped`; each runs in its own closure.
+        (|| {
+        // Merged from `parses_wpctl_output` and `one_press_is_one_five_percent_step`; each runs in its own closure.
+        (|| {
         assert_eq!(parse_wpctl("Volume: 0.60\n"), Some(Vol { level: 0.6, muted: false }));
         assert_eq!(parse_wpctl("Volume: 0.35 [MUTED]\n"), Some(Vol { level: 0.35, muted: true }));
         assert_eq!(parse_wpctl("nonsense"), None);
-    }
-
-    #[test]
-    fn one_press_is_one_five_percent_step() {
+    })();
+        (|| {
         let mut c = VolumeController::new(FakeVolume::new(0.50, false));
         let v = c.step(1).unwrap();
         assert!((v.level - 0.55).abs() < 1e-4);
         assert_eq!(c.backend.sets.len(), 1, "exactly one write per press");
-    }
-
-    #[test]
-    fn steps_snap_to_the_five_percent_grid() {
+    })();
+    })();
+        (|| {
+        // Merged from `steps_snap_to_the_five_percent_grid` and `the_ends_are_clamped`; each runs in its own closure.
+        (|| {
         let mut c = VolumeController::new(FakeVolume::new(0.52, false));
         let v = c.step(1).unwrap();
         assert!((v.level - 0.55).abs() < 1e-4, "{}", v.level);
-    }
-
-    #[test]
-    fn the_ends_are_clamped() {
+    })();
+        (|| {
         let mut c = VolumeController::new(FakeVolume::new(0.98, false));
         assert!((c.step(5).unwrap().level - MAX_LEVEL).abs() < 1e-4);
         let mut c = VolumeController::new(FakeVolume::new(0.02, false));
         assert_eq!(c.step(-5).unwrap().level, 0.0);
+    })();
+    })();
     }
 
     #[test]
-    fn a_sink_above_the_normal_ceiling_is_not_pulled_down() {
+    fn a_sink_above_the_normal_ceiling_is_not_pulled_down_and_raising_while_muted_unmutes_and_mute_toggles() {
+        // Merged from `a_sink_above_the_normal_ceiling_is_not_pulled_down_and_raising_while_muted_unmutes` and `mute_toggles`; each runs in its own closure.
+        (|| {
+        // Merged from `a_sink_above_the_normal_ceiling_is_not_pulled_down` and `raising_while_muted_unmutes`; each runs in its own closure.
+        (|| {
         let mut c = VolumeController::new(FakeVolume::new(1.60, false));
         assert!(c.step(1).unwrap().level >= 1.5 - 1e-4, "Vol+ never lowers the volume");
         let mut c = VolumeController::new(FakeVolume::new(1.60, false));
         assert!(c.step(-1).unwrap().level < 1.6, "Vol- still lowers it");
-    }
-
-    #[test]
-    fn raising_while_muted_unmutes() {
+    })();
+        (|| {
         let mut c = VolumeController::new(FakeVolume::new(0.4, true));
         assert!(!c.step(1).unwrap().muted);
-    }
-
-    #[test]
-    fn mute_toggles() {
+    })();
+    })();
+        (|| {
         let mut c = VolumeController::new(FakeVolume::new(0.4, false));
         assert!(c.toggle_mute().unwrap().muted);
         assert!(!c.toggle_mute().unwrap().muted);
+    })();
     }
 }

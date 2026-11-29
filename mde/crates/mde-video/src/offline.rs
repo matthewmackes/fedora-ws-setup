@@ -113,7 +113,9 @@ mod tests {
     }
 
     #[test]
-    fn a_finished_download_is_listed_and_playable_from_disk() {
+    fn a_finished_download_is_listed_and_playable_from_disk_and_partial_and_broken_entries_are_skipped() {
+        // Merged from `a_finished_download_is_listed_and_playable_from_disk` and `partial_and_broken_entries_are_skipped`; each runs in its own closure.
+        (|| {
         let d = tempfile::tempdir().unwrap();
         save_meta(d.path(), &item("abc", "Sintel")).unwrap();
         assert!(scan(d.path()).is_empty(), "metadata alone (nothing downloaded yet) is not a download");
@@ -126,10 +128,8 @@ mod tests {
         assert!(plan.url.starts_with("file:///") && plan.url.ends_with("/media.mkv") && plan.method == PlayMethod::DirectPlay);
         assert_eq!(offline_item(&all[0]).backend_id, BACKEND_ID, "never reports to a server");
         assert_eq!(used_bytes(d.path()), 10);
-    }
-
-    #[test]
-    fn partial_and_broken_entries_are_skipped() {
+    })();
+        (|| {
         let d = tempfile::tempdir().unwrap();
         save_meta(d.path(), &item("half", "Half")).unwrap();
         std::fs::write(entry_dir(d.path(), "half").join("media.part"), b"xx").unwrap();
@@ -140,10 +140,13 @@ mod tests {
         std::fs::write(entry_dir(d.path(), "junk").join("media.mkv"), b"x").unwrap();
         assert!(scan(d.path()).is_empty());
         assert!(scan(&d.path().join("missing")).is_empty(), "no folder yet is just empty");
+    })();
     }
 
     #[test]
-    fn extensions_are_sanitised_and_newest_comes_first() {
+    fn extensions_are_sanitised_and_newest_comes_first_and_delete_removes_only_that_download_and_never_escapes() {
+        // Merged from `extensions_are_sanitised_and_newest_comes_first` and `delete_removes_only_that_download_and_never_escapes`; each runs in its own closure.
+        (|| {
         let r = Path::new("/r");
         assert_eq!(media_path(r, "a", Some("MP4,m4v")).file_name().unwrap(), "media.mp4");
         assert_eq!(media_path(r, "a", Some("../../x")).file_name().unwrap(), "media.mkv", "a hostile container name cannot escape");
@@ -156,10 +159,8 @@ mod tests {
         let f = std::fs::File::options().write(true).open(media_path(d.path(), "a", None)).unwrap();
         f.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(60)).unwrap();
         assert_eq!(scan(d.path()).iter().map(|x| x.item.id.as_str()).collect::<Vec<_>>(), vec!["a", "b"]);
-    }
-
-    #[test]
-    fn delete_removes_only_that_download_and_never_escapes() {
+    })();
+        (|| {
         let d = tempfile::tempdir().unwrap();
         for id in ["a", "b"] {
             save_meta(d.path(), &item(id, id)).unwrap();
@@ -172,5 +173,6 @@ mod tests {
         std::fs::write(d.path().join("keep.txt"), b"k").unwrap();
         delete(d.path(), "../keep.txt").unwrap();
         assert!(d.path().join("keep.txt").exists());
+    })();
     }
 }

@@ -94,46 +94,48 @@ mod tests {
     }
 
     #[test]
-    fn same_film_on_two_servers_is_one_entry_with_two_versions() {
+    fn same_film_on_two_servers_is_one_entry_with_two_versions_and_lan_beats_resolution_and_last_choice_beats_both() {
+        // Merged from `same_film_on_two_servers_is_one_entry_with_two_versions` and `lan_beats_resolution_and_last_choice_beats_both`; each runs in its own closure.
+        (|| {
         let m = merge(vec![movie("a", "1", "Sintel", 2010, 1080), movie("b", "9", "SINTEL!", 2010, 2160)], &|_| true, None);
         assert_eq!(m.len(), 1);
         assert_eq!(m[0].versions.len(), 2);
         assert_eq!(m[0].versions[0].backend_id, "b", "higher resolution ranks first");
-    }
-
-    #[test]
-    fn lan_beats_resolution_and_last_choice_beats_both() {
+    })();
+        (|| {
         let items = vec![movie("lan", "1", "X", 2000, 720), movie("wan", "2", "X", 2000, 2160)];
         let m = merge(items.clone(), &|b| b == "lan", None);
         assert_eq!(m[0].versions[0].backend_id, "lan");
         let m = merge(items, &|b| b == "lan", Some("wan"));
         assert_eq!(m[0].versions[0].backend_id, "wan", "the user's last pick wins");
+    })();
     }
 
     #[test]
-    fn remakes_do_not_collide() {
+    fn remakes_do_not_collide_and_provider_ids_match_across_different_titles() {
+        // Merged from `remakes_do_not_collide` and `provider_ids_match_across_different_titles`; each runs in its own closure.
+        (|| {
         let m = merge(vec![movie("a", "1", "Dune", 1984, 480), movie("a", "2", "Dune", 2021, 2160)], &|_| true, None);
         assert_eq!(m.len(), 2);
-    }
-
-    #[test]
-    fn provider_ids_match_across_different_titles() {
+    })();
+        (|| {
         let mut a = movie("a", "1", "Léon", 1994, 1080);
         let mut b = movie("b", "2", "Leon: The Professional", 1994, 1080);
         a.provider_ids.insert("Imdb".into(), "tt0110413".into());
         b.provider_ids.insert("Imdb".into(), "tt0110413".into());
         assert_eq!(merge(vec![a, b], &|_| true, None).len(), 1);
+    })();
     }
 
     #[test]
-    fn episodes_match_by_show_and_numbering_not_title() {
+    fn episodes_match_by_show_and_numbering_not_title_and_merged_item_keeps_the_furthest_resume_and_any_watched_flag() {
+        // Merged from `episodes_match_by_show_and_numbering_not_title` and `merged_item_keeps_the_furthest_resume_and_any_watched_flag`; each runs in its own closure.
+        (|| {
         let ep = |b: &str, s: u32, e: u32| Item { id: format!("{b}{s}{e}"), backend_id: b.into(), kind: ItemKind::Episode, title: "Pilot".into(), series_name: Some("The Show".into()), season_number: Some(s), episode_number: Some(e), ..Default::default() };
         let m = merge(vec![ep("a", 1, 1), ep("b", 1, 1), ep("a", 1, 2)], &|_| true, None);
         assert_eq!(m.len(), 2, "S1E1 merges, S1E2 stays separate");
-    }
-
-    #[test]
-    fn merged_item_keeps_the_furthest_resume_and_any_watched_flag() {
+    })();
+        (|| {
         let mut a = movie("a", "1", "Y", 2001, 1080);
         let mut b = movie("b", "2", "Y", 2001, 720);
         a.resume_secs = 100;
@@ -142,6 +144,7 @@ mod tests {
         b.overview = "plot".into();
         let m = merge(vec![a, b], &|_| true, None);
         assert_eq!((m[0].item.resume_secs, m[0].item.played, m[0].item.overview.as_str()), (900, true, "plot"));
+    })();
     }
 
     #[test]

@@ -174,7 +174,9 @@ mod tests {
       ]}]"#;
 
     #[test]
-    fn picks_our_video_and_drops_bad_entries() {
+    fn picks_our_video_and_drops_bad_entries_and_only_sponsors_skip_automatically() {
+        // Merged from `picks_our_video_and_drops_bad_entries` and `only_sponsors_skip_automatically`; each runs in its own closure.
+        (|| {
         let s = parse(REPLY, "mine");
         assert_eq!(s.iter().map(|x| (x.category, x.start, x.end)).collect::<Vec<_>>(), vec![
             (Category::Intro, 0.0, 12.0),
@@ -182,32 +184,32 @@ mod tests {
             (Category::SelfPromo, 200.0, 230.0),
         ], "other videos, mute-only, sub-second, down-voted, unknown categories and overlaps are dropped; sorted by time");
         assert!(parse(REPLY, "nobody").is_empty() && parse("junk", "mine").is_empty() && parse("{}", "mine").is_empty());
-    }
-
-    #[test]
-    fn only_sponsors_skip_automatically() {
+    })();
+        (|| {
         assert!(Category::Sponsor.auto_skip());
         for c in Category::ALL.into_iter().filter(|c| *c != Category::Sponsor) {
             assert!(!c.auto_skip(), "{c:?} only offers a button");
         }
         assert_eq!(Category::Intro.label(), "Skip Intro");
         assert_eq!(Category::OffTopic.api_name(), "music_offtopic");
+    })();
     }
 
     #[test]
-    fn segments_convert_for_the_player() {
+    fn segments_convert_for_the_player_and_position_lookup_leaves_a_margin_at_the_end() {
+        // Merged from `segments_convert_for_the_player` and `position_lookup_leaves_a_margin_at_the_end`; each runs in its own closure.
+        (|| {
         let m = to_segments(&parse(REPLY, "mine"));
         assert_eq!(m.len(), 3);
         assert_eq!((m[0].kind, m[1].kind, m[2].kind), (crate::model::SegmentKind::Intro, crate::model::SegmentKind::Sponsor, crate::model::SegmentKind::SelfPromo));
         assert_eq!((m[1].start_secs, m[1].end_secs), (60.5, 90.25));
-    }
-
-    #[test]
-    fn position_lookup_leaves_a_margin_at_the_end() {
+    })();
+        (|| {
         let s = parse(REPLY, "mine");
         assert_eq!(at(&s, 61.0).map(|x| x.category), Some(Category::Sponsor));
         assert_eq!(at(&s, 90.0), None, "within half a second of the end: already done");
         assert_eq!(at(&s, 120.0), None);
         assert_eq!(at(&s, 0.0).map(|x| x.category), Some(Category::Intro));
+    })();
     }
 }

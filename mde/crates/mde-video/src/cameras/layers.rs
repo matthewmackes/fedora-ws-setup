@@ -433,17 +433,18 @@ mod tests {
     const WIND: &str = r#"{"metadata":{"id":"9063020"},"data":[{"t":"2026-11-28 23:24","s":"19.63","d":"226.0","dr":"SW","g":"27.02","f":"0,0"}]}"#;
 
     #[test]
-    fn the_lake_line_from_real_shaped_replies() {
+    fn the_lake_line_from_real_shaped_replies_and_a_gust_is_shown_only_when_it_matters() {
+        // Merged from `the_lake_line_from_real_shaped_replies` and `a_gust_is_shown_only_when_it_matters`; each runs in its own closure.
+        (|| {
         let l = parse_lake(LEVEL, TEMP, WIND);
         assert_eq!(l.level_ft, Some(571.883));
         assert_eq!(lake_line(&l), "571.88 ft · water 47°F · wind SW 20 kt G27");
         assert_eq!(lake_line(&parse_lake("{}", "bad", "")), "no reading", "missing pieces never show made-up numbers");
-    }
-
-    #[test]
-    fn a_gust_is_shown_only_when_it_matters() {
+    })();
+        (|| {
         let l = parse_lake(LEVEL, TEMP, r#"{"data":[{"s":"10.0","dr":"N","g":"12.0"}]}"#);
         assert!(lake_line(&l).ends_with("wind N 10 kt"));
+    })();
     }
 
     const METAR: &str = r#"[{"icaoId":"KBUF","temp":7.8,"wdir":230,"wspd":15,"wgst":25,"visib":"10+","fltCat":"MVFR","rawOb":"METAR KBUF 290354Z 23015G25KT 10SM OVC022 08/03 A2977"},{"icaoId":"KIAG","temp":8.0,"wdir":240,"wspd":12,"visib":10,"fltCat":"VFR","rawOb":"x"},{"nope":1}]"#;
@@ -476,41 +477,45 @@ mod tests {
       {"sourceInfo":{"siteName":"Cazenovia Creek at Ebenezer NY"},"variable":{"variableName":"Discharge, cubic feet per second"},"values":[{"value":[{"value":"-999999"}]}]}]}}"#;
 
     #[test]
-    fn river_gauges_join_discharge_and_height_per_site() {
+    fn river_gauges_join_discharge_and_height_per_site_and_earthquakes() {
+        // Merged from `river_gauges_join_discharge_and_height_per_site` and `earthquakes`; each runs in its own closure.
+        (|| {
         let g = parse_gauges(USGS);
         assert_eq!(g.len(), 2);
         assert_eq!(g[0], Gauge { site: "Buffalo Creek at Gardenville NY".into(), discharge_cfs: Some(1250.0), height_ft: Some(3.14) });
         assert_eq!(gauge_line(&g[0]), "Buffalo Creek 1,250 cfs 3.1 ft");
         assert_eq!(river_name("CAYUGA CREEK NEAR LANCASTER NY"), "Cayuga Creek");
         assert!(parse_gauges("{}").is_empty());
-    }
-
-    #[test]
-    fn earthquakes() {
+    })();
+        (|| {
         let q = parse_quakes(r#"{"features":[{"properties":{"mag":2.1,"place":"5 km N of Attica, NY","time":1795000000000}}]}"#);
         assert_eq!(quake_line(&q, 1795000000000 + 3 * 3_600_000), "M2.1 5 km N of Attica, NY (3 h ago)");
         assert_eq!(quake_line(&[], 0), "no earthquakes nearby");
+    })();
     }
 
     #[test]
-    fn grouping() {
+    fn grouping_and_day_length_at_buffalo_is_right_at_the_solstices() {
+        // Merged from `grouping` and `day_length_at_buffalo_is_right_at_the_solstices`; each runs in its own closure.
+        (|| {
         assert_eq!(group(1250), "1,250");
         assert_eq!(group(999), "999");
         assert_eq!(group(1234567), "1,234,567");
-    }
-
-    #[test]
-    fn day_length_at_buffalo_is_right_at_the_solstices() {
+    })();
+        (|| {
         let (r, s) = sun_times(2026, 6, 21, -4.0).unwrap();
         assert!((s - r - 15.3 * 60.0).abs() < 12.0, "June day is about 15 h 20 m, got {} min", s - r);
         let (r, s) = sun_times(2026, 12, 21, -5.0).unwrap();
         assert!((s - r - 9.0 * 60.0).abs() < 12.0, "December day is about 9 h, got {} min", s - r);
         // Sunrise is in the morning and sunset in the evening (local clock).
         assert!((300.0..500.0).contains(&r) && (900.0..1100.0).contains(&s));
+    })();
     }
 
     #[test]
-    fn eastern_daylight_time_follows_the_us_rule() {
+    fn eastern_daylight_time_follows_the_us_rule_and_the_sun_line_has_both_times_and_the_moon() {
+        // Merged from `eastern_daylight_time_follows_the_us_rule` and `the_sun_line_has_both_times_and_the_moon`; each runs in its own closure.
+        (|| {
         let t = |y, mo, d, h| chrono::Utc.with_ymd_and_hms(y, mo, d, h, 0, 0).unwrap();
         use chrono::TimeZone;
         assert!(!is_eastern_dst(t(2026, 1, 15, 12)));
@@ -520,28 +525,27 @@ mod tests {
         assert!(is_eastern_dst(t(2026, 11, 1, 5)), "still daylight time before 2 am on the first Sunday of November");
         assert!(!is_eastern_dst(t(2026, 11, 1, 7)));
         assert!(!is_eastern_dst(t(2026, 11, 29, 12)));
-    }
-
-    #[test]
-    fn the_sun_line_has_both_times_and_the_moon() {
+    })();
+        (|| {
         // 2026-11-29 12:00 UTC: a winter day at Buffalo.
         let l = sun_line(1_795_953_600);
         assert!(l.starts_with("Sunrise 7:") && l.contains(" am · Sunset 4:") && l.contains(" pm · "), "{l}");
         let moon_ok = ["new moon", "waxing crescent", "first quarter", "waxing gibbous", "full moon", "waning gibbous", "last quarter", "waning crescent"].iter().any(|n| l.ends_with(n));
         assert!(moon_ok, "{l}");
+    })();
     }
 
     #[test]
-    fn altitude_colours_run_from_warm_low_to_cool_high() {
+    fn altitude_colours_run_from_warm_low_to_cool_high_and_the_conditions_panel_groups_colours_and_dates_the_readings() {
+        // Merged from `altitude_colours_run_from_warm_low_to_cool_high` and `the_conditions_panel_groups_colours_and_dates_the_readings`; each runs in its own closure.
+        (|| {
         assert_eq!(altitude_rgb(Some(500)).0, 1.0, "low is orange");
         assert!(altitude_rgb(Some(35_000)).2 > altitude_rgb(Some(500)).2, "high is bluer than low");
         assert_eq!(altitude_rgb(None), (0.85, 0.85, 0.85));
         let steps = [500, 5_000, 15_000, 25_000, 35_000].map(|f| altitude_rgb(Some(f)));
         assert!(steps.windows(2).all(|w| w[0] != w[1]), "five distinct bands");
-    }
-
-    #[test]
-    fn the_conditions_panel_groups_colours_and_dates_the_readings() {
+    })();
+        (|| {
         let p = Panel { lines: vec![("LAKE ERIE".into(), "571.82 ft · water 47°F".into()), ("AIRPORT".into(), "BUF MVFR 46°F 230°/15G25 vis 10+ mi".into()), ("AIRPORT".into(), "DKK VFR 42°F".into()), ("QUAKE".into(), "no earthquakes nearby".into())] };
         let m = conditions_markup(&p, "Sunrise 7:16 am · Sunset 4:37 pm · full moon", Some(130.0));
         assert!(m.contains("<b>LAKE ERIE</b>") && m.contains("571.82 ft"));
@@ -549,24 +553,26 @@ mod tests {
         assert!(m.contains(&format!("<span foreground='{}'><b>MVFR</b>", category_hex("MVFR"))) && m.contains(&format!("<span foreground='{}'><b>VFR</b>", category_hex("VFR"))));
         assert!(m.contains("SUN AND MOON") && m.contains("full moon") && m.contains("2 min ago"));
         assert!(conditions_markup(&Panel::default(), "x", None).contains("Loading"), "an empty panel says loading");
+    })();
     }
 
     #[test]
-    fn clock_formats() {
+    fn clock_formats_and_moon_phase_matches_a_known_full_moon() {
+        // Merged from `clock_formats` and `moon_phase_matches_a_known_full_moon`; each runs in its own closure.
+        (|| {
         assert_eq!(clock(0.0), "12:00 am");
         assert_eq!(clock(7.0 * 60.0 + 16.0), "7:16 am");
         assert_eq!(clock(16.0 * 60.0 + 37.0), "4:37 pm");
         assert_eq!(clock(12.0 * 60.0), "12:00 pm");
-    }
-
-    #[test]
-    fn moon_phase_matches_a_known_full_moon() {
+    })();
+        (|| {
         // Full moon on 2026-03-03 11:38 UTC (1772537880).
         let f = moon_age_fraction(1_772_537_880);
         assert!((f - 0.5).abs() < 0.03, "{f}");
         assert_eq!(moon_name(f), "full moon");
         assert_eq!(moon_name(0.0), "new moon");
         assert_eq!(moon_name(0.26), "first quarter");
+    })();
     }
 
     /// Live: `cargo test -p mde-video live_layers -- --ignored --nocapture`

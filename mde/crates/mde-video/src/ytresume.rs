@@ -87,7 +87,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn resumes_only_in_the_meaningful_range_and_forgets_finished_videos() {
+    fn resumes_only_in_the_meaningful_range_and_forgets_finished_videos_and_persists_and_ignores_garbage() {
+        // Merged from `resumes_only_in_the_meaningful_range_and_forgets_finished_videos` and `persists_and_ignores_garbage`; each runs in its own closure.
+        (|| {
         let mut s = Store::default();
         s.record("a", 100, 1000, 1);
         assert_eq!(s.resume_at("a"), Some(100));
@@ -99,10 +101,8 @@ mod tests {
         s.record("z", 10, 0, 3);
         assert!(s.is_empty(), "unknown duration records nothing");
         assert_eq!(s.resume_at("never-seen"), None);
-    }
-
-    #[test]
-    fn persists_and_ignores_garbage() {
+    })();
+        (|| {
         let d = tempfile::tempdir().unwrap();
         let p = d.path().join("r.json");
         assert!(Store::load(&p).is_empty());
@@ -112,6 +112,7 @@ mod tests {
         assert_eq!(Store::load(&p).resume_at("v"), Some(300));
         std::fs::write(&p, "junk").unwrap();
         assert!(Store::load(&p).is_empty());
+    })();
     }
 
     #[test]

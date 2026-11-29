@@ -185,23 +185,25 @@ mod tests {
     use super::*;
 
     #[test]
-    fn watch_needs_a_real_video_url() {
+    fn watch_needs_a_real_video_url_and_transcode_cycles_and_repeat_cycles() {
+        // Merged from `watch_needs_a_real_video_url_and_transcode_cycles` and `repeat_cycles`; each runs in its own closure.
+        (|| {
+        // Merged from `watch_needs_a_real_video_url` and `transcode_cycles`; each runs in its own closure.
+        (|| {
         assert!(!watchable_video(None));
         assert!(!watchable_video(Some("")));
         assert!(!watchable_video(Some("not a url")));
         assert!(watchable_video(Some("https://example/video")));
-    }
-
-    #[test]
-    fn transcode_cycles() {
+    })();
+        (|| {
         assert_eq!(TranscodeMode::Direct.next(), TranscodeMode::Auto);
         assert_eq!(TranscodeMode::Auto.next(), TranscodeMode::Transcode);
         assert_eq!(TranscodeMode::Transcode.next(), TranscodeMode::Direct);
-    }
-
-    #[test]
-    fn repeat_cycles() {
+    })();
+    })();
+        (|| {
         assert_eq!(RepeatMode::Off.next(), RepeatMode::All);
         assert_eq!(RepeatMode::One.next(), RepeatMode::Off);
+    })();
     }
 }

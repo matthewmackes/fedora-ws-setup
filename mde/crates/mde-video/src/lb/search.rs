@@ -196,31 +196,32 @@ mod tests {
     }
 
     #[test]
-    fn typing_and_submitting_starts_a_search_and_shows_results() {
+    fn typing_and_submitting_starts_a_search_and_shows_results_and_results_are_grouped_by_source_in_a_fixed_order() {
+        // Merged from `typing_and_submitting_starts_a_search_and_shows_results` and `results_are_grouped_by_source_in_a_fixed_order`; each runs in its own closure.
+        (|| {
         let mut h = Harness::new(Box::new(screen(true)));
         h.run("Ok Ok Red Digit4 Search");
         assert!(h.effects.iter().any(|e| matches!(e, Effect::Custom(s) if s == "search:4")), "{:?}", h.effects);
-    }
-
-    #[test]
-    fn results_are_grouped_by_source_in_a_fixed_order() {
+    })();
+        (|| {
         let mut s = screen(true);
         s.set_results(vec![tile("youtube", "y1"), tile("jf", "m1"), tile("pluto", "p1"), tile("jf", "m2")]);
         let order: Vec<_> = s.groups().iter().map(|g| g.source).collect();
         assert_eq!(order, vec![Source::Jellyfin, Source::Pluto, Source::YouTube]);
         assert_eq!(s.groups()[0].tiles.len(), 2);
+    })();
     }
 
     #[test]
-    fn r7_restricted_results_have_no_external_sources() {
+    fn r7_restricted_results_have_no_external_sources_and_results_are_dpad_navigable_and_ok_opens() {
+        // Merged from `r7_restricted_results_have_no_external_sources` and `results_are_dpad_navigable_and_ok_opens`; each runs in its own closure.
+        (|| {
         let mut s = screen(false);
         s.set_results(vec![tile("youtube", "y1"), tile("jf", "m1"), tile("pluto", "p1")]);
         assert_eq!(s.groups().len(), 1);
         assert_eq!(s.groups()[0].source, Source::Jellyfin);
-    }
-
-    #[test]
-    fn results_are_dpad_navigable_and_ok_opens() {
+    })();
+        (|| {
         let mut s = screen(true);
         s.set_results(vec![tile("jf", "m1"), tile("jf", "m2"), tile("youtube", "y1"), tile("youtube", "y2")]);
         let ids = s.node_ids();
@@ -233,23 +234,25 @@ mod tests {
         assert_eq!(s.handle(Action::Ok, 0), vec![Effect::Custom("open:youtube|y2".into())]);
         s.handle(Action::Digit(1), 0);
         assert_eq!(s.focused_tile().unwrap().id, "y1");
+    })();
     }
 
     #[test]
-    fn back_in_results_returns_to_the_keyboard_then_leaves_when_empty() {
+    fn back_in_results_returns_to_the_keyboard_then_leaves_when_empty_and_phone_text_fills_the_field() {
+        // Merged from `back_in_results_returns_to_the_keyboard_then_leaves_when_empty` and `phone_text_fills_the_field`; each runs in its own closure.
+        (|| {
         let mut h = Harness::new(Box::new(screen(true)));
         h.run("Ok Search");
         assert!(h.effects.iter().any(|e| matches!(e, Effect::Custom(s) if s == "search:a")));
         h.run("Back");
         assert!(!h.took(&Effect::AskLeave), "first Back returns to the keyboard");
-    }
-
-    #[test]
-    fn phone_text_fills_the_field() {
+    })();
+        (|| {
         let mut s = screen(true);
         s.set_text("news");
         assert_eq!(s.keyboard().text(), "news");
         assert_eq!(s.handle(Action::Search, 0), vec![Effect::Custom("search:news".into())]);
+    })();
     }
 
     #[test]

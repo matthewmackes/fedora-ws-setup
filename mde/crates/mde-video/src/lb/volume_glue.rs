@@ -116,16 +116,16 @@ mod tests {
     }
 
     #[test]
-    fn a_gtk_press_steps_exactly_once() {
+    fn a_gtk_press_steps_exactly_once_and_an_evdev_press_the_desktop_already_handled_only_shows_the_bar() {
+        // Merged from `a_gtk_press_steps_exactly_once` and `an_evdev_press_the_desktop_already_handled_only_shows_the_bar`; each runs in its own closure.
+        (|| {
         let (mut g, _d) = glue(0.50);
         match g.press(Source::Gtk, 1) {
             Press::Done(v) => assert!((v.level - 0.55).abs() < 1e-4),
             p => panic!("{p:?}"),
         }
-    }
-
-    #[test]
-    fn an_evdev_press_the_desktop_already_handled_only_shows_the_bar() {
+    })();
+        (|| {
         let (mut g, mut desk) = glue(0.50);
         assert_eq!(g.press(Source::Evdev, 1), Press::Settle);
         // The desktop plugin acts in between.
@@ -134,10 +134,13 @@ mod tests {
             Some(Press::Done(v)) => assert!((v.level - 0.55).abs() < 1e-4, "one step, not two: {v:?}"),
             p => panic!("{p:?}"),
         }
+    })();
     }
 
     #[test]
-    fn an_evdev_press_nobody_handled_steps_once_ourselves() {
+    fn an_evdev_press_nobody_handled_steps_once_ourselves_and_mute_is_settled_the_same_way() {
+        // Merged from `an_evdev_press_nobody_handled_steps_once_ourselves` and `mute_is_settled_the_same_way`; each runs in its own closure.
+        (|| {
         let (mut g, _d) = glue(0.50);
         assert_eq!(g.press(Source::Evdev, -1), Press::Settle);
         match g.settle() {
@@ -145,10 +148,8 @@ mod tests {
             p => panic!("{p:?}"),
         }
         assert_eq!(g.settle(), None, "nothing pending any more");
-    }
-
-    #[test]
-    fn mute_is_settled_the_same_way() {
+    })();
+        (|| {
         let (mut g, _d) = glue(0.5);
         g.press_mute(Source::Evdev);
         match g.settle() {
@@ -162,6 +163,7 @@ mod tests {
             Some(Press::Done(v)) => assert!(v.muted, "desktop muted: still muted, not toggled back"),
             p => panic!("{p:?}"),
         }
+    })();
     }
 
     #[test]

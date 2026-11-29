@@ -47,33 +47,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn icons_are_in_the_private_use_area_the_font_uses() {
+    fn icons_are_in_the_private_use_area_the_font_uses_and_icon_text_escapes_the_text_for_markup() {
+        // Merged from `icons_are_in_the_private_use_area_the_font_uses` and `icon_text_escapes_the_text_for_markup`; each runs in its own closure.
+        (|| {
         for c in [EARTH, EARTH_NORTH, COMPASS, COMPASS_ROSE_N, POI, POI_MAP, LOCATION_ARROW, SATELLITE, LAYERS, WEATHER_MAP, ANTENNA] {
             assert!(('\u{ea00}'..='\u{ebff}').contains(&c), "{c:?}");
         }
-    }
-
-    #[test]
-    fn icon_text_escapes_the_text_for_markup() {
+    })();
+        (|| {
         let m = icon_text(EARTH, "A & B <c>");
         assert!(m.contains("font_family=\"font-gis\""));
         assert!(m.ends_with("A &amp; B &lt;c&gt;"));
+    })();
     }
 
     #[test]
-    fn the_plane_glyph_points_east_so_north_is_minus_ninety() {
+    fn the_plane_glyph_points_east_so_north_is_minus_ninety_and_font_awesome_ships_with_its_licence_and_notice() {
+        // Merged from `the_plane_glyph_points_east_so_north_is_minus_ninety` and `font_awesome_ships_with_its_licence_and_notice`; each runs in its own closure.
+        (|| {
         assert!((plane_rotation(90.0)).abs() < 1e-9, "heading east needs no turn");
         assert!((plane_rotation(0.0) + std::f64::consts::FRAC_PI_2).abs() < 1e-9, "heading north turns it left a quarter");
         assert!((plane_rotation(180.0) - std::f64::consts::FRAC_PI_2).abs() < 1e-9);
         assert_eq!(PLANE as u32, 0xf072);
-    }
-
-    #[test]
-    fn font_awesome_ships_with_its_licence_and_notice() {
+    })();
+        (|| {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/fonts/FontAwesomeFree");
         for f in ["fa-solid-900.ttf", "LICENSE.txt", "NOTICE.txt"] {
             assert!(dir.join(f).exists(), "{f}");
         }
+    })();
     }
 
     #[test]

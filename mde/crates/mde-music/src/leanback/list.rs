@@ -151,15 +151,17 @@ mod tests {
     }
 
     #[test]
-    fn up_and_down_move_and_ok_plays_from_the_row() {
+    fn up_and_down_move_and_ok_plays_from_the_row_and_dig_and_albums_open_an_album_and_back_returns_to_the_previ() {
+        // Merged from `up_and_down_move_and_ok_plays_from_the_row_and_digits_jump_to_item_n` and `albums_open_an_album_and_back_returns_to_the_previous_screen`; each runs in its own closure.
+        (|| {
+        // Merged from `up_and_down_move_and_ok_plays_from_the_row` and `digits_jump_to_item_n`; each runs in its own closure.
+        (|| {
         let mut h = tracks(8);
         h.run("Down Down Ok");
         assert_eq!(h.focused(), Some(2));
         assert!(h.took(&Effect::Custom("play-track:2".into())));
-    }
-
-    #[test]
-    fn digits_jump_to_item_n() {
+    })();
+        (|| {
         let mut h = tracks(25);
         h.run("Digit7");
         assert_eq!(h.focused(), Some(6));
@@ -170,24 +172,29 @@ mod tests {
         assert_eq!(h.focused(), Some(19), "20");
         h.wait(2000).run("Digit0");
         assert_eq!(h.focused(), Some(9), "0 alone is item 10");
-    }
-
-    #[test]
-    fn albums_open_an_album() {
+    })();
+    })();
+        (|| {
+        // Merged from `albums_open_an_album` and `back_returns_to_the_previous_screen`; each runs in its own closure.
+        (|| {
         let mut h = Harness::new(Box::new(ListScreen::new("artist:9", "Artist", ListKind::Albums, items(3))));
         h.run("Down Ok");
         assert!(h.took(&Effect::Push(Route::Other("album:t1".into()))));
-    }
-
-    #[test]
-    fn back_returns_to_the_previous_screen() {
+    })();
+        (|| {
         let mut h = tracks(3);
         h.run("Back");
         assert_eq!(h.route(), Route::MusicHome);
+    })();
+    })();
     }
 
     #[test]
-    fn r2_rows_reachable_and_colour_actions_in_options() {
+    fn r2_rows_reachable_and_colour_actions_in_options_and_empty_lists_do_not_panic_and_backdrop_is_the_focused_art() {
+        // Merged from `r2_rows_reachable_and_colour_actions_in_options_and_empty_lists_do_not_panic` and `backdrop_is_the_focused_art`; each runs in its own closure.
+        (|| {
+        // Merged from `r2_rows_reachable_and_colour_actions_in_options` and `empty_lists_do_not_panic`; each runs in its own closure.
+        (|| {
         let l = ListScreen::new("album:1", "A", ListKind::Tracks, items(12));
         let ids: Vec<u32> = (0..12).collect();
         assert!(dpad_reachability_failures(l.graph(), &ids).is_empty());
@@ -196,19 +203,17 @@ mod tests {
         for label in [&lg.red, &lg.green, &lg.yellow, &lg.blue].into_iter().flatten() {
             assert!(opts.iter().any(|o| &o.label == label), "{label}");
         }
-    }
-
-    #[test]
-    fn empty_lists_do_not_panic() {
+    })();
+        (|| {
         let mut h = Harness::new(Box::new(ListScreen::new("x", "X", ListKind::Tracks, vec![])));
         h.run("Down Ok PageDown Digit3 Red");
         assert!(h.took(&Effect::Toast("No item 3".into())));
-    }
-
-    #[test]
-    fn backdrop_is_the_focused_art() {
+    })();
+    })();
+        (|| {
         let mut h = tracks(3);
         h.run("Down");
         assert_eq!(h.focused(), Some(1));
+    })();
     }
 }

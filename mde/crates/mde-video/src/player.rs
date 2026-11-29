@@ -886,7 +886,9 @@ fn glib_flags_value(v: &glib::Value) -> Option<u32> {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn untrusted_hardware_decoders_rank_below_software() {
+    fn untrusted_hardware_decoders_rank_below_software_and_a_5_1_stream_is_folded_to_stereo_when_asked() {
+        // Merged from `untrusted_hardware_decoders_rank_below_software` and `a_5_1_stream_is_folded_to_stereo_when_asked`; each runs in its own closure.
+        (|| {
         gst::init().unwrap();
         prefer_hw_decoders();
         for n in ["msdkh264dec", "msdkh265dec", "v4l2h264dec", "qsvh264dec"] {
@@ -894,10 +896,8 @@ mod tests {
                 assert_eq!(f.rank(), gst::Rank::NONE, "{n}");
             }
         }
-    }
-
-    #[test]
-    fn a_5_1_stream_is_folded_to_stereo_when_asked() {
+    })();
+        (|| {
         gst::init().unwrap();
         let p = Player::headless().unwrap();
         p.set_downmix(crate::settings::Downmix::DialogueForward);
@@ -916,6 +916,7 @@ mod tests {
         let ch = sink.static_pad("sink").unwrap().current_caps().and_then(|c| c.structure(0).and_then(|s| s.get::<i32>("channels").ok()));
         pipe.set_state(gst::State::Null).unwrap();
         assert_eq!(ch, Some(2), "5.1 in, stereo out");
+    })();
     }
 
     #[test]
@@ -992,7 +993,9 @@ mod tests {
     }
 
     #[test]
-    fn two_separate_streams_play_together_to_eos_with_seek() {
+    fn two_separate_streams_play_together_to_eos_with_see_and_a_webvtt_caption_reaches_the_overlay_and_playback_() {
+        // Merged from `two_separate_streams_play_together_to_eos_with_seek` and `a_webvtt_caption_reaches_the_overlay_and_playback_still_finishes`; each runs in its own closure.
+        (|| {
         let d = tempfile::tempdir().unwrap();
         let Some((v, a)) = split_files(d.path()) else { return eprintln!("skipped: no ffmpeg") };
         let p = headless_split();
@@ -1011,10 +1014,8 @@ mod tests {
         assert!(p.volume() > 0.0);
         p.set_volume(0.5);
         assert!((p.volume() - 0.5).abs() < 1e-6, "volume reaches the active pipeline's playsink");
-    }
-
-    #[test]
-    fn a_webvtt_caption_reaches_the_overlay_and_playback_still_finishes() {
+    })();
+        (|| {
         let d = tempfile::tempdir().unwrap();
         let Some((v, a)) = split_files(d.path()) else { return eprintln!("skipped: no ffmpeg") };
         let vtt = d.path().join("c.vtt");
@@ -1036,10 +1037,13 @@ mod tests {
         assert!(wait_for(&p, |e| e.contains(&PlayerEvent::State(PlayState::Paused)), 12));
         p.play().unwrap();
         assert!(wait_for(&p, |e| e.contains(&PlayerEvent::Eos), 12));
+    })();
     }
 
     #[test]
-    fn switching_between_single_and_split_pipelines_works_both_ways() {
+    fn switching_between_single_and_split_pipelines_works_both_ways_and_split_without_enabling_is_a_clear_error() {
+        // Merged from `switching_between_single_and_split_pipelines_works_both_ways` and `split_without_enabling_is_a_clear_error`; each runs in its own closure.
+        (|| {
         let d = tempfile::tempdir().unwrap();
         let Some((v, a)) = split_files(d.path()) else { return eprintln!("skipped: no ffmpeg") };
         let Some(mux) = sample(d.path()) else { return };
@@ -1054,14 +1058,13 @@ mod tests {
         assert!(wait_for(&p, |e| e.contains(&PlayerEvent::State(PlayState::Paused)), 10), "playbin works again");
         p.play().unwrap();
         assert!(wait_for(&p, |e| e.contains(&PlayerEvent::Eos), 10));
-    }
-
-    #[test]
-    fn split_without_enabling_is_a_clear_error() {
+    })();
+        (|| {
         let p = Player::headless().unwrap();
         let err = p.set_av_uris("file:///a", "file:///b").unwrap_err();
         assert!(format!("{err}").contains("not enabled"));
         assert!(!p.is_split(), "a failed switch must not leave the player pointing at nothing");
+    })();
     }
 
     #[test]
@@ -1083,7 +1086,9 @@ mod tests {
     /// Regression: a fade begun on one pipeline must not strand the other at silence, and the fade
     /// must never be read back as the user's volume.
     #[test]
-    fn the_buffering_fade_never_overwrites_the_users_volume() {
+    fn the_buffering_fade_never_overwrites_the_users_volume_and_live_flag_round_trips() {
+        // Merged from `the_buffering_fade_never_overwrites_the_users_volume` and `live_flag_round_trips`; each runs in its own closure.
+        (|| {
         gst::init().unwrap();
         let p = Player::headless().unwrap();
         p.enable_split(gst::ElementFactory::make("fakesink").build().unwrap(), Some(gst::ElementFactory::make("fakesink").build().unwrap())).unwrap();
@@ -1100,20 +1105,21 @@ mod tests {
         p.set_fade_gain(1.0);
         assert_eq!(elem(&p), (0.5, 0.5), "the user's volume comes back on both, never stuck at 0");
         assert_eq!(p.volume(), 0.5);
-    }
-
-    #[test]
-    fn live_flag_round_trips() {
+    })();
+        (|| {
         let p = Player::headless().unwrap();
         assert!(!p.is_live());
         p.set_live(true);
         assert!(p.is_live());
         p.set_live(false);
         assert!(!p.is_live());
+    })();
     }
 
     #[test]
-    fn subtitle_track_can_be_toggled_and_errors_surface() {
+    fn subtitle_track_can_be_toggled_and_errors_surface_and_hardware_decoders_are_preferred_when_present() {
+        // Merged from `subtitle_track_can_be_toggled_and_errors_surface` and `hardware_decoders_are_preferred_when_present`; each runs in its own closure.
+        (|| {
         let p = Player::headless().unwrap();
         p.select_text(None);
         p.select_text(Some(0));
@@ -1121,10 +1127,8 @@ mod tests {
         p.set_uri("file:///nonexistent/video.mkv");
         let _ = p.pause();
         assert!(wait_for(&p, |e| e.iter().any(|x| matches!(x, PlayerEvent::Error(_))), 8), "error event");
-    }
-
-    #[test]
-    fn hardware_decoders_are_preferred_when_present() {
+    })();
+        (|| {
         let raised = prefer_hw_decoders();
         eprintln!("raised: {raised:?}");
         let d = tempfile::tempdir().unwrap();
@@ -1142,6 +1146,7 @@ mod tests {
         // and it still plays to the end
         p.play().unwrap();
         assert!(wait_for(&p, |e| e.contains(&PlayerEvent::Eos), 10));
+    })();
     }
 
     #[test]

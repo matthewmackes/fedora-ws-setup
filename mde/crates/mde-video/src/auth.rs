@@ -126,7 +126,9 @@ mod tests {
     use std::os::unix::fs::PermissionsExt;
 
     #[test]
-    fn tokens_are_stored_per_server_and_user_with_private_permissions() {
+    fn tokens_are_stored_per_server_and_user_with_private_and_corrupt_session_file_is_treated_as_signed_out() {
+        // Merged from `tokens_are_stored_per_server_and_user_with_private_permissions` and `corrupt_session_file_is_treated_as_signed_out`; each runs in its own closure.
+        (|| {
         let d = tempfile::tempdir().unwrap();
         let st = SessionStore::at(d.path().to_path_buf());
         let s = Saved { token: "T".into(), user_id: "U".into(), user: "bob".into() };
@@ -141,10 +143,8 @@ mod tests {
         assert!(!f.file_name().unwrap().to_string_lossy().contains("bob"), "no user name in the filename");
         st.forget("http://h:8096", "bob");
         assert!(st.load("http://h:8096", "bob").is_none());
-    }
-
-    #[test]
-    fn corrupt_session_file_is_treated_as_signed_out() {
+    })();
+        (|| {
         let d = tempfile::tempdir().unwrap();
         let st = SessionStore::at(d.path().to_path_buf());
         st.save("http://h", &Saved { token: "T".into(), user_id: "U".into(), user: "u".into() }).unwrap();
@@ -152,5 +152,6 @@ mod tests {
             std::fs::write(e.unwrap().path(), "garbage").unwrap();
         }
         assert!(st.load("http://h", "u").is_none());
+    })();
     }
 }

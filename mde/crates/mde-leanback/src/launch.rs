@@ -71,7 +71,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn each_app_starts_in_lean_back_and_keys_round_trip() {
+    fn each_app_starts_in_lean_back_and_keys_round_trip_and_the_two_keys_differ() {
+        // Merged from `each_app_starts_in_lean_back_and_keys_round_trip` and `the_two_keys_differ`; each runs in its own closure.
+        (|| {
         for a in App::ALL {
             assert_eq!(a.command().1, ["--leanback"]);
             assert_eq!(App::from_effect_key(a.effect_key()), Some(a));
@@ -80,10 +82,9 @@ mod tests {
         assert_eq!(App::from_effect_key("launch:other"), None);
         assert_eq!(App::from_effect_key("launch:rm -rf"), None);
         assert_eq!(App::from_effect_key(""), None);
-    }
-
-    #[test]
-    fn the_two_keys_differ() {
+    })();
+        (|| {
         assert_ne!(App::Video.effect_key(), App::Music.effect_key());
+    })();
     }
 }

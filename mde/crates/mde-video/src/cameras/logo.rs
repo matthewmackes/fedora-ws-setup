@@ -66,17 +66,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn rgba_becomes_premultiplied_bgra() {
+    fn rgba_becomes_premultiplied_bgra_and_badges_name_government_sources_in_capitals_and_tint_outlets_stably() {
+        // Merged from `rgba_becomes_premultiplied_bgra` and `badges_name_government_sources_in_capitals_and_tint_outlets_stably`; each runs in its own closure.
+        (|| {
         // Opaque red stays red; half-transparent white is scaled; transparent is zero.
         let out = rgba_to_cairo_argb32(&[255, 0, 0, 255, 255, 255, 255, 128, 10, 20, 30, 0]);
         assert_eq!(&out[0..4], &[0, 0, 255, 255], "B,G,R,A order");
         assert_eq!(&out[4..8], &[128, 128, 128, 128], "premultiplied by alpha");
         assert_eq!(&out[8..12], &[0, 0, 0, 0]);
         assert_eq!(rgba_to_cairo_argb32(&[1, 2, 3]).len(), 0, "a partial pixel is dropped, not read past");
-    }
-
-    #[test]
-    fn badges_name_government_sources_in_capitals_and_tint_outlets_stably() {
+    })();
+        (|| {
         assert_eq!(badge_text("NWS Marine"), "NWS MARINE");
         assert_eq!(badge_text("WIVB"), "WIVB");
         assert_eq!(badge_rgb("WKBW"), badge_rgb("WKBW"), "stable");
@@ -84,6 +84,7 @@ mod tests {
         let (r, g, b) = badge_rgb("Buffalo News");
         assert!(r <= 0.5 && g <= 0.5 && b <= 0.5, "dark enough for white text: {r} {g} {b}");
         assert_eq!(badge_rgb("NWS"), (0.10, 0.30, 0.60));
+    })();
     }
 
     #[test]

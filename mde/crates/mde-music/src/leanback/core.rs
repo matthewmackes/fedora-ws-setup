@@ -259,7 +259,11 @@ mod tests {
     }
 
     #[test]
-    fn one_volume_press_is_one_five_percent_step_and_shows_the_bar() {
+    fn one_volume_press_is_one_five_percent_step_and_show_and_the_yellow_key_and_the_options_panel_both_reach_no() {
+        // Merged from `one_volume_press_is_one_five_percent_step_and_show_and_opening_a_tile_is_passed_to_the_host_and_a_list_ca` and `the_yellow_key_and_the_options_panel_both_reach_now_playing_and_options_apply_their_effect_and_close`; each runs in its own closure.
+        (|| {
+        // Merged from `one_volume_press_is_one_five_percent_step_and_shows_the_bar` and `opening_a_tile_is_passed_to_the_host_and_a_list_can_be_pushed`; each runs in its own closure.
+        (|| {
         let mut c = core();
         let mut t = 0;
         let e = press(&mut c, "VolumeUp", &mut t);
@@ -272,10 +276,8 @@ mod tests {
         }
         press(&mut c, "Mute", &mut t);
         assert!(matches!(c.osd(t), Some(OsdModel::Volume { muted: true, .. })));
-    }
-
-    #[test]
-    fn opening_a_tile_is_passed_to_the_host_and_a_list_can_be_pushed() {
+    })();
+        (|| {
         let mut c = core();
         let mut t = 0;
         let e = press(&mut c, "Ok Ok", &mut t);
@@ -285,10 +287,11 @@ mod tests {
         press(&mut c, "Back", &mut t);
         assert_eq!(c.stack().len(), 1);
         assert_eq!(c.top_route(), Route::MusicHome);
-    }
-
-    #[test]
-    fn the_yellow_key_and_the_options_panel_both_reach_now_playing() {
+    })();
+    })();
+        (|| {
+        // Merged from `the_yellow_key_and_the_options_panel_both_reach_now_playing` and `options_apply_their_effect_and_close`; each runs in its own closure.
+        (|| {
         let mut c = core();
         let mut t = 0;
         press(&mut c, "Yellow", &mut t);
@@ -300,10 +303,8 @@ mod tests {
         press(&mut c, "Down Down Ok", &mut t);
         assert_eq!(c.top_route(), Route::NowPlaying, "panel closed, then Now Playing pushed");
         assert_eq!(c.stack().len(), 2);
-    }
-
-    #[test]
-    fn options_apply_their_effect_and_close() {
+    })();
+        (|| {
         let mut c = core();
         let mut t = 0;
         c.show_now_playing();
@@ -315,10 +316,16 @@ mod tests {
         assert!(e.is_empty());
         assert!(!c.now().borrow().lyrics_visible(), "lyrics:toggle was applied");
         assert_eq!(c.top_route(), Route::NowPlaying);
+    })();
+    })();
     }
 
     #[test]
-    fn the_screensaver_swallows_the_first_key_only() {
+    fn the_screensaver_swallows_the_first_key_only_and_ov_and_back_at_home_asks_then_leaves_and_search_opens_the() {
+        // Merged from `the_screensaver_swallows_the_first_key_only_and_overlays_fade_after_five_seconds_in_now_playing` and `back_at_home_asks_then_leaves_and_search_opens_the_shared_keyboard_and_submits_to_the_host`; each runs in its own closure.
+        (|| {
+        // Merged from `the_screensaver_swallows_the_first_key_only` and `overlays_fade_after_five_seconds_in_now_playing`; each runs in its own closure.
+        (|| {
         let mut c = core();
         let t = SCREENSAVER_AFTER_MS + 5;
         assert_eq!(c.idle_state(t), IdleState::Screensaver);
@@ -326,10 +333,8 @@ mod tests {
         assert_eq!(c.home().borrow().section(), super::super::home::Section::Artists, "the wake key did not act");
         c.key(Action::Down, t + 10);
         assert_eq!(c.home().borrow().section(), super::super::home::Section::Albums);
-    }
-
-    #[test]
-    fn overlays_fade_after_five_seconds_in_now_playing() {
+    })();
+        (|| {
         let mut c = core();
         let mut t = 0;
         c.show_now_playing();
@@ -340,20 +345,19 @@ mod tests {
         assert_eq!(c.idle_state(t + 5_000), IdleState::Faded);
         c.key(Action::Left, t + 6_000);
         assert_eq!(c.idle_state(t + 6_001), IdleState::Active, "a faded overlay still acts on the key");
-    }
-
-    #[test]
-    fn back_at_home_asks_then_leaves() {
+    })();
+    })();
+        (|| {
+        // Merged from `back_at_home_asks_then_leaves` and `search_opens_the_shared_keyboard_and_submits_to_the_host`; each runs in its own closure.
+        (|| {
         let mut c = core();
         let mut t = 0;
         press(&mut c, "Back", &mut t);
         assert_eq!(c.osd(t), Some(&OsdModel::LeavePrompt));
         assert_eq!(press(&mut c, "Back", &mut t), vec![Effect::LeaveLeanBack]);
         assert_eq!(c.key(Action::ToggleLeanBack, t + 1), vec![Effect::LeaveLeanBack]);
-    }
-
-    #[test]
-    fn search_opens_the_shared_keyboard_and_submits_to_the_host() {
+    })();
+        (|| {
         let mut c = core();
         c.set_suggestions(|t| vec![format!("{t} live")]);
         let mut t = 0;
@@ -367,17 +371,19 @@ mod tests {
             press(&mut c, "Back", &mut t);
         }
         assert_eq!(c.top_route(), Route::MusicHome);
+    })();
+    })();
     }
 
     #[test]
-    fn skip_keys_reach_the_host_from_anywhere() {
+    fn skip_keys_reach_the_host_from_anywhere_and_a_broken_volume_backend_toasts_instead_of_failing() {
+        // Merged from `skip_keys_reach_the_host_from_anywhere` and `a_broken_volume_backend_toasts_instead_of_failing`; each runs in its own closure.
+        (|| {
         let mut c = core();
         let mut t = 0;
         assert_eq!(press(&mut c, "ChannelUp ChannelDown", &mut t), vec![Effect::Step(1), Effect::Step(-1)]);
-    }
-
-    #[test]
-    fn a_broken_volume_backend_toasts_instead_of_failing() {
+    })();
+        (|| {
         struct Dead;
         impl VolumeBackend for Dead {
             fn get(&self) -> Result<Vol, String> {
@@ -393,5 +399,6 @@ mod tests {
         let mut c = Core::new(0, 5, Box::new(Dead));
         c.key(Action::VolumeUp, 100);
         assert!(matches!(c.osd(100), Some(OsdModel::Toast(_))));
+    })();
     }
 }

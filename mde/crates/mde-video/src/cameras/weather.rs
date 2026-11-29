@@ -211,25 +211,28 @@ mod tests {
       {"properties":{"id":"a3","event":"Winter Storm Watch","severity":"Moderate","headline":"Winter Storm Watch","areaDesc":"Niagara","expires":"2026-12-01T00:00:00-05:00","geocode":{"UGC":["NYC063"]}}}]}"#;
 
     #[test]
-    fn stations_parse_and_bad_ones_are_skipped() {
+    fn stations_parse_and_bad_ones_are_skipped_and_the_nearest_station_serves_each_camera() {
+        // Merged from `stations_parse_and_bad_ones_are_skipped` and `the_nearest_station_serves_each_camera`; each runs in its own closure.
+        (|| {
         let s = parse_stations(STATIONS);
         assert_eq!(s.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), vec!["KBUF", "KIAG", "KDKK"]);
         assert!((s[0].pos.lat - 42.9408).abs() < 1e-9 && (s[0].pos.lon + 78.7358).abs() < 1e-9, "GeoJSON is lon,lat");
         assert!(parse_stations("not json").is_empty());
-    }
-
-    #[test]
-    fn the_nearest_station_serves_each_camera() {
+    })();
+        (|| {
         let s = parse_stations(STATIONS);
         let (st, d) = nearest_station(&s, LatLon::new(43.09, -79.04).unwrap()).unwrap();
         assert_eq!(st.id, "KIAG", "Niagara Falls camera uses the Niagara Falls airport");
         assert!(d < 6.0);
         assert_eq!(nearest_station(&s, LatLon::new(42.50, -79.30).unwrap()).unwrap().0.id, "KDKK");
         assert!(nearest_station(&[], LatLon::new(42.0, -78.0).unwrap()).is_none());
+    })();
     }
 
     #[test]
-    fn conditions_convert_units_and_keep_missing_as_none() {
+    fn conditions_convert_units_and_keep_missing_as_none_and_the_observation_age_is_worded() {
+        // Merged from `conditions_convert_units_and_keep_missing_as_none` and `the_observation_age_is_worded`; each runs in its own closure.
+        (|| {
         let c = parse_conditions(OBS, "KBUF").unwrap();
         assert_eq!(c.summary, "Mostly Cloudy");
         assert!((c.temp_f.unwrap() - 46.4).abs() < 1e-6, "8 °C is 46.4 °F");
@@ -237,28 +240,27 @@ mod tests {
         assert!((c.visibility_miles.unwrap() - 10.0).abs() < 0.01);
         assert_eq!(badge(&c), "46°F, Mostly Cloudy");
         assert!(parse_conditions("{}", "X").is_none());
-    }
-
-    #[test]
-    fn the_observation_age_is_worded() {
+    })();
+        (|| {
         let c = parse_conditions(OBS, "KBUF").unwrap(); // 2026-11-29T03:20:00+00:00
         let t = chrono::DateTime::parse_from_rfc3339("2026-11-29T03:20:00+00:00").unwrap().timestamp();
         assert_eq!(observed_ago(&c, t + 12 * 60).as_deref(), Some("12 min ago"));
         assert_eq!(observed_ago(&c, t + 5).as_deref(), Some("just now"));
         let bad = Conditions { timestamp: "nonsense".into(), ..c };
         assert_eq!(observed_ago(&bad, t), None);
+    })();
     }
 
     #[test]
-    fn wind_is_converted_from_kmh() {
+    fn wind_is_converted_from_kmh_and_alerts_are_filtered_to_wny_and_worst_first() {
+        // Merged from `wind_is_converted_from_kmh` and `alerts_are_filtered_to_wny_and_worst_first`; each runs in its own closure.
+        (|| {
         let json = r#"{"properties":{"timestamp":"t","textDescription":"Snow","temperature":{"value":-2},"windSpeed":{"value":32.0},"windDirection":{"value":250}}}"#;
         let c = parse_conditions(json, "KBUF").unwrap();
         assert!((c.wind_mph.unwrap() - 19.9).abs() < 0.1);
         assert_eq!(badge(&c), "28°F, wind 20 mph, Snow");
-    }
-
-    #[test]
-    fn alerts_are_filtered_to_wny_and_worst_first() {
+    })();
+        (|| {
         let a = parse_alerts(ALERTS, &WNY_COUNTIES);
         assert_eq!(a.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), vec!["a1", "a3"], "Monroe County is outside");
         assert_eq!(a[0].severity, Severity::Severe);
@@ -266,6 +268,7 @@ mod tests {
         assert_eq!(a[0].ends.as_deref(), Some("2026-11-30T12:00:00-05:00"));
         assert_eq!(parse_alerts(ALERTS, &[]).len(), 3, "no filter keeps everything");
         assert!(parse_alerts("[]", &[]).is_empty());
+    })();
     }
 
     #[test]

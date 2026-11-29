@@ -218,7 +218,11 @@ mod tests {
     }
 
     #[test]
-    fn hit_lives_thirty_days() {
+    fn hit_lives_thirty_days_and_miss_is_not_requeried_fo_and_key_includes_title_year_and_kind_and_corrupt_entry() {
+        // Merged from `hit_lives_thirty_days_and_miss_is_not_requeried_for_three_days` and `key_includes_title_year_and_kind_and_corrupt_entry_is_just_absent`; each runs in its own closure.
+        (|| {
+        // Merged from `hit_lives_thirty_days` and `miss_is_not_requeried_for_three_days`; each runs in its own closure.
+        (|| {
         let (td, clock) = (TempDir::new(), FakeClock::new(T0));
         let c = cache(&td, &clock, u64::MAX);
         let q = Query::new("Columbo", Some(1971), Kind::Show);
@@ -228,10 +232,8 @@ mod tests {
         assert!(matches!(c.get_meta(&q), Lookup::Hit(_)));
         clock.advance(31 * 86_400); // the 29-day read refreshed mtime, not `fetched`
         assert_eq!(c.get_meta(&q), Lookup::Absent);
-    }
-
-    #[test]
-    fn miss_is_not_requeried_for_three_days() {
+    })();
+        (|| {
         let (td, clock) = (TempDir::new(), FakeClock::new(T0));
         let c = cache(&td, &clock, u64::MAX);
         let q = Query::new("Obscure", None, Kind::Show);
@@ -240,10 +242,11 @@ mod tests {
         assert_eq!(c.get_meta(&q), Lookup::Miss);
         clock.advance(86_400);
         assert_eq!(c.get_meta(&q), Lookup::Absent);
-    }
-
-    #[test]
-    fn key_includes_title_year_and_kind() {
+    })();
+    })();
+        (|| {
+        // Merged from `key_includes_title_year_and_kind` and `corrupt_entry_is_just_absent`; each runs in its own closure.
+        (|| {
         let (td, clock) = (TempDir::new(), FakeClock::new(T0));
         let c = cache(&td, &clock, u64::MAX);
         c.put_meta(&Query::new("Heat", Some(1995), Kind::Film), Some(&meta("Heat")));
@@ -251,10 +254,8 @@ mod tests {
         assert_eq!(c.get_meta(&Query::new("Heat", Some(1996), Kind::Film)), Lookup::Absent, "year changed");
         assert_eq!(c.get_meta(&Query::new("Heat", Some(1995), Kind::Show)), Lookup::Absent, "kind changed");
         assert_eq!(c.get_meta(&Query::new("Heat 2", Some(1995), Kind::Film)), Lookup::Absent, "title changed");
-    }
-
-    #[test]
-    fn corrupt_entry_is_just_absent() {
+    })();
+        (|| {
         let (td, clock) = (TempDir::new(), FakeClock::new(T0));
         let c = cache(&td, &clock, u64::MAX);
         let q = Query::new("X", None, Kind::Show);
@@ -262,10 +263,14 @@ mod tests {
         let p = c.meta_path(&q);
         fs::write(&p, b"not json").unwrap();
         assert_eq!(c.get_meta(&q), Lookup::Absent);
+    })();
+    })();
     }
 
     #[test]
-    fn eviction_removes_least_recently_used_first() {
+    fn eviction_removes_least_recently_used_first_and_eviction_spans_meta_and_art() {
+        // Merged from `eviction_removes_least_recently_used_first` and `eviction_spans_meta_and_art`; each runs in its own closure.
+        (|| {
         let (td, clock) = (TempDir::new(), FakeClock::new(T0));
         let c = cache(&td, &clock, 2500);
         let blob = vec![7u8; 1000];
@@ -279,10 +284,8 @@ mod tests {
         assert!(c.size() <= 2500);
         assert!(c.get_blob("b").is_none(), "least recently used goes first");
         assert!(c.get_blob("a").is_some() && c.get_blob("c").is_some());
-    }
-
-    #[test]
-    fn eviction_spans_meta_and_art() {
+    })();
+        (|| {
         let (td, clock) = (TempDir::new(), FakeClock::new(T0));
         let c = cache(&td, &clock, 1100);
         c.put_blob("img", &vec![1u8; 1000]).unwrap();
@@ -291,5 +294,6 @@ mod tests {
         assert!(c.size() <= 1100);
         assert!(c.get_blob("img").is_none(), "old art evicted to make room for newer metadata");
         assert!(matches!(c.get_meta(&Query::new("Show", None, Kind::Show)), Lookup::Hit(_)));
+    })();
     }
 }

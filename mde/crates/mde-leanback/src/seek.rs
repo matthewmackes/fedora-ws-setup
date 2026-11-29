@@ -50,33 +50,36 @@ mod tests {
     use super::*;
 
     #[test]
-    fn steps_escalate_10_30_60_300() {
+    fn steps_escalate_10_30_60_300_and_a_pause_resets_to__and_reversing_direction_restarts_small_and_clamping() {
+        // Merged from `steps_escalate_10_30_60_300_and_a_pause_resets_to_ten_seconds` and `reversing_direction_restarts_small_and_clamping`; each runs in its own closure.
+        (|| {
+        // Merged from `steps_escalate_10_30_60_300` and `a_pause_resets_to_ten_seconds`; each runs in its own closure.
+        (|| {
         let mut s = SeekAccel::default();
         let got: Vec<i64> = (0..6).map(|i| s.press(true, i * 200)).collect();
         assert_eq!(got, vec![10, 30, 60, 300, 300, 300]);
         assert_eq!(s.total(), 10 + 30 + 60 + 300 * 3);
-    }
-
-    #[test]
-    fn a_pause_resets_to_ten_seconds() {
+    })();
+        (|| {
         let mut s = SeekAccel::default();
         s.press(true, 0);
         s.press(true, 200);
         assert_eq!(s.press(true, 200 + RESET_AFTER_MS + 1), 10);
-    }
-
-    #[test]
-    fn reversing_direction_restarts_small() {
+    })();
+    })();
+        (|| {
+        // Merged from `reversing_direction_restarts_small` and `clamping`; each runs in its own closure.
+        (|| {
         let mut s = SeekAccel::default();
         s.press(true, 0);
         s.press(true, 100);
         assert_eq!(s.press(false, 200), -10);
-    }
-
-    #[test]
-    fn clamping() {
+    })();
+        (|| {
         assert_eq!(clamp_position(-30, Some(600)), 0);
         assert_eq!(clamp_position(900, Some(600)), 600);
         assert_eq!(clamp_position(900, None), 900, "live has no end");
+    })();
+    })();
     }
 }

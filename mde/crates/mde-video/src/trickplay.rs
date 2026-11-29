@@ -57,7 +57,9 @@ mod tests {
     }
 
     #[test]
-    fn the_servers_trickplay_field_is_parsed_picking_the_width_nearest_320() {
+    fn the_servers_trickplay_field_is_parsed_picking_the_width_nearest_320_and_a_moment_maps_to_sheet_column_and_row() {
+        // Merged from `the_servers_trickplay_field_is_parsed_picking_the_width_nearest_320` and `a_moment_maps_to_sheet_column_and_row`; each runs in its own closure.
+        (|| {
         let v = serde_json::json!({"Trickplay": {"ms1": {
             "160": {"Width":160,"Height":90,"TileWidth":10,"TileHeight":10,"ThumbnailCount":250,"Interval":10000},
             "360": {"Width":360,"Height":202,"TileWidth":10,"TileHeight":10,"ThumbnailCount":250,"Interval":10000}}}});
@@ -66,10 +68,8 @@ mod tests {
         assert!(parse(&serde_json::json!({})).is_none() && parse(&serde_json::json!({"Trickplay": {}})).is_none());
         let bad = serde_json::json!({"Trickplay": {"m": {"320": {"Width":0,"Height":1,"TileWidth":1,"TileHeight":1,"ThumbnailCount":1,"Interval":1}}}});
         assert!(parse(&bad).is_none(), "a zero-sized sheet is unusable");
-    }
-
-    #[test]
-    fn a_moment_maps_to_sheet_column_and_row() {
+    })();
+        (|| {
         let tp = info();
         assert_eq!(locate(&tp, 0.0), Spot { sheet: 0, col: 0, row: 0 });
         assert_eq!(locate(&tp, 25.0), Spot { sheet: 0, col: 2, row: 0 });
@@ -78,6 +78,7 @@ mod tests {
         assert_eq!(locate(&tp, 99_999.0), Spot { sheet: 2, col: 9, row: 4 }, "past the end clamps to the last frame (249)");
         assert_eq!(locate(&tp, -5.0), Spot { sheet: 0, col: 0, row: 0 });
         assert_eq!(sheet_path("abc", &tp, 1), "/Videos/abc/Trickplay/320/1.jpg?MediaSourceId=ms1");
+    })();
     }
 
     #[test]

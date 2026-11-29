@@ -122,7 +122,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_refused_source_backs_off_30_then_60_then_120_minutes_and_recovers() {
+    fn a_refused_source_backs_off_30_then_60_then_120_min_and_other_errors_do_not_trigger_a_long_back_off_and_so() {
+        // Merged from `a_refused_source_backs_off_30_then_60_then_120_minutes_and_recovers` and `other_errors_do_not_trigger_a_long_back_off_and_sources_are_independent`; each runs in its own closure.
+        (|| {
         let mut b = Backoff::default();
         assert!(b.allowed("Buffalo News", 0));
         b.failed("Buffalo News", &FetchError::Refused(429), 0);
@@ -139,15 +141,14 @@ mod tests {
         b.ok("Buffalo News");
         b.failed("Buffalo News", &FetchError::Refused(429), 30_000);
         assert!(b.allowed("Buffalo News", 30_000 + 1800), "a success resets the count");
-    }
-
-    #[test]
-    fn other_errors_do_not_trigger_a_long_back_off_and_sources_are_independent() {
+    })();
+        (|| {
         let mut b = Backoff::default();
         b.failed("WIVB", &FetchError::Other("timeout".into()), 0);
         assert!(b.allowed("WIVB", 1), "a timeout is simply retried next round");
         b.failed("WKBW", &FetchError::Refused(429), 0);
         assert!(b.allowed("WIVB", 1) && !b.allowed("WKBW", 1));
+    })();
     }
 
     #[test]

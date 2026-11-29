@@ -303,23 +303,26 @@ mod tests {
     const EVENTS: &str = "120\n[[4,[\"nowPlaying\",{\"videoId\":\"HOfdboHvshg\",\"state\":\"3\",\"currentTime\":\"0\",\"duration\":\"0\"}]]\n]\n200\n[[5,[\"onStateChange\",{\"currentTime\":\"0.511\",\"duration\":\"52.241\",\"state\":\"1\"}]]\n,[6,[\"onVolumeChanged\",{\"volume\":\"40\",\"muted\":\"false\"}]]\n,[7,[\"autoplayUpNext\",{\"videoId\":\"x\"}]]\n]\n";
 
     #[test]
-    fn the_bind_reply_yields_session_ids() {
+    fn the_bind_reply_yields_session_ids_and_events_stream_across_several_length_prefixed_chunks() {
+        // Merged from `the_bind_reply_yields_session_ids` and `events_stream_across_several_length_prefixed_chunks`; each runs in its own closure.
+        (|| {
         assert_eq!(parse_bind(BIND_REPLY), Some(("3BB8EC7CBFA68CFC".into(), "gsess-abc_123".into())));
         assert_eq!(parse_bind("12\n[[0,[\"c\",\"only-sid\"]]]\n"), None, "a reply missing the gsessionid is unusable");
         assert_eq!(parse_bind("junk"), None);
         assert_eq!(reply_max_index(BIND_REPLY), 3);
-    }
-
-    #[test]
-    fn events_stream_across_several_length_prefixed_chunks() {
+    })();
+        (|| {
         let ev = parse_events(EVENTS);
         assert_eq!(ev.iter().map(|e| (e.index, e.name.as_str())).collect::<Vec<_>>(), vec![(4, "nowPlaying"), (5, "onStateChange"), (6, "onVolumeChanged"), (7, "autoplayUpNext")]);
         assert_eq!(ev[1].arg["duration"], "52.241");
         assert!(parse_events("").is_empty() && parse_events("not json at all").is_empty());
+    })();
     }
 
     #[test]
-    fn state_follows_the_tv() {
+    fn state_follows_the_tv_and_tokens_parse_and_forms_encode() {
+        // Merged from `state_follows_the_tv` and `tokens_parse_and_forms_encode`; each runs in its own closure.
+        (|| {
         let mut st = MediaState::default();
         let ev = parse_events(EVENTS);
         for e in &ev {
@@ -333,15 +336,14 @@ mod tests {
         assert_eq!(state_name(3), "BUFFERING");
         assert_eq!(state_name(-1), "BUFFERING");
         assert!(!apply_event(&mut st, &Event { index: 1, name: "autoplayUpNext".into(), arg: Value::Null }), "unrelated events change nothing");
-    }
-
-    #[test]
-    fn tokens_parse_and_forms_encode() {
+    })();
+        (|| {
         assert_eq!(parse_token(r#"{"screens":[{"screenId":"s","loungeToken":"TOK","expiration":1}]}"#).as_deref(), Some("TOK"));
         assert_eq!(parse_token(r#"{"screens":[]}"#), None);
         assert_eq!(parse_token(r#"{"screens":[{"loungeToken":""}]}"#), None);
         assert_eq!(parse_token("junk"), None);
         assert_eq!(form(&[("a b", "c&d"), ("k", "")]), "a%20b=c%26d&k=");
+    })();
     }
 
     fn lounge() -> Lounge {
@@ -353,7 +355,9 @@ mod tests {
     }
 
     #[test]
-    fn state_is_not_trusted_until_the_tv_is_on_the_video_we_asked_for() {
+    fn state_is_not_trusted_until_the_tv_is_on_the_video_we_asked_for_and_only_real_video_ids_are_sent() {
+        // Merged from `state_is_not_trusted_until_the_tv_is_on_the_video_we_asked_for` and `only_real_video_ids_are_sent`; each runs in its own closure.
+        (|| {
         let l = lounge();
         *l.state.lock() = MediaState { player_state: "PLAYING".into(), current_time: 90.0, duration: Some(6780.0), ..Default::default() };
         // Nothing requested yet: report what the TV says.
@@ -367,12 +371,11 @@ mod tests {
         *l.now_video.lock() = "HOfdboHvshg".into();
         assert_eq!(l.state().player_state, "PLAYING");
         assert_eq!(l.state().duration, Some(6780.0));
-    }
-
-    #[test]
-    fn only_real_video_ids_are_sent() {
+    })();
+        (|| {
         let l = lounge();
         assert!(l.play_video("short", 0.0).is_err(), "rejected before any network call");
         assert!(l.play_video("", 0.0).is_err());
+    })();
     }
 }

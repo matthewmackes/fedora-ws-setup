@@ -322,7 +322,9 @@ mod tests {
     const INI: &str = "[Install4F96D1932A9F858E]\nDefault=Profiles/abc.default-release\nLocked=1\n\n[Profile1]\nName=old\nIsRelative=1\nPath=Profiles/zzz.default\n\n[Profile0]\nName=default-release\nIsRelative=1\nPath=Profiles/abc.default-release\nDefault=1\n\n[General]\nStartWithLastProfile=1\n";
 
     #[test]
-    fn firefox_profiles_resolve_and_the_installs_default_wins() {
+    fn firefox_profiles_resolve_and_the_installs_default_wins_and_modern_firefox_xdg_location_is_searched_first() {
+        // Merged from `firefox_profiles_resolve_and_the_installs_default_wins` and `modern_firefox_xdg_location_is_searched_first`; each runs in its own closure.
+        (|| {
         let base = Path::new("/home/u/.mozilla/firefox");
         let p = parse_profiles_ini(INI, base);
         assert_eq!(p.len(), 2);
@@ -332,26 +334,25 @@ mod tests {
         assert!(parse_profiles_ini("junk", base).is_empty());
         let abs = parse_profiles_ini("[Profile0]\nName=x\nIsRelative=0\nPath=/data/ff\n", base);
         assert_eq!(abs[0].path, PathBuf::from("/data/ff"), "absolute paths are kept");
-    }
-
-    #[test]
-    fn modern_firefox_xdg_location_is_searched_first() {
+    })();
+        (|| {
         let roots = roots_for(Path::new("/home/u"), Some(Path::new("/home/u/.config")));
         assert_eq!(roots[0], PathBuf::from("/home/u/.config/mozilla/firefox"), "found on a Fedora 44 box with Firefox 161");
         assert!(roots.contains(&PathBuf::from("/home/u/.mozilla/firefox")), "the classic location is still searched");
         assert!(roots.iter().any(|r| r.to_string_lossy().contains("org.mozilla.firefox")) && roots.iter().any(|r| r.to_string_lossy().contains("snap/firefox")));
         let mut seen = std::collections::HashSet::new();
         assert!(roots.iter().all(|r| seen.insert(r.clone())), "no duplicates");
+    })();
     }
 
     #[test]
-    fn the_cookie_argument_is_a_path_not_cookie_contents() {
+    fn the_cookie_argument_is_a_path_not_cookie_contents_and_channels_parse_from_several_shapes_and_dedupe() {
+        // Merged from `the_cookie_argument_is_a_path_not_cookie_contents` and `channels_parse_from_several_shapes_and_dedupe`; each runs in its own closure.
+        (|| {
         let p = Profile { name: "n".into(), path: "/p/abc".into(), is_default: true };
         assert_eq!(cookie_arg(&p), "firefox:/p/abc");
-    }
-
-    #[test]
-    fn channels_parse_from_several_shapes_and_dedupe() {
+    })();
+        (|| {
         let j = r#"{"entries":[
           {"id":"UCSMOQeBJ2RAnuFungnQOxLg","title":"Blender","url":"https://www.youtube.com/channel/UCSMOQeBJ2RAnuFungnQOxLg"},
           {"id":"x","channel_id":"UC1234567890123456789012","title":"Via channel_id"},
@@ -363,25 +364,29 @@ mod tests {
         assert_eq!(c.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), vec!["UCSMOQeBJ2RAnuFungnQOxLg", "UC1234567890123456789012", "UCabcdefghijklmnopqrstuv"]);
         assert_eq!(c[2].name, "From URL");
         assert!(parse_channels("junk").is_empty() && parse_channels("{}").is_empty());
+    })();
     }
 
     #[test]
-    fn history_keeps_real_video_ids_once() {
+    fn history_keeps_real_video_ids_once_and_failures_are_explained_in_plain_words() {
+        // Merged from `history_keeps_real_video_ids_once` and `failures_are_explained_in_plain_words`; each runs in its own closure.
+        (|| {
         let j = r#"{"entries":[{"id":"dQw4w9WgXcQ"},{"id":"dQw4w9WgXcQ"},{"id":"short"},{"id":"HOfdboHvshg"},{"title":"x"}]}"#;
         assert_eq!(parse_history(j), vec!["dQw4w9WgXcQ", "HOfdboHvshg"]);
-    }
-
-    #[test]
-    fn failures_are_explained_in_plain_words() {
+    })();
+        (|| {
         assert_eq!(classify_sync_failure("ERROR: could not find firefox cookies database in /x"), SyncError::NoFirefox);
         assert_eq!(classify_sync_failure("ERROR: [youtube:tab] This feed requires you to sign in"), SyncError::NotSignedIn);
         assert_eq!(classify_sync_failure("ERROR: The provided YouTube account cookies are no longer valid"), SyncError::NotSignedIn);
         assert!(matches!(classify_sync_failure("boom\n\nlast line\n"), SyncError::Other(m) if m == "last line"));
         assert!(SyncError::NotSignedIn.message().contains("signed in"));
+    })();
     }
 
     #[test]
-    fn nothing_that_looks_like_a_cookie_is_ever_stored_and_the_file_is_private() {
+    fn nothing_that_looks_like_a_cookie_is_ever_stored_an_and_unlink_deletes_everything_and_is_idempotent() {
+        // Merged from `nothing_that_looks_like_a_cookie_is_ever_stored_and_the_file_is_private` and `unlink_deletes_everything_and_is_idempotent`; each runs in its own closure.
+        (|| {
         use std::os::unix::fs::PermissionsExt;
         let d = tempfile::tempdir().unwrap();
         let p = d.path().join("youtube-account.json");
@@ -393,10 +398,8 @@ mod tests {
         }
         assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
         assert_eq!(load(&p), a);
-    }
-
-    #[test]
-    fn unlink_deletes_everything_and_is_idempotent() {
+    })();
+        (|| {
         let d = tempfile::tempdir().unwrap();
         let p = d.path().join("a.json");
         save(&p, &Account { synced_at: 1, ..Default::default() }).unwrap();
@@ -404,23 +407,25 @@ mod tests {
         unlink(&p).unwrap();
         assert!(!p.exists() && !load(&p).is_linked());
         unlink(&p).unwrap();
+    })();
     }
 
     #[test]
-    fn manual_channels_work_without_an_account_and_never_duplicate() {
+    fn manual_channels_work_without_an_account_and_never_duplicate_and_corrupt_files_load_as_empty() {
+        // Merged from `manual_channels_work_without_an_account_and_never_duplicate` and `corrupt_files_load_as_empty`; each runs in its own closure.
+        (|| {
         let mut a = Account::default();
         assert!(!a.is_linked());
         assert!(a.add_channel(Channel { id: "UC1".into(), name: "A".into() }));
         assert!(!a.add_channel(Channel { id: "UC1".into(), name: "A again".into() }));
         assert_eq!(a.channel_ids(), vec!["UC1"]);
         assert!(!a.is_linked(), "a hand-made list is not 'linked'");
-    }
-
-    #[test]
-    fn corrupt_files_load_as_empty() {
+    })();
+        (|| {
         let d = tempfile::tempdir().unwrap();
         let p = d.path().join("a.json");
         std::fs::write(&p, "not json").unwrap();
         assert_eq!(load(&p), Account::default());
+    })();
     }
 }

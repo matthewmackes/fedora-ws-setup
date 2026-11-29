@@ -907,35 +907,38 @@ mod tests {
     use super::*;
 
     #[test]
-    fn clamps_client_to_older_server() {
+    fn clamps_client_to_older_server_and_json_vec_accepts_and_parses_genres_sorted_and_version_order() {
+        // Merged from `clamps_client_to_older_server_and_json_vec_accepts_one_object_or_many` and `parses_genres_sorted_and_version_order`; each runs in its own closure.
+        (|| {
+        // Merged from `clamps_client_to_older_server` and `json_vec_accepts_one_object_or_many`; each runs in its own closure.
+        (|| {
         assert_eq!(SubsonicBackend::clamp_to_server("1.14.0"), "1.14.0");
         assert_eq!(SubsonicBackend::clamp_to_server("1.15.0"), "1.15.0");
         assert_eq!(SubsonicBackend::clamp_to_server("1.12.0"), "1.12.0");
-    }
-
-    #[test]
-    fn json_vec_accepts_one_object_or_many() {
+    })();
+        (|| {
         let many = serde_json::json!([{"id": "1"}, {"id": "2"}]);
         assert_eq!(json_vec(Some(&many)).len(), 2);
         let one = serde_json::json!({"id": "1", "name": "Only"});
         assert_eq!(json_vec(Some(&one)).len(), 1);
         assert!(json_vec(None).is_empty());
         assert!(json_vec(Some(&serde_json::json!(null))).is_empty());
-    }
-
-    #[test]
-    fn parses_genres_sorted() {
+    })();
+    })();
+        (|| {
+        // Merged from `parses_genres_sorted` and `version_order`; each runs in its own closure.
+        (|| {
         let v = serde_json::json!({"subsonic-response":{"genres":{"genre":[{"value":"rock","albumCount":3,"songCount":30},{"value":"Blues"},{"value":""}]}}});
         let g = parse_genres(&v);
         assert_eq!(g.iter().map(|x| x.name.as_str()).collect::<Vec<_>>(), ["Blues", "rock"]);
         assert_eq!(g[1].album_count, Some(3));
         assert!(parse_genres(&serde_json::json!({"subsonic-response":{"genres":{}}})).is_empty());
-    }
-
-    #[test]
-    fn version_order() {
+    })();
+        (|| {
         assert!(SubsonicBackend::version_cmp("1.16.1", "1.14.0") > 0);
         assert!(SubsonicBackend::version_cmp("1.13.0", "1.16.1") < 0);
         assert_eq!(SubsonicBackend::version_cmp("1.15.0", "1.15.9"), 0);
+    })();
+    })();
     }
 }

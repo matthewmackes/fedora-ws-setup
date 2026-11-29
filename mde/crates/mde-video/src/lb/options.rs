@@ -185,17 +185,17 @@ mod tests {
     }
 
     #[test]
-    fn rows_follow_the_media() {
+    fn rows_follow_the_media_and_left_right_apply_live_and_wrap() {
+        // Merged from `rows_follow_the_media` and `left_right_apply_live_and_wrap`; each runs in its own closure.
+        (|| {
         let s = OptionsScreen::new(Context::Film, &OptionsCaps::default());
         let ids: Vec<_> = s.rows().iter().map(|r| r.id).collect();
         assert_eq!(ids, vec!["speed"], "nothing to choose: only speed");
         let s = OptionsScreen::new(Context::Live, &caps());
         let ids: Vec<_> = s.rows().iter().map(|r| r.id).collect();
         assert!(ids.contains(&"guide") && ids.contains(&"record") && !ids.contains(&"speed"));
-    }
-
-    #[test]
-    fn left_right_apply_live_and_wrap() {
+    })();
+        (|| {
         let mut h = Harness::new(Box::new(OptionsScreen::new(Context::Episode, &caps())));
         h.run("Right");
         assert!(h.took(&Effect::Custom("opt:audio:1".into())));
@@ -203,10 +203,13 @@ mod tests {
         assert!(h.took(&Effect::Custom("opt:audio:0".into())), "wraps");
         h.run("Left");
         assert!(h.took(&Effect::Custom("opt:audio:1".into())));
+    })();
     }
 
     #[test]
-    fn actions_run_and_close_the_panel() {
+    fn actions_run_and_close_the_panel_and_r2_every_colour_key_action_is_also_a_row() {
+        // Merged from `actions_run_and_close_the_panel` and `r2_every_colour_key_action_is_also_a_row`; each runs in its own closure.
+        (|| {
         // Walk to the bookmark row.
         let mut s = OptionsScreen::new(Context::Feed, &caps());
         let i = s.rows().iter().position(|r| r.id == "bookmark").unwrap();
@@ -214,29 +217,29 @@ mod tests {
             s.handle(Action::Down, 0);
         }
         assert_eq!(s.handle(Action::Ok, 0), vec![Effect::Custom("opt:bookmark".into()), Effect::Pop]);
-    }
-
-    #[test]
-    fn r2_every_colour_key_action_is_also_a_row() {
+    })();
+        (|| {
         for ctx in [Context::Live, Context::Episode, Context::Bookmark, Context::Feed, Context::Film] {
             let s = OptionsScreen::new(ctx, &caps());
             for a in OptionsScreen::colour_actions(ctx, true) {
                 assert!(s.rows().iter().any(|r| r.id == a), "{ctx:?}: {a} missing from the options panel");
             }
         }
+    })();
     }
 
     #[test]
-    fn the_bookmark_row_reflects_the_state() {
+    fn the_bookmark_row_reflects_the_state_and_menu_closes_and_digits_jump() {
+        // Merged from `the_bookmark_row_reflects_the_state` and `menu_closes_and_digits_jump`; each runs in its own closure.
+        (|| {
         let s = OptionsScreen::new(Context::Bookmark, &OptionsCaps { bookmarked: true, ..Default::default() });
         assert!(s.rows().iter().any(|r| r.label == "Remove bookmark"));
-    }
-
-    #[test]
-    fn menu_closes_and_digits_jump() {
+    })();
+        (|| {
         let mut s = OptionsScreen::new(Context::Episode, &caps());
         s.handle(Action::Digit(3), 0);
         assert_eq!(s.focused(), Some(2));
         assert_eq!(s.handle(Action::Menu, 0), vec![Effect::Pop]);
+    })();
     }
 }

@@ -8,14 +8,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn video_is_started_with_the_leanback_flag() {
+    fn video_is_started_with_the_leanback_flag_and_effect_key_round_trips() {
+        // Merged from `video_is_started_with_the_leanback_flag` and `effect_key_round_trips`; each runs in its own closure.
+        (|| {
         assert_eq!(Target::Video.command(), ("neighbourhood-video", ["--leanback"]));
-    }
-
-    #[test]
-    fn effect_key_round_trips() {
+    })();
+        (|| {
         let t = Target::Video;
         assert_eq!(Target::from_effect_key(t.effect_key()), Some(t));
         assert_eq!(Target::from_effect_key("launch:other"), None);
+    })();
     }
 }

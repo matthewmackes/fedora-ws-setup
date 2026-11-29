@@ -51,32 +51,34 @@ mod tests {
     }
 
     #[test]
-    fn toggle_round_trips() {
+    fn toggle_round_trips_and_the_flag_starts_lean_back() {
+        // Merged from `toggle_round_trips` and `the_flag_starts_lean_back`; each runs in its own closure.
+        (|| {
         assert_eq!(Mode::Desktop.toggled().toggled(), Mode::Desktop);
         assert_eq!(Mode::Desktop.toggled(), Mode::LeanBack);
-    }
-
-    #[test]
-    fn the_flag_starts_lean_back() {
+    })();
+        (|| {
         let s = Settings::default();
         assert_eq!(initial(&args(&["x"]), &s), Mode::Desktop);
         assert_eq!(initial(&args(&["x", "--leanback"]), &s), Mode::LeanBack);
+    })();
     }
 
     #[test]
-    fn the_last_mode_is_remembered() {
+    fn the_last_mode_is_remembered_and_old_tv_mode_users_start_in_lean_back_once_migrated() {
+        // Merged from `the_last_mode_is_remembered` and `old_tv_mode_users_start_in_lean_back_once_migrated`; each runs in its own closure.
+        (|| {
         let s = Settings { leanback_last: true, ..Default::default() };
         assert_eq!(initial(&[], &s), Mode::LeanBack);
-    }
-
-    #[test]
-    fn old_tv_mode_users_start_in_lean_back_once_migrated() {
+    })();
+        (|| {
         let mut s = Settings { tv_mode: true, ..Default::default() };
         assert_eq!(initial(&[], &s), Mode::LeanBack, "even before migration");
         assert!(migrate_tv_mode(&mut s));
         assert!(!s.tv_mode && s.leanback_last);
         assert_eq!(initial(&[], &s), Mode::LeanBack);
         assert!(!migrate_tv_mode(&mut s), "idempotent");
+    })();
     }
 
     #[test]

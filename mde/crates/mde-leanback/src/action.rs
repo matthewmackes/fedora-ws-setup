@@ -254,25 +254,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn digits_map_from_both_key_ranges() {
+    fn digits_map_from_both_key_ranges_and_core_remote_ke_and_every_action_name_round_trips_and_remap_overrides_() {
+        // Merged from `digits_map_from_both_key_ranges_and_core_remote_keys` and `every_action_name_round_trips_and_remap_overrides_defaults_and_can_disable`; each runs in its own closure.
+        (|| {
+        // Merged from `digits_map_from_both_key_ranges` and `core_remote_keys`; each runs in its own closure.
+        (|| {
         assert_eq!(default_evdev(2), Some(Action::Digit(1)));
         assert_eq!(default_evdev(10), Some(Action::Digit(9)));
         assert_eq!(default_evdev(11), Some(Action::Digit(0)));
         assert_eq!(default_evdev(512), Some(Action::Digit(0)));
         assert_eq!(default_evdev(521), Some(Action::Digit(9)));
         assert_eq!(default_evdev(522), None);
-    }
-
-    #[test]
-    fn core_remote_keys() {
+    })();
+        (|| {
         for (code, want) in [(103, Action::Up), (28, Action::Ok), (158, Action::Back), (172, Action::Home), (402, Action::ChannelUp), (403, Action::ChannelDown), (398, Action::Red), (401, Action::Blue), (365, Action::Guide)] {
             assert_eq!(default_evdev(code), Some(want), "code {code}");
         }
         assert_eq!(default_evdev(30), None, "letters are not remote keys");
-    }
-
-    #[test]
-    fn every_action_name_round_trips() {
+    })();
+    })();
+        (|| {
+        // Merged from `every_action_name_round_trips` and `remap_overrides_defaults_and_can_disable`; each runs in its own closure.
+        (|| {
         for n in 0..=9u8 {
             let a = Action::Digit(n);
             assert_eq!(a.name().parse::<Action>(), Ok(a));
@@ -282,26 +285,26 @@ mod tests {
         }
         assert!("Digit10".parse::<Action>().is_err());
         assert!("Nope".parse::<Action>().is_err());
-    }
-
-    #[test]
-    fn remap_overrides_defaults_and_can_disable() {
+    })();
+        (|| {
         let km = KeyMap::from_json(r#"{"402":"Next","158":"None","30":"Search"}"#).unwrap();
         assert_eq!(km.map(402), Some(Action::Next));
         assert_eq!(km.map(158), None);
         assert_eq!(km.map(30), Some(Action::Search));
         assert_eq!(km.map(103), Some(Action::Up), "untouched keys keep their default");
+    })();
+    })();
     }
 
     #[test]
-    fn bad_remap_files_are_errors() {
+    fn bad_remap_files_are_errors_and_gamepad_maps() {
+        // Merged from `bad_remap_files_are_errors` and `gamepad_maps`; each runs in its own closure.
+        (|| {
         assert!(KeyMap::from_json("{\"x\":\"Up\"}").is_err());
         assert!(KeyMap::from_json("{\"1\":\"Sideways\"}").is_err());
         assert!(KeyMap::from_json("not json").is_err());
-    }
-
-    #[test]
-    fn gamepad_maps() {
+    })();
+        (|| {
         assert_eq!(default_gamepad_button(0x130), Some(Action::Ok));
         assert_eq!(default_gamepad_button(0x131), Some(Action::Back));
         assert_eq!(default_gamepad_button(0x136), Some(Action::ChannelDown));
@@ -309,5 +312,6 @@ mod tests {
         assert_eq!(gamepad_hat(false, -1), Some(Action::Left));
         assert_eq!(gamepad_hat(true, 1), Some(Action::Down));
         assert_eq!(gamepad_hat(true, 0), None);
+    })();
     }
 }

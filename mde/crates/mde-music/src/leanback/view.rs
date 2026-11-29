@@ -1183,7 +1183,9 @@ mod tests {
     use ::leanback::view::on_gtk;
 
     #[test]
-    fn thumbs_are_downscaled_and_never_enlarged() {
+    fn thumbs_are_downscaled_and_never_enlarged_and_keys_map_to_actions() {
+        // Merged from `thumbs_are_downscaled_and_never_enlarged` and `keys_map_to_actions`; each runs in its own closure.
+        (|| {
         let dir = std::env::temp_dir().join(format!("mde-music-thumb-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let big = dir.join("big.png");
@@ -1197,10 +1199,8 @@ mod tests {
         assert_eq!((t.width, t.height), (100, 100), "small art is not blown up");
         assert!(decode_thumb(&dir.join("missing.png"), 320).is_none());
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn keys_map_to_actions() {
+    })();
+        (|| {
         use gdk::Key as K;
         assert_eq!(key_to_action(K::Up, false), Some(Action::Up));
         assert_eq!(key_to_action(K::Return, false), Some(Action::Ok));
@@ -1221,6 +1221,7 @@ mod tests {
         assert_eq!(key_to_action(K::minus, false), Some(Action::VolumeDown), "from the shared map");
         assert_eq!(key_to_action(K::l, true), Some(Action::ToggleLeanBack));
         assert_eq!(key_to_action(K::x, true), None);
+    })();
     }
 
     /// Builds every widget under the real display, parses the theme CSS and renders each screen.

@@ -25,7 +25,9 @@ fn done(mut be: JellyfinVideo) {
 }
 
 #[test]
-fn browse_everything_read_only() {
+fn browse_everything_read_only_and_playback_plan_from_the_real_profile_is_fetchable() {
+    // Merged from `browse_everything_read_only` and `playback_plan_from_the_real_profile_is_fetchable`; each runs in its own closure.
+    (|| {
     let Some(be) = signed_in() else { return eprintln!("skipped: NV_LIVE_* not set") };
 
     let libs = be.libraries().unwrap();
@@ -79,10 +81,8 @@ fn browse_everything_read_only() {
         }
     }
     done(be);
-}
-
-#[test]
-fn playback_plan_from_the_real_profile_is_fetchable() {
+})();
+    (|| {
     let Some(be) = signed_in() else { return eprintln!("skipped: NV_LIVE_* not set") };
     let libs = be.libraries().unwrap();
     let movies = libs.iter().find(|l| l.collection_type == "movies").unwrap();
@@ -117,6 +117,7 @@ fn playback_plan_from_the_real_profile_is_fetchable() {
     // Segments API is optional: must not error either way.
     let _ = be.segments(&it.id).unwrap();
     done(be);
+})();
 }
 
 fn nv_mode_transcode() -> mde_media_core::model::TranscodeMode {
@@ -127,7 +128,9 @@ fn nv_mode_direct() -> mde_media_core::model::TranscodeMode {
 }
 
 #[test]
-fn images_are_served() {
+fn images_are_served_and_connect_saves_a_token_then_reuses_it_and_recovers_when_it_is_revoked() {
+    // Merged from `images_are_served` and `connect_saves_a_token_then_reuses_it_and_recovers_when_it_is_revoked`; each runs in its own closure.
+    (|| {
     let Some(be) = signed_in() else { return eprintln!("skipped: NV_LIVE_* not set") };
     let libs = be.libraries().unwrap();
     let movies = libs.iter().find(|l| l.collection_type == "movies").unwrap();
@@ -137,10 +140,8 @@ fn images_are_served() {
     let resp = ureq::get(&url).call().expect("poster");
     assert!(resp.content_type().starts_with("image/"), "{}", resp.content_type());
     done(be);
-}
-
-#[test]
-fn connect_saves_a_token_then_reuses_it_and_recovers_when_it_is_revoked() {
+})();
+    (|| {
     use nv::auth::*;
     use nv::places::{Candidate, Origin};
     let (Ok(base), Ok(user), Ok(pf)) = (std::env::var("NV_LIVE_JELLYFIN"), std::env::var("NV_LIVE_USER"), std::env::var("NV_LIVE_PASS_FILE")) else {
@@ -171,6 +172,7 @@ fn connect_saves_a_token_then_reuses_it_and_recovers_when_it_is_revoked() {
     let Connect::Ready(be3) = connect(&c, Some(pass), &store).unwrap() else { panic!() };
     sign_out(&be3, &c, &store);
     let _ = std::fs::remove_dir_all(dir);
+})();
 }
 
 #[test]

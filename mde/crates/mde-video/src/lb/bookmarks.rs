@@ -152,24 +152,27 @@ mod tests {
     }
 
     #[test]
-    fn duplicates_and_empty_ids_are_refused() {
+    fn duplicates_and_empty_ids_are_refused_and_toggle_adds_then_removes() {
+        // Merged from `duplicates_and_empty_ids_are_refused` and `toggle_adds_then_removes`; each runs in its own closure.
+        (|| {
         let mut s = list(&["a"]);
         assert!(!s.add(b("a")));
         assert!(!s.add(b(" ")));
         assert_eq!(ids(&s), vec!["a"]);
-    }
-
-    #[test]
-    fn toggle_adds_then_removes() {
+    })();
+        (|| {
         let mut s = Bookmarks::default();
         assert!(s.toggle(b("x")));
         assert!(s.contains("x"));
         assert!(!s.toggle(b("x")));
         assert!(s.is_empty());
+    })();
     }
 
     #[test]
-    fn reorder_moves_and_clamps_at_the_ends() {
+    fn reorder_moves_and_clamps_at_the_ends_and_step_walks_in_saved_order_and_wraps() {
+        // Merged from `reorder_moves_and_clamps_at_the_ends` and `step_walks_in_saved_order_and_wraps`; each runs in its own closure.
+        (|| {
         let mut s = list(&["a", "b", "c"]);
         assert!(s.reorder("c", -1));
         assert_eq!(ids(&s), vec!["a", "c", "b"]);
@@ -177,26 +180,25 @@ mod tests {
         assert_eq!(ids(&s), vec!["c", "b", "a"]);
         assert!(!s.reorder("a", 1), "already last");
         assert!(!s.reorder("zz", 1), "unknown id");
-    }
-
-    #[test]
-    fn step_walks_in_saved_order_and_wraps() {
+    })();
+        (|| {
         let s = list(&["a", "b", "c"]);
         assert_eq!(s.step("a", 1).unwrap().video_id, "b");
         assert_eq!(s.step("c", 1).unwrap().video_id, "a", "wraps forward");
         assert_eq!(s.step("a", -1).unwrap().video_id, "c", "wraps back");
         assert!(Bookmarks::default().step("a", 1).is_none());
+    })();
     }
 
     #[test]
-    fn step_from_a_removed_bookmark_still_moves() {
+    fn step_from_a_removed_bookmark_still_moves_and_order_survives_a_restart() {
+        // Merged from `step_from_a_removed_bookmark_still_moves` and `order_survives_a_restart`; each runs in its own closure.
+        (|| {
         let s = list(&["a", "b"]);
         assert_eq!(s.step("gone", 1).unwrap().video_id, "a");
         assert_eq!(s.step("gone", -1).unwrap().video_id, "b");
-    }
-
-    #[test]
-    fn order_survives_a_restart() {
+    })();
+        (|| {
         let d = tempfile::tempdir().unwrap();
         let p = d.path().join("bookmarks.json");
         let mut s = list(&["a", "b", "c"]);
@@ -206,6 +208,7 @@ mod tests {
         assert_eq!(ids(&back), vec!["c", "a", "b"]);
         std::fs::write(&p, "garbage").unwrap();
         assert!(Bookmarks::load(&p).is_empty(), "a corrupt file means empty, never a crash");
+    })();
     }
 
     #[test]

@@ -186,26 +186,29 @@ mod tests {
     use super::*;
 
     #[test]
-    fn remote_keys_map_and_unknowns_do_not() {
+    fn remote_keys_map_and_unknowns_do_not_and_only_remote_like_devices_qualify_never_keyboards_or_mice() {
+        // Merged from `remote_keys_map_and_unknowns_do_not` and `only_remote_like_devices_qualify_never_keyboards_or_mice`; each runs in its own closure.
+        (|| {
         assert_eq!(map_key(103), Some(RemoteKey::Up));
         assert_eq!(map_key(352), Some(RemoteKey::Select));
         assert_eq!(map_key(158), Some(RemoteKey::Back));
         assert_eq!(map_key(164), Some(RemoteKey::PlayPause));
         assert_eq!(map_key(30), None, "the letter A is not a remote key");
-    }
-
-    #[test]
-    fn only_remote_like_devices_qualify_never_keyboards_or_mice() {
+    })();
+        (|| {
         for ok in ["Pulse-Eight CEC Adapter", "Intel CIR Remote", "mceusb remote control", "gpio_ir_recv", "Flirc", "rc-core IR receiver", "Logitech Harmony Remote", "Amlogic IR"] {
             assert!(looks_like_remote(ok), "{ok}");
         }
         for bad in ["AT Translated Set 2 keyboard", "Logitech USB Mouse", "TPPS/2 Elan TrackPoint", "Power Button", "Lid Switch", "Video Bus", "Integrated Camera: Integrated C", "HDA Intel PCH HDMI/DP,pcm=3", "Logitech MX Keys Keyboard"] {
             assert!(!looks_like_remote(bad), "{bad}");
         }
+    })();
     }
 
     #[test]
-    fn only_devices_not_already_read_are_opened() {
+    fn only_devices_not_already_read_are_opened_and_devices_are_picked_from_the_proc_listing() {
+        // Merged from `only_devices_not_already_read_are_opened` and `devices_are_picked_from_the_proc_listing`; each runs in its own closure.
+        (|| {
         let found = vec![("/dev/input/event7".to_string(), 1u8), ("/dev/input/event13".to_string(), 2u8)];
         let mut tracked = std::collections::HashSet::new();
         assert_eq!(new_devices(&found, &tracked).len(), 2);
@@ -215,13 +218,12 @@ mod tests {
         assert!(new_devices(&found, &tracked).is_empty(), "nothing new: nothing to open");
         tracked.remove("/dev/input/event13"); // unplugged and plugged back in
         assert_eq!(new_devices(&found, &tracked).len(), 1);
-    }
-
-    #[test]
-    fn devices_are_picked_from_the_proc_listing() {
+    })();
+        (|| {
         let text = "I: Bus=0003 Vendor=046d Product=c52b Version=0111\nN: Name=\"Logitech USB Receiver Keyboard\"\nH: Handlers=sysrq kbd event3 leds\n\nI: Bus=0003 Vendor=2548 Product=1001\nN: Name=\"Pulse-Eight CEC Adapter\"\nH: Handlers=kbd event7\n\nI: Bus=0019\nN: Name=\"Power Button\"\nH: Handlers=kbd event0\n";
         assert_eq!(remote_devices(text), vec!["/dev/input/event7".to_string()]);
         assert!(remote_devices("").is_empty());
+    })();
     }
 
     #[test]

@@ -1700,16 +1700,18 @@ mod tests {
     }
 
     #[test]
-    fn initial_focus_is_the_airing_programme_on_the_first_channel() {
+    fn initial_focus_is_the_airing_programme_on_the_first_and_ok_on_a_past_programme_does_not_tune_and_right_and() {
+        // Merged from `initial_focus_is_the_airing_programme_on_the_first_and_ok_on_airing_tunes_by_number_and_on_future_sets_a_` and `ok_on_a_past_programme_does_not_tune_and_right_and_left_walk_every_programme_and_back`; each runs in its own closure.
+        (|| {
+        // Merged from `initial_focus_is_the_airing_programme_on_the_first_channel` and `ok_on_airing_tunes_by_number_and_on_future_sets_a_reminder`; each runs in its own closure.
+        (|| {
         let (g, _) = guide_of(10, HALF);
         let p = g.focused_programme().unwrap();
         assert!(p.start <= T0 && T0 < p.end);
         assert_eq!(g.focused_channel().unwrap().id, "c0");
         assert!(g.now_line().is_some());
-    }
-
-    #[test]
-    fn ok_on_airing_tunes_by_number_and_on_future_sets_a_reminder() {
+    })();
+        (|| {
         let (mut g, _) = guide_of(5, HALF);
         let mut ms = 0;
         assert_eq!(press(&mut g, Action::Ok, &mut ms), vec![Effect::Tune(1)]);
@@ -1720,19 +1722,18 @@ mod tests {
         // OK again removes it.
         press(&mut g, Action::Ok, &mut ms);
         assert!(g.reminders().is_empty());
-    }
-
-    #[test]
-    fn ok_on_a_past_programme_does_not_tune() {
+    })();
+    })();
+        (|| {
+        // Merged from `ok_on_a_past_programme_does_not_tune` and `right_and_left_walk_every_programme_and_back`; each runs in its own closure.
+        (|| {
         let (mut g, _) = guide_of(3, HALF);
         let mut ms = 0;
         press(&mut g, Action::Left, &mut ms);
         let e = press(&mut g, Action::Ok, &mut ms);
         assert_eq!(e, vec![Effect::Toast("Already aired".into())]);
-    }
-
-    #[test]
-    fn right_and_left_walk_every_programme_and_back() {
+    })();
+        (|| {
         let (mut g, _) = guide_of(2, HALF);
         let mut ms = 0;
         let mut seen = vec![g.focused_programme().unwrap().id.clone()];
@@ -1749,10 +1750,16 @@ mod tests {
             press(&mut g, Action::Left, &mut ms);
         }
         assert_eq!(g.focused_programme().unwrap().id, seen[0]);
+    })();
+    })();
     }
 
     #[test]
-    fn the_window_scrolls_to_keep_the_focus_visible() {
+    fn the_window_scrolls_to_keep_the_focus_visible_and_u_and_channel_up_down_skip_unstreamable_and_wrap_and_day() {
+        // Merged from `the_window_scrolls_to_keep_the_focus_visible_and_up_down_keep_the_time_position_and_clamp_at_the_ends` and `channel_up_down_skip_unstreamable_and_wrap_and_day_jump_moves_24h_each_way_and_stays_in_bounds`; each runs in its own closure.
+        (|| {
+        // Merged from `the_window_scrolls_to_keep_the_focus_visible` and `up_down_keep_the_time_position_and_clamp_at_the_ends`; each runs in its own closure.
+        (|| {
         let (mut g, _) = guide_of(2, HALF);
         let mut ms = 0;
         for _ in 0..10 {
@@ -1763,10 +1770,8 @@ mod tests {
         assert!(p.start >= a && p.start < b);
         let rows = g.visible_rows();
         assert!(rows[0].cells.iter().any(|c| c.focused), "a focused cell is on screen");
-    }
-
-    #[test]
-    fn up_down_keep_the_time_position_and_clamp_at_the_ends() {
+    })();
+        (|| {
         let (mut g, _) = guide_of(4, HALF);
         let mut ms = 0;
         press(&mut g, Action::Right, &mut ms);
@@ -1782,10 +1787,11 @@ mod tests {
             press(&mut g, Action::Up, &mut ms);
         }
         assert_eq!(g.focused_channel().unwrap().id, "c0");
-    }
-
-    #[test]
-    fn channel_up_down_skip_unstreamable_and_wrap() {
+    })();
+    })();
+        (|| {
+        // Merged from `channel_up_down_skip_unstreamable_and_wrap` and `day_jump_moves_24h_each_way_and_stays_in_bounds`; each runs in its own closure.
+        (|| {
         let (mut src, _) = FakeSource::timeline(5, HALF, floor_col(T0) - DAY_SECS);
         src.unstreamable = vec![1, 2];
         let mut g = TimelineGuide::new(Box::new(src), T0);
@@ -1797,10 +1803,8 @@ mod tests {
         assert_eq!(g.focused_channel().unwrap().id, "c0", "wraps");
         press(&mut g, Action::ChannelDown, &mut ms);
         assert_eq!(g.focused_channel().unwrap().id, "c4");
-    }
-
-    #[test]
-    fn day_jump_moves_24h_each_way_and_stays_in_bounds() {
+    })();
+        (|| {
         let (mut g, _) = guide_of(2, HALF);
         let mut ms = 0;
         let (a0, _) = g.window();
@@ -1821,10 +1825,16 @@ mod tests {
         assert!(g.focused_programme().is_some(), "still focused on something after the clamp");
         press(&mut g, Action::Guide, &mut ms);
         assert_eq!(g.window().0, floor_col(T0), "Guide returns to now");
+    })();
+    })();
     }
 
     #[test]
-    fn lazy_loading_asks_only_for_visible_rows() {
+    fn lazy_loading_asks_only_for_visible_rows_and_four_h_and_cells_report_progress_badges_and_the_starting_soon() {
+        // Merged from `lazy_loading_asks_only_for_visible_rows_and_four_hundred_channels_by_a_day_loads_a_handful_of_rows` and `cells_report_progress_badges_and_the_starting_soon_tint_and_clipped_long_programmes_report_their_clipping`; each runs in its own closure.
+        (|| {
+        // Merged from `lazy_loading_asks_only_for_visible_rows` and `four_hundred_channels_by_a_day_loads_a_handful_of_rows`; each runs in its own closure.
+        (|| {
         let (mut g, log) = guide_of(400, HALF);
         g.set_viewport(8, 6);
         let asked: HashSet<String> = log.borrow().iter().map(|c| c.channel_id.clone()).collect();
@@ -1843,10 +1853,8 @@ mod tests {
         assert!(asked.len() <= 16, "{}", asked.len());
         // Every request is a bounded window, never a whole-day fetch for all channels.
         assert!(log.borrow().iter().all(|c| c.to - c.from <= 2 * DAY_SECS));
-    }
-
-    #[test]
-    fn four_hundred_channels_by_a_day_loads_a_handful_of_rows() {
+    })();
+        (|| {
         let (mut g, log) = guide_of(400, HALF);
         let mut ms = 0;
         press(&mut g, Action::PageDown, &mut ms);
@@ -1856,10 +1864,11 @@ mod tests {
         assert!(rows.iter().all(|r| r.cells.len() <= 8), "virtualised: only cells inside the window exist");
         let channels: HashSet<String> = log.borrow().iter().map(|c| c.channel_id.clone()).collect();
         assert!(channels.len() <= 8);
-    }
-
-    #[test]
-    fn cells_report_progress_badges_and_the_starting_soon_tint() {
+    })();
+    })();
+        (|| {
+        // Merged from `cells_report_progress_badges_and_the_starting_soon_tint` and `clipped_long_programmes_report_their_clipping`; each runs in its own closure.
+        (|| {
         let (g, _) = guide_of(1, HALF);
         let row = &g.visible_rows()[0];
         let airing = row.cells.iter().find(|c| c.airing).unwrap();
@@ -1872,19 +1881,23 @@ mod tests {
         assert!(row.cells.iter().all(|c| c.col_span > 0.0));
         assert!(row.cells.iter().any(|c| c.badges.hd) && row.cells.iter().any(|c| c.badges.new));
         assert!(row.cells.iter().all(|c| c.progress == 0.0 || c.airing), "only the airing cell has progress");
-    }
-
-    #[test]
-    fn clipped_long_programmes_report_their_clipping() {
+    })();
+        (|| {
         let (src, _) = FakeSource::timeline(1, 4 * 3600, floor_col(T0) - 3 * DAY_SECS);
         let g = TimelineGuide::new(Box::new(src), T0);
         let c = &g.visible_rows()[0].cells;
         assert!(c.iter().any(|x| x.clipped_left || x.clipped_right));
         assert!(c.iter().all(|x| x.col_start >= 0.0 && x.col_start + x.col_span <= g.cols() as f32 + 0.001));
+    })();
+    })();
     }
 
     #[test]
-    fn r2_every_programme_and_channel_is_reachable_with_the_dpad_alone() {
+    fn r2_every_programme_and_channel_is_reachable_with_t_and_an_empty_row_can_be_walked_through_and_left_and_fi() {
+        // Merged from `r2_every_programme_and_channel_is_reachable_with_the_dpad_alone_and_no_traps_every_key_leaves_a_way_out` and `an_empty_row_can_be_walked_through_and_left_and_filters_combine_favourites_category_and_search`; each runs in its own closure.
+        (|| {
+        // Merged from `r2_every_programme_and_channel_is_reachable_with_the_dpad_alone` and `no_traps_every_key_leaves_a_way_out`; each runs in its own closure.
+        (|| {
         let (mut g, _) = guide_of(12, HALF);
         let mut ms = 0;
         // Every channel by Down.
@@ -1904,10 +1917,8 @@ mod tests {
         let ids: Vec<u32> = (0..graph.len() as u32).collect();
         assert!(dpad_reachability_failures(&graph, &ids).is_empty());
         let _ = Dir::Up;
-    }
-
-    #[test]
-    fn no_traps_every_key_leaves_a_way_out() {
+    })();
+        (|| {
         // Even with an empty filter result Back/Green still work and nothing panics.
         let (mut g, _) = guide_of(5, HALF);
         let mut ms = 0;
@@ -1923,10 +1934,11 @@ mod tests {
         let mut h = Harness::new(Box::new(TimelineGuide::new(Box::new(src), T0)));
         h.run("Down Right Back Back");
         assert!(h.took(&Effect::LeaveLeanBack));
-    }
-
-    #[test]
-    fn an_empty_row_can_be_walked_through_and_left() {
+    })();
+    })();
+        (|| {
+        // Merged from `an_empty_row_can_be_walked_through_and_left` and `filters_combine_favourites_category_and_search`; each runs in its own closure.
+        (|| {
         struct Empty;
         impl GuideSource for Empty {
             fn layout(&self) -> GuideLayout {
@@ -1950,10 +1962,8 @@ mod tests {
         assert_eq!(g.focused_channel().unwrap().id, "e1");
         // OK on an empty row still tunes the channel.
         assert_eq!(press(&mut g, Action::Ok, &mut ms), vec![Effect::Tune(2)]);
-    }
-
-    #[test]
-    fn filters_combine_favourites_category_and_search() {
+    })();
+        (|| {
         let (mut g, _) = guide_of(6, HALF);
         let cats: HashMap<String, String> = (0..6).map(|i| (format!("c{i}"), if i % 2 == 0 { "News".to_string() } else { "Movies".to_string() })).collect();
         g.set_categories(cats);
@@ -1974,19 +1984,23 @@ mod tests {
         assert_eq!(chips[0].label, "All");
         assert!(chips[0].active);
         assert!(chips.iter().any(|c| c.label == "News") && chips.iter().any(|c| c.label == "Movies"));
+    })();
+    })();
     }
 
     #[test]
-    fn title_search_matches_loaded_programme_titles() {
+    fn title_search_matches_loaded_programme_titles_and_c_and_r2_every_colour_action_is_also_in_the_options_pane() {
+        // Merged from `title_search_matches_loaded_programme_titles_and_colour_keys_drive_the_filters_and_the_legend_follows` and `r2_every_colour_action_is_also_in_the_options_pane_and_removing_the_last_favourite_while_filtered_does_no`; each runs in its own closure.
+        (|| {
+        // Merged from `title_search_matches_loaded_programme_titles` and `colour_keys_drive_the_filters_and_the_legend_follows`; each runs in its own closure.
+        (|| {
         let (mut g, _) = guide_of(6, HALF);
         // Titles of visible rows are loaded: "Show 2 @" matches channel c2 only.
         g.set_search("show 2 @");
         assert_eq!(g.channel_count(), 1);
         assert_eq!(g.focused_channel().unwrap().id, "c2");
-    }
-
-    #[test]
-    fn colour_keys_drive_the_filters_and_the_legend_follows() {
+    })();
+        (|| {
         let (src, _) = FakeSource::timeline(4, HALF, floor_col(T0) - DAY_SECS);
         let mut g = TimelineGuide::new(Box::new(src), T0);
         g.set_categories([("c0", "News"), ("c1", "Movies"), ("c2", "News"), ("c3", "Movies")].iter().map(|(a, b)| (a.to_string(), b.to_string())).collect());
@@ -2005,10 +2019,11 @@ mod tests {
         press(&mut g, Action::Yellow, &mut ms);
         assert_eq!(g.channel_count(), 4, "cycles back to all");
         assert_eq!(press(&mut g, Action::Blue, &mut ms), vec![Effect::OpenSearch]);
-    }
-
-    #[test]
-    fn r2_every_colour_action_is_also_in_the_options_panel() {
+    })();
+    })();
+        (|| {
+        // Merged from `r2_every_colour_action_is_also_in_the_options_panel` and `removing_the_last_favourite_while_filtered_does_not_trap`; each runs in its own closure.
+        (|| {
         let (mut g, _) = guide_of(3, HALF);
         let ids: Vec<&str> = g.options().iter().map(|o| o.id).collect();
         for need in ["remind", "favourites-only", "next-category", "search", "favourite-channel", "jump-now", "day-prev", "day-next"] {
@@ -2021,10 +2036,8 @@ mod tests {
         assert_eq!(g.window().0, floor_col(T0) + DAY_SECS);
         g.apply_option("jump-now");
         assert_eq!(g.window().0, floor_col(T0));
-    }
-
-    #[test]
-    fn removing_the_last_favourite_while_filtered_does_not_trap() {
+    })();
+        (|| {
         let (mut g, _) = guide_of(3, HALF);
         let mut ms = 0;
         press(&mut g, Action::OkLong, &mut ms);
@@ -2035,10 +2048,16 @@ mod tests {
         press(&mut g, Action::Green, &mut ms);
         assert_eq!(g.channel_count(), 3);
         assert!(g.focused_programme().is_some());
+    })();
+    })();
     }
 
     #[test]
-    fn reminders_fire_within_30_seconds_of_the_start_and_only_once() {
+    fn reminders_fire_within_30_seconds_of_the_start_and__and_reminders_survive_a_restart_and_stale_ones_are_dro() {
+        // Merged from `reminders_fire_within_30_seconds_of_the_start_and__and_the_reminder_prompt_is_modal_ok_watches_back_dismi` and `reminders_survive_a_restart_and_stale_ones_are_dropped_and_the_panel_is_debounced_and_marks_web_enrichment`; each runs in its own closure.
+        (|| {
+        // Merged from `reminders_fire_within_30_seconds_of_the_start_and_only_once` and `the_reminder_prompt_is_modal_ok_watches_back_dismisses`; each runs in its own closure.
+        (|| {
         let (mut g, _) = guide_of(3, HALF);
         let mut ms = 0;
         press(&mut g, Action::Right, &mut ms);
@@ -2052,10 +2071,8 @@ mod tests {
         assert_eq!(g.prompt().unwrap().channel_id, "c0");
         assert!(g.tick(start + 30).is_empty(), "fires once");
         assert!(g.reminders().is_empty());
-    }
-
-    #[test]
-    fn the_reminder_prompt_is_modal_ok_watches_back_dismisses() {
+    })();
+        (|| {
         let (mut g, _) = guide_of(3, HALF);
         let mut ms = 0;
         press(&mut g, Action::Right, &mut ms);
@@ -2076,10 +2093,11 @@ mod tests {
         g.tick(s2);
         assert!(press(&mut g, Action::Back, &mut ms).is_empty());
         assert!(g.prompt().is_none());
-    }
-
-    #[test]
-    fn reminders_survive_a_restart_and_stale_ones_are_dropped() {
+    })();
+    })();
+        (|| {
+        // Merged from `reminders_survive_a_restart_and_stale_ones_are_dropped` and `the_panel_is_debounced_and_marks_web_enrichment`; each runs in its own closure.
+        (|| {
         let mut l = ReminderList::default();
         let r = |id: &str, start| Reminder { channel_id: "c0".into(), channel_name: "One".into(), programme_id: id.into(), title: id.into(), start };
         assert!(l.toggle(r("a", 1000)));
@@ -2093,10 +2111,8 @@ mod tests {
         // Restarted just after "b" began: still fires.
         assert_eq!(back.due(5010).len(), 1);
         assert!(ReminderList::from_json("garbage").is_err());
-    }
-
-    #[test]
-    fn the_panel_is_debounced_and_marks_web_enrichment() {
+    })();
+        (|| {
         let (mut g, _) = guide_of(2, HALF);
         let mut ms = 5000;
         press(&mut g, Action::Right, &mut ms);
@@ -2114,19 +2130,23 @@ mod tests {
         assert!(!p.needs_enrichment());
         assert_eq!(p.runtime_min, Some(30));
         assert_eq!(p.time_text.len(), 11);
+    })();
+    })();
     }
 
     #[test]
-    fn enrichment_never_replaces_provider_text_in_the_panel() {
+    fn enrichment_never_replaces_provider_text_in_the_pan_and_focus_number_jumps_to_a_streamable_channel() {
+        // Merged from `enrichment_never_replaces_provider_text_in_the_pan_and_panel_skeleton_when_nothing_is_loaded_and_time_for` and `focus_number_jumps_to_a_streamable_channel`; each runs in its own closure.
+        (|| {
+        // Merged from `enrichment_never_replaces_provider_text_in_the_panel` and `panel_skeleton_when_nothing_is_loaded_and_time_formatting`; each runs in its own closure.
+        (|| {
         let (mut g, _) = guide_of(1, HALF);
         let id = g.focused_programme().unwrap().id.clone();
         g.apply_enrichment(&id, Some("First".into()), None);
         g.apply_enrichment(&id, Some("Second".into()), None);
         assert_eq!(g.focused_programme().unwrap().description.as_deref(), Some("First"), "a filled gap is not overwritten again");
-    }
-
-    #[test]
-    fn panel_skeleton_when_nothing_is_loaded_and_time_formatting() {
+    })();
+        (|| {
         let ch = GuideChannel { id: "x".into(), number: None, name: "X".into(), logo_url: None, streamable: true, source: "Y".into() };
         assert!(FocusPanel::skeleton(&ch).loading);
         assert!(!FocusPanel::skeleton(&ch).needs_enrichment());
@@ -2135,10 +2155,9 @@ mod tests {
         assert_eq!(fmt_date(0, 0), "1970-01-01");
         assert_eq!(fmt_date(1_700_000_000, 0), "2023-11-14");
         assert_eq!(fmt_date(951_782_400, 0), "2000-02-29");
-    }
-
-    #[test]
-    fn focus_number_jumps_to_a_streamable_channel() {
+    })();
+    })();
+        (|| {
         let (mut src, _) = FakeSource::timeline(20, HALF, floor_col(T0) - DAY_SECS);
         src.unstreamable = vec![4];
         let mut g = TimelineGuide::new(Box::new(src), T0);
@@ -2146,6 +2165,7 @@ mod tests {
         assert_eq!(g.focused_channel().unwrap().id, "c11");
         assert!(!g.focus_number(5), "channel 5 is not streamable");
         assert!(!g.focus_number(99));
+    })();
     }
 
     // ---- Shelf ----
@@ -2157,33 +2177,34 @@ mod tests {
     }
 
     #[test]
-    fn shelf_ok_on_a_row_plays_its_newest_unwatched() {
+    fn shelf_ok_on_a_row_plays_its_newest_unwatched_and_s_and_shelf_right_walks_videos_newest_first_and_ok_plays() {
+        // Merged from `shelf_ok_on_a_row_plays_its_newest_unwatched_and_shelf_falls_back_to_the_newest_when_everything_is_watched` and `shelf_right_walks_videos_newest_first_and_ok_plays_that_one_and_shelf_channel_keys_move_between_rows_and_wrap`; each runs in its own closure.
+        (|| {
+        // Merged from `shelf_ok_on_a_row_plays_its_newest_unwatched` and `shelf_falls_back_to_the_newest_when_everything_is_watched`; each runs in its own closure.
+        (|| {
         let (mut h, _) = shelf(3, 20, &["c0-v0", "c0-v1"]);
         h.run("Ok");
         assert!(h.took(&Effect::Custom("play:c0:c0-v2".into())), "{:?}", h.effects);
-    }
-
-    #[test]
-    fn shelf_falls_back_to_the_newest_when_everything_is_watched() {
+    })();
+        (|| {
         let all: Vec<String> = (0..12).map(|i| format!("c0-v{i}")).collect();
         let refs: Vec<&str> = all.iter().map(String::as_str).collect();
         let (mut h, _) = shelf(1, 12, &refs);
         h.run("Ok");
         assert!(h.took(&Effect::Custom("play:c0:c0-v0".into())));
-    }
-
-    #[test]
-    fn shelf_right_walks_videos_newest_first_and_ok_plays_that_one() {
+    })();
+    })();
+        (|| {
+        // Merged from `shelf_right_walks_videos_newest_first_and_ok_plays_that_one` and `shelf_channel_keys_move_between_rows_and_wrap`; each runs in its own closure.
+        (|| {
         let (mut h, _) = shelf(2, 20, &[]);
         h.run("Right Right Ok");
         assert!(h.took(&Effect::Custom("play:c0:c0-v1".into())));
         h.run("Left Left Left");
         h.run("Ok");
         assert!(h.took(&Effect::Custom("play:c0:c0-v0".into())), "header OK = newest unwatched");
-    }
-
-    #[test]
-    fn shelf_channel_keys_move_between_rows_and_wrap() {
+    })();
+        (|| {
         let (mut h, _) = shelf(3, 5, &[]);
         h.run("ChannelUp");
         assert_eq!(h.focused(), Some(1));
@@ -2191,10 +2212,16 @@ mod tests {
         assert_eq!(h.focused(), Some(0), "wraps");
         h.run("ChannelDown");
         assert_eq!(h.focused(), Some(2));
+    })();
+    })();
     }
 
     #[test]
-    fn shelf_marks_watched_and_pages_more_videos_when_walking_right() {
+    fn shelf_marks_watched_and_pages_more_videos_when_wal_and_shelf_unwatched_counts_and_newest_first_order_and_() {
+        // Merged from `shelf_marks_watched_and_pages_more_videos_when_walking_right_and_shelf_loads_only_visible_rows` and `shelf_unwatched_counts_and_newest_first_order_and_shelf_everything_is_reachable_and_back_leaves`; each runs in its own closure.
+        (|| {
+        // Merged from `shelf_marks_watched_and_pages_more_videos_when_walking_right` and `shelf_loads_only_visible_rows`; each runs in its own closure.
+        (|| {
         let (src, log) = FakeSource::shelf(1, 100);
         let mut g = ShelfGuide::new(Box::new(src));
         g.set_viewport(3, 5);
@@ -2212,20 +2239,19 @@ mod tests {
         assert_eq!(g.legend().yellow.as_deref(), Some("Mark unwatched"));
         g.handle(Action::Yellow, ms + 400);
         assert_eq!(g.legend().yellow.as_deref(), Some("Mark watched"));
-    }
-
-    #[test]
-    fn shelf_loads_only_visible_rows() {
+    })();
+        (|| {
         let (src, log) = FakeSource::shelf(200, 30);
         let mut g = ShelfGuide::new(Box::new(src));
         g.set_viewport(6, 5);
         let asked: HashSet<String> = log.borrow().iter().map(|c| c.channel_id.clone()).collect();
         assert!(asked.len() <= 6, "{}", asked.len());
         assert_eq!(g.visible_rows().len(), 6);
-    }
-
-    #[test]
-    fn shelf_unwatched_counts_and_newest_first_order() {
+    })();
+    })();
+        (|| {
+        // Merged from `shelf_unwatched_counts_and_newest_first_order` and `shelf_everything_is_reachable_and_back_leaves`; each runs in its own closure.
+        (|| {
         let (mut src, _) = FakeSource::shelf(1, 15);
         src.watched_ids = vec!["c0-v0".into()];
         let g = ShelfGuide::new(Box::new(src));
@@ -2233,10 +2259,8 @@ mod tests {
         assert_eq!(row.unwatched, 11 .min(row.unwatched));
         assert!(row.items.windows(2).all(|w| w[0].published >= w[1].published));
         assert!(row.items[0].watched && !row.items[1].watched);
-    }
-
-    #[test]
-    fn shelf_everything_is_reachable_and_back_leaves() {
+    })();
+        (|| {
         let (mut h, _) = shelf(5, 8, &[]);
         let mut rows = HashSet::new();
         for _ in 0..5 {
@@ -2246,6 +2270,8 @@ mod tests {
         assert_eq!(rows.len(), 5);
         h.run("Back Back");
         assert!(h.took(&Effect::LeaveLeanBack));
+    })();
+    })();
     }
 
     #[test]
@@ -2274,17 +2300,19 @@ mod tests {
     }
 
     #[test]
-    fn mini_guide_shows_now_and_next_around_the_playing_channel() {
+    fn mini_guide_shows_now_and_next_around_the_playing_c_and_mini_guide_browse_then_ok_tunes_and_closes_and_min() {
+        // Merged from `mini_guide_shows_now_and_next_around_the_playing_c_and_mini_guide_channel_keys_tune_and_never_stop_playba` and `mini_guide_browse_then_ok_tunes_and_closes_and_mini_guide_skips_dead_channels_and_closes_on_timeout_and_back`; each runs in its own closure.
+        (|| {
+        // Merged from `mini_guide_shows_now_and_next_around_the_playing_channel` and `mini_guide_channel_keys_tune_and_never_stop_playback`; each runs in its own closure.
+        (|| {
         let (g, log) = mini(30);
         let rows = g.rows();
         assert_eq!(rows.len(), 5);
         assert!(rows.iter().any(|r| r.playing && r.channel.id == "c1"));
         assert!(rows.iter().all(|r| r.now_title.is_some() && r.next_title.is_some()));
         assert!(log.borrow().len() <= 5, "only the strip's rows were requested");
-    }
-
-    #[test]
-    fn mini_guide_channel_keys_tune_and_never_stop_playback() {
+    })();
+        (|| {
         let (g, _) = mini(10);
         let mut h = Harness::new(Box::new(g));
         h.run("ChannelUp ChannelUp ChannelDown Down Up");
@@ -2292,10 +2320,11 @@ mod tests {
         assert_eq!(tunes, vec![&Effect::Tune(3), &Effect::Tune(4), &Effect::Tune(3)]);
         assert!(h.effects.iter().all(|e| matches!(e, Effect::Tune(_))), "browsing only tunes: {:?}", h.effects);
         assert!(!h.took(&Effect::Pop) && !h.took(&Effect::TogglePause));
-    }
-
-    #[test]
-    fn mini_guide_browse_then_ok_tunes_and_closes() {
+    })();
+    })();
+        (|| {
+        // Merged from `mini_guide_browse_then_ok_tunes_and_closes` and `mini_guide_skips_dead_channels_and_closes_on_timeout_and_back`; each runs in its own closure.
+        (|| {
         let (g, _) = mini(10);
         let mut h = Harness::new(Box::new(g));
         h.run("Down Down Ok");
@@ -2304,10 +2333,8 @@ mod tests {
         let mut h2 = Harness::new(Box::new(g2));
         h2.run("Ok");
         assert_eq!(h2.effects, vec![Effect::Pop], "OK on the playing channel just closes");
-    }
-
-    #[test]
-    fn mini_guide_skips_dead_channels_and_closes_on_timeout_and_back() {
+    })();
+        (|| {
         let (mut src, _) = FakeSource::timeline(5, HALF, floor_col(T0) - DAY_SECS);
         src.unstreamable = vec![2];
         let mut g = MiniGuide::new(Box::new(src), "c1", T0);
@@ -2319,6 +2346,8 @@ mod tests {
         h.nav.push(Box::new(crate::testkit::GridScreen::new(Route::Playback, &[1])));
         h.run("Back");
         assert_eq!(h.nav.depth(), 1, "Back from the strip returns to playback");
+    })();
+    })();
     }
 
     #[test]

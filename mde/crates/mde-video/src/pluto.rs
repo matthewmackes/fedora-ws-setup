@@ -457,7 +457,9 @@ mod tests {
     ]}"#;
 
     #[test]
-    fn disk_snapshot_round_trips_channels_and_guide() {
+    fn disk_snapshot_round_trips_channels_and_guide_and_an_unparseable_channel_cache_is_not_served() {
+        // Merged from `disk_snapshot_round_trips_channels_and_guide` and `an_unparseable_channel_cache_is_not_served`; each runs in its own closure.
+        (|| {
         let dir = std::env::temp_dir().join(format!("nv-pluto-snap-{}", std::process::id()));
         let cache = DiskCache::at(dir.clone());
         let stats = Stats::default();
@@ -469,19 +471,20 @@ mod tests {
         assert_eq!(r.hits, 1, "channels served from disk");
         assert!(r.misses >= 2, "categories and guide were absent");
         let _ = std::fs::remove_dir_all(dir);
-    }
-
-    #[test]
-    fn an_unparseable_channel_cache_is_not_served() {
+    })();
+        (|| {
         let dir = std::env::temp_dir().join(format!("nv-pluto-snap2-{}", std::process::id()));
         let cache = DiskCache::at(dir.clone());
         cache.store(Kind::Channels, "{\"data\":[]}", 1).unwrap();
         assert!(load_from_disk(&cache, &Stats::default(), 2).is_none());
         let _ = std::fs::remove_dir_all(dir);
+    })();
     }
 
     #[test]
-    fn boot_gives_a_session_with_ads_forced_on_and_secrets_hidden() {
+    fn boot_gives_a_session_with_ads_forced_on_and_secrets_hidden_and_ads_guard_handles_missing_and_false() {
+        // Merged from `boot_gives_a_session_with_ads_forced_on_and_secrets_hidden` and `ads_guard_handles_missing_and_false`; each runs in its own closure.
+        (|| {
         let s = parse_boot(BOOT_JSON, 1000).unwrap();
         assert!(s.params.contains("serverSideAds=true") && !s.params.contains("serverSideAds=false"), "ads must stay on: {}", s.params);
         assert_eq!(s.refresh_in_secs, 28800);
@@ -491,35 +494,37 @@ mod tests {
         }
         assert!(parse_boot("{}", 0).is_err() && parse_boot("not json", 0).is_err());
         assert!(parse_boot(r#"{"sessionToken":"t"}"#, 0).is_err(), "no server list");
-    }
-
-    #[test]
-    fn ads_guard_handles_missing_and_false() {
+    })();
+        (|| {
         assert_eq!(ensure_ads_enabled("a=1&serverSideAds=false&b=2"), "a=1&serverSideAds=true&b=2");
         assert_eq!(ensure_ads_enabled("a=1"), "a=1&serverSideAds=true");
         assert_eq!(ensure_ads_enabled("serverSideAds=true"), "serverSideAds=true");
         assert_eq!(ensure_ads_enabled(""), "serverSideAds=true");
+    })();
     }
 
     #[test]
-    fn stream_url_is_hls_with_the_session_and_jwt() {
+    fn stream_url_is_hls_with_the_session_and_jwt_and_session_freshness_leaves_a_margin() {
+        // Merged from `stream_url_is_hls_with_the_session_and_jwt` and `session_freshness_leaves_a_margin`; each runs in its own closure.
+        (|| {
         let s = parse_boot(BOOT_JSON, 0).unwrap();
         let u = s.stream_url("c1");
         assert!(u.starts_with("https://stitch.example/v2/stitch/hls/channel/c1/master.m3u8?appName=web"), "{u}");
         assert!(u.contains("serverSideAds=true") && u.ends_with("&jwt=TOK.EN.SECRET&masterJWTPassthrough=true"), "{u}");
-    }
-
-    #[test]
-    fn session_freshness_leaves_a_margin() {
+    })();
+        (|| {
         let s = parse_boot(BOOT_JSON, 1000).unwrap();
         assert!(s.is_fresh(1000 + 28800 - 301));
         assert!(!s.is_fresh(1000 + 28800 - 299), "refresh 5 minutes early");
         let short = parse_boot(r#"{"sessionToken":"t","servers":{"stitcher":"s","channels":"c"},"refreshInSec":0}"#, 0).unwrap();
         assert_eq!(short.refresh_in_secs, 3600, "bad refresh value falls back to an hour");
+    })();
     }
 
     #[test]
-    fn channels_are_parsed_sorted_and_logos_use_https() {
+    fn channels_are_parsed_sorted_and_logos_use_https_and_filter_by_text_number_and_category_and_hides_unplayable() {
+        // Merged from `channels_are_parsed_sorted_and_logos_use_https` and `filter_by_text_number_and_category_and_hides_unplayable`; each runs in its own closure.
+        (|| {
         let ch = parse_channels(CHANNELS);
         assert_eq!(ch.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), vec!["News Now", "Movies 24/7", "VOD only", "Unnumbered"], "numbered first, ascending; nameless/idless dropped");
         let movies = &ch[1];
@@ -527,10 +532,8 @@ mod tests {
         assert!(movies.featured && movies.stitched);
         assert_eq!(ch[0].logo_url.as_deref(), Some("https://images.pluto.tv/c1/solid.png"), "falls back to the solid logo");
         assert!(parse_channels("junk").is_empty());
-    }
-
-    #[test]
-    fn filter_by_text_number_and_category_and_hides_unplayable() {
+    })();
+        (|| {
         let ch = parse_channels(CHANNELS);
         assert_eq!(filter(&ch, "", None).len(), 3, "the non-stitched channel is hidden");
         assert_eq!(filter(&ch, "news", None)[0].id, "c1");
@@ -539,6 +542,7 @@ mod tests {
         assert_eq!(filter(&ch, "", Some("cat-m")).len(), 3);
         assert_eq!(filter(&ch, "", Some("cat-n")).len(), 1);
         assert!(filter(&ch, "zzz", None).is_empty());
+    })();
     }
 
     #[test]
@@ -554,7 +558,9 @@ mod tests {
       {"channelSlug":"no id","timelines":[]}]}"#;
 
     #[test]
-    fn timelines_parse_and_drop_bad_entries() {
+    fn timelines_parse_and_drop_bad_entries_and_now_and_next_and_progress() {
+        // Merged from `timelines_parse_and_drop_bad_entries` and `now_and_next_and_progress`; each runs in its own closure.
+        (|| {
         let g = parse_timelines(TIMELINES);
         assert_eq!(g.len(), 1);
         let p = &g["c1"];
@@ -564,10 +570,8 @@ mod tests {
         assert_eq!(p[1].title, "From the episode name", "empty title falls back to the episode name");
         assert_eq!(p[0].stop - p[0].start, 9000);
         assert!(parse_timelines("junk").is_empty());
-    }
-
-    #[test]
-    fn now_and_next_and_progress() {
+    })();
+        (|| {
         let p = &parse_timelines(TIMELINES)["c1"];
         let t0 = p[0].start;
         let (now, next) = now_next(p, t0 + 4500);
@@ -579,6 +583,7 @@ mod tests {
         assert_eq!(now_next(p, p[1].stop + 5), (None, None), "guide ran out");
         assert_eq!(now_next(&[], 0), (None, None));
         assert_eq!(now.unwrap().progress(t0 - 9999), 0.0);
+    })();
     }
 
     #[test]

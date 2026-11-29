@@ -775,7 +775,9 @@ mod tests {
     const MASTER: &str = "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"English\",URI=\"subtitle/en.m3u8\"\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio\",NAME=\"English [Original]\",DEFAULT=YES,AUTOSELECT=YES,URI=\"audio/en/audio.m3u8?sid=1\"\n#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio\",NAME=\"AD\",URI=\"audio/ad/audio.m3u8\"\n#EXT-X-STREAM-INF:PROGRAM-ID=1,BANDWIDTH=1042180,SUBTITLES=\"subs\",AUDIO=\"audio\"\n1042180/playlist.m3u8?sid=1\n#EXT-X-STREAM-INF:PROGRAM-ID=1,BANDWIDTH=3321280,SUBTITLES=\"subs\",AUDIO=\"audio\"\n3321280/playlist.m3u8?sid=1\n";
 
     #[test]
-    fn the_master_is_read_and_the_best_variant_and_default_audio_chosen() {
+    fn the_master_is_read_and_the_best_variant_and_defaul_and_the_local_master_has_one_stream_and_no_subtitles() {
+        // Merged from `the_master_is_read_and_the_best_variant_and_default_audio_chosen` and `the_local_master_has_one_stream_and_no_subtitles`; each runs in its own closure.
+        (|| {
         let m = parse_master(MASTER).unwrap();
         assert_eq!((m.variants.len(), m.audio.len()), (2, 2));
         let (v, a) = choose(&m, 0);
@@ -787,41 +789,43 @@ mod tests {
         assert_eq!(v.bandwidth, 1042180, "nothing fits: take the lowest, never fail");
         assert!(parse_master("#EXTM3U\n#EXTINF:5,\nseg.ts\n").is_err(), "a media playlist is not a master");
         assert!(parse_master("<html>").is_err());
-    }
-
-    #[test]
-    fn the_local_master_has_one_stream_and_no_subtitles() {
+    })();
+        (|| {
         let m = parse_master(MASTER).unwrap();
         let (v, a) = choose(&m, 0);
         let out = render_master(&v, a.as_ref());
         assert!(out.contains("URI=\"a.m3u8\"") && out.contains("\nv.m3u8\n") && out.contains("AUDIO=\"audio\""), "{out}");
         assert!(!out.contains("SUBTITLES") && !out.contains("sid="), "no upstream URLs or tokens leak into the local master");
         assert_eq!(render_master(&v, None).matches("EXT-X-MEDIA").count(), 0);
+    })();
     }
 
     const MEDIA: &str = "#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-TARGETDURATION:5\n#EXT-X-DISCONTINUITY-SEQUENCE:0\n#EXT-X-MEDIA-SEQUENCE:7\n#EXT-X-KEY:METHOD=NONE\n#EXTINF:5,\nhttps://cdn.example/a%281%29.ts\n#EXT-X-DISCONTINUITY\n#EXTINF:5.433,\nrel/b.ts?x=1\n";
 
     #[test]
-    fn a_media_playlist_gives_numbered_segments_and_discontinuities() {
+    fn a_media_playlist_gives_numbered_segments_and_disco_and_aes_keys_follow_their_segments_and_change_back_to_() {
+        // Merged from `a_media_playlist_gives_numbered_segments_and_discontinuities` and `aes_keys_follow_their_segments_and_change_back_to_clear`; each runs in its own closure.
+        (|| {
         let m = parse_media(MEDIA).unwrap();
         assert_eq!((m.first_seq, m.target, m.segs.len()), (7, 5.0, 2));
         assert_eq!((m.segs[0].seq, m.segs[0].disc), (7, false));
         assert_eq!((m.segs[1].seq, m.segs[1].disc, m.segs[1].dur), (8, true, 5.433));
         assert!(parse_media("#EXTM3U\n#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"k\"\n#EXTINF:5,\na.ts\n").is_err(), "sample encryption cannot be passed through");
         assert!(parse_media("#EXTM3U\n#EXT-X-MAP:URI=\"i.mp4\"\n#EXTINF:5,\na.mp4\n").is_err());
-    }
-
-    #[test]
-    fn aes_keys_follow_their_segments_and_change_back_to_clear() {
+    })();
+        (|| {
         let t = "#EXTM3U\n#EXT-X-TARGETDURATION:5\n#EXT-X-MEDIA-SEQUENCE:40\n#EXT-X-KEY:METHOD=NONE\n#EXTINF:5,\nad.ts\n#EXT-X-KEY:METHOD=AES-128,URI=\"https://keys.example/k1?t=1\"\n#EXTINF:5,\nc1.ts\n#EXT-X-KEY:METHOD=AES-128,URI=\"k2\",IV=0xAB\n#EXTINF:5,\nc2.ts\n";
         let m = parse_media(t).unwrap();
         assert_eq!(m.segs[0].key, None);
         assert_eq!(m.segs[1].key, Some(KeyRef { uri: "https://keys.example/k1?t=1".into(), iv: None }));
         assert_eq!(m.segs[2].key.as_ref().unwrap().iv.as_deref(), Some("0xAB"));
+    })();
     }
 
     #[test]
-    fn the_local_playlist_reissues_keys_with_explicit_ivs_and_no_upstream_urls() {
+    fn the_local_playlist_reissues_keys_with_explicit_ivs_and_no_upstream_urls_and_urls_resolve_against_the_playlist() {
+        // Merged from `the_local_playlist_reissues_keys_with_explicit_ivs_and_no_upstream_urls` and `urls_resolve_against_the_playlist`; each runs in its own closure.
+        (|| {
         let mut r = Ring::default();
         r.target = 5.0;
         r.push(40, 5.0, false, None, vec![1]);
@@ -834,18 +838,19 @@ mod tests {
         assert!(txt.contains("URI=\"k/1.key\",IV=0xAB"), "{txt}");
         assert!(txt.trim_end().rsplit('\n').nth(2).unwrap().contains("METHOD=NONE"), "back to clear before the last segment: {txt}");
         assert!(!txt.contains("keys.example") && !txt.contains("http"), "{txt}");
-    }
-
-    #[test]
-    fn urls_resolve_against_the_playlist() {
+    })();
+        (|| {
         let base = "https://host.example/v2/stitch/master.m3u8?jwt=abc";
         assert_eq!(resolve(base, "https://other/x.ts"), "https://other/x.ts");
         assert_eq!(resolve(base, "audio/a.m3u8?sid=1"), "https://host.example/v2/stitch/audio/a.m3u8?sid=1");
         assert_eq!(resolve(base, "/root/x.ts"), "https://host.example/root/x.ts");
+    })();
     }
 
     #[test]
-    fn the_window_ends_hold_seconds_before_the_newest_segment() {
+    fn the_window_ends_hold_seconds_before_the_newest_seg_and_the_delay_goal_minus_the_players_own_start_is_what() {
+        // Merged from `the_window_ends_hold_seconds_before_the_newest_segment` and `the_delay_goal_minus_the_players_own_start_is_what_is_held_back`; each runs in its own closure.
+        (|| {
         let mut r = Ring::default();
         for i in 0..6 {
             seg(&mut r, 100 + i, false);
@@ -858,17 +863,18 @@ mod tests {
         assert_eq!(w.len(), 2);
         let w = r.window(500.0, 6);
         assert_eq!(w.len(), 1, "never an empty playlist: at least one segment");
-    }
-
-    #[test]
-    fn the_delay_goal_minus_the_players_own_start_is_what_is_held_back() {
+    })();
+        (|| {
         let cfg = Config { delay_secs: 25, ..Default::default() };
         assert_eq!(hold_secs(&cfg, 5.0), 10.0);
         assert_eq!(hold_secs(&Config { delay_secs: 10, ..Default::default() }, 5.0), 0.0, "a small goal means play at the edge");
+    })();
     }
 
     #[test]
-    fn rendered_playlist_is_a_valid_live_window() {
+    fn rendered_playlist_is_a_valid_live_window_and_absolute_time_survives_eviction() {
+        // Merged from `rendered_playlist_is_a_valid_live_window` and `absolute_time_survives_eviction`; each runs in its own closure.
+        (|| {
         let mut r = Ring::default();
         for i in 0..5 {
             seg(&mut r, 10 + i, i == 2);
@@ -879,10 +885,8 @@ mod tests {
         assert_eq!(txt.matches("#EXT-X-DISCONTINUITY\n").count(), 1);
         assert!(txt.contains("v/3.ts") && !txt.contains("v/4.ts"), "the newest segment is held back: {txt}");
         assert!(!txt.contains("http"), "only local paths");
-    }
-
-    #[test]
-    fn absolute_time_survives_eviction() {
+    })();
+        (|| {
         let mut r = Ring::default();
         for i in 0..10 {
             seg(&mut r, i, false);
@@ -893,10 +897,13 @@ mod tests {
         assert_eq!(r.abs_start(3.max(r.segs.front().unwrap().seq)), r.abs_start(r.segs.front().unwrap().seq));
         assert_eq!(r.newest_end_abs(), 50.0, "eviction does not move the end of the recording");
         assert_eq!(r.abs_start(8), 40.0);
+    })();
     }
 
     #[test]
-    fn a_jump_in_upstream_numbers_becomes_a_discontinuity() {
+    fn a_jump_in_upstream_numbers_becomes_a_discontinuity_and_eviction_keeps_the_served_window_and_the_memory_cap() {
+        // Merged from `a_jump_in_upstream_numbers_becomes_a_discontinuity` and `eviction_keeps_the_served_window_and_the_memory_cap`; each runs in its own closure.
+        (|| {
         let mut r = Ring::default();
         seg(&mut r, 10, false);
         seg(&mut r, 11, false);
@@ -904,10 +911,8 @@ mod tests {
         assert_eq!(r.gaps, 1);
         assert!(r.segs[2].disc && !r.segs[1].disc);
         assert!(r.has(14) && !r.has(16));
-    }
-
-    #[test]
-    fn eviction_keeps_the_served_window_and_the_memory_cap() {
+    })();
+        (|| {
         let mut r = Ring::default();
         for i in 0..20 {
             seg(&mut r, i, i % 7 == 0);
@@ -925,6 +930,7 @@ mod tests {
         r2.evict(1000.0, 50, 15);
         assert!(r2.segs.front().unwrap().seq >= 15 - 0 || r2.bytes <= 50 || r2.segs.front().unwrap().seq == 15);
         assert!(r2.segs.iter().any(|s| s.seq == 19), "the newest is never evicted");
+    })();
     }
 
     // A fake HLS origin: a master, one video and one audio playlist that slide, and tiny segments.
@@ -1004,7 +1010,9 @@ mod tests {
     }
 
     #[test]
-    fn records_from_a_fake_origin_and_serves_a_delayed_live_playlist() {
+    fn records_from_a_fake_origin_and_serves_a_delayed_li_and_the_cushion_is_unknown_until_the_player_asks_and_t() {
+        // Merged from `records_from_a_fake_origin_and_serves_a_delayed_live_playlist` and `the_cushion_is_unknown_until_the_player_asks_and_then_counts_everything_recorded_ahead`; each runs in its own closure.
+        (|| {
         let o = origin(20);
         let rec = Recorder::start(&format!("http://127.0.0.1:{}/master.m3u8", o.port), Config { delay_secs: 25, ..Default::default() }).unwrap();
         let (c, m) = get_local(&rec, "/m.m3u8");
@@ -1029,10 +1037,8 @@ mod tests {
         let (c, a) = get_local(&rec, "/a.m3u8");
         assert!(c == 200 && String::from_utf8(a).unwrap().contains("a/"));
         assert!((rec.behind_live_secs() - 25.0).abs() < 0.5, "{}", rec.behind_live_secs());
-    }
-
-    #[test]
-    fn the_cushion_is_unknown_until_the_player_asks_and_then_counts_everything_recorded_ahead() {
+    })();
+        (|| {
         let o = origin(20);
         let rec = Recorder::start(&format!("http://127.0.0.1:{}/master.m3u8", o.port), Config { delay_secs: 25, ..Default::default() }).unwrap();
         let t0 = Instant::now();
@@ -1046,10 +1052,13 @@ mod tests {
         let later = rec.ahead_secs(10.0).unwrap();
         assert!((later - 15.0).abs() < 0.01, "10 s in, 15 s are still ahead: {later}");
         assert_eq!(rec.ahead_secs(999.0), Some(0.0), "never negative");
+    })();
     }
 
     #[test]
-    fn keeps_serving_through_an_origin_outage_and_catches_up_after() {
+    fn keeps_serving_through_an_origin_outage_and_catches_up_after_and_the_local_server_shrugs_off_garbage_requests() {
+        // Merged from `keeps_serving_through_an_origin_outage_and_catches_up_after` and `the_local_server_shrugs_off_garbage_requests`; each runs in its own closure.
+        (|| {
         let o = origin(20);
         let rec = Recorder::start(&format!("http://127.0.0.1:{}/master.m3u8", o.port), Config { delay_secs: 25, ..Default::default() }).unwrap();
         let t0 = Instant::now();
@@ -1073,10 +1082,8 @@ mod tests {
         }
         assert!(rec.stats().segments >= before + 2, "caught up: {:?}", rec.stats());
         assert_eq!(rec.stats().gaps, 0, "no segment was missed");
-    }
-
-    #[test]
-    fn the_local_server_shrugs_off_garbage_requests() {
+    })();
+        (|| {
         let o = origin(20);
         let rec = Recorder::start(&format!("http://127.0.0.1:{}/master.m3u8", o.port), Config::default()).unwrap();
         let port: u16 = rec.url().rsplit_once(':').unwrap().1.split('/').next().unwrap().parse().unwrap();
@@ -1096,10 +1103,13 @@ mod tests {
         let (c, v) = get_local(&rec, "/v.m3u8");
         assert!(c == 200 && String::from_utf8(v).unwrap().starts_with("#EXTM3U"), "still serving after the junk");
         assert_eq!(get_local(&rec, "/v/../../x.ts").0, 404);
+    })();
     }
 
     #[test]
-    fn a_long_outage_leaves_a_marked_gap_not_a_stall() {
+    fn a_long_outage_leaves_a_marked_gap_not_a_stall_and_refuses_what_it_cannot_record() {
+        // Merged from `a_long_outage_leaves_a_marked_gap_not_a_stall` and `refuses_what_it_cannot_record`; each runs in its own closure.
+        (|| {
         let o = origin(20);
         let rec = Recorder::start(&format!("http://127.0.0.1:{}/master.m3u8", o.port), Config::default()).unwrap();
         std::thread::sleep(Duration::from_millis(800));
@@ -1109,10 +1119,8 @@ mod tests {
             std::thread::sleep(Duration::from_millis(100));
         }
         assert_eq!(rec.stats().gaps, 1, "{:?}", rec.stats());
-    }
-
-    #[test]
-    fn refuses_what_it_cannot_record() {
+    })();
+        (|| {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = l.local_addr().unwrap().port();
         std::thread::spawn(move || {
@@ -1129,5 +1137,6 @@ mod tests {
         });
         let e = Recorder::start(&format!("http://127.0.0.1:{port}/m.m3u8"), Config::default()).err().expect("sample-encrypted streams are refused");
         assert!(format!("{e:#}").contains("unsupported encryption"), "{e:#}");
+    })();
     }
 }

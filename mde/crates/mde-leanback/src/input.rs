@@ -89,57 +89,62 @@ mod tests {
     use super::*;
 
     #[test]
-    fn same_press_from_two_sources_acts_once() {
+    fn same_press_from_two_sources_acts_once_and_real_rep_and_a_later_press_from_another_source_passes_and_short() {
+        // Merged from `same_press_from_two_sources_acts_once_and_real_repeats_from_one_source_pass` and `a_later_press_from_another_source_passes_and_short_ok_press_is_ok`; each runs in its own closure.
+        (|| {
+        // Merged from `same_press_from_two_sources_acts_once` and `real_repeats_from_one_source_pass`; each runs in its own closure.
+        (|| {
         let mut d = Dedupe::new(80);
         assert!(d.accept(Action::ChannelUp, Source::Evdev, 1000));
         assert!(!d.accept(Action::ChannelUp, Source::Gtk, 1010), "the GTK copy of the same press is dropped");
-    }
-
-    #[test]
-    fn real_repeats_from_one_source_pass() {
+    })();
+        (|| {
         let mut d = Dedupe::new(80);
         assert!(d.accept(Action::Right, Source::Gtk, 1000));
         assert!(d.accept(Action::Right, Source::Gtk, 1020), "key repeat from one source is not a duplicate");
-    }
-
-    #[test]
-    fn a_later_press_from_another_source_passes() {
+    })();
+    })();
+        (|| {
+        // Merged from `a_later_press_from_another_source_passes` and `short_ok_press_is_ok`; each runs in its own closure.
+        (|| {
         let mut d = Dedupe::new(80);
         assert!(d.accept(Action::Right, Source::Evdev, 1000));
         assert!(d.accept(Action::Right, Source::Gtk, 1300), "outside the window it is a new press");
         assert!(d.accept(Action::Left, Source::Gtk, 1305), "different action is never a duplicate");
-    }
-
-    #[test]
-    fn short_ok_press_is_ok() {
+    })();
+        (|| {
         let mut l = LongPress::new(500);
         assert_eq!(l.down(Action::Ok, 0), None);
         assert_eq!(l.tick(200), None);
         assert_eq!(l.up(Action::Ok), Some(Action::Ok));
+    })();
+    })();
     }
 
     #[test]
-    fn held_ok_fires_once_at_the_threshold_and_not_on_release() {
+    fn held_ok_fires_once_at_the_threshold_and_not_on_rel_and_other_actions_pass_through() {
+        // Merged from `held_ok_fires_once_at_the_threshold_and_not_on_release_and_key_repeat_down_events_do_not_restart_the_hold` and `other_actions_pass_through`; each runs in its own closure.
+        (|| {
+        // Merged from `held_ok_fires_once_at_the_threshold_and_not_on_release` and `key_repeat_down_events_do_not_restart_the_hold`; each runs in its own closure.
+        (|| {
         let mut l = LongPress::new(500);
         l.down(Action::Ok, 0);
         assert_eq!(l.tick(499), None);
         assert_eq!(l.tick(500), Some(Action::OkLong));
         assert_eq!(l.tick(900), None, "only once per hold");
         assert_eq!(l.up(Action::Ok), None, "release after a long press is silent");
-    }
-
-    #[test]
-    fn key_repeat_down_events_do_not_restart_the_hold() {
+    })();
+        (|| {
         let mut l = LongPress::new(500);
         l.down(Action::Ok, 0);
         l.down(Action::Ok, 300);
         assert_eq!(l.tick(500), Some(Action::OkLong));
-    }
-
-    #[test]
-    fn other_actions_pass_through() {
+    })();
+    })();
+        (|| {
         let mut l = LongPress::new(500);
         assert_eq!(l.down(Action::Left, 0), Some(Action::Left));
         assert_eq!(l.up(Action::Left), None);
+    })();
     }
 }

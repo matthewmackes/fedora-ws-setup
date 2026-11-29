@@ -175,7 +175,9 @@ mod tests {
 </DIDL-Lite>"#;
 
     #[test]
-    fn didl_entries_are_parsed_with_folders_video_art_and_captions() {
+    fn didl_entries_are_parsed_with_folders_video_art_and_captions_and_durations_parse() {
+        // Merged from `didl_entries_are_parsed_with_folders_video_art_and_captions` and `durations_parse`; each runs in its own closure.
+        (|| {
         let e = parse_didl(DIDL);
         assert_eq!(e.len(), 3);
         assert!(e[0].is_container && e[0].title == "Movies" && e[0].child_count == Some(12) && e[0].url.is_none() && !e[0].is_video());
@@ -187,17 +189,18 @@ mod tests {
         assert_eq!(v.subtitle_url.as_deref(), Some("http://h:8200/Captions/1.srt"));
         assert!(!e[2].is_video(), "audio is not listed as video");
         assert!(parse_didl("not xml").is_empty());
-    }
-
-    #[test]
-    fn durations_parse() {
+    })();
+        (|| {
         assert_eq!(parse_duration("1:02:03.500"), Some(3723));
         assert_eq!(parse_duration("0:00:09"), Some(9));
         assert_eq!(parse_duration("garbage"), None);
+    })();
     }
 
     #[test]
-    fn browse_requests_are_escaped_and_responses_unwrapped() {
+    fn browse_requests_are_escaped_and_responses_unwrapped_and_device_descriptions_give_the_content_directory_url() {
+        // Merged from `browse_requests_are_escaped_and_responses_unwrapped` and `device_descriptions_give_the_content_directory_url`; each runs in its own closure.
+        (|| {
         let r = browse_request("a&b<c>", 20, 50);
         assert!(r.contains("<ObjectID>a&amp;b&lt;c&gt;</ObjectID>") && r.contains("<StartingIndex>20</StartingIndex>") && r.contains("<RequestedCount>50</RequestedCount>"));
         let esc = DIDL.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
@@ -207,10 +210,8 @@ mod tests {
         let fault = r#"<s:Envelope xmlns:s="x"><s:Body><s:Fault><detail><UPnPError><errorCode>701</errorCode><errorDescription>No such object</errorDescription></UPnPError></detail></s:Fault></s:Body></s:Envelope>"#;
         assert!(format!("{}", parse_browse_response(fault).unwrap_err()).contains("No such object"));
         assert!(parse_browse_response("<x/>").is_err());
-    }
-
-    #[test]
-    fn device_descriptions_give_the_content_directory_url() {
+    })();
+        (|| {
         let xml = r#"<root xmlns="urn:schemas-upnp-org:device-1-0"><device><friendlyName>fileserver: minidlna</friendlyName><serviceList>
 <service><serviceType>urn:schemas-upnp-org:service:ConnectionManager:1</serviceType><controlURL>/ctl/ConnectionManager</controlURL></service>
 <service><serviceType>urn:schemas-upnp-org:service:ContentDirectory:1</serviceType><controlURL>/ctl/ContentDir</controlURL></service></serviceList></device></root>"#;
@@ -219,5 +220,6 @@ mod tests {
         assert!(parse_description("<root><device><friendlyName>Renderer</friendlyName></device></root>", "http://h/d.xml").is_none(), "a device without ContentDirectory is not a media server");
         let abs = xml.replace("/ctl/ContentDir", "http://other:1/cd");
         assert_eq!(parse_description(&abs, "http://h:1/d.xml").unwrap().control_url, "http://other:1/cd");
+    })();
     }
 }

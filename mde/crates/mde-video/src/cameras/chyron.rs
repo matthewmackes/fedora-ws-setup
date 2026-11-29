@@ -429,7 +429,9 @@ mod tests {
     }
 
     #[test]
-    fn rss_headlines_parse_cleanly() {
+    fn rss_headlines_parse_cleanly_and_alerts_come_first_worst_first_then_news_newest_first() {
+        // Merged from `rss_headlines_parse_cleanly` and `alerts_come_first_worst_first_then_news_newest_first`; each runs in its own closure.
+        (|| {
         let items = parse_rss(WIVB, "WIVB");
         assert_eq!(items.len(), 2, "blank and missing titles are skipped");
         assert_eq!(items[0].text, "Lake effect snow bands set to hit the Southtowns & Chautauqua", "entities decoded");
@@ -438,26 +440,25 @@ mod tests {
         assert!(items[0].published.is_some());
         assert_eq!(items[0].line(), "WIVB: Lake effect snow bands set to hit the Southtowns & Chautauqua");
         assert!(parse_rss("not xml", "x").is_empty());
-    }
-
-    #[test]
-    fn alerts_come_first_worst_first_then_news_newest_first() {
+    })();
+        (|| {
         let now = 1_000_000;
         let out = order(vec![n("WKBW", "old story", now - 7200), a(Severity::Minor, "WIND ADVISORY: Erie", None), n("WIVB", "new story", now - 60), a(Severity::Severe, "LAKE EFFECT SNOW WARNING: Erie", None)], now);
         let lines: Vec<String> = out.iter().map(|i| format!("{}: {}", i.source, i.text)).collect();
         assert_eq!(lines, vec!["NWS: LAKE EFFECT SNOW WARNING: Erie", "NWS: WIND ADVISORY: Erie", "WIVB: new story", "WKBW: old story"], "alerts first (worst first), then news newest first");
+    })();
     }
 
     #[test]
-    fn stale_news_and_ended_alerts_are_dropped() {
+    fn stale_news_and_ended_alerts_are_dropped_and_the_same_story_is_shown_once_and_one_feed_cannot_flood() {
+        // Merged from `stale_news_and_ended_alerts_are_dropped` and `the_same_story_is_shown_once_and_one_feed_cannot_flood`; each runs in its own closure.
+        (|| {
         let now = 1_000_000;
         let out = order(vec![n("A", "ancient", now - NEWS_MAX_AGE_SECS - 1), n("A", "fresh", now - 10), a(Severity::Severe, "ended", Some(now - 1)), a(Severity::Severe, "still on", Some(now + 100))], now);
         let t: Vec<&str> = out.iter().map(|i| i.text.as_str()).collect();
         assert_eq!(t, vec!["still on", "fresh"]);
-    }
-
-    #[test]
-    fn the_same_story_is_shown_once_and_one_feed_cannot_flood() {
+    })();
+        (|| {
         let now = 1_000_000;
         let mut v = vec![n("WIVB", "Bills win!", now - 5), n("WGRZ", "Bills win", now - 6)];
         for i in 0..20 {
@@ -466,6 +467,7 @@ mod tests {
         let out = order(v, now);
         assert_eq!(out.iter().filter(|i| norm(&i.text) == "billswin").count(), 1, "duplicates across outlets collapse");
         assert_eq!(out.iter().filter(|i| i.source == "WKBW").count(), PER_SOURCE);
+    })();
     }
 
     #[test]
@@ -484,7 +486,9 @@ mod tests {
     }
 
     #[test]
-    fn headlines_show_their_age_and_alerts_the_time_left() {
+    fn headlines_show_their_age_and_alerts_the_time_left_and_the_ticker_scrolls_left_and_wraps_seamlessly() {
+        // Merged from `headlines_show_their_age_and_alerts_the_time_left` and `the_ticker_scrolls_left_and_wraps_seamlessly`; each runs in its own closure.
+        (|| {
         let now = 1_000_000;
         let out = order(vec![n("A", "just now story", now - 30), n("B", "recent story", now - 12 * 60), n("C", "older story", now - 3 * 3600 - 10), a(Severity::Severe, "WARNING: Erie", Some(now + 3 * 3600)), a(Severity::Severe, "ALERT B", Some(now + 20 * 60)), a(Severity::Severe, "ALERT C", None)], now);
         let line = |t: &str| out.iter().find(|i| i.text == t).unwrap().line();
@@ -494,10 +498,8 @@ mod tests {
         assert_eq!(line("WARNING: Erie"), "WARNING: Erie · 3 h left");
         assert_eq!(line("ALERT B"), "ALERT B · 20 min left");
         assert_eq!(line("ALERT C"), "ALERT C", "no end time, no note");
-    }
-
-    #[test]
-    fn the_ticker_scrolls_left_and_wraps_seamlessly() {
+    })();
+        (|| {
         let mut t = ticker();
         let total = t.run_width();
         let first = t.layout(400.0);
@@ -509,18 +511,19 @@ mod tests {
         assert!((after - (before - 100.0)).abs() < 1e-9, "100 px/s to the left: {before} -> {after}");
         t.advance(total / 100.0);
         assert!(t.layout(400.0).iter().all(|p| p.x < 400.0), "after a full pass it has wrapped, not run off");
+    })();
     }
 
     #[test]
-    fn a_short_list_still_fills_the_bar() {
+    fn a_short_list_still_fills_the_bar_and_a_refresh_keeps_the_scroll_position_and_an_empty_list_is_harmless() {
+        // Merged from `a_short_list_still_fills_the_bar` and `a_refresh_keeps_the_scroll_position_and_an_empty_list_is_harmless`; each runs in its own closure.
+        (|| {
         let t = ticker();
         let placed = t.layout(2000.0);
         assert!(placed.len() > 2, "the run repeats to cover the width");
         assert!(placed.iter().all(|p| p.x < 2000.0));
-    }
-
-    #[test]
-    fn a_refresh_keeps_the_scroll_position_and_an_empty_list_is_harmless() {
+    })();
+        (|| {
         let mut t = ticker();
         t.advance(0.5);
         let x0 = t.layout(300.0)[0].x;
@@ -530,10 +533,13 @@ mod tests {
         e.advance(5.0);
         assert!(e.layout(300.0).is_empty());
         assert_eq!(e.run_width(), 0.0);
+    })();
     }
 
     #[test]
-    fn a_newer_list_waits_for_the_next_gap_then_replaces_the_old_one() {
+    fn a_newer_list_waits_for_the_next_gap_then_replaces__and_a_down_source_shows_a_note_that_sits_after_the_hea() {
+        // Merged from `a_newer_list_waits_for_the_next_gap_then_replaces_the_old_one` and `a_down_source_shows_a_note_that_sits_after_the_headlines`; each runs in its own closure.
+        (|| {
         let mut t = ticker();
         t.advance(0.5);
         let before = t.items().len();
@@ -547,19 +553,20 @@ mod tests {
         assert!(!t.has_pending());
         assert_eq!(t.items().len(), 1, "swapped in at the wrap");
         assert_eq!(t.items()[0].source, "NEW");
-    }
-
-    #[test]
-    fn a_down_source_shows_a_note_that_sits_after_the_headlines() {
+    })();
+        (|| {
         let now = 1_000_000;
         let ordered = order(vec![down_item("WIVB"), n("WKBW", "real story", now - 60), a(Severity::Severe, "WARNING", None)], now);
         let lines: Vec<String> = ordered.iter().map(|i| i.line()).collect();
         assert_eq!(lines.last().unwrap(), "WIVB: unavailable, retrying", "{lines:?}");
         assert!(lines[0].starts_with("WARNING"), "alerts still come first: {lines:?}");
+    })();
     }
 
     #[test]
-    fn with_no_alerts_the_bar_is_calm_slower_and_dimmer() {
+    fn with_no_alerts_the_bar_is_calm_slower_and_dimmer_and_pausing_stops_the_scroll() {
+        // Merged from `with_no_alerts_the_bar_is_calm_slower_and_dimmer` and `pausing_stops_the_scroll`; each runs in its own closure.
+        (|| {
         let mut calm = Ticker::new(100.0, 10.0);
         calm.set_items(vec![n("WIVB", "a story", 0)]);
         assert!(calm.is_calm());
@@ -569,29 +576,28 @@ mod tests {
         assert!(!alerting.is_calm());
         assert_eq!(alerting.effective_speed(), 100.0);
         assert!(!Ticker::new(100.0, 10.0).is_calm(), "an empty bar is not 'calm', it is loading");
-    }
-
-    #[test]
-    fn pausing_stops_the_scroll() {
+    })();
+        (|| {
         let mut t = ticker();
         t.set_paused(true);
         let x0 = t.layout(300.0)[0].x;
         t.advance(10.0);
         assert_eq!(t.layout(300.0)[0].x, x0);
+    })();
     }
 
     #[test]
-    fn a_feeds_own_logo_is_read_from_the_channel_image() {
+    fn a_feeds_own_logo_is_read_from_the_channel_image_and_stories_open_at_the_publisher_and_alerts_at_the_we() {
+        // Merged from `a_feeds_own_logo_is_read_from_the_channel_image` and `stories_open_at_the_publisher_and_alerts_at_the_weather_service`; each runs in its own closure.
+        (|| {
         let xml = r#"<rss version="2.0"><channel><title>X</title><image><url>https://www.wivb.com/logo.png?w=32</url><title>X</title></image><item><title>a</title></item></channel></rss>"#;
         assert_eq!(parse_channel_logo(xml).as_deref(), Some("https://www.wivb.com/logo.png?w=32"));
         assert_eq!(parse_channel_logo("<rss><channel><title>X</title></channel></rss>"), None, "no image, no logo");
         let bad = r#"<rss><channel><image><url>javascript:alert(1)</url></image></channel></rss>"#;
         assert_eq!(parse_channel_logo(bad), None, "only http(s) logos");
         assert_eq!(parse_channel_logo("not xml"), None);
-    }
-
-    #[test]
-    fn stories_open_at_the_publisher_and_alerts_at_the_weather_service() {
+    })();
+        (|| {
         let mk = |source: &str, url: Option<&str>| Placed { text: "t".into(), x: 0.0, width: 10.0, alert: None, source: source.into(), url: url.map(String::from) };
         assert_eq!(story_url(&mk("WIVB", Some("https://www.wivb.com/a"))).as_deref(), Some("https://www.wivb.com/a"));
         assert_eq!(story_url(&mk("NWS", None)).as_deref(), Some("https://www.weather.gov/buf/"));
@@ -600,6 +606,7 @@ mod tests {
         assert_eq!(story_url(&mk("WKBW", None)), None, "no address, nothing to open");
         assert_eq!(story_url(&mk("WIVB", Some("javascript:alert(1)"))), None, "only web addresses");
         assert_eq!(story_url(&mk("WIVB", Some("file:///etc/passwd"))), None);
+    })();
     }
 
     #[test]
@@ -623,7 +630,9 @@ mod tests {
       {"id":"3","info":[]},{"id":"4"}]}"#;
 
     #[test]
-    fn ipaws_records_become_alert_items_and_amber_is_always_extreme() {
+    fn ipaws_records_become_alert_items_and_amber_is_alwa_and_the_ipaws_query_names_every_wny_county_and_only_ac() {
+        // Merged from `ipaws_records_become_alert_items_and_amber_is_always_extreme` and `the_ipaws_query_names_every_wny_county_and_only_actual_alerts`; each runs in its own closure.
+        (|| {
         let items = parse_ipaws(IPAWS);
         assert_eq!(items.len(), 2, "records with no info are skipped");
         assert_eq!(items[0].kind, Kind::Alert(Severity::Extreme), "an Amber Alert is extreme whatever the feed says");
@@ -631,16 +640,15 @@ mod tests {
         assert_eq!(items[1].kind, Kind::Alert(Severity::Moderate));
         assert!(items[0].expires.is_some() && items[1].expires.is_none());
         assert!(parse_ipaws("bad").is_empty());
-    }
-
-    #[test]
-    fn the_ipaws_query_names_every_wny_county_and_only_actual_alerts() {
+    })();
+        (|| {
         let u = ipaws_url("2026-11-28T00:00:00.000z");
         assert!(u.starts_with("https://www.fema.gov/api/open/v1/IpawsArchivedAlerts"));
         for c in WNY_SAME {
             assert!(u.contains(c), "{c}");
         }
         assert!(u.contains("Actual") && !u.contains(' '), "encoded and Actual only");
+    })();
     }
 
     const MARINE: &str = r#"{"features":[
@@ -651,16 +659,16 @@ mod tests {
       {"properties":{"event":"Gale Watch","severity":"Moderate","areaDesc":"Niagara River to Hamlin Beach NY beyond 5NM off shoreline to US-Canadian border; Hamlin Beach to Sodus Bay NY beyond 5NM off shoreline to US-Canadian border"}}]}"#;
 
     #[test]
-    fn marine_alerts_are_kept_only_for_new_york_waters_near_buffalo_and_shortened() {
+    fn marine_alerts_are_kept_only_for_new_york_waters_ne_and_all_three_alert_sources_sort_together_worst_first() {
+        // Merged from `marine_alerts_are_kept_only_for_new_york_waters_near_buffalo_and_shortened` and `all_three_alert_sources_sort_together_worst_first`; each runs in its own closure.
+        (|| {
         let items = parse_marine(MARINE);
         let t: Vec<&str> = items.iter().map(|i| i.text.as_str()).collect();
         assert_eq!(t, vec!["SMALL CRAFT ADVISORY: Ripley to Dunkirk NY; Dunkirk to Buffalo NY", "GALE WATCH: Niagara River to Hamlin Beach NY"], "{t:?}");
         assert!(items[0].expires.is_some());
         assert_eq!(items[0].source, "NWS Marine");
-    }
-
-    #[test]
-    fn all_three_alert_sources_sort_together_worst_first() {
+    })();
+        (|| {
         let now = 1_795_000_000;
         let mut all = parse_ipaws(IPAWS);
         all.extend(parse_marine(MARINE));
@@ -668,6 +676,7 @@ mod tests {
         let out = order(all, now - 1_000_000_000_i64.min(now));
         assert!(out[0].is_alert() && out.last().unwrap().kind == Kind::News, "alerts first, news last");
         assert_eq!(out[0].kind, Kind::Alert(Severity::Extreme));
+    })();
     }
 
     /// Live: `cargo test -p mde-video live_news -- --ignored --nocapture`

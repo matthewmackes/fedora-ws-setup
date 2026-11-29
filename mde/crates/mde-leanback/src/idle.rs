@@ -97,31 +97,32 @@ mod tests {
     use super::*;
 
     #[test]
-    fn playback_overlays_fade_after_five_seconds() {
+    fn playback_overlays_fade_after_five_seconds_and_menu_and_the_first_key_after_the_screensaver_only_wakes_and() {
+        // Merged from `playback_overlays_fade_after_five_seconds_and_menus_go_to_the_screensaver_after_ten_minutes` and `the_first_key_after_the_screensaver_only_wakes_and_still_watching_needs_three_unattended_hours_of_playback`; each runs in its own closure.
+        (|| {
+        // Merged from `playback_overlays_fade_after_five_seconds` and `menus_go_to_the_screensaver_after_ten_minutes`; each runs in its own closure.
+        (|| {
         let mut i = Idle::new(0);
         i.set_playing(true);
         assert_eq!(i.state(4_999), IdleState::Active);
         assert_eq!(i.state(5_000), IdleState::Faded);
         assert!(i.input(6_000), "a faded overlay still acts on the first key");
         assert_eq!(i.state(6_001), IdleState::Active);
-    }
-
-    #[test]
-    fn menus_go_to_the_screensaver_after_ten_minutes() {
+    })();
+        (|| {
         let i = Idle::new(0);
         assert_eq!(i.state(SCREENSAVER_AFTER_MS - 1), IdleState::Active);
         assert_eq!(i.state(SCREENSAVER_AFTER_MS), IdleState::Screensaver);
-    }
-
-    #[test]
-    fn the_first_key_after_the_screensaver_only_wakes() {
+    })();
+    })();
+        (|| {
+        // Merged from `the_first_key_after_the_screensaver_only_wakes` and `still_watching_needs_three_unattended_hours_of_playback`; each runs in its own closure.
+        (|| {
         let mut i = Idle::new(0);
         assert!(!i.input(SCREENSAVER_AFTER_MS + 5), "wake only");
         assert!(i.input(SCREENSAVER_AFTER_MS + 10), "the next key acts");
-    }
-
-    #[test]
-    fn still_watching_needs_three_unattended_hours_of_playback() {
+    })();
+        (|| {
         let mut i = Idle::new(0);
         assert!(!i.should_ask_still_watching(STILL_WATCHING_AFTER_MS), "not playing: no prompt");
         i.set_playing(true);
@@ -129,6 +130,8 @@ mod tests {
         assert!(i.should_ask_still_watching(STILL_WATCHING_AFTER_MS));
         i.input(STILL_WATCHING_AFTER_MS);
         assert!(!i.should_ask_still_watching(STILL_WATCHING_AFTER_MS + 1), "any key resets it");
+    })();
+    })();
     }
 
     #[test]

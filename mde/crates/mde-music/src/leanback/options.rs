@@ -99,7 +99,9 @@ mod tests {
     use ::leanback::testkit::Harness;
 
     #[test]
-    fn choosing_an_option_closes_the_panel_and_runs_it() {
+    fn choosing_an_option_closes_the_panel_and_runs_it_and_colour_keys_derive_legend_and_options() {
+        // Merged from `choosing_an_option_closes_the_panel_and_runs_it` and `colour_keys_derive_legend_and_options`; each runs in its own closure.
+        (|| {
         let mut h = Harness::new(Box::new(OptionsScreen::new(vec![
             OptionItem::new("Shuffle", Effect::Custom("shuffle".into())),
             OptionItem::new("Like", Effect::Custom("like".into())),
@@ -108,13 +110,12 @@ mod tests {
         assert!(h.took(&Effect::Custom(CLOSE.into())));
         assert!(h.took(&Effect::Custom("like".into())));
         assert_eq!(h.focused(), Some(1));
-    }
-
-    #[test]
-    fn colour_keys_derive_legend_and_options() {
+    })();
+        (|| {
         let k = ColourKeys { red: Some(OptionItem::new("A", Effect::OpenSearch)), blue: Some(OptionItem::new("B", Effect::Pop)), ..Default::default() };
         assert_eq!(k.legend().red.as_deref(), Some("A"));
         assert_eq!(k.legend().green, None);
         assert_eq!(k.all().len(), 2);
+    })();
     }
 }

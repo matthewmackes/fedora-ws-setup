@@ -252,41 +252,45 @@ mod tests {
     }
 
     #[test]
-    fn up_down_step_in_every_context_that_has_neighbours() {
+    fn up_down_step_in_every_context_that_has_neighbours_and_a_film_has_no_neighbour_so_up_down_just_show_the_bar() {
+        // Merged from `up_down_step_in_every_context_that_has_neighbours` and `a_film_has_no_neighbour_so_up_down_just_show_the_bar`; each runs in its own closure.
+        (|| {
         for ctx in [Context::Live, Context::Episode, Context::Bookmark, Context::Feed] {
             let mut x = h(ctx);
             x.run("Up Down");
             assert_eq!(only(&x), vec![Effect::Step(-1), Effect::Step(1)], "{ctx:?}");
         }
-    }
-
-    #[test]
-    fn a_film_has_no_neighbour_so_up_down_just_show_the_bar() {
+    })();
+        (|| {
         let mut x = h(Context::Film);
         x.run("Up Down ChannelUp");
         assert!(only(&x).is_empty());
         assert!(x.effects.iter().all(|e| matches!(e, Effect::Osd(OsdModel::Info(_)))));
+    })();
     }
 
     #[test]
-    fn channel_keys_and_page_keys_step_like_the_spec() {
+    fn channel_keys_and_page_keys_step_like_the_spec_and_ok_pauses_and_shows_the_bar_in_all_contexts() {
+        // Merged from `channel_keys_and_page_keys_step_like_the_spec` and `ok_pauses_and_shows_the_bar_in_all_contexts`; each runs in its own closure.
+        (|| {
         let mut x = h(Context::Live);
         x.run("ChannelUp ChannelDown PageDown PageUp Next Previous");
         assert_eq!(only(&x), vec![Effect::Step(1), Effect::Step(-1), Effect::Step(1), Effect::Step(-1), Effect::Step(1), Effect::Step(-1)]);
-    }
-
-    #[test]
-    fn ok_pauses_and_shows_the_bar_in_all_contexts() {
+    })();
+        (|| {
         for ctx in [Context::Live, Context::Episode, Context::Bookmark, Context::Film] {
             let mut x = h(ctx);
             x.run("Ok");
             assert!(x.took(&Effect::TogglePause), "{ctx:?}");
             assert!(x.effects.iter().any(|e| matches!(e, Effect::Osd(OsdModel::Info(_)))), "{ctx:?}");
         }
+    })();
     }
 
     #[test]
-    fn options_open_from_ok_long_menu_and_info_twice_and_blue() {
+    fn options_open_from_ok_long_menu_and_info_twice_and__and_left_right_seek_with_acceleration_and_a_preview_ta() {
+        // Merged from `options_open_from_ok_long_menu_and_info_twice_and_blue` and `left_right_seek_with_acceleration_and_a_preview_target`; each runs in its own closure.
+        (|| {
         for key in ["OkLong", "Menu", "Blue"] {
             let mut x = h(Context::Film);
             x.run(key);
@@ -297,60 +301,61 @@ mod tests {
         assert!(!x.took(&Effect::OpenOptions), "the first Info only shows the bar");
         x.run("Info");
         assert!(x.took(&Effect::OpenOptions), "Info again while the bar is up: options (R3, CEC remotes)");
-    }
-
-    #[test]
-    fn left_right_seek_with_acceleration_and_a_preview_target() {
+    })();
+        (|| {
         let mut x = h(Context::Film);
         x.run("Right Right Right Right Left");
         let seeks: Vec<i64> = x.effects.iter().filter_map(|e| if let Effect::Seek { seconds } = e { Some(*seconds) } else { None }).collect();
         assert_eq!(seeks, vec![10, 30, 60, 300, -10], "10 -> 30 -> 60 -> 300 then a reversal restarts");
         let last_osd = x.effects.iter().rev().find_map(|e| if let Effect::Osd(OsdModel::Seek { position_secs, duration_secs, .. }) = e { Some((*position_secs, *duration_secs)) } else { None }).unwrap();
         assert_eq!(last_osd.1, Some(3600));
+    })();
     }
 
     #[test]
-    fn seek_target_is_clamped_to_the_media() {
+    fn seek_target_is_clamped_to_the_media_and_live_does_not_seek() {
+        // Merged from `seek_target_is_clamped_to_the_media` and `live_does_not_seek`; each runs in its own closure.
+        (|| {
         let mut s = PlaybackScreen::new(Context::Episode);
         s.set_clock(5, Some(100));
         let e = s.handle(Action::Left, 0);
         assert!(matches!(&e[1], Effect::Osd(OsdModel::Seek { position_secs: 0, .. })));
-    }
-
-    #[test]
-    fn live_does_not_seek() {
+    })();
+        (|| {
         let mut x = h(Context::Live);
         x.run("Left Right SeekBack");
         assert!(only(&x).is_empty());
+    })();
     }
 
     #[test]
-    fn typing_a_channel_number_tunes_it_on_ok() {
+    fn typing_a_channel_number_tunes_it_on_ok_and_an_unknown_number_says_so_and_never_tunes() {
+        // Merged from `typing_a_channel_number_tunes_it_on_ok` and `an_unknown_number_says_so_and_never_tunes`; each runs in its own closure.
+        (|| {
         let mut x = h(Context::Live);
         x.run("Digit1 Digit2 Ok");
         assert!(x.took(&Effect::Tune(12)), "{:?}", x.effects);
         assert!(x.took(&Effect::Osd(OsdModel::ChannelEntry("12".into()))));
-    }
-
-    #[test]
-    fn an_unknown_number_says_so_and_never_tunes() {
+    })();
+        (|| {
         let mut x = h(Context::Live);
         x.run("Digit9 Digit9 Ok");
         assert!(x.took(&Effect::Osd(OsdModel::Toast("No channel 99".into()))));
         assert!(!x.effects.iter().any(|e| matches!(e, Effect::Tune(_))));
+    })();
     }
 
     #[test]
-    fn an_unstreamable_channel_cannot_be_tuned_by_number() {
+    fn an_unstreamable_channel_cannot_be_tuned_by_number_and_digits_commit_after_the_pause_and_back_edits_befor() {
+        // Merged from `an_unstreamable_channel_cannot_be_tuned_by_number` and `digits_commit_after_the_pause_and_back_edits_before_leaving`; each runs in its own closure.
+        (|| {
         let mut c = chans();
         c[0].streamable = false;
         let mut s = PlaybackScreen::new(Context::Live).with_channels(c);
         s.handle(Action::Digit(4), 0);
         assert_eq!(s.handle(Action::Ok, 10), vec![Effect::Osd(OsdModel::Toast("No channel 4".into()))]);
-    }
-
-    #[test]
-    fn digits_commit_after_the_pause_and_back_edits_before_leaving() {
+    })();
+        (|| {
         let mut s = PlaybackScreen::new(Context::Live).with_channels(chans());
         s.handle(Action::Digit(8), 0);
         assert!(s.captures_back());
@@ -360,19 +365,20 @@ mod tests {
         s.handle(Action::Digit(1), 2000);
         s.handle(Action::Back, 2100);
         assert!(!s.entering_number(), "Back deleted the digit instead of leaving");
+    })();
     }
 
     #[test]
-    fn back_stops_playback_through_the_navigator_and_digits_are_nothing_on_demand() {
+    fn back_stops_playback_through_the_navigator_and_digi_and_yellow_bookmarks_only_where_it_makes_sense_and_the() {
+        // Merged from `back_stops_playback_through_the_navigator_and_digits_are_nothing_on_demand` and `yellow_bookmarks_only_where_it_makes_sense_and_the_legend_matches`; each runs in its own closure.
+        (|| {
         let mut x = h(Context::Episode);
         x.run("Digit1 Digit2 Ok");
         assert!(!x.effects.iter().any(|e| matches!(e, Effect::Tune(_))));
         x.run("Back");
         assert!(x.took(&Effect::AskLeave) || x.took(&Effect::Pop), "root playback screen: Back reaches the host");
-    }
-
-    #[test]
-    fn yellow_bookmarks_only_where_it_makes_sense_and_the_legend_matches() {
+    })();
+        (|| {
         let mut y = h(Context::Feed);
         y.run("Yellow");
         assert!(y.took(&Effect::Custom("bookmark".into())));
@@ -382,22 +388,24 @@ mod tests {
         assert_eq!(PlaybackScreen::new(Context::Feed).legend().yellow.as_deref(), Some("Bookmark"));
         assert_eq!(PlaybackScreen::new(Context::Film).legend().yellow, None);
         assert_eq!(PlaybackScreen::new(Context::Live).legend().green.as_deref(), Some("Guide"));
+    })();
     }
 
     #[test]
-    fn volume_keys_become_volume_effects_for_the_host_r4() {
+    fn volume_keys_become_volume_effects_for_the_host_r4_and_explicit_play_and_pause_follow_the_state() {
+        // Merged from `volume_keys_become_volume_effects_for_the_host_r4` and `explicit_play_and_pause_follow_the_state`; each runs in its own closure.
+        (|| {
         let mut x = h(Context::Film);
         x.run("VolumeUp VolumeDown Mute");
         assert_eq!(only(&x), vec![Effect::VolumeStep(1), Effect::VolumeStep(-1), Effect::VolumeMute]);
-    }
-
-    #[test]
-    fn explicit_play_and_pause_follow_the_state() {
+    })();
+        (|| {
         let mut s = PlaybackScreen::new(Context::Film);
         assert!(!s.handle(Action::Play, 0).contains(&Effect::TogglePause), "already playing");
         assert!(s.handle(Action::Pause, 10).contains(&Effect::TogglePause));
         assert!(!s.is_playing());
         assert!(s.handle(Action::Play, 20).contains(&Effect::TogglePause));
+    })();
     }
 
     /// R3: no key leaves playback without an exit and every action is reachable without colour keys.

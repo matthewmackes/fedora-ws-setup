@@ -167,14 +167,14 @@ mod tests {
     use super::*;
 
     #[test]
-    fn times_format() {
+    fn times_format_and_the_osd_shows_and_expires() {
+        // Merged from `times_format` and `the_osd_shows_and_expires`; each runs in its own closure.
+        (|| {
         assert_eq!(fmt_time(309), "5:09");
         assert_eq!(fmt_time(3909), "1:05:09");
         assert_eq!(fmt_time(-4), "0:00");
-    }
-
-    #[test]
-    fn the_osd_shows_and_expires() {
+    })();
+        (|| {
         let _ = crate::view::on_gtk(|| {
             let v = OsdView::new();
             v.show(OsdModel::Volume { level: 0.55, muted: false }, 0);
@@ -184,5 +184,6 @@ mod tests {
             v.show(OsdModel::ChannelBanner { number: Some(12), name: "News".into() }, 20_000);
             assert!(v.widget().is_visible());
         });
+    })();
     }
 }

@@ -74,18 +74,19 @@ mod tests {
     }
 
     #[test]
-    fn format_argument_joins_video_and_audio_ids() {
+    fn format_argument_joins_video_and_audio_ids_and_progress_lines_parse() {
+        // Merged from `format_argument_joins_video_and_audio_ids` and `progress_lines_parse`; each runs in its own closure.
+        (|| {
         assert_eq!(format_arg(&choice(Some("140"))), "137+140");
         assert_eq!(format_arg(&choice(None)), "137");
-    }
-
-    #[test]
-    fn progress_lines_parse() {
+    })();
+        (|| {
         assert_eq!(parse_progress("[download]  45.2% of   20.00MiB at    5.00MiB/s ETA 00:02"), Some(45.2));
         assert_eq!(parse_progress("[download] 100% of 20.00MiB in 00:04"), Some(100.0));
         assert_eq!(parse_progress("[download] Destination: x.mp4"), None);
         assert_eq!(parse_progress("[youtube] Extracting URL"), None);
         assert_eq!(parse_progress("[download] 250% of x"), None, "out-of-range is rejected");
+    })();
     }
 
     #[test]

@@ -91,16 +91,16 @@ mod tests {
     }
 
     #[test]
-    fn results_parse_and_skip_entries_without_an_id() {
+    fn results_parse_and_skip_entries_without_an_id_and_ranking_prefers_hash_matches_then_human_then_ratin() {
+        // Merged from `results_parse_and_skip_entries_without_an_id` and `ranking_prefers_hash_matches_then_human_then_rating_and_demotes_forced`; each runs in its own closure.
+        (|| {
         let v = serde_json::json!([{"Id":"a","Name":"A.srt","ProviderName":"OpenSubtitles","Format":"srt","CommunityRating":8.5,"DownloadCount":10,"IsHashMatch":true,"AiTranslated":true},{"Name":"no id"}]);
         let p = parse_results(&v);
         assert_eq!(p.len(), 1);
         assert!(p[0].hash_match && p[0].machine_translated && p[0].rating == 8.5 && p[0].provider == "OpenSubtitles");
         assert!(parse_results(&serde_json::json!({})).is_empty());
-    }
-
-    #[test]
-    fn ranking_prefers_hash_matches_then_human_then_rating_and_demotes_forced() {
+    })();
+        (|| {
         let mut hash = r("hash", 1.0, 1);
         hash.hash_match = true;
         let mut machine = r("machine", 10.0, 99999);
@@ -109,6 +109,7 @@ mod tests {
         forced.forced = true;
         let ids: Vec<String> = rank(vec![machine, r("low", 5.0, 5), forced, r("popular", 8.0, 500), hash, r("popular-less", 8.0, 50)]).into_iter().map(|x| x.id).collect();
         assert_eq!(ids, ["hash", "popular", "popular-less", "low", "machine", "forced"], "hash match first, then rating, then machine translations, forced-only last");
+    })();
     }
 
     #[test]

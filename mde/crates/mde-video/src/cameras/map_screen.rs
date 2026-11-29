@@ -445,15 +445,15 @@ mod tests {
     }
 
     #[test]
-    fn crowded_downtown_pins_collapse_and_canada_is_left_out() {
+    fn crowded_downtown_pins_collapse_and_canada_is_left_out_and_dpad_moves_to_the_nearest_node_in_the_direction() {
+        // Merged from `crowded_downtown_pins_collapse_and_canada_is_left_out` and `dpad_moves_to_the_nearest_node_in_the_direction`; each runs in its own closure.
+        (|| {
         let s = screen();
         let n: Vec<usize> = s.nodes().iter().map(|n| n.members.len()).collect();
         assert_eq!(n, vec![3, 1, 1, 1], "downtown cluster of 3, then Niagara, Lockport, Dunkirk: {n:?}");
         assert!(s.nodes().iter().all(|n| n.members.iter().all(|&i| s.cameras()[i].id != "canada")), "Q5: US only");
-    }
-
-    #[test]
-    fn dpad_moves_to_the_nearest_node_in_the_direction() {
+    })();
+        (|| {
         let mut h = Harness::new(Box::new(screen()));
         assert_eq!(h.focused(), Some(0), "starts on the downtown cluster");
         h.run("Up");
@@ -463,10 +463,13 @@ mod tests {
         let s = screen();
         let ids: Vec<u32> = (0..s.nodes().len() as u32).collect();
         assert!(dpad_reachability_failures(&s.graph, &ids).is_empty());
+    })();
     }
 
     #[test]
-    fn ok_on_a_single_pin_opens_the_camera_and_on_a_cluster_opens_a_list() {
+    fn ok_on_a_single_pin_opens_the_camera_and_on_a_clust_and_back_closes_the_list_before_leaving_the_screen() {
+        // Merged from `ok_on_a_single_pin_opens_the_camera_and_on_a_cluster_opens_a_list` and `back_closes_the_list_before_leaving_the_screen`; each runs in its own closure.
+        (|| {
         let mut h = Harness::new(Box::new(screen()));
         h.run("Ok");
         assert!(h.effects.is_empty(), "a cluster opens its list, not a camera");
@@ -479,19 +482,20 @@ mod tests {
         let mut h = Harness::new(Box::new(screen()));
         h.run("Up Ok");
         assert!(matches!(&h.effects[0], Effect::Custom(c) if c.starts_with("camera:")), "{:?}", h.effects);
-    }
-
-    #[test]
-    fn back_closes_the_list_before_leaving_the_screen() {
+    })();
+        (|| {
         let mut h = Harness::new(Box::new(screen()));
         h.run("Ok Back");
         assert!(!h.took(&Effect::AskLeave), "the first Back only closes the list");
         h.run("Back");
         assert!(h.took(&Effect::AskLeave), "the next Back goes on to the navigator");
+    })();
     }
 
     #[test]
-    fn channel_up_and_down_step_cameras_nearest_first_and_wrap() {
+    fn channel_up_and_down_step_cameras_nearest_first_and_and_the_distance_list_toggles_with_blue_and_back_close() {
+        // Merged from `channel_up_and_down_step_cameras_nearest_first_and_wrap` and `the_distance_list_toggles_with_blue_and_back_closes_it`; each runs in its own closure.
+        (|| {
         let mut h = Harness::new(Box::new(screen()));
         h.run("ChannelUp ChannelUp ChannelUp ChannelUp ChannelUp ChannelUp");
         let ids: Vec<String> = h.effects.iter().filter_map(|e| if let Effect::Custom(c) = e { c.strip_prefix("camera:").map(String::from) } else { None }).collect();
@@ -502,16 +506,15 @@ mod tests {
         let mut h = Harness::new(Box::new(screen()));
         h.run("ChannelDown");
         assert!(matches!(&h.effects[0], Effect::Custom(c) if c == "camera:dunkirk"), "Down from the first wraps to the farthest: {:?}", h.effects);
-    }
-
-    #[test]
-    fn the_distance_list_toggles_with_blue_and_back_closes_it() {
+    })();
+        (|| {
         let mut h = Harness::new(Box::new(screen()));
         h.run("Blue");
         assert!(h.nav.top().captures_back());
         h.run("Back");
         assert!(!h.nav.top().captures_back());
         assert!(!h.took(&Effect::AskLeave));
+    })();
     }
 
     fn extras() -> Vec<(Extra, LatLon)> {
@@ -523,7 +526,9 @@ mod tests {
     }
 
     #[test]
-    fn border_and_feed_pins_are_stops_for_the_dpad_and_open_their_thing() {
+    fn border_and_feed_pins_are_stops_for_the_dpad_and_op_and_the_focused_point_is_the_camera_or_the_pin() {
+        // Merged from `border_and_feed_pins_are_stops_for_the_dpad_and_open_their_thing` and `the_focused_point_is_the_camera_or_the_pin`; each runs in its own closure.
+        (|| {
         let s = screen().with_extras(extras());
         assert_eq!(s.extras().len(), 2, "the pin outside the map is left out");
         let mut h = Harness::new(Box::new(s));
@@ -544,44 +549,44 @@ mod tests {
         }
         assert!(found, "an extra pin can be reached by the D-pad");
         assert!(h.effects.iter().any(|e| matches!(e, Effect::Custom(c) if c.starts_with("border:") || c.starts_with("feed:"))), "{:?}", h.effects);
-    }
-
-    #[test]
-    fn the_focused_point_is_the_camera_or_the_pin() {
+    })();
+        (|| {
         let mut s = screen().with_extras(extras());
         assert!(s.focused_point().is_some(), "starts on the downtown cameras");
         s.graph.set_focus(EXTRA_BASE);
         let p = s.focused_point().unwrap();
         assert!((p.lat - 42.9066).abs() < 1e-9, "the Peace Bridge pin's position");
+    })();
     }
 
     #[test]
-    fn a_border_wait_can_be_updated_live() {
+    fn a_border_wait_can_be_updated_live_and_all_pins_including_extras_are_reachable_by_dpad_alone() {
+        // Merged from `a_border_wait_can_be_updated_live` and `all_pins_including_extras_are_reachable_by_dpad_alone`; each runs in its own closure.
+        (|| {
         let mut s = screen().with_extras(extras());
         assert!(s.set_border_label("090101", "2 min"));
         assert!(!s.set_border_label("999999", "x"), "unknown port");
         let label = s.extras().iter().find_map(|e| if let Extra::Border { port, label, .. } = &e.extra { (port == "090101").then(|| label.clone()) } else { None });
         assert_eq!(label.as_deref(), Some("2 min"));
-    }
-
-    #[test]
-    fn all_pins_including_extras_are_reachable_by_dpad_alone() {
+    })();
+        (|| {
         let s = screen().with_extras(extras());
         let mut ids: Vec<u32> = (0..s.nodes().len() as u32).collect();
         ids.extend((0..s.extras().len() as u32).map(|i| EXTRA_BASE + i));
         assert!(dpad_reachability_failures(&s.graph, &ids).is_empty());
+    })();
     }
 
     #[test]
-    fn focused_camera_is_none_on_an_extra_pin() {
+    fn focused_camera_is_none_on_an_extra_pin_and_the_colour_keys_open_the_dashboard_scanner_and_weather() {
+        // Merged from `focused_camera_is_none_on_an_extra_pin` and `the_colour_keys_open_the_dashboard_scanner_and_weather`; each runs in its own closure.
+        (|| {
         let mut s = screen().with_extras(extras());
         s.graph.set_focus(EXTRA_BASE);
         assert!(s.focused_camera().is_none());
         assert_eq!(s.focused_extra().map(|e| matches!(e.extra, Extra::Border { .. })), Some(true));
-    }
-
-    #[test]
-    fn the_colour_keys_open_the_dashboard_scanner_and_weather() {
+    })();
+        (|| {
         let mut h = Harness::new(Box::new(screen()));
         h.run("Yellow Green Red");
         for want in ["dashboard", "scanner", "weather"] {
@@ -589,10 +594,13 @@ mod tests {
         }
         let l = screen().legend();
         assert_eq!((l.yellow.as_deref(), l.green.as_deref(), l.red.as_deref(), l.blue.as_deref()), (Some("Dashboard"), Some("Scanner"), Some("Weather"), Some("Distance list")));
+    })();
     }
 
     #[test]
-    fn number_keys_jump_to_the_nth_nearest_camera() {
+    fn number_keys_jump_to_the_nth_nearest_camera_and_the_menu_reaches_every_colour_key_action_without_colour_keys() {
+        // Merged from `number_keys_jump_to_the_nth_nearest_camera` and `the_menu_reaches_every_colour_key_action_without_colour_keys`; each runs in its own closure.
+        (|| {
         let mut h = Harness::new(Box::new(screen()));
         h.run("Digit4");
         let c = h.nav.top().focused().unwrap();
@@ -602,10 +610,8 @@ mod tests {
         assert_eq!(h.focused(), Some(0), "1 is the nearest (downtown)");
         h.run("Digit9 Digit0");
         assert!(h.focused().is_some(), "out-of-range numbers do nothing and never panic");
-    }
-
-    #[test]
-    fn the_menu_reaches_every_colour_key_action_without_colour_keys() {
+    })();
+        (|| {
         for (i, (_, effect)) in MapScreen::OPTIONS.iter().enumerate() {
             let mut h = Harness::new(Box::new(screen()));
             h.run("Menu");
@@ -620,33 +626,35 @@ mod tests {
                 assert!(h.took(&Effect::Custom((*effect).into())), "{effect} is reachable from the menu: {:?}", h.effects);
             }
         }
+    })();
     }
 
     #[test]
-    fn back_closes_the_menu_before_anything_else() {
+    fn back_closes_the_menu_before_anything_else_and_the_distance_list_groups_cameras_by_band() {
+        // Merged from `back_closes_the_menu_before_anything_else` and `the_distance_list_groups_cameras_by_band`; each runs in its own closure.
+        (|| {
         let mut h = Harness::new(Box::new(screen()));
         h.run("Menu Back");
         assert!(!h.took(&Effect::AskLeave), "the first Back only closes the menu");
         assert!(!h.nav.top().captures_back());
-    }
-
-    #[test]
-    fn the_distance_list_groups_cameras_by_band() {
+    })();
+        (|| {
         let s = screen();
         let l = s.band_list();
         assert_eq!(l.iter().map(|(b, _)| *b).collect::<Vec<_>>(), vec!["0–10 miles", "10–25 miles", "25–50 miles"]);
         assert_eq!(l[0].1.len(), 3, "the three downtown cameras are in the first band");
+    })();
     }
 
     #[test]
-    fn an_empty_map_is_harmless() {
+    fn an_empty_map_is_harmless_and_home_can_be_found_and_zooming_out_keeps_it_reachable() {
+        // Merged from `an_empty_map_is_harmless` and `home_can_be_found_and_zooming_out_keeps_it_reachable`; each runs in its own closure.
+        (|| {
         let mut h = Harness::new(Box::new(MapScreen::new(vec![], 800.0)));
         h.run("Up Ok ChannelUp Blue");
         assert!(h.effects.is_empty());
-    }
-
-    #[test]
-    fn home_can_be_found_and_zooming_out_keeps_it_reachable() {
+    })();
+        (|| {
         let home = LatLon::new(43.004125, -78.751126).unwrap();
         let mut m = MapScreen::new(vec![], 3500.0);
         assert!(!m.focus_home(), "no home pin yet");
@@ -656,5 +664,6 @@ mod tests {
         m.resize(700.0, 1300.0, 700.0);
         assert!(m.focus_home());
         assert!(m.focused().is_some_and(|f| f >= EXTRA_BASE));
+    })();
     }
 }

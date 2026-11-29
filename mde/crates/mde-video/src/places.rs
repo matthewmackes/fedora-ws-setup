@@ -193,7 +193,9 @@ mod tests {
     ]"#;
 
     #[test]
-    fn saved_places_keep_only_media_servers_with_default_ports() {
+    fn saved_places_keep_only_media_servers_with_default_ports_and_the_places_file_shape_works_too() {
+        // Merged from `saved_places_keep_only_media_servers_with_default_ports` and `the_places_file_shape_works_too`; each runs in its own closure.
+        (|| {
         let v = from_places_json(PLACES);
         assert_eq!(v.len(), 3, "ssh is not a media server");
         assert_eq!(v[0].base_url, "http://172.20.0.2:8096", "null port uses the Jellyfin default");
@@ -201,16 +203,17 @@ mod tests {
         assert_eq!((v[0].username.as_str(), v[0].credential_file.as_str()), ("root", "a.cred"));
         assert_eq!(v[1].kind, BackendKind::Dlna);
         assert_eq!(v[2].base_url, "http://[fd00::1]:8096", "IPv6 literals are bracketed");
-    }
-
-    #[test]
-    fn the_places_file_shape_works_too() {
+    })();
+        (|| {
         let v = from_places_json(r#"{"places":[{"id":"a","name":"x","protocol":"video","host":"h","url":"https://j.example/"}]}"#);
         assert_eq!(v[0].base_url, "https://j.example");
+    })();
     }
 
     #[test]
-    fn discovered_hosts_are_unsaved_and_unauthenticated() {
+    fn discovered_hosts_are_unsaved_and_unauthenticated_and_merge_prefers_saved_and_dedupes_by_url() {
+        // Merged from `discovered_hosts_are_unsaved_and_unauthenticated` and `merge_prefers_saved_and_dedupes_by_url`; each runs in its own closure.
+        (|| {
         let j = r#"{"hosts":[
           {"name":"ssh:1.2.3.4","host":"1.2.3.4","protocol":"ssh","port":22,"url":"","reachable":true},
           {"name":"jf","host":"172.20.0.2","protocol":"video","port":8096,"url":"http://172.20.0.2:8096","reachable":true},
@@ -218,27 +221,26 @@ mod tests {
         let v = from_discovered_json(j);
         assert_eq!(v.len(), 1, "audio and ssh are not video servers");
         assert_eq!((v[0].origin, v[0].reachable, v[0].username.as_str()), (Origin::Discovered, Some(true), ""));
-    }
-
-    #[test]
-    fn merge_prefers_saved_and_dedupes_by_url() {
+    })();
+        (|| {
         let saved = from_places_json(PLACES);
         let disc = from_discovered_json(r#"{"hosts":[{"name":"jf","host":"172.20.0.2","protocol":"video","port":8096,"url":"http://172.20.0.2:8096/"}]}"#);
         let merged = merge(saved, vec![], disc);
         assert_eq!(merged.len(), 3);
         assert_eq!(merged.iter().filter(|c| c.base_url == "http://172.20.0.2:8096").count(), 1);
         assert_eq!(merged[0].origin, Origin::Saved, "the saved entry wins over the discovered one");
+    })();
     }
 
     #[test]
-    fn garbage_input_is_not_a_crash() {
+    fn garbage_input_is_not_a_crash_and_credentials_read_from_a_file_and_trim_the_newline() {
+        // Merged from `garbage_input_is_not_a_crash` and `credentials_read_from_a_file_and_trim_the_newline`; each runs in its own closure.
+        (|| {
         assert!(from_places_json("not json").is_empty());
         assert!(from_places_json("null").is_empty());
         assert!(from_discovered_json("{}").is_empty());
-    }
-
-    #[test]
-    fn credentials_read_from_a_file_and_trim_the_newline() {
+    })();
+        (|| {
         let d = tempfile::tempdir().unwrap();
         let f = d.path().join("x.cred");
         std::fs::write(&f, "s3cret\n").unwrap();
@@ -251,6 +253,7 @@ mod tests {
         assert_eq!(read_credential(&none), None);
         let missing = Candidate { credential_file: "/nonexistent/x".into(), ..c };
         assert_eq!(read_credential(&missing), None, "unreadable machine creds mean prompt, not panic");
+    })();
     }
 
     #[test]

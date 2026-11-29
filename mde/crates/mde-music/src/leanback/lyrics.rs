@@ -159,15 +159,17 @@ mod tests {
     const LRC: &str = "[ar:Someone]\n[ti:Song]\n[00:01.50]first\n[00:05.00]second\n[00:09.25]third\n";
 
     #[test]
-    fn parses_lrc_and_drops_metadata() {
+    fn parses_lrc_and_drops_metadata_and_follows_the_play_and_plain_text_is_shown_but_not_followed_and_plain_lyr() {
+        // Merged from `parses_lrc_and_drops_metadata_and_follows_the_playback_position` and `plain_text_is_shown_but_not_followed_and_plain_lyrics_are_followed_by_an_estimate_and_marked`; each runs in its own closure.
+        (|| {
+        // Merged from `parses_lrc_and_drops_metadata` and `follows_the_playback_position`; each runs in its own closure.
+        (|| {
         let l = Lyrics::parse(LRC);
         assert!(l.is_synced());
         assert_eq!(l.len(), 3);
         assert_eq!(l.current(1_500), Some(0));
-    }
-
-    #[test]
-    fn follows_the_playback_position() {
+    })();
+        (|| {
         let l = Lyrics::parse(LRC);
         assert_eq!(l.current(0), None, "before the first line");
         assert_eq!(l.current(4_999), Some(0));
@@ -176,19 +178,18 @@ mod tests {
         let w = l.window(5_100, 1, 1);
         assert_eq!(w.iter().map(|s| s.text.as_str()).collect::<Vec<_>>(), ["first", "second", "third"]);
         assert!(w[1].current && !w[0].current);
-    }
-
-    #[test]
-    fn plain_text_is_shown_but_not_followed() {
+    })();
+    })();
+        (|| {
+        // Merged from `plain_text_is_shown_but_not_followed` and `plain_lyrics_are_followed_by_an_estimate_and_marked`; each runs in its own closure.
+        (|| {
         let l = Lyrics::parse("one\ntwo\n\nthree");
         assert!(!l.is_synced());
         assert_eq!(l.len(), 3);
         assert_eq!(l.current(10_000), None);
         assert_eq!(l.window(10_000, 1, 1).len(), 3);
-    }
-
-    #[test]
-    fn plain_lyrics_are_followed_by_an_estimate_and_marked() {
+    })();
+        (|| {
         let mut l = Lyrics::parse("one one one\ntwo two two\nthree three\nfour four four");
         l.estimate(240_000);
         assert!(l.is_synced() && l.is_estimated());
@@ -203,10 +204,16 @@ mod tests {
         }
         l.estimate(120_000);
         assert_eq!(l.current(120_000), Some(3), "re-estimate when the duration changes");
+    })();
+    })();
     }
 
     #[test]
-    fn estimate_leaves_real_lrc_and_unknown_lengths_alone() {
+    fn estimate_leaves_real_lrc_and_unknown_lengths_alone_and_empty_and_junk_do_not_panic() {
+        // Merged from `estimate_leaves_real_lrc_and_unknown_lengths_alone_and_several_stamps_and_offsets` and `empty_and_junk_do_not_panic`; each runs in its own closure.
+        (|| {
+        // Merged from `estimate_leaves_real_lrc_and_unknown_lengths_alone` and `several_stamps_and_offsets`; each runs in its own closure.
+        (|| {
         let mut l = Lyrics::parse(LRC);
         l.estimate(240_000);
         assert!(!l.is_estimated());
@@ -214,21 +221,19 @@ mod tests {
         let mut p = Lyrics::parse("a\nb");
         p.estimate(0);
         assert!(!p.is_synced() && !p.is_estimated());
-    }
-
-    #[test]
-    fn several_stamps_and_offsets() {
+    })();
+        (|| {
         let l = Lyrics::parse("[offset:500]\n[00:10.00][00:20.00]chorus\n[00:15.000]verse");
         assert_eq!(l.current(9_400), None);
         assert_eq!(l.current(9_500), Some(0));
         assert_eq!(l.window(15_000, 5, 5).iter().map(|s| s.text.as_str()).collect::<Vec<_>>(), ["chorus", "verse", "chorus"]);
-    }
-
-    #[test]
-    fn empty_and_junk_do_not_panic() {
+    })();
+    })();
+        (|| {
         assert!(Lyrics::parse("").is_empty());
         assert!(Lyrics::parse("[").window(0, 1, 1).len() <= 1);
         assert_eq!(Lyrics::parse("[Chorus] hello").len(), 1);
         assert_eq!(Lyrics::parse("[xx:yy]hello").len(), 0, "unknown metadata tags are dropped");
+    })();
     }
 }

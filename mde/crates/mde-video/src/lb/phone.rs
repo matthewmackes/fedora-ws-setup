@@ -224,7 +224,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_page_refuses_while_no_text_field_is_open() {
+    fn the_page_refuses_while_no_text_field_is_open_and_text_arrives_once_and_only_text() {
+        // Merged from `the_page_refuses_while_no_text_field_is_open` and `text_arrives_once_and_only_text`; each runs in its own closure.
+        (|| {
         let p = Phone::default();
         assert_eq!(p.route("GET", "/text", "", true, None, None).0, 409);
         assert_eq!(p.route("POST", "/text", "{\"text\":\"x\"}", true, None, None).0, 409);
@@ -233,10 +235,8 @@ mod tests {
         assert_eq!(p.route("GET", "/text", "", true, None, None).0, 200);
         p.close();
         assert_eq!(p.route("GET", "/text", "", true, None, None).0, 409, "closed again");
-    }
-
-    #[test]
-    fn text_arrives_once_and_only_text() {
+    })();
+        (|| {
         let p = Phone::default();
         p.open("Search");
         assert_eq!(p.route("POST", "/text", "{\"text\":\"news today\"}", true, None, None).0, 200);
@@ -248,10 +248,13 @@ mod tests {
         assert_eq!(p.route("POST", "/text", &format!("{{\"text\":\"{}\"}}", "a".repeat(501)), true, None, None).0, 400);
         assert_eq!(p.route("DELETE", "/text", "", true, None, None).0, 405);
         assert_eq!(p.route("GET", "/play", "", true, None, None).0, 404, "no other routes here");
+    })();
     }
 
     #[test]
-    fn a_token_is_required_off_loopback_only() {
+    fn a_token_is_required_off_loopback_only_and_the_label_is_escaped_in_the_page() {
+        // Merged from `a_token_is_required_off_loopback_only` and `the_label_is_escaped_in_the_page`; each runs in its own closure.
+        (|| {
         let p = Phone::default();
         p.open("Search");
         let tok = Some("s3cret");
@@ -264,30 +267,30 @@ mod tests {
         // 401 is decided before "is it open", so a stranger cannot probe the state.
         p.close();
         assert_eq!(p.route("GET", "/text", "", false, None, tok).0, 401);
-    }
-
-    #[test]
-    fn the_label_is_escaped_in_the_page() {
+    })();
+        (|| {
         let html = page("<script>alert(1)</script>");
         assert!(!html.contains("<script>alert"));
         assert!(html.contains("&lt;script&gt;"));
+    })();
     }
 
     #[test]
-    fn availability_needs_lan_and_token() {
+    fn availability_needs_lan_and_token_and_the_qr_code_is_a_square_matrix_for_the_url() {
+        // Merged from `availability_needs_lan_and_token` and `the_qr_code_is_a_square_matrix_for_the_url`; each runs in its own closure.
+        (|| {
         assert!(availability(None, None).is_err());
         assert!(availability(Some("0.0.0.0"), None).is_err());
         assert!(availability(Some("127.0.0.1"), Some("t")).is_err());
         assert!(availability(Some("0.0.0.0"), Some("t")).is_ok());
-    }
-
-    #[test]
-    fn the_qr_code_is_a_square_matrix_for_the_url() {
+    })();
+        (|| {
         let url = entry_url("192.168.1.20", 3849, "a b");
         assert_eq!(url, "http://192.168.1.20:3849/text?t=a%20b");
         let m = qr_matrix(&url).unwrap();
         assert!(m.len() >= 21 && m.iter().all(|r| r.len() == m.len()));
         assert!(m[0][0] && m[0][1] && m[1][0], "finder pattern corner is dark");
+    })();
     }
 
     #[test]

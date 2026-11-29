@@ -88,26 +88,29 @@ mod tests {
     const H: u64 = 3 * 60 * 60 * 1000;
 
     #[test]
-    fn it_asks_after_three_hours_of_playback_with_no_key() {
+    fn it_asks_after_three_hours_of_playback_with_no_key_and_a_key_answers_it_and_restarts_the_three_hours() {
+        // Merged from `it_asks_after_three_hours_of_playback_with_no_key` and `a_key_answers_it_and_restarts_the_three_hours`; each runs in its own closure.
+        (|| {
         let mut g = StillGuard::new(0);
         assert_eq!(g.tick(H - 1, true, false), StillAction::None);
         assert_eq!(g.tick(H, true, false), StillAction::Show(60));
         assert!(g.is_asking());
         assert_eq!(g.tick(H + 10_000, true, false), StillAction::Show(50));
-    }
-
-    #[test]
-    fn a_key_answers_it_and_restarts_the_three_hours() {
+    })();
+        (|| {
         let mut g = StillGuard::new(0);
         g.tick(H, true, false);
         assert_eq!(g.input(H + 5_000), StillAction::Dismiss);
         assert_eq!(g.tick(H + 5_001, true, false), StillAction::None);
         assert_eq!(g.tick(H + 5_000 + H - 1, true, false), StillAction::None);
         assert!(matches!(g.tick(H + 5_000 + H, true, false), StillAction::Show(_)));
+    })();
     }
 
     #[test]
-    fn an_unanswered_prompt_pauses_a_video_and_stops_a_live_channel() {
+    fn an_unanswered_prompt_pauses_a_video_and_stops_a_li_and_the_screensaver_comes_after_ten_minutes_in_menus_o() {
+        // Merged from `an_unanswered_prompt_pauses_a_video_and_stops_a_live_channel` and `the_screensaver_comes_after_ten_minutes_in_menus_only`; each runs in its own closure.
+        (|| {
         for (live, want) in [(false, StillAction::Pause), (true, StillAction::Stop)] {
             let mut g = StillGuard::new(0);
             g.tick(H, true, live);
@@ -116,10 +119,8 @@ mod tests {
             assert!(!g.is_asking());
             assert_eq!(g.tick(H + 60_001, true, live), StillAction::None, "it does not ask again straight away");
         }
-    }
-
-    #[test]
-    fn the_screensaver_comes_after_ten_minutes_in_menus_only() {
+    })();
+        (|| {
         let mut g = StillGuard::new(0);
         g.tick(1000, false, false);
         assert!(!g.screensaver(10 * 60 * 1000 - 1));
@@ -128,20 +129,22 @@ mod tests {
         assert!(!g.screensaver(10 * 60 * 1000 + 2), "a key ends it");
         g.tick(10 * 60 * 1000 + 3, true, false);
         assert!(!g.screensaver(30 * 60 * 1000), "never over a playing video");
+    })();
     }
 
     #[test]
-    fn a_paused_video_is_never_asked_about() {
+    fn a_paused_video_is_never_asked_about_and_pausing_while_asked_withdraws_the_prompt() {
+        // Merged from `a_paused_video_is_never_asked_about` and `pausing_while_asked_withdraws_the_prompt`; each runs in its own closure.
+        (|| {
         let mut g = StillGuard::new(0);
         assert_eq!(g.tick(H * 2, false, false), StillAction::None);
         assert!(!g.is_asking());
-    }
-
-    #[test]
-    fn pausing_while_asked_withdraws_the_prompt() {
+    })();
+        (|| {
         let mut g = StillGuard::new(0);
         g.tick(H, true, false);
         assert_eq!(g.tick(H + 1000, false, false), StillAction::Dismiss, "the viewer paused with the remote's own key");
         assert!(!g.is_asking());
+    })();
     }
 }

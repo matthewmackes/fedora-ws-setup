@@ -148,44 +148,49 @@ mod tests {
     }
 
     #[test]
-    fn channel_up_wraps_to_the_first() {
+    fn channel_up_wraps_to_the_first_and_unstreamable_cha_and_nothing_streamable_means_no_step_and_a_single_stre() {
+        // Merged from `channel_up_wraps_to_the_first_and_unstreamable_channels_are_never_tuned` and `nothing_streamable_means_no_step_and_a_single_streamable_channel_steps_to_itself`; each runs in its own closure.
+        (|| {
+        // Merged from `channel_up_wraps_to_the_first` and `unstreamable_channels_are_never_tuned`; each runs in its own closure.
+        (|| {
         let c = [ch("a", 1, true), ch("b", 2, true), ch("c", 3, true)];
         assert_eq!(step_channel(&c, 2, 1), Some(0));
         assert_eq!(step_channel(&c, 0, -1), Some(2));
         assert_eq!(step_channel(&c, 0, 1), Some(1));
-    }
-
-    #[test]
-    fn unstreamable_channels_are_never_tuned() {
+    })();
+        (|| {
         let c = [ch("a", 1, true), ch("b", 2, false), ch("c", 3, false), ch("d", 4, true)];
         assert_eq!(step_channel(&c, 0, 1), Some(3), "skips two dead channels");
         assert_eq!(step_channel(&c, 3, 1), Some(0));
         assert_eq!(step_channel(&c, 0, -1), Some(3));
-    }
-
-    #[test]
-    fn nothing_streamable_means_no_step() {
+    })();
+    })();
+        (|| {
+        // Merged from `nothing_streamable_means_no_step` and `a_single_streamable_channel_steps_to_itself`; each runs in its own closure.
+        (|| {
         let c = [ch("a", 1, false), ch("b", 2, false)];
         assert_eq!(step_channel(&c, 0, 1), None);
         assert_eq!(step_channel(&[], 0, 1), None);
-    }
-
-    #[test]
-    fn a_single_streamable_channel_steps_to_itself() {
+    })();
+        (|| {
         let c = [ch("a", 1, true)];
         assert_eq!(step_channel(&c, 0, 1), Some(0));
+    })();
+    })();
     }
 
     #[test]
-    fn number_lookup_skips_unstreamable() {
+    fn number_lookup_skips_unstreamable_and_now_and_next_and_progress_and_starting_soon_and_enrichment_never_ov() {
+        // Merged from `number_lookup_skips_unstreamable_and_now_and_next` and `progress_and_starting_soon_and_enrichment_never_overwrites_provider_data`; each runs in its own closure.
+        (|| {
+        // Merged from `number_lookup_skips_unstreamable` and `now_and_next`; each runs in its own closure.
+        (|| {
         let c = [ch("a", 12, false), ch("b", 13, true)];
         assert_eq!(find_by_number(&c, 12), None);
         assert_eq!(find_by_number(&c, 13), Some(1));
         assert_eq!(find_by_number(&c, 99), None);
-    }
-
-    #[test]
-    fn now_and_next() {
+    })();
+        (|| {
         let p = [prog("a", 0, 100), prog("b", 100, 200), prog("c", 200, 300)];
         let (n, x) = now_next(&p, 150);
         assert_eq!((n.unwrap().id.as_str(), x.unwrap().id.as_str()), ("b", "c"));
@@ -193,10 +198,11 @@ mod tests {
         assert_eq!((n.unwrap().id.as_str(), x), ("c", None));
         let (n, x) = now_next(&p, -5);
         assert_eq!((n, x.unwrap().id.as_str()), (None, "a"));
-    }
-
-    #[test]
-    fn progress_and_starting_soon() {
+    })();
+    })();
+        (|| {
+        // Merged from `progress_and_starting_soon` and `enrichment_never_overwrites_provider_data`; each runs in its own closure.
+        (|| {
         let p = prog("a", 100, 200);
         assert_eq!(p.progress(150), 0.5);
         assert_eq!(p.progress(50), 0.0);
@@ -204,10 +210,8 @@ mod tests {
         assert!(p.starting_soon(50, 60));
         assert!(!p.starting_soon(10, 60));
         assert!(!p.starting_soon(150, 60), "already started");
-    }
-
-    #[test]
-    fn enrichment_never_overwrites_provider_data() {
+    })();
+        (|| {
         let mut p = prog("a", 0, 10);
         p.description = Some("From Pluto".into());
         p.poster_url = Some("pluto.png".into());
@@ -215,6 +219,8 @@ mod tests {
         assert_eq!(e.description.as_deref(), Some("From Pluto"));
         assert_eq!(e.poster_url.as_deref(), Some("pluto.png"));
         assert_eq!(e.description_from, Provenance::Provider);
+    })();
+    })();
     }
 
     #[test]

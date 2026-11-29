@@ -94,7 +94,9 @@ mod tests {
     }
 
     #[test]
-    fn downloads_once_then_serves_from_cache() {
+    fn downloads_once_then_serves_from_cache_and_rejects_non_images_oversize_and_odd_schemes() {
+        // Merged from `downloads_once_then_serves_from_cache` and `rejects_non_images_oversize_and_odd_schemes`; each runs in its own closure.
+        (|| {
         let td = TempDir::new();
         let http = FakeHttp::default().route_bytes("p.png", PNG.to_vec());
         let l = loader(http.clone(), &td);
@@ -103,10 +105,8 @@ mod tests {
         assert_eq!(a, b);
         assert_eq!(http.urls().len(), 1, "second call is a cache hit");
         assert_eq!(l.fetch_bytes("https://img.example/p.png").unwrap(), PNG.to_vec());
-    }
-
-    #[test]
-    fn rejects_non_images_oversize_and_odd_schemes() {
+    })();
+        (|| {
         let td = TempDir::new();
         let http = FakeHttp::default().route("page", Ok("<html>nope</html>")).route_bytes("big", vec![0xFF, 0xD8, 0xFF, 1, 2, 3, 4, 5, 6, 7, 8]);
         let l = loader(http.clone(), &td).with_max_bytes(8);
@@ -115,5 +115,6 @@ mod tests {
         assert!(l.fetch_path("file:///etc/passwd").is_none());
         assert!(l.fetch_path("https://x/missing").is_none(), "404");
         assert_eq!(http.urls().len(), 3, "file: URL never reaches the network");
+    })();
     }
 }

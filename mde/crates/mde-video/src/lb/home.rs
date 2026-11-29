@@ -480,7 +480,9 @@ mod tests {
 
     /// W861 / R7 acceptance: a restricted user sees no YouTube/Pluto rows or tiles.
     #[test]
-    fn r7_a_restricted_user_sees_no_youtube_or_pluto() {
+    fn r7_a_restricted_user_sees_no_youtube_or_pluto_and_cameras_is_in_the_menu_for_normal_profiles_and_opens_the_map() {
+        // Merged from `r7_a_restricted_user_sees_no_youtube_or_pluto` and `cameras_is_in_the_menu_for_normal_profiles_and_opens_the_map`; each runs in its own closure.
+        (|| {
         let rows = build_rows(&inputs(), false);
         let keys: Vec<_> = rows.iter().map(|r| r.key).collect();
         assert_eq!(keys, vec![RowKey::ContinueWatching, RowKey::RecentlyAdded]);
@@ -489,63 +491,64 @@ mod tests {
         assert!(!labels.contains(&"Live TV") && !labels.contains(&"YouTube") && !labels.contains(&"Cameras") && !labels.contains(&"Bookmarks") && labels.contains(&"Movies"));
         let s = HomeScreen::new(&inputs(), false);
         assert!(s.legend().red.is_none(), "no Live guide shortcut either");
-    }
-
-    #[test]
-    fn cameras_is_in_the_menu_for_normal_profiles_and_opens_the_map() {
+    })();
+        (|| {
         let labels: Vec<_> = menu(true).iter().map(|m| m.label()).collect();
         let pos = |l: &str| labels.iter().position(|x| *x == l).unwrap();
         assert!(pos("Cameras") > pos("YouTube") && pos("Cameras") < pos("Bookmarks"), "{labels:?}");
         let s = HomeScreen::new(&inputs(), true);
         assert_eq!(s.activate_menu(MenuItem::Cameras), vec![Effect::Push(Route::Other("cameras".into()))]);
+    })();
     }
 
     #[test]
-    fn r7_restricted_home_ignores_the_guide_and_live_keys() {
+    fn r7_restricted_home_ignores_the_guide_and_live_keys_and_r2_every_tile_and_menu_item_is_reachable_by_dpad() {
+        // Merged from `r7_restricted_home_ignores_the_guide_and_live_keys` and `r2_every_tile_and_menu_item_is_reachable_by_dpad`; each runs in its own closure.
+        (|| {
         let mut h = Harness::new(Box::new(HomeScreen::new(&inputs(), false)));
         h.run("Red Guide");
         assert!(h.effects.is_empty());
-    }
-
-    #[test]
-    fn r2_every_tile_and_menu_item_is_reachable_by_dpad() {
+    })();
+        (|| {
         for ext in [true, false] {
             let s = HomeScreen::new(&inputs(), ext);
             let ids = s.all_nodes();
             let fails = dpad_reachability_failures(s.graph(), &ids);
             assert!(fails.is_empty(), "ext={ext}: {fails:?}");
         }
+    })();
     }
 
     #[test]
-    fn focus_starts_on_the_first_tile_and_left_reaches_the_menu() {
+    fn focus_starts_on_the_first_tile_and_left_reaches_the_menu_and_every_row_is_reachable_with_down() {
+        // Merged from `focus_starts_on_the_first_tile_and_left_reaches_the_menu` and `every_row_is_reachable_with_down`; each runs in its own closure.
+        (|| {
         let mut h = home();
         assert_eq!(h.focused(), Some(TILE_BASE));
         h.run("Left");
         assert_eq!(h.focused(), Some(0), "Home menu entry");
         h.run("Down Down Down");
         assert_eq!(h.focused(), Some(3));
-    }
-
-    #[test]
-    fn every_row_is_reachable_with_down() {
+    })();
+        (|| {
         let mut h = home();
         h.run("Down Down Down Down");
         assert_eq!(h.focused(), Some(TILE_BASE + 400), "the Recently Added row");
+    })();
     }
 
     #[test]
-    fn the_backdrop_follows_focus() {
+    fn the_backdrop_follows_focus_and_ok_on_a_tile_opens_or_tunes_and_menu_items_push_screens() {
+        // Merged from `the_backdrop_follows_focus` and `ok_on_a_tile_opens_or_tunes_and_menu_items_push_screens`; each runs in its own closure.
+        (|| {
         let mut s = HomeScreen::new(&inputs(), true);
         assert_eq!(s.focused_tile().unwrap().fanart_url.as_deref(), Some("fan-m1"));
         s.handle(Action::Right, 0);
         assert_eq!(s.focused_tile().unwrap().summary, "about y1");
         s.handle(Action::Down, 0);
         assert_eq!(s.focused_tile().unwrap().id, "p2", "same column, next row");
-    }
-
-    #[test]
-    fn ok_on_a_tile_opens_or_tunes_and_menu_items_push_screens() {
+    })();
+        (|| {
         let mut h = home();
         h.run("Ok");
         assert!(h.took(&Effect::Custom("open:jf|m1".into())));
@@ -558,19 +561,20 @@ mod tests {
         }
         h.run("Ok");
         assert!(h.took(&Effect::Push(Route::Search)), "{:?}", h.effects);
+    })();
     }
 
     #[test]
-    fn digit_keys_pick_the_nth_tile_of_the_row() {
+    fn digit_keys_pick_the_nth_tile_of_the_row_and_bookmark_has_a_colour_and_a_no_colour_route() {
+        // Merged from `digit_keys_pick_the_nth_tile_of_the_row` and `bookmark_has_a_colour_and_a_no_colour_route`; each runs in its own closure.
+        (|| {
         let mut s = HomeScreen::new(&inputs(), true);
         s.handle(Action::Digit(3), 0);
         assert_eq!(s.focused_tile().unwrap().id, "m2");
         s.handle(Action::Digit(9), 0);
         assert_eq!(s.focused_tile().unwrap().id, "m2", "no 9th tile: focus stays");
-    }
-
-    #[test]
-    fn bookmark_has_a_colour_and_a_no_colour_route() {
+    })();
+        (|| {
         let mut s = HomeScreen::new(&inputs(), true);
         s.handle(Action::Right, 0);
         assert_eq!(s.legend().yellow.as_deref(), Some("Bookmark"));
@@ -579,19 +583,20 @@ mod tests {
         s.handle(Action::Left, 0);
         assert_eq!(s.legend().yellow, None, "legend follows the focused tile");
         assert!(s.handle(Action::Yellow, 0).is_empty());
+    })();
     }
 
     #[test]
-    fn back_at_home_asks_then_leaves() {
+    fn back_at_home_asks_then_leaves_and_data_arriving_later_keeps_focus_and_empty_home_still_works() {
+        // Merged from `back_at_home_asks_then_leaves` and `data_arriving_later_keeps_focus_and_empty_home_still_works`; each runs in its own closure.
+        (|| {
         let mut h = home();
         h.run("Back");
         assert!(h.took(&Effect::AskLeave));
         h.run("Back");
         assert!(h.took(&Effect::LeaveLeanBack));
-    }
-
-    #[test]
-    fn data_arriving_later_keeps_focus_and_empty_home_still_works() {
+    })();
+        (|| {
         let mut s = HomeScreen::new(&HomeInputs::default(), true);
         assert_eq!(s.focused(), Some(0), "no rows yet: the menu has focus");
         assert!(s.focused_tile().is_none());
@@ -599,10 +604,13 @@ mod tests {
         assert!(!s.rows().is_empty());
         s.handle(Action::Right, 0);
         assert!(s.focused_tile().is_some());
+    })();
     }
 
     #[test]
-    fn browse_grid_is_reachable_and_pages() {
+    fn browse_grid_is_reachable_and_pages_and_unified_recently_added_merges_the_same_title_across_servers() {
+        // Merged from `browse_grid_is_reachable_and_pages` and `unified_recently_added_merges_the_same_title_across_servers`; each runs in its own closure.
+        (|| {
         let tiles: Vec<Tile> = (0..20).map(|i| tile("jf", &format!("t{i}"))).collect();
         let mut b = BrowseScreen::new(Route::Movies, tiles, 5);
         let ids: Vec<u32> = (0..20).collect();
@@ -612,13 +620,12 @@ mod tests {
         b.handle(Action::Digit(2), 0);
         assert_eq!(b.focused(), Some(1));
         assert_eq!(b.handle(Action::Ok, 0), vec![Effect::Custom("open:jf|t1".into())]);
-    }
-
-    #[test]
-    fn unified_recently_added_merges_the_same_title_across_servers() {
+    })();
+        (|| {
         let mk = |b: &str, id: &str| Item { id: id.into(), backend_id: b.into(), kind: ItemKind::Movie, title: "Sintel".into(), year: Some(2010), ..Default::default() };
         let merged = unified(vec![mk("a", "1"), mk("b", "2")], &|_| true);
         assert_eq!(merged.len(), 1);
+    })();
     }
 
     #[test]

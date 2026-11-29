@@ -426,7 +426,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn search_body_maps_country_code_name_and_tag() {
+    fn search_body_maps_country_code_name_and_tag_and_par_and_server_station_ids_and_favorites_roundtrip_and_liv() {
+        // Merged from `search_body_maps_country_code_name_and_tag_and_parse_prefers_resolved_url_and_skips_broken` and `server_station_ids_and_favorites_roundtrip_and_live_radio_browser_when_requested`; each runs in its own closure.
+        (|| {
+        // Merged from `search_body_maps_country_code_name_and_tag` and `parse_prefers_resolved_url_and_skips_broken`; each runs in its own closure.
+        (|| {
         let body = search_body(&Query {
             name: " bbc ".into(),
             country: "de".into(),
@@ -449,10 +453,8 @@ mod tests {
         });
         assert_eq!(named["country"], "Germany");
         assert!(named.get("countrycode").is_none());
-    }
-
-    #[test]
-    fn parse_prefers_resolved_url_and_skips_broken() {
+    })();
+        (|| {
         let value = serde_json::json!([
             {
                 "stationuuid": "abc",
@@ -489,10 +491,11 @@ mod tests {
         assert!(stations[0].to_track().cover_url.is_none());
         assert!(stations[0].subtitle().contains("Germany"));
         assert!(stations[0].subtitle().contains("128 kbps"));
-    }
-
-    #[test]
-    fn server_station_ids_and_favorites_roundtrip() {
+    })();
+    })();
+        (|| {
+        // Merged from `server_station_ids_and_favorites_roundtrip` and `live_radio_browser_when_requested`; each runs in its own closure.
+        (|| {
         let server = RadioStation {
             id: "9".into(),
             name: "Local".into(),
@@ -518,10 +521,8 @@ mod tests {
         let junk = dir.path().join("junk.json");
         fs::write(&junk, "{\"stations\":[{\"uuid\":\"x\",\"name\":\"n\",\"stream_url\":\"not-a-url\"}]}").unwrap();
         assert!(load_favorites_from(&junk).is_empty());
-    }
-
-    #[test]
-    fn live_radio_browser_when_requested() {
+    })();
+        (|| {
         if std::env::var_os("MDE_MUSIC_LIVE").is_none() {
             return;
         }
@@ -539,5 +540,7 @@ mod tests {
         })
         .expect("jazz");
         assert!(!jazz.is_empty());
+    })();
+    })();
     }
 }

@@ -388,7 +388,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn pulse_is_smoothed_and_bounded() {
+    fn pulse_is_smoothed_and_bounded_and_rgba_converts_to_premultiplied_bgra() {
+        // Merged from `pulse_is_smoothed_and_bounded` and `rgba_converts_to_premultiplied_bgra`; each runs in its own closure.
+        (|| {
         let mut p = 0.0;
         for _ in 0..200 {
             p = smooth_pulse(p, 5.0);
@@ -396,12 +398,11 @@ mod tests {
         assert!(p <= 1.0 + 1e-9, "{p}");
         // A single step from silence to full scale moves at most 6 %.
         assert!(smooth_pulse(0.0, 1.0) <= 0.06 + 1e-9);
-    }
-
-    #[test]
-    fn rgba_converts_to_premultiplied_bgra() {
+    })();
+        (|| {
         let rgba = vec![10u8, 20, 30, 255, 40, 50, 60, 255];
         let s = to_surface(&rgba, 2, 1).unwrap();
         assert_eq!((s.width(), s.height()), (2, 1));
+    })();
     }
 }

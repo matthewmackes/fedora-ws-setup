@@ -1210,7 +1210,11 @@ mod plot_tests {
     use super::*;
 
     #[test]
-    fn frequency_and_note_parsing() {
+    fn frequency_and_note_parsing_and_plot_geometry_round_and_sketch_interpolates_between_points_and_builtin_pre() {
+        // Merged from `frequency_and_note_parsing_and_plot_geometry_round_trips` and `sketch_interpolates_between_points_and_builtin_presets_stay_inside_the_gain_range`; each runs in its own closure.
+        (|| {
+        // Merged from `frequency_and_note_parsing` and `plot_geometry_round_trips`; each runs in its own closure.
+        (|| {
         assert_eq!(parse_freq("1000"), Some(1000.0));
         assert_eq!(parse_freq("2.5k"), Some(2500.0));
         assert_eq!(parse_freq("440 Hz"), Some(440.0));
@@ -1220,10 +1224,8 @@ mod plot_tests {
         assert!((c3s - 138.59).abs() < 0.1, "{c3s}");
         assert_eq!(parse_freq("nonsense"), None);
         assert_eq!(parse_freq("-5"), None);
-    }
-
-    #[test]
-    fn plot_geometry_round_trips() {
+    })();
+        (|| {
         let g = Geo { w: 800.0, h: 300.0 };
         for hz in [20.0, 100.0, 1_000.0, 20_000.0] {
             assert!((g.hz_of(g.x_of(hz)) - hz).abs() / hz < 1e-6, "{hz}");
@@ -1232,26 +1234,27 @@ mod plot_tests {
             assert!((g.db_of(g.y_of(db)) - db).abs() < 1e-6, "{db}");
         }
         assert!(g.y_of(12.0) < g.y_of(-12.0), "boost is drawn above cut");
-    }
-
-    #[test]
-    fn sketch_interpolates_between_points() {
+    })();
+    })();
+        (|| {
+        // Merged from `sketch_interpolates_between_points` and `builtin_presets_stay_inside_the_gain_range`; each runs in its own closure.
+        (|| {
         let pts = vec![(100.0, -6.0), (10_000.0, 6.0)];
         let mid = sketch_db_at(&pts, 1_000.0).unwrap();
         assert!(mid.abs() < 0.01, "{mid}");
         assert_eq!(sketch_db_at(&pts, 20.0), Some(-6.0));
         assert_eq!(sketch_db_at(&pts, 20_000.0), Some(6.0));
         assert_eq!(sketch_db_at(&pts[..1], 500.0), None);
-    }
-
-    #[test]
-    fn builtin_presets_stay_inside_the_gain_range() {
+    })();
+        (|| {
         for (name, gains) in BUILTIN_PRESETS {
             for g in gains {
                 assert!((GAIN_MIN..=GAIN_MAX).contains(&g), "{name}: {g}");
             }
         }
         assert!(BUILTIN_PRESETS[0].1.iter().all(|g| *g == 0.0), "first preset is Flat");
+    })();
+    })();
     }
 
     #[test]

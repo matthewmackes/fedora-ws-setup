@@ -87,44 +87,47 @@ mod tests {
     }
 
     #[test]
-    fn software_decode_stays_at_720p() {
+    fn software_decode_stays_at_720p_and_hardware_h264_allows_1080p_and_hevc_allows_4k() {
+        // Merged from `software_decode_stays_at_720p` and `hardware_h264_allows_1080p_and_hevc_allows_4k`; each runs in its own closure.
+        (|| {
         let c = Capabilities::from_factories(&["avdec_h264", "avdec_h265"]);
         assert_eq!(max_height_from_caps(&c), 720);
         let p = auto_preset(&input(720, None, true));
         assert_eq!(QUALITY_PRESETS[p].2, 720);
-    }
-
-    #[test]
-    fn hardware_h264_allows_1080p_and_hevc_allows_4k() {
+    })();
+        (|| {
         assert_eq!(max_height_from_caps(&Capabilities::from_factories(&["vah264dec"])), 1080);
         assert_eq!(max_height_from_caps(&Capabilities::from_factories(&["vah265dec", "vah264dec"])), 2160);
+    })();
     }
 
     #[test]
-    fn a_slow_link_lowers_the_choice() {
+    fn a_slow_link_lowers_the_choice_and_nothing_fits_picks_the_lowest() {
+        // Merged from `a_slow_link_lowers_the_choice` and `nothing_fits_picks_the_lowest`; each runs in its own closure.
+        (|| {
         let fast = auto_preset(&input(1080, Some(100_000_000), false));
         let slow = auto_preset(&input(1080, Some(3_000_000), false));
         assert!(QUALITY_PRESETS[slow].1 < QUALITY_PRESETS[fast].1);
         assert!(QUALITY_PRESETS[slow].1 <= 2_100_000, "within 70 % of 3 Mbps");
-    }
-
-    #[test]
-    fn nothing_fits_picks_the_lowest() {
+    })();
+        (|| {
         assert_eq!(auto_preset(&input(1080, Some(100_000), false)), QUALITY_PRESETS.len() - 1);
+    })();
     }
 
     #[test]
-    fn the_manual_override_always_wins() {
+    fn the_manual_override_always_wins_and_fast_lan_with_4k_hardware_plays_the_original() {
+        // Merged from `the_manual_override_always_wins` and `fast_lan_with_4k_hardware_plays_the_original`; each runs in its own closure.
+        (|| {
         let i = input(720, Some(1_000_000), false);
         assert_eq!(effective(Some(1), &i), 1);
         assert_eq!(effective(Some(99), &i), auto_preset(&i), "a stale index is ignored");
         assert_eq!(effective(None, &i), auto_preset(&i));
-    }
-
-    #[test]
-    fn fast_lan_with_4k_hardware_plays_the_original() {
+    })();
+        (|| {
         assert_eq!(auto_preset(&input(2160, Some(500_000_000), true)), ORIGINAL);
         assert_ne!(auto_preset(&input(2160, Some(500_000_000), false)), ORIGINAL);
+    })();
     }
 
     #[test]

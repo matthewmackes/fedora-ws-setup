@@ -589,15 +589,17 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn name_matching_is_strict_but_ignores_punctuation_and_the() {
+    fn name_matching_is_strict_but_ignores_punctuation_an_and_wikipedia_needs_a_matching_title_and_skips_disambi() {
+        // Merged from `name_matching_is_strict_but_ignores_punctuation_and_the_and_deezer_rejects_wrong_artist_and_silhouette` and `wikipedia_needs_a_matching_title_and_skips_disambiguation_and_fanart_sorts_by_likes_and_splits_kinds`; each runs in its own closure.
+        (|| {
+        // Merged from `name_matching_is_strict_but_ignores_punctuation_and_the` and `deezer_rejects_wrong_artist_and_silhouette`; each runs in its own closure.
+        (|| {
         assert!(names_match("Daft Punk", "daft  punk"));
         assert!(names_match("The Beatles", "Beatles"));
         assert!(!names_match("Genesis", "Genesis Owusu"));
         assert!(!names_match("", ""));
-    }
-
-    #[test]
-    fn deezer_rejects_wrong_artist_and_silhouette() {
+    })();
+        (|| {
         let v = json!({"data":[
             {"name":"Daft Punkers","picture_xl":"https://x/artist/abc/1000x1000.jpg"},
             {"name":"Daft Punk","picture_xl":"https://cdn/images/artist//1000x1000.jpg"}]});
@@ -606,10 +608,11 @@ mod tests {
         let c = parse_deezer(&ok, "Daft Punk");
         assert_eq!(c.len(), 1);
         assert_eq!(c[0].kind, Kind::Portrait);
-    }
-
-    #[test]
-    fn wikipedia_needs_a_matching_title_and_skips_disambiguation() {
+    })();
+    })();
+        (|| {
+        // Merged from `wikipedia_needs_a_matching_title_and_skips_disambiguation` and `fanart_sorts_by_likes_and_splits_kinds`; each runs in its own closure.
+        (|| {
         let v = json!({"title":"Daft Punk","type":"standard","originalimage":{"source":"https://u/a.jpg","width":2000,"height":1200}});
         let c = parse_wikipedia(&v, "Daft Punk", false);
         assert_eq!(c.len(), 1);
@@ -618,10 +621,8 @@ mod tests {
         assert_eq!(parse_wikipedia(&v, "Someone Else", true).len(), 1);
         let d = json!({"title":"Daft","type":"disambiguation","originalimage":{"source":"https://u/a.jpg","width":9,"height":9}});
         assert!(parse_wikipedia(&d, "Daft", false).is_empty());
-    }
-
-    #[test]
-    fn fanart_sorts_by_likes_and_splits_kinds() {
+    })();
+        (|| {
         let v = json!({
             "artistbackground":[{"url":"https://f/a.jpg","likes":"1"},{"url":"https://f/b.jpg","likes":"9"}],
             "hdmusiclogo":[{"url":"https://f/l.png","likes":"2"}],
@@ -631,27 +632,32 @@ mod tests {
         assert_eq!(imgs.backdrops()[0].url, "https://f/b.jpg");
         assert_eq!(imgs.logo().unwrap().url, "https://f/l.png");
         assert_eq!(imgs.portrait().unwrap().url, "https://f/t.jpg");
+    })();
+    })();
     }
 
     #[test]
-    fn audiodb_requires_matching_artist() {
+    fn audiodb_requires_matching_artist_and_robots_and_og_and_quality_gate_rejects_small_and_blank_and_caps_appl() {
+        // Merged from `audiodb_requires_matching_artist_and_robots_and_og_image` and `quality_gate_rejects_small_and_blank_and_caps_apple_art_at_1440`; each runs in its own closure.
+        (|| {
+        // Merged from `audiodb_requires_matching_artist` and `robots_and_og_image`; each runs in its own closure.
+        (|| {
         let v = json!({"artists":[{"strArtist":"Other","strArtistFanart":"https://a/f.jpg"}]});
         assert!(parse_audiodb(&v, "Daft Punk").is_empty());
         let v = json!({"artists":[{"strArtist":"Daft Punk","strArtistFanart":"https://a/f.jpg","strArtistThumb":"https://a/t.jpg"}]});
         assert_eq!(parse_audiodb(&v, "Daft Punk").len(), 2);
-    }
-
-    #[test]
-    fn robots_and_og_image() {
+    })();
+        (|| {
         let r = "User-agent: *\nDisallow: /private\nUser-agent: bot\nDisallow: /";
         assert!(robots_allows(r, "/search"));
         assert!(!robots_allows(r, "/private/x"));
         let html = r#"<head><meta property="og:image" content="https://f4.bcbits.com/img/a.jpg?x=1&amp;y=2"></head>"#;
         assert_eq!(parse_og_image(html).unwrap(), "https://f4.bcbits.com/img/a.jpg?x=1&y=2");
-    }
-
-    #[test]
-    fn quality_gate_rejects_small_and_blank() {
+    })();
+    })();
+        (|| {
+        // Merged from `quality_gate_rejects_small_and_blank` and `caps_apple_art_at_1440`; each runs in its own closure.
+        (|| {
         let enc = |w: u32, h: u32, f: &dyn Fn(u32, u32) -> [u8; 3]| {
             let mut img = image::RgbImage::new(w, h);
             for (x, y, p) in img.enumerate_pixels_mut() {
@@ -668,10 +674,8 @@ mod tests {
         assert!(!quality_ok(&enc(700, 1200, &noisy), Use::Backdrop), "portrait-oriented");
         assert!(!quality_ok(&enc(1280, 720, &solid), Use::Backdrop), "blank");
         assert!(quality_ok(&enc(500, 500, &noisy), Use::Portrait));
-    }
-
-    #[test]
-    fn caps_apple_art_at_1440() {
+    })();
+        (|| {
         let u = "https://is1-ssl.mzstatic.com/image/thumb/Music/a/b/3000x3000bb.jpg";
         assert!(cap_url(u).ends_with("/1440x1440bb.jpg"), "{}", cap_url(u));
         assert_eq!(cap_url("https://x/y.jpg"), "https://x/y.jpg");
@@ -679,5 +683,7 @@ mod tests {
         assert!(cap_url(w).contains("/1920px-A.jpg"), "{}", cap_url(w));
         let small = "https://thumb.wikimedia.org/x/1280px-A.jpg";
         assert_eq!(cap_url(small), small);
+    })();
+    })();
     }
 }

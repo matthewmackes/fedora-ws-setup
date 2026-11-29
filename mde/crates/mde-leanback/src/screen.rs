@@ -229,25 +229,27 @@ mod tests {
     }
 
     #[test]
-    fn back_at_root_asks_then_leaves() {
+    fn back_at_root_asks_then_leaves_and_the_leave_prompt_expires_and_any_other_key_disarms_the_prompt() {
+        // Merged from `back_at_root_asks_then_leaves_and_the_leave_prompt_expires` and `any_other_key_disarms_the_prompt`; each runs in its own closure.
+        (|| {
+        // Merged from `back_at_root_asks_then_leaves` and `the_leave_prompt_expires`; each runs in its own closure.
+        (|| {
         let mut n = nav();
         assert_eq!(n.dispatch(Action::Back, 1000), vec![Effect::AskLeave]);
         assert_eq!(n.dispatch(Action::Back, 2000), vec![Effect::LeaveLeanBack]);
-    }
-
-    #[test]
-    fn the_leave_prompt_expires() {
+    })();
+        (|| {
         let mut n = nav();
         n.dispatch(Action::Back, 1000);
         assert_eq!(n.dispatch(Action::Back, 1000 + LEAVE_PROMPT_MS + 1), vec![Effect::AskLeave], "too late: asks again");
-    }
-
-    #[test]
-    fn any_other_key_disarms_the_prompt() {
+    })();
+    })();
+        (|| {
         let mut n = nav();
         n.dispatch(Action::Back, 1000);
         n.dispatch(Action::Right, 1100);
         assert_eq!(n.dispatch(Action::Back, 1200), vec![Effect::AskLeave]);
+    })();
     }
 
     struct Closer;
@@ -264,7 +266,11 @@ mod tests {
     }
 
     #[test]
-    fn a_screen_can_pop_itself() {
+    fn a_screen_can_pop_itself_and_the_root_is_never_popped_by_a_screen_and_back_pops_one_level_and_home_pops_to_root() {
+        // Merged from `a_screen_can_pop_itself_and_the_root_is_never_popped_by_a_screen` and `back_pops_one_level_and_home_pops_to_root`; each runs in its own closure.
+        (|| {
+        // Merged from `a_screen_can_pop_itself` and `the_root_is_never_popped_by_a_screen`; each runs in its own closure.
+        (|| {
         let mut n = nav();
         n.push(Box::new(Closer));
         let e = n.dispatch(Action::Ok, 0);
@@ -275,17 +281,14 @@ mod tests {
         assert_eq!(n.depth(), 2);
         n.tick(5000);
         assert_eq!(n.depth(), 1, "tick can close a screen too");
-    }
-
-    #[test]
-    fn the_root_is_never_popped_by_a_screen() {
+    })();
+        (|| {
         let mut n = Navigator::new(Box::new(Closer));
         n.dispatch(Action::Ok, 0);
         assert_eq!(n.depth(), 1);
-    }
-
-    #[test]
-    fn back_pops_one_level_and_home_pops_to_root() {
+    })();
+    })();
+        (|| {
         let mut n = nav();
         n.push(Box::new(GridScreen::new(Route::Movies, &[2])));
         n.push(Box::new(GridScreen::new(Route::Other("detail".into()), &[1])));
@@ -296,5 +299,6 @@ mod tests {
         assert_eq!(n.dispatch(Action::Home, 0), vec![Effect::Pop]);
         assert_eq!(n.depth(), 1);
         assert_eq!(n.top().route(), Route::Home);
+    })();
     }
 }

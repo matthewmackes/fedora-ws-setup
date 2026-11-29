@@ -474,7 +474,11 @@ mod tests {
     }
 
     #[test]
-    fn badge_counts_active_and_failed() {
+    fn badge_counts_active_and_failed_and_toast_only_afte_and_low_confidence_keeps_youtube_music_tags() {
+        // Merged from `badge_counts_active_and_failed_and_toast_only_after_a_watched_job_finishes` and `low_confidence_keeps_youtube_music_tags`; each runs in its own closure.
+        (|| {
+        // Merged from `badge_counts_active_and_failed` and `toast_only_after_a_watched_job_finishes`; each runs in its own closure.
+        (|| {
         assert!(badge_text(&[]).is_none());
         assert_eq!(
             badge_text(&[job(JobState::Downloading), job(JobState::Done)]).as_deref(),
@@ -484,10 +488,8 @@ mod tests {
             badge_text(&[job(JobState::Failed("no".into()))]).as_deref(),
             Some("1 acquire failed")
         );
-    }
-
-    #[test]
-    fn toast_only_after_a_watched_job_finishes() {
+    })();
+        (|| {
         assert!(!became_terminal(None, &JobState::Done));
         assert!(!became_terminal(Some(&JobState::Queued), &JobState::Downloading));
         assert!(became_terminal(Some(&JobState::Uploading), &JobState::Done));
@@ -496,10 +498,9 @@ mod tests {
             &JobState::Failed("ffmpeg".into())
         ));
         assert!(!became_terminal(Some(&JobState::Done), &JobState::Done));
-    }
-
-    #[test]
-    fn low_confidence_keeps_youtube_music_tags() {
+    })();
+    })();
+        (|| {
         let mut meta = MbMeta {
             title: "YTM".into(),
             artist: "Channel".into(),
@@ -524,6 +525,7 @@ mod tests {
         assert!(apply_mb(&mut meta, &strong));
         assert_eq!(meta.title, "Other");
         assert_eq!(meta.year, Some(1999));
+    })();
     }
 
     struct Inbox {
@@ -566,7 +568,9 @@ mod tests {
     }
 
     #[test]
-    fn tagged_acquire_lands_as_a_playable_inbox_file() {
+    fn tagged_acquire_lands_as_a_playable_inbox_file_and_inbox_path_uses_the_audio_extension_and_stays_inside() {
+        // Merged from `tagged_acquire_lands_as_a_playable_inbox_file` and `inbox_path_uses_the_audio_extension_and_stays_inside`; each runs in its own closure.
+        (|| {
         let dir = std::env::temp_dir().join(format!(
             "nm-inbox-{}-{}",
             std::process::id(),
@@ -616,10 +620,8 @@ mod tests {
         let title = String::from_utf8_lossy(&probe.stdout);
         assert!(title.contains("Inbox Song"), "{title}");
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn inbox_path_uses_the_audio_extension_and_stays_inside() {
+    })();
+        (|| {
         let relative = PathBuf::from("Artist").join("0000 - Album").join("01 Title");
         let audio = PathBuf::from("/tmp/01 Title.m4a");
         let inbox = inbox_relative(&relative, &audio);
@@ -641,5 +643,6 @@ mod tests {
         let text = climbed.to_string_lossy().to_string();
         assert!(!text.contains(".."));
         assert!(text.starts_with("Unknown Artist"));
+    })();
     }
 }
