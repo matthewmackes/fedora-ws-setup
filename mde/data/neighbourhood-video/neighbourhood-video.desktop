@@ -11,3 +11,8 @@ Categories=AudioVideo;Video;Player;TV;GTK;
 Keywords=video;movies;tv;shows;jellyfin;stream;
 StartupNotify=true
 StartupWMClass=neighbourhood-video
+Actions=LeanBack;
+
+[Desktop Action LeanBack]
+Name=Lean Back
+Exec=neighbourhood-video --leanback

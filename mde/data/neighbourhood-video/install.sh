@@ -38,7 +38,7 @@ install_prefix() {
       && { command -v fc-cache >/dev/null 2>&1 && fc-cache -f "$prefix/share/fonts/mde" 2>/dev/null || true; }
   fi
   local tmp; tmp="$(mktemp)"
-  sed -e "s|^Exec=.*|Exec=$bin_dir/$BIN|" -e "s|^TryExec=.*|TryExec=$bin_dir/$BIN|" \
+  sed -e "/--leanback/!s|^Exec=.*|Exec=$bin_dir/$BIN|" -e "s|^TryExec=.*|TryExec=$bin_dir/$BIN|" \
       "$DATA/neighbourhood-video.desktop" >"$tmp"
   install -D -m 0644 "$tmp" "$prefix/share/applications/neighbourhood-video.desktop"
   rm -f "$tmp"
