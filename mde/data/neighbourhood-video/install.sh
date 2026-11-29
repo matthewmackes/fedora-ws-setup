@@ -44,6 +44,17 @@ install_prefix() {
       && cp -a "$mono_src/." "$prefix/share/fonts/mde/IBMPlexMonoGF/" 2>/dev/null \
       && { command -v fc-cache >/dev/null 2>&1 && fc-cache -f "$prefix/share/fonts/mde" 2>/dev/null || true; }
   fi
+  # WNY Now (the Cameras screen): JetBrains Mono (data), Rubik (hero numerals), Inter (prose). All SIL OFL;
+  # each directory carries its OFL.txt, which is copied with it.
+  local fam
+  for fam in JetBrainsMonoNF Rubik Inter; do
+    local fam_src="$ROOT/mde/assets/fonts/$fam"
+    if [[ -d "$fam_src" ]]; then
+      mkdir -p "$prefix/share/fonts/mde/$fam" 2>/dev/null \
+        && cp -a "$fam_src/." "$prefix/share/fonts/mde/$fam/" 2>/dev/null \
+        && { command -v fc-cache >/dev/null 2>&1 && fc-cache -f "$prefix/share/fonts/mde" 2>/dev/null || true; }
+    fi
+  done
   # Cameras: Font-GIS map icons (SIL OFL font, CC BY icons: the licence texts and NOTICE go with it).
   local gis_src="$ROOT/mde/assets/fonts/FontGIS"
   if [[ -d "$gis_src" ]]; then

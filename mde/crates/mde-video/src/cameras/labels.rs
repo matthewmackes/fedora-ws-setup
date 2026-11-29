@@ -64,8 +64,34 @@ pub fn place_in(wants: &[Want], bounds: (f64, f64, f64, f64), reserved: &[Rect])
 }
 
 /// Width of `text` in a monospace face at `font_px` (IBM Plex Mono's advance is 0.6 em).
+/// A guess: kept for code that has no font to measure with; prefer a real [`Measure`].
 pub fn mono_width(text: &str, font_px: f64) -> f64 {
     text.chars().count() as f64 * font_px * 0.6
+}
+
+/// Something that can say how big a label is. `text::PangoMeasure` measures with the real font;
+/// [`GuessWidth`] is the old 0.6 em guess for headless callers.
+pub trait Measure {
+    fn width(&self, text: &str, size_px: f64) -> f64;
+    fn height(&self, size_px: f64) -> f64 {
+        (size_px * 1.4).round()
+    }
+}
+
+pub struct GuessWidth;
+
+impl Measure for GuessWidth {
+    fn width(&self, text: &str, size_px: f64) -> f64 {
+        mono_width(text, size_px)
+    }
+}
+
+/// Horizontal padding added to a measured label so neighbours do not touch.
+pub const LABEL_PAD: f64 = 4.0;
+
+/// A placement request for `text` at a marker, sized by `m`.
+pub fn want_for(m: &dyn Measure, text: &str, size_px: f64, x: f64, y: f64, priority: i32) -> Want {
+    Want { x, y, w: m.width(text, size_px) + LABEL_PAD, h: m.height(size_px), priority }
 }
 
 #[cfg(test)]
