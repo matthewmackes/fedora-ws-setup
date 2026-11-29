@@ -119,3 +119,7 @@ Screenshot-checked 2026-11-29.
 - Bug: the radar image spilled over the legend, chyron and hint bars; the map area now clips it.
 Left as is: ring labels, compass, city icon, Home pin (each carries information nothing else does).
 - Removed on request: the "Live now: …" explainer under the map and the layer status line at the top left (the model still tracks layer health).
+
+## Bottom third refactor (user request)
+
+Under the map, top to bottom: **information band** (current temperature large with conditions, wind and station/age on the left; the alert state on the right: green "No active alerts", or a coloured "▲ N alerts · worst alert" line, or "Checking alerts…" until the first round arrives), then the **map key**, then the **chyron**, then the focus caption, hints and key button. The corner weather overlay is gone (the map is clear of it). Pure formatting is in `cameras/infoband.rs` (5 tests). Screenshot-checked.

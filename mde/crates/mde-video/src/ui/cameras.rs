@@ -480,13 +480,11 @@ impl MapView {
         root.add_overlay(&pins);
         // Current conditions, top-left, drawn over everything (Q9).
         let weather = gtk::Label::new(Some("Loading weather…"));
-        weather.add_css_class("lb-heading");
+        // The conditions live in the information band under the map (CamerasTab), not over the map.
+        weather.set_use_markup(true);
+        weather.add_css_class("lb-tech");
         weather.set_halign(gtk::Align::Start);
-        weather.set_valign(gtk::Align::Start);
-        weather.set_margin_start(16);
-        weather.set_margin_top(12);
         weather.set_can_target(false);
-        root.add_overlay(&weather);
         // Layer status under the weather: what is loading, how old each layer is, what is unavailable.
         let status: Rc<RefCell<nv::cameras::status::LayerStatus>> = Rc::default();
         let status_label = gtk::Label::new(None);
@@ -648,8 +646,13 @@ impl MapView {
     }
 
     /// The current-conditions line (e.g. "KBUF 46°F, Cloudy").
-    pub fn set_weather(&self, text: &str) {
-        self.weather.set_text(text);
+    pub fn set_weather(&self, markup: &str) {
+        self.weather.set_markup(markup);
+    }
+
+    /// The conditions label, for the information band under the map.
+    pub fn weather_widget(&self) -> &gtk::Label {
+        &self.weather
     }
 
     /// Show a radar image placed by the same projection as the pins, or hide it.
@@ -784,8 +787,8 @@ pub fn start_live(view: &Rc<MapView>, screen: &Rc<RefCell<MapScreen>>, on_change
         let waits: Vec<(String, String)> = nv::cameras::live::border_waits().into_iter().map(|(port, c)| (port, nv::cameras::border::label(&c.passenger))).collect();
         let stations = nv::cameras::live::stations_near(42.8864, -78.8784);
         let wx = nv::cameras::weather::nearest_station(&stations, nv::cameras::geo::BUFFALO).and_then(|(st, _)| nv::cameras::live::conditions(&st.id).map(|c| {
-            let age = nv::cameras::weather::observed_ago(&c, chrono::Utc::now().timestamp()).map(|a| format!(" · {a}")).unwrap_or_default();
-            format!("{} {}{age}", st.id, nv::cameras::weather::badge(&c))
+            let age = nv::cameras::weather::observed_ago(&c, chrono::Utc::now().timestamp());
+            nv::cameras::infoband::weather_markup(&c, &st.id, age.as_deref())
         }));
         if waits.is_empty() && wx.is_none() { None } else { Some((waits, wx)) }
     });
@@ -901,6 +904,22 @@ pub fn build_tab_with(cameras: Vec<nv::cameras::model::Camera>) -> Rc<CamerasTab
     legend.set_xalign(0.0);
     legend.set_margin_start(12);
     legend.set_margin_top(2);
+    // The information band: conditions on the left, the alert state on the right; then the key; then the chyron.
+    let alert_label = gtk::Label::new(None);
+    alert_label.set_use_markup(true);
+    alert_label.add_css_class("lb-tech");
+    alert_label.set_halign(gtk::Align::End);
+    alert_label.set_hexpand(true);
+    alert_label.set_xalign(1.0);
+    alert_label.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    let band = gtk::Box::new(gtk::Orientation::Horizontal, 24);
+    band.set_margin_start(12);
+    band.set_margin_end(12);
+    band.set_margin_top(6);
+    band.set_margin_bottom(2);
+    band.append(view.weather_widget());
+    band.append(&alert_label);
+    col.append(&band);
     col.append(&legend);
     let chyron = ChyronBar::new();
     col.append(chyron.widget());
@@ -923,6 +942,18 @@ pub fn build_tab_with(cameras: Vec<nv::cameras::model::Camera>) -> Rc<CamerasTab
     // Keys: the same actions as Lean Back; the map takes focus when the tab opens.
     view.widget().set_focusable(true);
     let tab = Rc::new(CamerasTab { widget: col.upcast(), started: std::cell::Cell::new(false), view: view.clone(), screen, caption, chyron, notice, keys_btn: keys_btn.clone(), hints: hints.clone(), dash: RefCell::new(None), legend: legend.clone(), inhibit: std::cell::Cell::new(0), alerts: Rc::default(), feeds, panel: RefCell::new(None), playing: RefCell::new(None), viewing: RefCell::new(None), conditions: Rc::default(), conditions_open: std::cell::Cell::new(false), watch: RefCell::new(nv::cameras::dashboard::BannerWatch::new(nv::cameras::weather::Severity::Severe)) });
+    // The alert half follows the alerts now in the ticker (each second; cheap).
+    {
+        let (chyron, label) = (tab.chyron.clone(), alert_label.clone());
+        label.set_markup("<span alpha='60%'>Checking alerts…</span>");
+        gtk::glib::timeout_add_local(std::time::Duration::from_secs(1), move || {
+            // Until anything has loaded, do not claim "No active alerts".
+            if chyron.has_items() {
+                label.set_markup(&nv::cameras::infoband::alert_markup(&nv::cameras::infoband::alert_summary(&chyron.alerts())));
+            }
+            gtk::glib::ControlFlow::Continue
+        });
+    }
     let keys = gtk::EventControllerKey::new();
     {
         let tab = Rc::downgrade(&tab);
@@ -1711,6 +1742,11 @@ impl ChyronBar {
     /// The alerts now in the ticker as (severity, text), for the map's banner.
     pub fn alerts(&self) -> Vec<(nv::cameras::weather::Severity, String)> {
         self.ticker.borrow().items().iter().filter_map(|i| if let nv::cameras::chyron::Kind::Alert(s) = i.kind { Some((s, i.line())) } else { None }).collect()
+    }
+
+    /// Whether the first round of news or alerts has arrived.
+    pub fn has_items(&self) -> bool {
+        !self.ticker.borrow().items().is_empty()
     }
 
     pub fn set_items(&self, items: Vec<nv::cameras::chyron::Item>) {

@@ -16,6 +16,7 @@ pub mod dashboard;
 pub mod feeds;
 pub mod geo;
 pub mod icons;
+pub mod infoband;
 pub mod layers;
 pub mod labels;
 pub mod live;
