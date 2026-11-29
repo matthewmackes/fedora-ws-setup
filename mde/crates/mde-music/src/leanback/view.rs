@@ -526,7 +526,7 @@ impl Inner {
             let artists = be.artists().unwrap_or_default().into_iter().map(|a| Tile { id: a.id, title: a.name, subtitle: a.album_count.map(|n| format!("{n} albums")).unwrap_or_default(), art_url: a.cover_url, badge: None }).collect();
             let albums = be.albums().unwrap_or_default().into_iter().map(|a| Tile { id: a.id, title: a.name, subtitle: a.artist, art_url: a.cover_url, badge: Some(a.source.badge().into()) }).collect();
             let playlists = be.playlists().unwrap_or_default().into_iter().map(|p| Tile { id: p.id, title: p.name, subtitle: p.song_count.map(|n| format!("{n} songs")).unwrap_or_default(), art_url: p.cover_url, badge: None }).collect();
-            let genres = be.genres().unwrap_or_default().into_iter().map(|g| Tile { id: g.id, title: g.name, subtitle: genre_subtitle(g.album_count, g.song_count), art_url: None, badge: None }).collect();
+            let genres = be.genres().unwrap_or_default().into_iter().map(|g| Tile { id: g.id, title: g.name, subtitle: genre_subtitle(g.album_count, g.song_count), art_url: g.cover_url, badge: None }).collect();
             let _ = tx.send(Msg::Home(HomeData { artists, albums, playlists, genres }));
         });
     }

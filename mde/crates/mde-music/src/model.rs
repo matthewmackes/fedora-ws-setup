@@ -39,6 +39,9 @@ pub struct Genre {
     pub name: String,
     pub album_count: Option<u32>,
     pub song_count: Option<u32>,
+    /// A picture for the genre, when the server has one (Jellyfin keeps images on genre items that have them).
+    #[serde(default)]
+    pub cover_url: Option<String>,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]

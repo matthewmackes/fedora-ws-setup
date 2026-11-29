@@ -5,7 +5,8 @@ use mde_media_core::jellyfin::{Client, ClientInfo};
 use serde_json::{json, Value};
 use std::time::Duration;
 /// `/MusicGenres` response to genres (items without a name are dropped).
-fn parse_genres(v: &Value) -> Vec<Genre> {
+/// `cover` builds an image URL for an item id; it is used only for genres that carry a Primary image tag.
+fn parse_genres(v: &Value, cover: &dyn Fn(&str) -> Option<String>) -> Vec<Genre> {
     v.get("Items")
         .and_then(|i| i.as_array())
         .map(|a| {
@@ -13,7 +14,7 @@ fn parse_genres(v: &Value) -> Vec<Genre> {
                 .filter_map(|it| {
                     let name = it.get("Name")?.as_str()?.trim();
                     let id = it.get("Id")?.as_str()?;
-                    (!name.is_empty()).then(|| Genre { id: id.into(), name: name.into(), album_count: it.get("AlbumCount").and_then(|v| v.as_u64()).map(|n| n as u32), song_count: it.get("SongCount").and_then(|v| v.as_u64()).map(|n| n as u32) })
+                    (!name.is_empty()).then(|| Genre { id: id.into(), name: name.into(), album_count: it.get("AlbumCount").and_then(|v| v.as_u64()).map(|n| n as u32), song_count: it.get("SongCount").and_then(|v| v.as_u64()).map(|n| n as u32), cover_url: it.get("ImageTags").and_then(|t| t.get("Primary")).and_then(|t| t.as_str()).filter(|t| !t.is_empty()).and_then(|_| cover(id)) })
                 })
                 .collect()
         })
@@ -331,7 +332,7 @@ impl MediaBackend for JellyfinBackend {
 
     fn genres(&self) -> Result<Vec<Genre>> {
         let v = self.get(&format!("/MusicGenres?UserId={}&SortBy=SortName&SortOrder=Ascending", self.client.user_id()))?;
-        Ok(parse_genres(&v))
+        Ok(parse_genres(&v, &|id| self.cover(id)))
     }
 
     fn genre_albums(&self, genre_id: &str) -> Result<Vec<Album>> {
@@ -785,10 +786,18 @@ mod genre_tests {
     #[test]
     fn parses_music_genres() {
         let v = json!({"Items":[{"Id":"g1","Name":"Rock","AlbumCount":4},{"Id":"g2","Name":" "},{"Name":"NoId"},{"Id":"g3","Name":"Jazz","SongCount":9}]});
-        let g = parse_genres(&v);
+        let g = parse_genres(&v, &|id| Some(format!("img/{id}")));
         assert_eq!(g.len(), 2);
         assert_eq!((g[0].id.as_str(), g[0].name.as_str(), g[0].album_count), ("g1", "Rock", Some(4)));
         assert_eq!(g[1].song_count, Some(9));
-        assert!(parse_genres(&json!({})).is_empty());
+        assert!(parse_genres(&json!({}), &|_| None).is_empty());
+    }
+
+    #[test]
+    fn only_genres_with_a_primary_image_get_a_cover() {
+        let v = json!({"Items":[{"Id":"g1","Name":"Rock","ImageTags":{"Primary":"abc"}},{"Id":"g2","Name":"Jazz","ImageTags":{}},{"Id":"g3","Name":"Folk"},{"Id":"g4","Name":"Soul","ImageTags":{"Primary":""}}]});
+        let g = parse_genres(&v, &|id| Some(format!("img/{id}")));
+        assert_eq!(g[0].cover_url.as_deref(), Some("img/g1"));
+        assert!(g[1].cover_url.is_none() && g[2].cover_url.is_none() && g[3].cover_url.is_none(), "no tag, no picture: never a broken tile image");
     }
 }

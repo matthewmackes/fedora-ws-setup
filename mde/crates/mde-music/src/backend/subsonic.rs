@@ -895,7 +895,7 @@ fn parse_genres(v: &Value) -> Vec<Genre> {
         .iter()
         .filter_map(|x| {
             let name = x.get("value").and_then(|v| v.as_str())?.trim();
-            (!name.is_empty()).then(|| Genre { id: name.into(), name: name.into(), album_count: x.get("albumCount").and_then(|v| v.as_u64()).map(|n| n as u32), song_count: x.get("songCount").and_then(|v| v.as_u64()).map(|n| n as u32) })
+            (!name.is_empty()).then(|| Genre { id: name.into(), name: name.into(), album_count: x.get("albumCount").and_then(|v| v.as_u64()).map(|n| n as u32), song_count: x.get("songCount").and_then(|v| v.as_u64()).map(|n| n as u32), cover_url: None })
         })
         .collect();
     g.sort_by_key(|x| x.name.to_lowercase());
