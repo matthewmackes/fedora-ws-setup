@@ -97,3 +97,8 @@ Also done: legend and hints hidden in the Dashboard, screen-idle inhibit held wh
 
 Done so far: `H` jumps focus to the Home pin (tested); road names no longer sit under the status text at the top; the hint line lists +/- zoom and H.
 Also done: the zoom is remembered between runs (config, never closer than keeps Home in view). Not done by design: Channel Up/Down as zoom (they already step cameras by distance). Also done: the Menu list has "Go to Home" and "Zoom (next view)" for a remote with no keyboard (tested through the menu test). Open: scanner-panel flow checks.
+
+## Round 9 (map legibility) — in progress
+
+Done so far: the Home label flips to the left of its pin when it would run off the window's right edge (build checked; not screenshot-checked).
+Open: label collisions between road names and pins, the 50-mile view's ring labels, empty-state wording.

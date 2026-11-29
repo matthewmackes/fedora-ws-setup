@@ -389,7 +389,11 @@ impl MapView {
                             let _ = cr.fill();
                             cr.select_font_face("IBM Plex Mono", cairo::FontSlant::Normal, cairo::FontWeight::Bold);
                             cr.set_font_size(13.0);
-                            cr.move_to(x + 16.0, y - 14.0);
+                            // Flip to the left of the pin when the name would run off the window's right edge.
+                            let text_w = label.chars().count() as f64 * 13.0 * 0.6;
+                            let on_screen_x = left + x * k;
+                            let lx = if on_screen_x + (16.0 + text_w) * k > w as f64 { x - 16.0 - text_w } else { x + 16.0 };
+                            cr.move_to(lx, y - 14.0);
                             cr.text_path(label);
                             cr.set_source_rgba(0.0, 0.0, 0.0, 0.9);
                             cr.set_line_width(4.0);
