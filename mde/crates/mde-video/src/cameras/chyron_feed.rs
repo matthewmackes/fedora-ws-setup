@@ -1,0 +1,164 @@
+//! Fetching for the chyron (W932): public news RSS and public alert feeds, politely. News is polled
+//! every 12 minutes and alerts every 2; a source that answers 429 (too many requests) or 403 is left
+//! alone for a growing while (30 min, doubling to 2 h) instead of being hammered; one failing source
+//! never stops the others. Headline and source only; nothing is stored beyond the running ticker.
+
+use super::chyron::{self, Item};
+use std::collections::HashMap;
+use std::io::Read;
+
+pub const NEWS_EVERY_SECS: u64 = 12 * 60;
+pub const ALERTS_EVERY_SECS: u64 = 2 * 60;
+const UA: &str = "neighbourhood-video news";
+
+/// Public feeds, headline use only. Verified answering with curl on 2026-11-28; the Buffalo News and
+/// WGRZ may refuse some clients, which back-off handles.
+pub const NEWS_FEEDS: [(&str, &str); 6] = [
+    ("WIVB", "https://www.wivb.com/feed/"),
+    ("WKBW", "https://www.wkbw.com/index.rss"),
+    ("WGRZ", "https://www.wgrz.com/feeds/syndication/rss/news/local"),
+    ("Buffalo News", "https://buffalonews.com/search/?f=rss&t=article&c=news/local&l=10&s=start_time&sd=desc"),
+    ("Buffalo Rising", "https://www.buffalorising.com/feed/"),
+    ("NPR", "https://feeds.npr.org/1001/rss.xml"),
+];
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum FetchError {
+    /// 429 or 403: back off.
+    Refused(u16),
+    Other(String),
+}
+
+/// Per-source back-off: after a refusal wait 30 min, then 60, then 120 (cap); any success clears it.
+#[derive(Debug, Default)]
+pub struct Backoff {
+    until: HashMap<String, u64>,
+    strikes: HashMap<String, u32>,
+}
+
+impl Backoff {
+    pub fn allowed(&self, source: &str, now: u64) -> bool {
+        self.until.get(source).map(|t| now >= *t).unwrap_or(true)
+    }
+
+    pub fn failed(&mut self, source: &str, err: &FetchError, now: u64) {
+        if let FetchError::Refused(_) = err {
+            let n = self.strikes.entry(source.to_string()).or_default();
+            *n += 1;
+            let wait = (30u64 * 60 * 2u64.pow((*n - 1).min(2))).min(2 * 3600);
+            self.until.insert(source.to_string(), now + wait);
+        }
+    }
+
+    pub fn ok(&mut self, source: &str) {
+        self.until.remove(source);
+        self.strikes.remove(source);
+    }
+}
+
+fn get(url: &str) -> Result<String, FetchError> {
+    match ureq::get(url).set("User-Agent", UA).set("Accept", "*/*").timeout(std::time::Duration::from_secs(15)).call() {
+        Ok(r) => {
+            let mut b = Vec::new();
+            r.into_reader().take(3_000_000).read_to_end(&mut b).map_err(|e| FetchError::Other(e.to_string()))?;
+            Ok(String::from_utf8_lossy(&b).into_owned())
+        }
+        Err(ureq::Error::Status(c, _)) if c == 429 || c == 403 => Err(FetchError::Refused(c)),
+        Err(e) => Err(FetchError::Other(e.to_string())),
+    }
+}
+
+/// Fetch every news feed that is not backing off. Returns the headlines and which sources failed.
+pub fn fetch_news(backoff: &mut Backoff, now: u64) -> (Vec<Item>, Vec<(String, FetchError)>) {
+    let (mut items, mut failures) = (Vec::new(), Vec::new());
+    for (name, url) in NEWS_FEEDS {
+        if !backoff.allowed(name, now) {
+            continue;
+        }
+        match get(url) {
+            Ok(body) => {
+                backoff.ok(name);
+                items.extend(chyron::parse_rss(&body, name));
+            }
+            Err(e) => {
+                backoff.failed(name, &e, now);
+                failures.push((name.to_string(), e));
+            }
+        }
+    }
+    (items, failures)
+}
+
+/// NWS land alerts, NWS Great Lakes marine alerts and the IPAWS archive, as ticker items.
+pub fn fetch_alerts(now_unix: i64) -> Vec<Item> {
+    let mut items = chyron::alert_items(&super::live::alerts(), now_unix);
+    if let Ok(b) = get("https://api.weather.gov/alerts/active?region=GL") {
+        items.extend(chyron::parse_marine(&b));
+    }
+    let since = chrono::DateTime::from_timestamp(now_unix - 24 * 3600, 0).map(|d| d.format("%Y-%m-%dT%H:%M:%S.000z").to_string()).unwrap_or_default();
+    if let Ok(b) = get(&chyron::ipaws_url(&since)) {
+        items.extend(chyron::parse_ipaws(&b));
+    }
+    items
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_refused_source_backs_off_30_then_60_then_120_minutes_and_recovers() {
+        let mut b = Backoff::default();
+        assert!(b.allowed("Buffalo News", 0));
+        b.failed("Buffalo News", &FetchError::Refused(429), 0);
+        assert!(!b.allowed("Buffalo News", 1799));
+        assert!(b.allowed("Buffalo News", 1800), "30 min");
+        b.failed("Buffalo News", &FetchError::Refused(429), 1800);
+        assert!(!b.allowed("Buffalo News", 1800 + 3599));
+        assert!(b.allowed("Buffalo News", 1800 + 3600), "60 min");
+        b.failed("Buffalo News", &FetchError::Refused(403), 10_000);
+        assert!(b.allowed("Buffalo News", 10_000 + 7200), "120 min");
+        b.failed("Buffalo News", &FetchError::Refused(403), 20_000);
+        assert!(!b.allowed("Buffalo News", 20_000 + 7199), "capped at 2 h, not growing past it");
+        assert!(b.allowed("Buffalo News", 20_000 + 7200));
+        b.ok("Buffalo News");
+        b.failed("Buffalo News", &FetchError::Refused(429), 30_000);
+        assert!(b.allowed("Buffalo News", 30_000 + 1800), "a success resets the count");
+    }
+
+    #[test]
+    fn other_errors_do_not_trigger_a_long_back_off_and_sources_are_independent() {
+        let mut b = Backoff::default();
+        b.failed("WIVB", &FetchError::Other("timeout".into()), 0);
+        assert!(b.allowed("WIVB", 1), "a timeout is simply retried next round");
+        b.failed("WKBW", &FetchError::Refused(429), 0);
+        assert!(b.allowed("WIVB", 1) && !b.allowed("WKBW", 1));
+    }
+
+    #[test]
+    fn the_polling_rates_are_gentle() {
+        assert!(NEWS_EVERY_SECS >= 600, "news no more often than every 10 minutes");
+        assert!(ALERTS_EVERY_SECS >= 60);
+        assert!(NEWS_FEEDS.iter().all(|(_, u)| u.starts_with("https://")));
+    }
+
+    /// Live (gentle: one fetch each): `cargo test -p mde-video live_chyron -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn live_chyron_feeds() {
+        let mut b = Backoff::default();
+        let (news, failures) = fetch_news(&mut b, 0);
+        println!("{} headlines; failures: {:?}", news.len(), failures);
+        let alerts = fetch_alerts(chrono::Utc::now().timestamp());
+        println!("{} alerts", alerts.len());
+        let now = chrono::Utc::now().timestamp();
+        for i in chyron::order(alerts.into_iter().chain(news).collect(), now).iter().take(6) {
+            println!("  {}", i.line());
+        }
+        assert!(!news_is_empty(&failures));
+    }
+
+    fn news_is_empty(f: &[(String, FetchError)]) -> bool {
+        f.len() == NEWS_FEEDS.len()
+    }
+}

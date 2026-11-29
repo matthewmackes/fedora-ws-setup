@@ -3698,7 +3698,7 @@ Opened **2026-11-28** from a 25-question interview. Code lives in `mde-video/src
 
 ## Epic: Chyron — news and alert ticker (W930–W939)
 
-Opened **2026-11-28** from the user's request: "Add public news feeds and weather alerts as a news chyron. This should be current", then "Include any public alerting feeds in the chyron" and "Include the X posts from the same sources". A 15-question interview is under way (Q1 placement and Q2 X handling were asked; answers pending at the time of writing). Code: `mde-video/src/cameras/chyron.rs`.
+Opened **2026-11-28** from the user's request: "Add public news feeds and weather alerts as a news chyron. This should be current", then "Include any public alerting feeds in the chyron" and "Include the X posts from the same sources". A 15-question interview is under way (Q1 and Q2 answered). Code: `mde-video/src/cameras/chyron.rs`.
 
 ### Decisions and facts so far
 
@@ -3707,6 +3707,8 @@ Opened **2026-11-28** from the user's request: "Add public news feeds and weathe
 | Sources | **Weather alerts** (NWS, county and Great Lakes marine), **public alerting feeds** (FEMA IPAWS through OpenFEMA: Amber Alerts, civil emergencies; keyless, filtered to the eight WNY counties by SAME code), **public news RSS** (WIVB, WKBW, NPR verified live; Buffalo Rising verified; WGRZ and the Buffalo News answered curl but need a client check — the Buffalo News rate-limited repeated test fetches, so polling must be gentle). |
 | Order | Alerts first (worst first, red), then headlines newest first; the same story from two outlets shows once; news older than 12 h and ended alerts drop out; at most 6 headlines per outlet. |
 | X posts | X has no free keyless read access; its official API needs a developer token on a paid plan. Scraping and "Nitter"-style mirrors break X's terms and are not built. Handling is Q2. |
+| Q1 | **Placement: across the bottom of the Cameras map and the Dashboard.** |
+| Q2 | **X posts: skipped.** The same outlets' RSS and the NWS/IPAWS alerts carry the same stories; no X API token, no scraping; an "Open on X" link per source may be added with the source list. |
 | Politeness | Feeds are polled every 10–15 min with back-off on 429/403; headline and source only, linked back to the publisher. |
 
 ### Items
@@ -3715,10 +3717,10 @@ Opened **2026-11-28** from the user's request: "Add public news feeds and weathe
 |----|------|--------|
 | W930 | Ticker model: parse RSS (entities, CDATA, tags stripped, dates), order/dedupe/age, scroll with wrap and seamless repeat, pause, keep position across refreshes | verify — 2026-11-28. `chyron.rs`, 13 tests; live fetch of real feeds checked (WIVB 10, WKBW 4, NPR 10, Buffalo Rising 100 headlines) |
 | W931 | Public alert feeds: IPAWS (Amber always extreme), NWS marine alerts near Buffalo, NWS land alerts as ticker items | verify — 2026-11-28. Parsers and the IPAWS query tested on real-shaped data; OpenFEMA and `alerts/active?region=GL` answered live. Not done: the fetch loop |
-| W932 | Fetch loop: all sources off the UI thread, every 10–15 min (alerts every 2 min), back-off on 429/403, client check for WGRZ and the Buffalo News | todo |
-| W933 | Chyron bar (GTK): technical font, alerts red, scrolling smoothly, pause on focus, link-out on OK | todo |
-| W934 | Placement per Q1 (Cameras map and Dashboard, or wider) and the settings switch | todo |
-| W935 | X posts per Q2 | todo |
+| W932 | Fetch loop: all sources off the UI thread, every 10–15 min (alerts every 2 min), back-off on 429/403, client check for WGRZ and the Buffalo News | verify — 2026-11-28. `chyron_feed.rs`: alerts every 2 min (NWS land, NWS Great Lakes marine, IPAWS) and news every 12 min off the UI thread, paused while hidden; per-source back-off (30 → 60 → 120 min on 429/403, a success resets); one failing source never stops the others. Live: 34 headlines from 5 outlets and 4 relevant alerts (WGRZ timed out for this client and is reported, not hidden). 3 tests plus a live test. Marine alerts are filtered to New York waters near Buffalo and shortened (a bug found live: "New Buffalo MI" and a Michigan Lake Erie area had matched; tested) |
+| W933 | Chyron bar (GTK): technical font, alerts red, scrolling smoothly, pause on focus, link-out on OK | verify — 2026-11-28. `ChyronBar` (GTK/cairo, IBM Plex Mono bold): scrolls smoothly with the frame clock, alerts as coloured tags (extreme deep red, severe red, others amber) with white text, headlines in light text; screenshot-checked live on the Cameras tab. Not done: pause on focus, OK opens the story, the "Open on X" source links |
+| W934 | Placement per Q1 (Cameras map and Dashboard, or wider) and the settings switch | partial — 2026-11-28. On the Cameras tab (and so the Lean Back map screen, which shares it) per Q1. Not done: the Dashboard, the settings switch |
+| W935 | X posts per Q2 | skip — 2026-11-28. Q2 B: no X posts (the official API is paid, scraping is against X's terms); the same outlets' feeds and the alert feeds are used |
 
 ## Epic: Cameras polish — 10 rounds of 10 (W950–W959)
 

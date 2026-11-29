@@ -354,39 +354,45 @@ impl MapView {
     }
 }
 
+
+/// Fetch workers pause while the widget is not on screen: a hidden tab makes no requests.
+fn visibility_flag(widget: &gtk::Widget) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let visible = std::sync::Arc::new(AtomicBool::new(true));
+    let (flag, w) = (visible.clone(), widget.clone());
+    gtk::glib::timeout_add_local(std::time::Duration::from_millis(500), move || {
+        flag.store(w.is_mapped(), Ordering::Relaxed);
+        gtk::glib::ControlFlow::Continue
+    });
+    visible
+}
+
+/// A worker that waits for the widget to be visible, runs `job`, then sleeps `every`.
+fn worker<T: Send + 'static>(visible: std::sync::Arc<std::sync::atomic::AtomicBool>, tx: std::sync::mpsc::Sender<T>, every: std::time::Duration, job: impl Fn() -> Option<T> + Send + 'static) {
+    use std::sync::atomic::Ordering;
+    std::thread::spawn(move || loop {
+        if visible.load(Ordering::Relaxed) {
+            if let Some(v) = job() {
+                if tx.send(v).is_err() {
+                    return;
+                }
+            }
+            std::thread::sleep(every);
+        } else {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+        }
+    });
+}
+
 /// Start the live layers on a map view: radar (every 5 min), aircraft (every 5 s, gliding), border
 /// waits and conditions (every 10 min). Everything fetches off the UI thread and pauses while the
 /// map is not on screen (a hidden tab makes no requests). `on_change` redraws captions and pins.
 pub fn start_live(view: &Rc<MapView>, screen: &Rc<RefCell<MapScreen>>, on_change: Rc<dyn Fn()>) {
     use std::io::Read;
-    use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::{mpsc, Arc};
+    use std::sync::mpsc;
     use std::time::Duration;
 
-    let visible = Arc::new(AtomicBool::new(true));
-    // Keep the flag in step with the widget (checked on the UI thread, read by the workers).
-    {
-        let (visible, view) = (visible.clone(), view.clone());
-        gtk::glib::timeout_add_local(Duration::from_millis(500), move || {
-            visible.store(view.widget().is_mapped(), Ordering::Relaxed);
-            gtk::glib::ControlFlow::Continue
-        });
-    }
-    // A worker that waits for the map to be visible, runs `job`, then sleeps `every`.
-    fn worker<T: Send + 'static>(visible: Arc<AtomicBool>, tx: mpsc::Sender<T>, every: Duration, job: impl Fn() -> Option<T> + Send + 'static) {
-        std::thread::spawn(move || loop {
-            if visible.load(Ordering::Relaxed) {
-                if let Some(v) = job() {
-                    if tx.send(v).is_err() {
-                        return;
-                    }
-                }
-                std::thread::sleep(every);
-            } else {
-                std::thread::sleep(Duration::from_secs(2));
-            }
-        });
-    }
+    let visible = visibility_flag(view.widget().upcast_ref());
 
     // Radar.
     let (rtx, rrx) = mpsc::channel::<Vec<u8>>();
@@ -460,6 +466,7 @@ pub struct CamerasTab {
     view: Rc<MapView>,
     screen: Rc<RefCell<MapScreen>>,
     caption: gtk::Label,
+    chyron: Rc<ChyronBar>,
 }
 
 pub fn build_tab() -> Rc<CamerasTab> {
@@ -482,6 +489,8 @@ pub fn build_tab() -> Rc<CamerasTab> {
     let col = gtk::Box::new(gtk::Orientation::Vertical, 4);
     view.widget().set_vexpand(true);
     col.append(view.widget());
+    let chyron = ChyronBar::new();
+    col.append(chyron.widget());
     col.append(&caption);
     col.append(&notice);
     // Keys: the same actions as Lean Back; the map takes focus when the tab opens.
@@ -500,7 +509,7 @@ pub fn build_tab() -> Rc<CamerasTab> {
         });
     }
     view.widget().add_controller(keys);
-    Rc::new(CamerasTab { widget: col.upcast(), started: std::cell::Cell::new(false), view, screen, caption })
+    Rc::new(CamerasTab { widget: col.upcast(), started: std::cell::Cell::new(false), view, screen, caption, chyron })
 }
 
 fn refresh_caption(screen: &Rc<RefCell<MapScreen>>, caption: &gtk::Label) {
@@ -542,6 +551,117 @@ impl CamerasTab {
             refresh_caption(&screen, &caption);
             view.update();
         }));
+        self.chyron.start();
         self.view.widget().grab_focus();
+    }
+}
+
+// ------------------------------------------------------------------ chyron ---
+
+/// The news chyron (W933): alerts in red then headlines, scrolling along the bottom of the map.
+pub struct ChyronBar {
+    area: gtk::DrawingArea,
+    ticker: Rc<RefCell<nv::cameras::chyron::Ticker>>,
+}
+
+const CHYRON_FONT_PX: f64 = 18.0;
+/// IBM Plex Mono's advance is 0.6 em, so layout needs no font measuring.
+const CHYRON_CHAR_PX: f64 = CHYRON_FONT_PX * 0.6;
+
+impl ChyronBar {
+    pub fn new() -> Rc<Self> {
+        use nv::cameras::chyron::Ticker;
+        let ticker = Rc::new(RefCell::new(Ticker::new(70.0, CHYRON_CHAR_PX)));
+        let area = gtk::DrawingArea::new();
+        area.set_content_height(40);
+        area.set_hexpand(true);
+        area.add_css_class("lb-tech");
+        {
+            let ticker = ticker.clone();
+            area.set_draw_func(move |_, cr, w, h| {
+                cr.set_source_rgba(0.03, 0.04, 0.05, 0.94);
+                let _ = cr.paint();
+                cr.select_font_face("IBM Plex Mono", cairo::FontSlant::Normal, cairo::FontWeight::Bold);
+                cr.set_font_size(CHYRON_FONT_PX);
+                let baseline = h as f64 / 2.0 + CHYRON_FONT_PX * 0.35;
+                for p in ticker.borrow().layout(w as f64) {
+                    let width = p.text.chars().count() as f64 * CHYRON_CHAR_PX;
+                    if p.alert.is_some() {
+                        // An alert is a red tag with white text; the worse the alert, the redder.
+                        let sev = match p.alert { Some(nv::cameras::weather::Severity::Extreme) => (0.80, 0.05, 0.10), Some(nv::cameras::weather::Severity::Severe) => (0.85, 0.15, 0.15), _ => (0.80, 0.45, 0.10) };
+                        cr.set_source_rgb(sev.0, sev.1, sev.2);
+                        cr.rectangle(p.x - 8.0, 5.0, width + 16.0, h as f64 - 10.0);
+                        let _ = cr.fill();
+                        cr.set_source_rgb(1.0, 1.0, 1.0);
+                    } else {
+                        cr.set_source_rgb(0.90, 0.93, 0.96);
+                    }
+                    cr.move_to(p.x, baseline);
+                    let _ = cr.show_text(&p.text);
+                }
+            });
+        }
+        // Scroll smoothly with the frame clock; the widget only ticks while it is on screen.
+        {
+            let (ticker, area2) = (ticker.clone(), area.clone());
+            let last = std::cell::Cell::new(None::<i64>);
+            area.add_tick_callback(move |_, clock| {
+                let now = clock.frame_time();
+                if let Some(prev) = last.replace(Some(now)) {
+                    ticker.borrow_mut().advance((now - prev) as f64 / 1_000_000.0);
+                    area2.queue_draw();
+                }
+                gtk::glib::ControlFlow::Continue
+            });
+        }
+        Rc::new(Self { area, ticker })
+    }
+
+    pub fn widget(&self) -> &gtk::DrawingArea {
+        &self.area
+    }
+
+    pub fn set_items(&self, items: Vec<nv::cameras::chyron::Item>) {
+        self.ticker.borrow_mut().set_items(items);
+    }
+
+    /// Fetch alerts (every 2 min) and news (every 12 min, with back-off) off the UI thread and keep the
+    /// ticker current. Nothing is fetched while the bar is not on screen.
+    pub fn start(self: &Rc<Self>) {
+        use nv::cameras::{chyron, chyron_feed};
+        use std::sync::mpsc;
+        use std::time::Duration;
+        let visible = visibility_flag(self.area.upcast_ref());
+        let (atx, arx) = mpsc::channel::<Vec<chyron::Item>>();
+        worker(visible.clone(), atx, Duration::from_secs(chyron_feed::ALERTS_EVERY_SECS), || Some(chyron_feed::fetch_alerts(chrono::Utc::now().timestamp())));
+        let (ntx, nrx) = mpsc::channel::<Vec<chyron::Item>>();
+        let backoff = std::sync::Mutex::new(chyron_feed::Backoff::default());
+        worker(visible, ntx, Duration::from_secs(chyron_feed::NEWS_EVERY_SECS), move || {
+            let now = chrono::Utc::now().timestamp();
+            let (items, _failures) = chyron_feed::fetch_news(&mut backoff.lock().unwrap(), now as u64);
+            Some(items)
+        });
+        let this = self.clone();
+        let state: RefCell<(Vec<chyron::Item>, Vec<chyron::Item>)> = RefCell::new((vec![], vec![]));
+        gtk::glib::timeout_add_local(Duration::from_secs(1), move || {
+            let mut changed = false;
+            while let Ok(a) = arx.try_recv() {
+                state.borrow_mut().0 = a;
+                changed = true;
+            }
+            while let Ok(n) = nrx.try_recv() {
+                // A news round where every source was backing off returns nothing: keep what we have.
+                if !n.is_empty() {
+                    state.borrow_mut().1 = n;
+                }
+                changed = true;
+            }
+            if changed || chrono::Utc::now().timestamp() % 60 == 0 {
+                let st = state.borrow();
+                let all: Vec<chyron::Item> = st.0.iter().chain(st.1.iter()).cloned().collect();
+                this.set_items(chyron::order(all, chrono::Utc::now().timestamp()));
+            }
+            gtk::glib::ControlFlow::Continue
+        });
     }
 }

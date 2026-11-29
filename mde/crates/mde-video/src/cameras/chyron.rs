@@ -95,7 +95,7 @@ pub fn alert_items(alerts: &[Alert], now: i64) -> Vec<Item> {
 pub const WNY_SAME: [&str; 8] = ["036029", "036063", "036009", "036013", "036003", "036037", "036073", "036121"];
 
 /// Words that put a Great Lakes marine alert near Buffalo (Lake Erie east end, the Niagara River mouth).
-pub const MARINE_KEYWORDS: [&str; 7] = ["Buffalo", "Dunkirk", "Niagara", "Ripley", "Hamburg", "Sturgeon Point", "Lake Erie"];
+pub const MARINE_KEYWORDS: [&str; 4] = ["Buffalo", "Dunkirk", "Niagara River", "Ripley"];
 
 fn severity_of(s: &str) -> Severity {
     match s {
@@ -135,8 +135,10 @@ pub fn parse_ipaws(json: &str) -> Vec<Item> {
         .collect()
 }
 
-/// NWS marine alerts for the Great Lakes (`alerts/active?region=GL`), kept only when they name the
-/// Buffalo end of Lake Erie or the Niagara River mouth.
+/// NWS marine alerts for the Great Lakes (`alerts/active?region=GL`). An alert covers a list of zones
+/// separated by semicolons; only the New York segments that name the Buffalo end of Lake Erie or the
+/// Niagara River mouth are kept, and only those are shown ("New Buffalo MI" is Michigan, and Lake
+/// St. Clair is not ours).
 pub fn parse_marine(json: &str) -> Vec<Item> {
     let Ok(v) = serde_json::from_str::<serde_json::Value>(json) else { return vec![] };
     v["features"]
@@ -145,13 +147,18 @@ pub fn parse_marine(json: &str) -> Vec<Item> {
             a.iter()
                 .filter_map(|f| {
                     let p = &f["properties"];
-                    let area = p["areaDesc"].as_str()?;
-                    if !MARINE_KEYWORDS.iter().any(|k| area.contains(k)) {
+                    let near: Vec<&str> = p["areaDesc"].as_str()?.split(';').map(str::trim).filter(|seg| {
+                        let words: Vec<&str> = seg.split(|c: char| !c.is_alphanumeric()).collect();
+                        words.contains(&"NY") && MARINE_KEYWORDS.iter().any(|k| seg.split(" to ").any(|part| part.trim_start().starts_with(k)))
+                    }).collect();
+                    if near.is_empty() {
                         return None;
                     }
                     let event = p["event"].as_str()?.to_uppercase();
                     let expires = p["ends"].as_str().or_else(|| p["expires"].as_str()).and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok()).map(|d| d.timestamp());
-                    Some(Item { kind: Kind::Alert(severity_of(p["severity"].as_str().unwrap_or(""))), source: "NWS Marine".into(), text: format!("{event}: {area}"), published: None, expires, url: None })
+                    // Drop the "beyond 5NM off shoreline to US-Canadian border" tail: it is detail, not place.
+                    let place = near.iter().map(|s| s.split(" beyond ").next().unwrap_or(s).trim()).collect::<Vec<_>>().join("; ");
+                    Some(Item { kind: Kind::Alert(severity_of(p["severity"].as_str().unwrap_or(""))), source: "NWS Marine".into(), text: format!("{event}: {place}"), published: None, expires, url: None })
                 })
                 .collect()
         })
@@ -439,16 +446,19 @@ mod tests {
     }
 
     const MARINE: &str = r#"{"features":[
-      {"properties":{"event":"Small Craft Advisory","severity":"Minor","areaDesc":"Lake Erie from Dunkirk to Buffalo NY","ends":"2026-11-29T18:00:00-05:00"}},
+      {"properties":{"event":"Small Craft Advisory","severity":"Minor","areaDesc":"Ripley to Dunkirk NY; Dunkirk to Buffalo NY","ends":"2026-11-29T18:00:00-05:00"}},
       {"properties":{"event":"Gale Warning","severity":"Severe","areaDesc":"Lake Superior west of Marquette"}},
-      {"properties":{"event":"Lakeshore Flood Warning","severity":"Moderate","areaDesc":"Niagara River to Hamlin Beach"}}]}"#;
+      {"properties":{"event":"Small Craft Advisory","severity":"Minor","areaDesc":"New Buffalo MI to St Joseph MI; Michigan City IN to New Buffalo MI"}},
+      {"properties":{"event":"Small Craft Advisory","severity":"Minor","areaDesc":"Lake St. Clair Open Lake (U.S. Portion); Michigan Waters of Lake Erie from Detroit River to North Cape MI"}},
+      {"properties":{"event":"Gale Watch","severity":"Moderate","areaDesc":"Niagara River to Hamlin Beach NY beyond 5NM off shoreline to US-Canadian border; Hamlin Beach to Sodus Bay NY beyond 5NM off shoreline to US-Canadian border"}}]}"#;
 
     #[test]
-    fn marine_alerts_are_kept_only_near_buffalo() {
+    fn marine_alerts_are_kept_only_for_new_york_waters_near_buffalo_and_shortened() {
         let items = parse_marine(MARINE);
-        assert_eq!(items.iter().map(|i| i.text.as_str()).collect::<Vec<_>>(), vec!["SMALL CRAFT ADVISORY: Lake Erie from Dunkirk to Buffalo NY", "LAKESHORE FLOOD WARNING: Niagara River to Hamlin Beach"], "Lake Superior is not ours");
-        assert_eq!(items[0].source, "NWS Marine");
+        let t: Vec<&str> = items.iter().map(|i| i.text.as_str()).collect();
+        assert_eq!(t, vec!["SMALL CRAFT ADVISORY: Ripley to Dunkirk NY; Dunkirk to Buffalo NY", "GALE WATCH: Niagara River to Hamlin Beach NY"], "{t:?}");
         assert!(items[0].expires.is_some());
+        assert_eq!(items[0].source, "NWS Marine");
     }
 
     #[test]

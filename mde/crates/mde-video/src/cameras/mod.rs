@@ -10,6 +10,7 @@
 pub mod aircraft;
 pub mod border;
 pub mod chyron;
+pub mod chyron_feed;
 pub mod dashboard;
 pub mod feeds;
 pub mod geo;
