@@ -3696,6 +3696,47 @@ Opened **2026-11-28** from a 25-question interview. Code lives in `mde-video/src
 | W923 | Docs and exit checklist | todo |
 | W924 | **Aircraft layer (live ADS-B)**: `aircraft.rs` parses both feeds' shared JSON, keeps the 50-mile area, dead-reckons positions, tracks planes and drops stale ones, altitude/FL labels with climb/descent arrows, emergency squawks; `ui/cameras.rs` draws Font Awesome's plane glyph rotated to the heading (the glyph points east: heading minus 90°) with outlined callsign and altitude, between the radar and the pins. | verify — 2026-11-28. 10 tests plus a live test (real flights over WNY: types, operators, altitudes); screenshot-checked live in `--demo-cameras` (plane icons with callsign and altitude, gliding). Not done: selecting a plane for its details, the BUF airport arrivals/departures board, trails, hiding overlapping labels |
 
+## Epic: Chyron — news and alert ticker (W930–W939)
+
+Opened **2026-11-28** from the user's request: "Add public news feeds and weather alerts as a news chyron. This should be current", then "Include any public alerting feeds in the chyron" and "Include the X posts from the same sources". A 15-question interview is under way (Q1 placement and Q2 X handling were asked; answers pending at the time of writing). Code: `mde-video/src/cameras/chyron.rs`.
+
+### Decisions and facts so far
+
+| # | Decision / fact |
+|---|---|
+| Sources | **Weather alerts** (NWS, county and Great Lakes marine), **public alerting feeds** (FEMA IPAWS through OpenFEMA: Amber Alerts, civil emergencies; keyless, filtered to the eight WNY counties by SAME code), **public news RSS** (WIVB, WKBW, NPR verified live; Buffalo Rising verified; WGRZ and the Buffalo News answered curl but need a client check — the Buffalo News rate-limited repeated test fetches, so polling must be gentle). |
+| Order | Alerts first (worst first, red), then headlines newest first; the same story from two outlets shows once; news older than 12 h and ended alerts drop out; at most 6 headlines per outlet. |
+| X posts | X has no free keyless read access; its official API needs a developer token on a paid plan. Scraping and "Nitter"-style mirrors break X's terms and are not built. Handling is Q2. |
+| Politeness | Feeds are polled every 10–15 min with back-off on 429/403; headline and source only, linked back to the publisher. |
+
+### Items
+
+| ID | Item | Status |
+|----|------|--------|
+| W930 | Ticker model: parse RSS (entities, CDATA, tags stripped, dates), order/dedupe/age, scroll with wrap and seamless repeat, pause, keep position across refreshes | verify — 2026-11-28. `chyron.rs`, 13 tests; live fetch of real feeds checked (WIVB 10, WKBW 4, NPR 10, Buffalo Rising 100 headlines) |
+| W931 | Public alert feeds: IPAWS (Amber always extreme), NWS marine alerts near Buffalo, NWS land alerts as ticker items | verify — 2026-11-28. Parsers and the IPAWS query tested on real-shaped data; OpenFEMA and `alerts/active?region=GL` answered live. Not done: the fetch loop |
+| W932 | Fetch loop: all sources off the UI thread, every 10–15 min (alerts every 2 min), back-off on 429/403, client check for WGRZ and the Buffalo News | todo |
+| W933 | Chyron bar (GTK): technical font, alerts red, scrolling smoothly, pause on focus, link-out on OK | todo |
+| W934 | Placement per Q1 (Cameras map and Dashboard, or wider) and the settings switch | todo |
+| W935 | X posts per Q2 | todo |
+
+## Epic: Cameras polish — 10 rounds of 10 (W950–W959)
+
+Requested **2026-11-28**: "After all work is complete, run 10 rounds of 10 polishing the camera interface and all workflow, interfaces, and experience related to this area." Runs **after** the Cameras, scanner, Dashboard, chyron and viewer work above is finished. Each round is ten concrete improvements to the map, tab, Lean Back section, viewer, scanner panel, Dashboard, chyron, settings, first-run experience, error and empty states, accessibility and performance; each is tested or screenshot-checked, recorded in `mde-video/POLISH-CAMERAS.md`, and committed per round.
+
+| Round | Focus | Status |
+|-------|-------|--------|
+| 1 | First-run and empty states, plain-words errors | todo |
+| 2 | Map readability (labels, overlap, clusters, zoom, contrast) | todo |
+| 3 | Remote and keyboard flow (every action reachable, focus, shortcuts, hints) | todo |
+| 4 | Camera viewer (refresh, buffering, failure, switching) | todo |
+| 5 | Scanner panel and audio behaviour | todo |
+| 6 | Weather, aircraft and layer presentation | todo |
+| 7 | Dashboard mode and chyron | todo |
+| 8 | Settings, keys and accounts, privacy wording | todo |
+| 9 | Performance on the T480 (frame time, memory, network use) | todo |
+| 10 | Accessibility, docs, credits and final review | todo |
+
 ---
 
 ## Explicitly out of scope for this worklist
