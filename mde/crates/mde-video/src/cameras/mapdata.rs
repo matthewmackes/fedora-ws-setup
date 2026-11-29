@@ -68,6 +68,16 @@ pub fn ring_radii(size: f64) -> [f64; 3] {
     [10.0 * scale, 25.0 * scale, 50.0 * scale]
 }
 
+/// Where to draw the radar PNG (requested for [`super::weather::area_bbox`]) on a square map of
+/// `size` px, as (x, y, width, height). It extends a little beyond the 50-mile square, so the view
+/// clips it. Uses the same projection as pins and shorelines, so echoes land on the right towns.
+pub fn radar_rect(size: f64) -> (f64, f64, f64, f64) {
+    let (w, s, e, n) = super::weather::area_bbox();
+    let (x0, y0) = to_screen(&[[w, n]], size)[0];
+    let (x1, y1) = to_screen(&[[e, s]], size)[0];
+    (x0, y0, x1 - x0, y1 - y0)
+}
+
 /// A camera's position on the map, or `None` when it falls outside.
 pub fn pin(p: LatLon, size: f64) -> Option<(f64, f64)> {
     to_pixels(p, size)
@@ -112,6 +122,17 @@ mod tests {
         let erie = w.lakes.iter().find(|l| l.name == "Lake Erie").unwrap();
         let px = to_screen(&erie.ring, 800.0);
         assert!(px.iter().any(|(x, y)| *x < 400.0 && *y > 400.0), "water south-west of Buffalo");
+    }
+
+    #[test]
+    fn the_radar_image_is_placed_by_the_same_projection() {
+        let (x, y, w, h) = radar_rect(800.0);
+        assert!(x < 0.0 && y < 0.0, "a little larger than the map on every side: {:?}", (x, y));
+        assert!(x + w > 800.0 && y + h > 800.0);
+        // Buffalo (the map centre) sits in the middle of the radar image.
+        assert!((x + w / 2.0 - 400.0).abs() < 1.0 && (y + h / 2.0 - 400.0).abs() < 1.0);
+        // About 5 % margin, from the bbox padding.
+        assert!((w / 800.0 - 1.05).abs() < 0.02, "{}", w / 800.0);
     }
 
     #[test]
