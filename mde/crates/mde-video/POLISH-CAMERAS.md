@@ -92,3 +92,8 @@ Checked on screen: the panel with real readings, the banner through the real wat
 
 Done: clock and date in the caption (updated each second), night dimming 22:00–06:00 (`night_opacity`, tested), hidden pointer while the Dashboard is active (restored on leave). Map: full window, first-ring zoom by default, +/-/Z zoom, four road lines, city icon, Home pin type.
 Also done: legend and hints hidden in the Dashboard, screen-idle inhibit held while it runs. Chyron separators (a dim diamond in each gap) done; Dashboard screenshot-checked. Round 7 complete.
+
+## Round 8 (map workflow) — in progress
+
+Done so far: `H` jumps focus to the Home pin (tested); road names no longer sit under the status text at the top; the hint line lists +/- zoom and H.
+Open: zoom remembered between sessions, Channel Up/Down as zoom on a remote, Home reachable from the Lean Back menu, scanner-panel flow checks.

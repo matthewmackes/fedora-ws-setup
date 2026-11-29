@@ -147,7 +147,7 @@ impl MapView {
                     if let Some((x, y)) = nv::cameras::mapdata::nearest_point(road, nv::cameras::geo::BUFFALO).and_then(|ll| pin(ll, side)) {
                         // Only name a road that is actually on screen.
                         let (wx, wy) = (x + left, y + top);
-                        if wx > 40.0 && wy > 40.0 && wx < w as f64 - 160.0 && wy < h as f64 - 40.0 {
+                        if wx > 40.0 && wy > 90.0 && wx < w as f64 - 160.0 && wy < h as f64 - 40.0 {
                             cr.move_to(x + 6.0, y - 8.0);
                             cr.text_path(&nv::cameras::mapdata::road_label(&road.name));
                             cr.set_source_rgba(0.0, 0.0, 0.0, 0.85);
@@ -947,6 +947,12 @@ impl CamerasTab {
             let next = match key {
                 K::plus | K::equal | K::KP_Add => Some(nv::cameras::mapdata::zoom_step(z, true)),
                 K::minus | K::KP_Subtract | K::underscore => Some(nv::cameras::mapdata::zoom_step(z, false)),
+                K::h | K::H => {
+                    let found = self.screen.borrow_mut().focus_home();
+                    self.caption.set_text(if found { "Home" } else { "No Home pin on screen" });
+                    self.view.update();
+                    return gtk::glib::Propagation::Stop;
+                }
                 K::z | K::Z => Some(if z >= 50.0 { 10.0 } else { nv::cameras::mapdata::zoom_step(z, false) }),
                 _ => None,
             };
@@ -1184,7 +1190,7 @@ impl CamerasTab {
         } else if s.options_open().is_some() || s.bands_open() {
             "Up/Down choose  ·  Enter  ·  Esc closes"
         } else {
-            "Arrows move  ·  Enter opens  ·  +/- zoom  ·  1-9 nearest cameras  ·  M menu  ·  I opens the headline  ·  F1 conditions  ·  F2 scanner  ·  F3 dashboard  ·  F4 distance list"
+            "Arrows move  ·  Enter opens  ·  +/- zoom  ·  H home  ·  1-9 nearest cameras  ·  M menu  ·  I opens the headline  ·  F1 conditions  ·  F2 scanner  ·  F3 dashboard  ·  F4 distance list"
         };
         self.hints.set_text(text);
     }

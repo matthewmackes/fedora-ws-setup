@@ -172,6 +172,14 @@ impl MapScreen {
         self
     }
 
+    /// Move focus to the Home pin, if there is one on screen.
+    pub fn focus_home(&mut self) -> bool {
+        match self.extras.iter().position(|e| matches!(e.extra, Extra::Home { .. })) {
+            Some(i) => self.graph.set_focus(EXTRA_BASE + i as u32),
+            None => false,
+        }
+    }
+
     /// Put the user's Home pin on the map (or take it off with `None`), replacing any earlier one.
     pub fn set_home(&mut self, home: Option<(String, LatLon)>) {
         let key = self.focus_key();
@@ -635,5 +643,18 @@ mod tests {
         let mut h = Harness::new(Box::new(MapScreen::new(vec![], 800.0)));
         h.run("Up Ok ChannelUp Blue");
         assert!(h.effects.is_empty());
+    }
+
+    #[test]
+    fn home_can_be_found_and_zooming_out_keeps_it_reachable() {
+        let home = LatLon::new(43.004125, -78.751126).unwrap();
+        let mut m = MapScreen::new(vec![], 3500.0);
+        assert!(!m.focus_home(), "no home pin yet");
+        m.set_home(Some(("145 Old Farm Circle".into(), home)));
+        m.resize(3500.0, 1300.0, 700.0);
+        assert!(m.focus_home() || m.focused().is_none(), "at the first ring the pin may be off screen; nothing breaks");
+        m.resize(700.0, 1300.0, 700.0);
+        assert!(m.focus_home());
+        assert!(m.focused().is_some_and(|f| f >= EXTRA_BASE));
     }
 }
