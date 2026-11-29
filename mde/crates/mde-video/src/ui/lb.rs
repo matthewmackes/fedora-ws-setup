@@ -137,6 +137,10 @@ pub struct Lb {
     backdrop_url: RefCell<Option<String>>,
     content: gtk::Box,
     osd: OsdView,
+    /// "Still watching?" after 3 h with no key (W844).
+    still: RefCell<nv::lb::still::StillGuard>,
+    still_view: leanback::idle_view::StillWatchingView,
+    saver: leanback::idle_view::Screensaver,
     legend: LegendBar,
     nav: RefCell<Navigator>,
     views: RefCell<Vec<View>>,
@@ -196,6 +200,9 @@ impl Lb {
             backdrop_url: RefCell::new(None),
             content,
             osd: OsdView::new(),
+            still: RefCell::new(nv::lb::still::StillGuard::new(0)),
+            still_view: leanback::idle_view::StillWatchingView::new(),
+            saver: leanback::idle_view::Screensaver::new(),
             legend: LegendBar::new(),
             nav: RefCell::new(nav),
             views: RefCell::new(vec![View::Home(home_rc, hw)]),
@@ -246,6 +253,18 @@ impl Lb {
 
     /// Route actions: mode toggles and volume first, then the active screen.
     fn feed(self: &Rc<Self>, app: &Rc<App>, source: Source, actions: Vec<Action>) {
+        if !actions.is_empty() {
+            let now = self.now_ms();
+            let was_saver = self.still.borrow().screensaver(now);
+            if self.still.borrow_mut().input(now) == nv::lb::still::StillAction::Dismiss {
+                self.still_view.dismiss();
+            }
+            if was_saver {
+                // The first key after the screensaver only wakes the screen; it must not also act.
+                self.saver.hide();
+                return;
+            }
+        }
         for a in actions {
             match (self.mode.get(), a) {
                 // The buffering cover takes Back / OK / channel keys / Info while it is up (any mode).
@@ -834,6 +853,36 @@ impl Lb {
 
     // ------------------------------------------------------------- tick ---
 
+    /// "Still watching?": ask after 3 h without a key, then pause (video) or stop (live channel).
+    fn tick_still(self: &Rc<Self>, app: &Rc<App>, now: u64) {
+        use nv::lb::still::StillAction as S;
+        let now_info = player_page::lb_now(app);
+        let playing = now_info.is_some() && player_page::lb_player_visible(app) && app.player.state() == nv::player::PlayState::Playing;
+        let live = now_info.as_ref().map(|n| n.live).unwrap_or(false);
+        // Fanart-less screensaver: black with a clock after 10 minutes in menus.
+        if self.still.borrow().screensaver(now) {
+            self.saver.show(None, &chrono::Local::now().format("%H:%M").to_string());
+        }
+        let act = self.still.borrow_mut().tick(now, playing, live);
+        match act {
+            S::None => {}
+            S::Show(left) => {
+                self.still_view.render(leanback::idle::StillWatchingResult::Waiting { seconds_left: left });
+            }
+            S::Dismiss => self.still_view.dismiss(),
+            S::Pause => {
+                self.still_view.dismiss();
+                let _ = app.player.pause();
+                self.osd.show(OsdModel::Toast("Paused: nobody answered \"Still watching?\"".into()), now);
+            }
+            S::Stop => {
+                self.still_view.dismiss();
+                player_page::lb_stop(app);
+                self.osd.show(OsdModel::Toast("Stopped the channel: nobody answered \"Still watching?\"".into()), now);
+            }
+        }
+    }
+
     fn tick(self: &Rc<Self>, app: &Rc<App>) {
         let now = self.now_ms();
         let held = self.hub.borrow_mut().tick(now);
@@ -841,6 +890,7 @@ impl Lb {
             self.feed(app, Source::Evdev, held);
         }
         self.osd.refresh(now);
+        self.tick_still(app, now);
         // Phone text arrives once per send.
         if let Some(text) = self.phone.take() {
             for v in self.views.borrow().iter() {
@@ -1341,6 +1391,8 @@ pub fn attach(app: &Rc<App>, outer: &gtk::Overlay) {
     }
     // OSD (info bar, volume, banners) and the colour-key legend float above both stack pages.
     outer.add_overlay(lb.osd.widget());
+    outer.add_overlay(lb.still_view.widget());
+    outer.add_overlay(lb.saver.widget());
     lb.legend.widget().set_valign(gtk::Align::End);
     lb.legend.widget().set_can_target(false);
     outer.add_overlay(lb.legend.widget());
@@ -1418,6 +1470,9 @@ pub fn set_mode(app: &Rc<App>, mode: Mode) {
         return;
     }
     lb.mode.set(mode);
+    // Idle overlays belong to Lean Back: never leave one up over the desktop UI.
+    lb.saver.hide();
+    lb.still_view.dismiss();
     super::LEAN.store(mode == Mode::LeanBack, std::sync::atomic::Ordering::Relaxed);
     {
         let mut s = app.settings.borrow_mut();
