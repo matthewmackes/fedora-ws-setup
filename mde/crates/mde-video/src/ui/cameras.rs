@@ -180,7 +180,13 @@ impl MapView {
                     let _ = cr.stroke();
                     cr.select_font_face("IBM Plex Mono", cairo::FontSlant::Normal, cairo::FontWeight::Normal);
                     cr.set_font_size(12.0);
-                    cr.move_to(side / 2.0 + 4.0, side / 2.0 - r + 14.0);
+                    // On the ring's upper-right, so it is on screen at every zoom (a label at the very top would
+                    // be above the window when zoomed in); skipped when that spot is off the window.
+                    let (lx, ly) = (side / 2.0 + r * 0.7071 + 4.0, side / 2.0 - r * 0.7071 + 14.0);
+                    if lx + left < 8.0 || lx + left > w as f64 - 70.0 || ly + top < 100.0 || ly + top > h as f64 - 10.0 {
+                        continue;
+                    }
+                    cr.move_to(lx, ly);
                     // Outlined so the distance reads over water and radar.
                     cr.text_path(label);
                     cr.set_source_rgba(0.0, 0.0, 0.0, 0.8);
