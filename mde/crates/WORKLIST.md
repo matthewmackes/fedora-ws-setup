@@ -3618,6 +3618,79 @@ Opened **2026-11-28** from a 40-question interview; **refined the same day after
 
 **Risks to watch:** double key handling (R4) on USB remotes; Pluto preview cost on the UHD 620 (R9, W853 switch); metadata false matches (W846 threshold); yt-dlp cookie access for Chrome needs the desktop keyring unlocked; YouTube storyboard availability varies by video.
 
+## Epic: Cameras — live cameras, weather and scanner audio for Western New York (W900–W949)
+
+Opened **2026-11-28** from a 25-question interview. Code lives in `mde-video/src/cameras/` (headless models, tested) with the views to be added. Depends on the Lean Back toolkit (`mde-leanback`: focus, OSD, keyboard, guide patterns), W848 art cache and the refresh/health rules below.
+
+**Status key:** `todo` · `partial` · `verify` · `done` · `blocked` (needs something outside the app, named in the row)
+
+### Locked decisions (Q1–Q24; Q25 placement pending at the time of writing)
+
+| # | Decision |
+|---|---|
+| Q1 | The area is **50 miles from Buffalo city centre** (42.8864, -78.8784). |
+| Q2 | **All outdoor camera kinds**: traffic, weather, scenic, harbour/port/ice, city. |
+| Q3 | Sources: **official, established webcam networks and local commercial webcams** that publish for public viewing. Never scan the internet for exposed private cameras. |
+| Q4 | Grouped by **distance bands 0–10 / 10–25 / 25–50 miles**, nearest first. |
+| Q5 | **US side only.** Decided by each camera's state field, never by coordinates (Fort Erie is inside the circle but Canadian). |
+| Q6 | **Live video where a stream exists, otherwise a refreshing still.** |
+| Q7–8 | **Offline minimal map** (water outline, 50-mile circle and rings, pins). No tile downloads. |
+| Q9 | **Weather overlays the map**: radar, per-camera conditions, alerts, lake-effect bands and snowfall. |
+| Q10 | Scanner audio from **Broadcastify, OpenMHz and direct agency/volunteer streams**, each labelled with its source. |
+| Q11 | Audio is **linked to each camera's area** (police and fire feeds that cover it), and feeds also get **their own pins**. |
+| Q12 | **One camera and one audio feed at a time.** |
+| Q13–14 | **Real-time**: refresh as fast as each source allows, within its limits; background health check hides dead cameras and shows them again when they return. |
+| Q15–17 | **Map-first.** D-pad moves to the nearest pin/cluster in the direction pressed; crowded pins form numbered clusters; **OK on a cluster opens a list** of its cameras; Channel Up/Down steps cameras by distance; the distance bands are a pop-up (Blue). |
+| Q18 | **All sources at once**, each added when confirmed to work. |
+| Q19 | **Keyless first**; ask for a key only where none exists (511NY requires a developer key). |
+| Q20 | Scanner audio is **silent until asked** (Green opens the Scanner panel); it keeps playing as you change cameras. |
+| Q21 | **Broadcastify: link out to their player by default**, in-app playback if the user adds their own account in Settings. |
+| Q22 | A **Dashboard mode** on the map: full-screen, hands-off, rotating cameras, radar, scanner audio and alert banners; any key returns. |
+| Q23 | **Border crossings get their own pins** with CBP wait times. |
+| Q24 | **NITTEC: a button that opens its own map in the browser.** Its terms license no automated use, so none of its data is used. |
+| Extra | **Add all suggested real-time layers** (lake/buoy/water level, ice, snowfall, satellite, lightning, FAA delays and METAR, border times, road conditions, Thruway advisories, NFTA live transit, USGS river gauges, power outages, sun/moon, air quality, earthquakes). Each is verified before building; any that cannot be done cleanly is marked `blocked` with the reason, never faked. |
+
+### Rules
+
+- **R-C1 Official and public only.** Only feeds their owner publishes for public viewing; honour each source's terms and per-source minimum interval (`refresh::Limits`).
+- **R-C2 US only by state field**; out-of-area, non-US and non-http(s)/rtsp URLs are dropped at load time.
+- **R-C3 Nothing faked.** Unknown readings stay unknown ("—"), never 0; an area with no scanner feed says so.
+- **R-C4 Privacy.** Requests carry only coordinates and a generic User-Agent. Keys and account details stay on this machine.
+- **R-C5 One thing plays at a time** (one camera, one audio feed); the decoder budget is respected on the T480.
+
+### Built (headless models, tested)
+
+| ID | Item | Status |
+|----|------|--------|
+| W900 | `geo.rs`: Buffalo centre, haversine, distance bands, projection, pixel mapping (6 tests) | verify — 2026-11-28 |
+| W901 | `model.rs`: `Camera`, kinds, source classes, media (stream or still), US-only by state, URL scheme check, grouping by band (5 tests) | verify — 2026-11-28 |
+| W902 | `mapdata.rs` + `data/cameras/water.json`: Lake Erie, Lake Ontario and the Niagara River from Natural Earth (public domain), 4 KB, point-in-water checks, distance rings (6 tests) | verify — 2026-11-28 |
+| W903 | `feeds.rs`: police and fire feeds that cover a camera, nearest first, ties by source reliability (5 tests) | verify — 2026-11-28 |
+| W904 | `weather.rs`: NWS stations, conditions (unit conversion, missing stays missing), alerts filtered to the WNY counties and ranked, lake-effect detection, NOAA radar URL (6 tests; the radar and NWS endpoints were checked live) | verify — 2026-11-28 |
+| W905 | Radar image placement by the same projection as the pins (`radar_rect`) | verify — 2026-11-28 |
+| W906 | `map_screen.rs`: clusters, D-pad between nodes, cluster list, Channel Up/Down by distance, bands pop-up (7 tests, R2 reachability) | verify — 2026-11-28 |
+| W907 | `refresh.rs`: per-source limits, global budget, focused camera first, hide after 3 failures, backoff to 15 min (6 tests) | verify — 2026-11-28 |
+| W908 | `border.rs`: CBP wait times for Peace, Rainbow and Whirlpool bridges, pending/N-A stays unknown (5 tests; the real feeds were fetched) | verify — 2026-11-28 |
+
+### To build
+
+| ID | Item | Status |
+|----|------|--------|
+| W910 | **Source verification, one by one** (feed shape, terms, key need, rate limit, a real response): 511NY (needs a free developer key and access request), NYS Mesonet camera images (station list is on the state GIS service), Peace Bridge authority cameras, Fort Niagara lighthouse cam, Holiday Valley and Kissing Bridge, other official or network cameras found in discovery; record each outcome here | todo |
+| W911 | Camera catalogue: bundled list with coordinates, live refresh from the verified sources, kept entry when a source is down, health hiding (uses W907) | todo |
+| W912 | Map view (GTK): water outline, rings, clusters and pins, radar overlay under the pins, alert shading by county, per-camera conditions badges, focus ring | todo |
+| W913 | Camera viewer: still that refreshes, or a stream, one at a time, with the bottom info bar (name, source, distance, conditions, border wait where relevant) | todo |
+| W914 | Weather layers: radar fetch and cache, conditions badges, alerts, lake-effect/snowfall layer | todo |
+| W915 | Scanner panel (Green): feeds for the focused area (police, fire), Broadcastify link-out, optional in-app playback with the user's account, OpenMHz clips, direct streams; says plainly when none covers the area | todo |
+| W916 | Feed pins on the map and border-crossing pins with wait times (Q11, Q23) | todo |
+| W917 | Dashboard mode: full-screen map, rotating cameras, radar, scanner audio, alert banners; any key returns; optional start after idle | todo |
+| W918 | "Open NITTEC's map" button (browser link-out only) | todo |
+| W919 | Settings: 511NY key (on-screen keyboard or phone entry), Broadcastify account, extra layers on/off | todo |
+| W920 | Extra real-time layers, each verified first: lake/buoy/water level (NOAA), ice cover, snowfall (NWS/NOHRSC), satellite loop (NOAA GOES), lightning, FAA airport delays and METAR, road conditions and Thruway advisories, NFTA live transit, USGS river gauges, power outages, sun/moon (computed), air quality (AirNow key), earthquakes (USGS) | todo |
+| W921 | Placement: the Cameras tab in the desktop UI and the Lean Back menu (per Q25) | todo |
+| W922 | Tests: input-flow tests per screen, rule tests R-C1–R-C5, source fixtures, T480 frame-time benchmark for the map with radar | todo |
+| W923 | Docs and exit checklist | todo |
+
 ---
 
 ## Explicitly out of scope for this worklist
