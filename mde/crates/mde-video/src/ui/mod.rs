@@ -668,6 +668,9 @@ pub fn demo_wnynow() -> glib::ExitCode {
             if let Some(t) = open {
                 canvas.show_sheet(t);
             }
+            if demo.state == Some(D::KeyCard) {
+                canvas.set_keycard_forced(true);
+            }
         }
         {
             use nv::cameras::chyron;

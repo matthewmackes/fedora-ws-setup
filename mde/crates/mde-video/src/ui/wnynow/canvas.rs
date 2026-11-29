@@ -8,6 +8,7 @@
 //! the owner is told the step to save through `connect_zoom_changed`.
 
 use super::hud::{self, HudData};
+use super::keycard as keycardview;
 use super::sheet as sheetview;
 use super::ticker::{self, TickerView};
 use super::{icons, rgba};
@@ -20,6 +21,7 @@ use nv::cameras::pins::{self, Cluster, Dir, Kind, Pin};
 use nv::cameras::radar::{self, LoopClock};
 use nv::cameras::aircraft::{self, Aircraft, Tracker};
 use nv::cameras::alert_areas::{self, Shade};
+use nv::cameras::keycard::{self, Fader, HintState};
 use nv::cameras::sheet::{self, Action, Sheet, Tab};
 use nv::cameras::sheet_rows::{self, Row};
 use nv::cameras::weather::Alert;
@@ -70,6 +72,9 @@ struct State {
     radar: Option<RadarLayer>,
     /// Layers to leave out, from NV_WNY_SKIP (profiling only): static, labels, radar, flow, hatch, trails, sweep, pins, planes, ticker, hud.
     skip: Vec<String>,
+    /// The key card and hints fade in on input and out after quiet; `keycard_forced` shows them regardless (demo).
+    fader: Fader,
+    keycard_forced: bool,
     /// The bottom sheet, what each of its tabs lists, and a callback for OK on a list row.
     sheet: Sheet,
     sheet_rows: std::collections::HashMap<Tab, Vec<Row>>,
@@ -128,6 +133,8 @@ impl Default for State {
             cache: StaticCache::new(),
             radar: None,
             skip: std::env::var("NV_WNY_SKIP").map(|v| v.split(',').map(|x| x.trim().to_string()).collect()).unwrap_or_default(),
+            fader: Fader::default(),
+            keycard_forced: false,
             sheet: Sheet::new(),
             sheet_rows: std::collections::HashMap::new(),
             on_row: None,
@@ -204,7 +211,12 @@ mod imp {
             let weak = obj.downgrade();
             keys.connect_key_pressed(move |_, key, _, _| {
                 let Some(canvas) = weak.upgrade() else { return glib::Propagation::Proceed };
-                canvas.imp().state.borrow_mut().ticker.pause(now_ms());
+                {
+                    let mut st = canvas.imp().state.borrow_mut();
+                    st.ticker.pause(now_ms());
+                    st.fader.touch(now_ms());
+                }
+                canvas.ensure_tick();
                 // The bottom sheet gets its keys first: M, the function keys (the colour keys), and every
                 // navigation key while it is open.
                 let sheet_key = match key {
@@ -384,6 +396,31 @@ mod imp {
                 let rows = st.sheet_rows.get(&st.sheet.tab()).unwrap_or(&empty);
                 sheetview::draw(snapshot, &obj.pango_context(), &st.sheet, rows, w as f64, h as f64, ty, tint, now);
             }
+            // The key card and hints: on input, naming only the symbols on screen; never over the sheet.
+            if !st.sheet.is_open() {
+                let now = now_ms();
+                let opacity = if st.keycard_forced { 1.0 } else { st.fader.opacity(now) };
+                if opacity > 0.01 {
+                    let on_window: Vec<&Pin> = st.clusters_last.iter().flat_map(|c| c.members.iter()).filter_map(|&i| st.pins.get(i)).collect();
+                    let alert_events: Vec<&str> = st.shades.iter().map(|s| s.event.as_str()).collect();
+                    let entries = keycard::entries(&keycard::Visible {
+                        pins: &on_window,
+                        planes: st.planes.iter().filter(|(a, _)| !a.on_ground).count(),
+                        emergency: st.planes.iter().any(|(a, _)| a.emergency),
+                        radar: st.radar.is_some(),
+                        wind: !st.wind.is_empty(),
+                        alerts: &alert_events,
+                    });
+                    let hint_state = if st.member.is_some() {
+                        HintState::ClusterMember
+                    } else if st.focus.is_some() {
+                        HintState::PinFocused
+                    } else {
+                        HintState::Map
+                    };
+                    keycardview::draw(snapshot, &obj.pango_context(), &entries, keycard::hint_line(hint_state), w as f64, h as f64, ty, tint, opacity);
+                }
+            }
             // The ticker bar along the bottom.
             if st.ticker_on && !sk("ticker") {
                 ticker::draw(snapshot, &obj.pango_context(), &st.ticker, w as f64, h as f64, ty, tint);
@@ -444,7 +481,7 @@ impl Canvas {
                     let ty = Type::for_output(w.height());
                     st.ticker.tick(&w.pango_context(), ty, dt, now);
                 }
-                imp.continuous.get() || st.zoom.animating(now) || st.sheet.animating(now)
+                imp.continuous.get() || st.zoom.animating(now) || st.sheet.animating(now) || st.fader.animating(now)
             };
             w.queue_draw();
             if keep {
@@ -531,6 +568,14 @@ impl Canvas {
     pub fn zoom_wheel(&self, dy: f64) {
         let saved = self.imp().state.borrow_mut().zoom.wheel(dy, now_ms());
         self.after_zoom_change(saved);
+    }
+
+    // ---- key card ------------------------------------------------------------------------
+
+    /// Show the key card and hints regardless of input (screenshots).
+    pub fn set_keycard_forced(&self, on: bool) {
+        self.imp().state.borrow_mut().keycard_forced = on;
+        self.queue_draw();
     }
 
     // ---- bottom sheet --------------------------------------------------------------------

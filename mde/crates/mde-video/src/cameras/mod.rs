@@ -22,6 +22,7 @@ pub mod highways;
 pub mod hud;
 pub mod infoband;
 pub mod layers;
+pub mod keycard;
 pub mod labels;
 pub mod live;
 pub mod logo;

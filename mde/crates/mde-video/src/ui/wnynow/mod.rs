@@ -4,6 +4,7 @@
 pub mod canvas;
 pub mod hud;
 pub mod icons;
+pub mod keycard;
 pub mod sheet;
 pub mod ticker;
 
