@@ -186,3 +186,26 @@ mod screens {
         assert!(left, "Back must always get out");
     }
 }
+
+/// The desktop remote map (`ir::map_key`) and the Lean Back map (`leanback::action::default_evdev`) must agree on
+/// what a key code means, or the same remote behaves differently in the two modes.
+#[test]
+fn the_desktop_and_lean_back_remote_maps_agree() {
+    use leanback::Action as A;
+    use nv::ir::RemoteKey as K;
+    let mut disagreements = vec![];
+    for code in 0u16..800 {
+        let (Some(k), lb) = (nv::ir::map_key(code), leanback::action::default_evdev(code)) else { continue };
+        let ok = match (k, lb) {
+            (K::Up, Some(A::Up)) | (K::Down, Some(A::Down)) | (K::Left, Some(A::Left)) | (K::Right, Some(A::Right)) => true,
+            (K::Select, Some(A::Ok)) | (K::Back, Some(A::Back)) | (K::Menu, Some(A::Menu | A::Info)) => true,
+            (K::Play, Some(A::Play | A::PlayPause)) | (K::Pause, Some(A::Pause | A::PlayPause)) | (K::PlayPause, Some(A::PlayPause)) | (K::Stop, Some(A::Stop)) => true,
+            (K::Rewind, Some(A::SeekBack)) | (K::FastForward, Some(A::SeekForward)) | (K::Next, Some(A::Next | A::ChannelUp)) | (K::Previous, Some(A::Previous | A::ChannelDown)) => true,
+            _ => false,
+        };
+        if !ok {
+            disagreements.push(format!("code {code}: desktop {k:?}, lean back {lb:?}"));
+        }
+    }
+    assert!(disagreements.is_empty(), "{}", disagreements.join("\n"));
+}

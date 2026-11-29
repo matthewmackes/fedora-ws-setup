@@ -113,3 +113,5 @@ Round 6 (10 passes) complete.
 | Pass | Focus | Result |
 |---|---|---|
 | 7.1 | W880 shared launcher | `leanback::launch` (App, effect keys, `launch`, 2 tests) replaces the private copies in Video and Music; Video refuses to launch itself; the frozen `Effect` enum is untouched (the `launch:<app>` string convention is the contract) |
+| 7.2 | Remote maps agree | New test compares the desktop remote map (`ir::map_key`) with the Lean Back map for every key code. **Found:** KEY_EPG (365) was "Menu" on the desktop (cycling subtitles) but "Guide" in Lean Back; the desktop no longer takes it |
+| 7.3 | **Real hardware: MCE IR receiver** | The user's Philips MCE USB IR receiver registers as a HID device named "...IR Receiver- Spinel plus Keyboard", and `looks_like_remote` rejected every name containing "keyboard", so Video would not have read its raw events. Names that say IR receiver / MCE / eHome / infrared now count as remotes first. Test added. Key presses from the real remote not yet captured |

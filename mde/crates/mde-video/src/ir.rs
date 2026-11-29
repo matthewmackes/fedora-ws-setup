@@ -44,7 +44,7 @@ pub fn map_key(code: u16) -> Option<RemoteKey> {
         208 => RemoteKey::FastForward,       // KEY_FASTFORWARD
         163 | 407 => RemoteKey::Next,        // KEY_NEXTSONG, KEY_NEXT
         165 | 412 => RemoteKey::Previous,    // KEY_PREVIOUSSONG, KEY_PREVIOUS
-        139 | 365 => RemoteKey::Menu,        // KEY_MENU, KEY_EPG
+        139 => RemoteKey::Menu,              // KEY_MENU (KEY_EPG, 365, is the Guide key: Lean Back only)
         _ => return None,
     })
 }
@@ -52,6 +52,10 @@ pub fn map_key(code: u16) -> Option<RemoteKey> {
 /// Does a device name look like a remote (and not a keyboard or mouse)?
 pub fn looks_like_remote(name: &str) -> bool {
     let n = name.to_lowercase();
+    // Many IR receivers (Philips/Microsoft MCE, eHome) register as a HID "Keyboard": the name says remote first.
+    if ["ir receiver", "mce usb", "mceusb", "ehome", "infrared"].iter().any(|k| n.contains(k)) {
+        return true;
+    }
     if ["keyboard", "mouse", "touchpad", "trackpoint", "power button", "sleep button", "lid switch", "video bus", "webcam", "headset", "hdmi", "pc speaker"].iter().any(|bad| n.contains(bad)) && !n.contains("cec") {
         return false;
     }
@@ -135,6 +139,15 @@ pub fn start_raw(tx: Sender<crate::lb::input::Raw>) -> usize {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_mce_ir_receiver_that_calls_itself_a_keyboard_is_still_a_remote() {
+        assert!(super::looks_like_remote("PHILIPS MCE USB IR Receiver- Spinel plus Keyboard"));
+        assert!(super::looks_like_remote("Microsoft eHome Infrared Transceiver"));
+        assert!(!super::looks_like_remote("AT Translated Set 2 keyboard"));
+        assert!(!super::looks_like_remote("Logitech USB Keyboard"));
+        assert!(!super::looks_like_remote("Integrated Camera: Integrated C"));
+    }
+
     use super::*;
 
     #[test]
