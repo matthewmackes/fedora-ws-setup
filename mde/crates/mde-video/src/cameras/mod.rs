@@ -23,5 +23,6 @@ pub mod mapdata;
 pub mod model;
 pub mod refresh;
 pub mod scanner;
+pub mod status;
 pub mod still;
 pub mod weather;

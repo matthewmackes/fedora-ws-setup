@@ -46,6 +46,7 @@ pub struct MapView {
     viewer: gtk::Box,
     viewer_pic: gtk::Picture,
     viewer_info: gtk::Label,
+    status: Rc<RefCell<nv::cameras::status::LayerStatus>>,
 }
 
 /// The square the map is drawn in, centred in the widget: (left, top, side).
@@ -285,7 +286,7 @@ impl MapView {
         root.add_overlay(&air);
         root.add_overlay(&pins);
         // Current conditions, top-left, drawn over everything (Q9).
-        let weather = gtk::Label::new(None);
+        let weather = gtk::Label::new(Some("Loading weather…"));
         weather.add_css_class("lb-heading");
         weather.set_halign(gtk::Align::Start);
         weather.set_valign(gtk::Align::Start);
@@ -293,6 +294,27 @@ impl MapView {
         weather.set_margin_top(12);
         weather.set_can_target(false);
         root.add_overlay(&weather);
+        // Layer status under the weather: what is loading, how old each layer is, what is unavailable.
+        let status: Rc<RefCell<nv::cameras::status::LayerStatus>> = Rc::default();
+        let status_label = gtk::Label::new(None);
+        status_label.add_css_class("lb-small");
+        status_label.add_css_class("lb-dim");
+        status_label.add_css_class("lb-tech");
+        status_label.set_halign(gtk::Align::Start);
+        status_label.set_valign(gtk::Align::Start);
+        status_label.set_margin_start(16);
+        status_label.set_margin_top(52);
+        status_label.set_can_target(false);
+        root.add_overlay(&status_label);
+        {
+            let (status, label) = (status.clone(), status_label.clone());
+            let t0 = std::time::Instant::now();
+            gtk::glib::timeout_add_local(std::time::Duration::from_secs(1), move || {
+                use nv::cameras::status::Layer;
+                label.set_text(&status.borrow().summary(&[Layer::Radar, Layer::Aircraft, Layer::Weather, Layer::Border, Layer::Alerts, Layer::News], t0.elapsed().as_secs_f64()));
+                gtk::glib::ControlFlow::Continue
+            });
+        }
         // The Dashboard's alert banner, top-centre: red, large, hidden until a serious new alert arrives.
         let banner = gtk::Label::new(None);
         banner.add_css_class("lb-title");
@@ -360,7 +382,7 @@ impl MapView {
         root.add_css_class("lb-root");
         // The technical face for the whole Cameras interface (user request).
         root.add_css_class("lb-tech");
-        Self { root, radar, fixed, base, air, planes, pins, screen, weather, banner, panel, viewer, viewer_pic, viewer_info }
+        Self { root, radar, fixed, base, air, planes, pins, screen, weather, banner, panel, viewer, viewer_pic, viewer_info, status }
     }
 
     pub fn widget(&self) -> &gtk::Overlay {
@@ -437,6 +459,10 @@ impl MapView {
     pub fn screen(&self) -> &Rc<RefCell<MapScreen>> {
         &self.screen
     }
+
+    pub fn status(&self) -> Rc<RefCell<nv::cameras::status::LayerStatus>> {
+        self.status.clone()
+    }
 }
 
 
@@ -452,14 +478,21 @@ fn visibility_flag(widget: &gtk::Widget) -> std::sync::Arc<std::sync::atomic::At
     visible
 }
 
-/// A worker that waits for the widget to be visible, runs `job`, then sleeps `every`.
-fn worker<T: Send + 'static>(visible: std::sync::Arc<std::sync::atomic::AtomicBool>, tx: std::sync::mpsc::Sender<T>, every: std::time::Duration, job: impl Fn() -> Option<T> + Send + 'static) {
+/// A worker that waits for the widget to be visible, runs `job`, then sleeps `every`. `fails` counts failures in a row.
+fn worker<T: Send + 'static>(visible: std::sync::Arc<std::sync::atomic::AtomicBool>, tx: std::sync::mpsc::Sender<T>, every: std::time::Duration, fails: Arc<std::sync::atomic::AtomicU32>, job: impl Fn() -> Option<T> + Send + 'static) {
     use std::sync::atomic::Ordering;
     std::thread::spawn(move || loop {
         if visible.load(Ordering::Relaxed) {
-            if let Some(v) = job() {
-                if tx.send(v).is_err() {
-                    return;
+            match job() {
+                Some(v) => {
+                    fails.store(0, Ordering::Relaxed);
+                    if tx.send(v).is_err() {
+                        return;
+                    }
+                }
+                // A job that returns nothing failed: counted so the status line can say so.
+                None => {
+                    fails.fetch_add(1, Ordering::Relaxed);
                 }
             }
             std::thread::sleep(every);
@@ -473,15 +506,31 @@ fn worker<T: Send + 'static>(visible: std::sync::Arc<std::sync::atomic::AtomicBo
 /// waits and conditions (every 10 min). Everything fetches off the UI thread and pauses while the
 /// map is not on screen (a hidden tab makes no requests). `on_change` redraws captions and pins.
 pub fn start_live(view: &Rc<MapView>, screen: &Rc<RefCell<MapScreen>>, on_change: Rc<dyn Fn()>) {
+    use nv::cameras::status::Layer;
     use std::io::Read;
+    use std::sync::atomic::{AtomicU32, Ordering};
     use std::sync::mpsc;
     use std::time::Duration;
 
     let visible = visibility_flag(view.widget().upcast_ref());
+    let status = view.status();
+    let now = || gtk::glib::monotonic_time() as f64 / 1_000_000.0;
+    let counters: Vec<(Layer, Arc<AtomicU32>)> = [Layer::Radar, Layer::Aircraft, Layer::Weather].into_iter().map(|l| (l, Arc::new(AtomicU32::new(0)))).collect();
+    let counter = |l: Layer| counters.iter().find(|(x, _)| *x == l).map(|(_, c)| c.clone()).unwrap();
+    // Workers count their failures in a row; the status model reads those once a second.
+    {
+        let (status, counters) = (status.clone(), counters.clone());
+        gtk::glib::timeout_add_local(Duration::from_secs(1), move || {
+            for (l, c) in &counters {
+                status.borrow_mut().set_fails(*l, c.load(Ordering::Relaxed));
+            }
+            gtk::glib::ControlFlow::Continue
+        });
+    }
 
     // Radar.
     let (rtx, rrx) = mpsc::channel::<Vec<u8>>();
-    worker(visible.clone(), rtx, Duration::from_secs(300), || {
+    worker(visible.clone(), rtx, Duration::from_secs(300), counter(Layer::Radar), || {
         let url = nv::cameras::weather::radar_url(nv::cameras::weather::area_bbox(), 900);
         let resp = ureq::get(&url).set("User-Agent", nv::cameras::weather::USER_AGENT).timeout(Duration::from_secs(20)).call().ok()?;
         let mut buf = Vec::new();
@@ -489,35 +538,41 @@ pub fn start_live(view: &Rc<MapView>, screen: &Rc<RefCell<MapScreen>>, on_change
         Some(buf)
     });
     {
-        let view = view.clone();
+        let (view, status) = (view.clone(), status.clone());
         gtk::glib::timeout_add_local(Duration::from_millis(250), move || {
             while let Ok(bytes) = rrx.try_recv() {
                 if let Ok(tex) = gtk::gdk::Texture::from_bytes(&gtk::glib::Bytes::from_owned(bytes)) {
                     view.set_radar(Some(&tex));
+                    status.borrow_mut().ok(Layer::Radar, gtk::glib::monotonic_time() as f64 / 1_000_000.0, None);
                 }
             }
             gtk::glib::ControlFlow::Continue
         });
     }
 
-    // Border waits and Buffalo's conditions.
+    // Border waits and Buffalo's conditions. A round with nothing at all counts as a failed round.
     type Data = (Vec<(String, String)>, Option<String>);
     let (dtx, drx) = mpsc::channel::<Data>();
-    worker(visible.clone(), dtx, Duration::from_secs(600), || {
+    worker(visible.clone(), dtx, Duration::from_secs(600), counter(Layer::Weather), || {
         let waits: Vec<(String, String)> = nv::cameras::live::border_waits().into_iter().map(|(port, c)| (port, nv::cameras::border::label(&c.passenger))).collect();
         let stations = nv::cameras::live::stations_near(42.8864, -78.8784);
         let wx = nv::cameras::weather::nearest_station(&stations, nv::cameras::geo::BUFFALO).and_then(|(st, _)| nv::cameras::live::conditions(&st.id).map(|c| format!("{} {}", st.id, nv::cameras::weather::badge(&c))));
-        Some((waits, wx))
+        if waits.is_empty() && wx.is_none() { None } else { Some((waits, wx)) }
     });
     {
-        let (screen, view, on_change) = (screen.clone(), view.clone(), on_change.clone());
+        let (screen, view, on_change, status) = (screen.clone(), view.clone(), on_change.clone(), status.clone());
         gtk::glib::timeout_add_local(Duration::from_millis(300), move || {
             while let Ok((waits, wx)) = drx.try_recv() {
+                let t = gtk::glib::monotonic_time() as f64 / 1_000_000.0;
+                if !waits.is_empty() {
+                    status.borrow_mut().ok(Layer::Border, t, None);
+                }
                 for (port, label) in waits {
                     screen.borrow_mut().set_border_label(&port, &label);
                 }
                 if let Some(w) = wx {
                     view.set_weather(&w);
+                    status.borrow_mut().ok(Layer::Weather, t, None);
                 }
                 on_change();
             }
@@ -527,20 +582,22 @@ pub fn start_live(view: &Rc<MapView>, screen: &Rc<RefCell<MapScreen>>, on_change
 
     // Aircraft, glided between polls.
     let (atx, arx) = mpsc::channel::<Vec<nv::cameras::aircraft::Aircraft>>();
-    worker(visible, atx, Duration::from_secs_f64(nv::cameras::aircraft::POLL_SECS), || Some(nv::cameras::aircraft::fetch()));
+    worker(visible, atx, Duration::from_secs_f64(nv::cameras::aircraft::POLL_SECS), counter(Layer::Aircraft), || nv::cameras::aircraft::fetch());
     {
-        let view = view.clone();
+        let (view, status) = (view.clone(), status.clone());
         let tracker = RefCell::new(nv::cameras::aircraft::Tracker::default());
         let t0 = std::time::Instant::now();
         gtk::glib::timeout_add_local(Duration::from_millis(500), move || {
-            let now = t0.elapsed().as_secs_f64();
+            let t = t0.elapsed().as_secs_f64();
             while let Ok(list) = arx.try_recv() {
-                tracker.borrow_mut().update(list, now);
+                tracker.borrow_mut().update(list, t);
+                status.borrow_mut().ok(Layer::Aircraft, gtk::glib::monotonic_time() as f64 / 1_000_000.0, Some(format!("{}", tracker.borrow().len())));
             }
-            view.set_planes(tracker.borrow().now(now));
+            view.set_planes(tracker.borrow().now(t));
             gtk::glib::ControlFlow::Continue
         });
     }
+    let _ = now;
 }
 
 /// The Cameras tab (W921): the live map. Until camera sources are connected (W910/W911) it shows
@@ -553,6 +610,7 @@ pub struct CamerasTab {
     caption: gtk::Label,
     chyron: Rc<ChyronBar>,
     notice: gtk::Label,
+    keys_btn: gtk::Button,
     dash: RefCell<Option<nv::cameras::dashboard::Dashboard>>,
     alerts: Rc<RefCell<Vec<nv::cameras::weather::Alert>>>,
     feeds: Vec<nv::cameras::model::AudioFeed>,
@@ -576,7 +634,7 @@ pub fn build_tab_with(cameras: Vec<nv::cameras::model::Camera>) -> Rc<CamerasTab
     extras.extend(feeds.iter().filter_map(|f| f.pos().map(|ll| (Extra::Feed { id: f.id.clone(), name: f.name.clone(), service: f.service }, ll))));
     let screen = Rc::new(RefCell::new(MapScreen::new(cameras, 900.0).with_extras(extras)));
     let view = Rc::new(MapView::new(screen.clone()));
-    let notice = gtk::Label::new(Some("No camera sources are connected yet. Radar, aircraft, weather and border waits are live. Add your 511NY key in Settings to see traffic cameras."));
+    let notice = gtk::Label::new(Some("No camera sources are connected yet. Radar, aircraft, weather and border waits are live. Add your 511NY key with the button below to see traffic cameras."));
     notice.add_css_class("lb-small");
     notice.add_css_class("lb-dim");
     notice.add_css_class("lb-tech");
@@ -597,7 +655,15 @@ pub fn build_tab_with(cameras: Vec<nv::cameras::model::Camera>) -> Rc<CamerasTab
     col.append(chyron.widget());
     col.append(&caption);
     col.append(&notice);
-    let keys_btn = gtk::Button::with_label("Add your 511NY key…");
+    let hints = gtk::Label::new(Some("Arrows move  ·  Enter opens  ·  F1 weather  ·  F2 scanner  ·  F3 dashboard  ·  F4 distance list  ·  Esc closes"));
+    hints.add_css_class("lb-small");
+    hints.add_css_class("lb-dim");
+    hints.add_css_class("lb-tech");
+    hints.set_xalign(0.0);
+    hints.set_margin_start(12);
+    col.append(&hints);
+    let has_key = nv::cameras::config::default_path().map(|p| nv::cameras::config::CameraConfig::load(&p).has_511()).unwrap_or(false);
+    let keys_btn = gtk::Button::with_label(if has_key { "Replace your 511NY key…" } else { "Add your 511NY key…" });
     keys_btn.set_halign(gtk::Align::Start);
     keys_btn.set_margin_start(12);
     keys_btn.set_margin_bottom(8);
@@ -605,7 +671,7 @@ pub fn build_tab_with(cameras: Vec<nv::cameras::model::Camera>) -> Rc<CamerasTab
     col.append(&keys_btn);
     // Keys: the same actions as Lean Back; the map takes focus when the tab opens.
     view.widget().set_focusable(true);
-    let tab = Rc::new(CamerasTab { widget: col.upcast(), started: std::cell::Cell::new(false), view: view.clone(), screen, caption, chyron, notice, dash: RefCell::new(None), alerts: Rc::default(), feeds, panel: RefCell::new(None), playing: RefCell::new(None), viewing: RefCell::new(None) });
+    let tab = Rc::new(CamerasTab { widget: col.upcast(), started: std::cell::Cell::new(false), view: view.clone(), screen, caption, chyron, notice, keys_btn: keys_btn.clone(), dash: RefCell::new(None), alerts: Rc::default(), feeds, panel: RefCell::new(None), playing: RefCell::new(None), viewing: RefCell::new(None) });
     let keys = gtk::EventControllerKey::new();
     {
         let tab = Rc::downgrade(&tab);
@@ -631,7 +697,7 @@ fn refresh_caption(screen: &Rc<RefCell<MapScreen>>, caption: &gtk::Label) {
     let text = match (s.focused_camera(), s.focused_extra()) {
         (Some(c), _) => format!("{}  ·  {}", c.name, nv::cameras::map_screen::miles_label(c.pos().unwrap())),
         (None, Some(e)) => match &e.extra {
-            Extra::Border { name, label, .. } => format!("{name} border crossing  ·  wait {label}"),
+            Extra::Border { name, label, .. } => if label == "—" { format!("{name} border crossing  ·  no wait time reported") } else { format!("{name} border crossing  ·  wait {label}") },
             Extra::Feed { name, service, .. } => format!("{name}  ·  {} scanner feed", match service { nv::cameras::model::Service::Police => "police", nv::cameras::model::Service::Fire => "fire", nv::cameras::model::Service::Combined => "police and fire" }),
         },
         _ => String::new(),
@@ -760,6 +826,7 @@ impl CamerasTab {
                 _ => return,
             };
             this.caption.set_text(&msg);
+            this.keys_btn.set_label(if matches!(id, "save") && cfg.has_511() { "Replace your 511NY key…" } else { "Add your 511NY key…" });
         });
         let win = self.widget.root().and_then(|r| r.downcast::<gtk::Window>().ok());
         d.present(win.as_ref());
@@ -949,10 +1016,10 @@ impl CamerasTab {
             refresh_caption(&screen, &caption);
             view.update();
         }));
-        self.chyron.start();
+        self.chyron.start(self.view.status());
         // Alerts for the Dashboard's banner (the chyron has its own copy for the ticker).
         let (tx, rx) = std::sync::mpsc::channel::<Vec<nv::cameras::weather::Alert>>();
-        worker(visibility_flag(self.widget.upcast_ref()), tx, std::time::Duration::from_secs(120), || Some(nv::cameras::live::alerts()));
+        worker(visibility_flag(self.widget.upcast_ref()), tx, std::time::Duration::from_secs(120), Arc::default(), || Some(nv::cameras::live::alerts()));
         let alerts = self.alerts.clone();
         gtk::glib::timeout_add_local(std::time::Duration::from_secs(1), move || {
             while let Ok(a) = rx.try_recv() {
@@ -992,6 +1059,11 @@ impl ChyronBar {
                 cr.select_font_face("IBM Plex Mono", cairo::FontSlant::Normal, cairo::FontWeight::Bold);
                 cr.set_font_size(CHYRON_FONT_PX);
                 let baseline = h as f64 / 2.0 + CHYRON_FONT_PX * 0.35;
+                if ticker.borrow().items().is_empty() {
+                    cr.set_source_rgba(0.9, 0.93, 0.96, 0.55);
+                    cr.move_to(16.0, baseline);
+                    let _ = cr.show_text("Loading news and alerts…");
+                }
                 for p in ticker.borrow().layout(w as f64) {
                     let width = p.text.chars().count() as f64 * CHYRON_CHAR_PX;
                     if p.alert.is_some() {
@@ -1035,31 +1107,39 @@ impl ChyronBar {
 
     /// Fetch alerts (every 2 min) and news (every 12 min, with back-off) off the UI thread and keep the
     /// ticker current. Nothing is fetched while the bar is not on screen.
-    pub fn start(self: &Rc<Self>) {
+    pub fn start(self: &Rc<Self>, status: Rc<RefCell<nv::cameras::status::LayerStatus>>) {
+        use nv::cameras::status::Layer;
         use nv::cameras::{chyron, chyron_feed};
+        use std::sync::atomic::{AtomicU32, Ordering};
         use std::sync::mpsc;
         use std::time::Duration;
         let visible = visibility_flag(self.area.upcast_ref());
         let (atx, arx) = mpsc::channel::<Vec<chyron::Item>>();
-        worker(visible.clone(), atx, Duration::from_secs(chyron_feed::ALERTS_EVERY_SECS), || Some(chyron_feed::fetch_alerts(chrono::Utc::now().timestamp())));
+        worker(visible.clone(), atx, Duration::from_secs(chyron_feed::ALERTS_EVERY_SECS), Arc::default(), || Some(chyron_feed::fetch_alerts(chrono::Utc::now().timestamp())));
+        let news_fails: Arc<AtomicU32> = Arc::default();
         let (ntx, nrx) = mpsc::channel::<Vec<chyron::Item>>();
         let backoff = std::sync::Mutex::new(chyron_feed::Backoff::default());
-        worker(visible, ntx, Duration::from_secs(chyron_feed::NEWS_EVERY_SECS), move || {
+        worker(visible, ntx, Duration::from_secs(chyron_feed::NEWS_EVERY_SECS), news_fails.clone(), move || {
             let now = chrono::Utc::now().timestamp();
-            let (items, _failures) = chyron_feed::fetch_news(&mut backoff.lock().unwrap(), now as u64);
-            Some(items)
+            let (items, failures) = chyron_feed::fetch_news(&mut backoff.lock().unwrap(), now as u64);
+            // Every source failed this round: a failed round. (All backing off is not a failure.)
+            if items.is_empty() && !failures.is_empty() { None } else { Some(items) }
         });
         let this = self.clone();
         let state: RefCell<(Vec<chyron::Item>, Vec<chyron::Item>)> = RefCell::new((vec![], vec![]));
         gtk::glib::timeout_add_local(Duration::from_secs(1), move || {
             let mut changed = false;
+            let t = gtk::glib::monotonic_time() as f64 / 1_000_000.0;
+            status.borrow_mut().set_fails(Layer::News, news_fails.load(Ordering::Relaxed));
             while let Ok(a) = arx.try_recv() {
                 state.borrow_mut().0 = a;
+                status.borrow_mut().ok(Layer::Alerts, t, Some(format!("{}", state.borrow().0.len())));
                 changed = true;
             }
             while let Ok(n) = nrx.try_recv() {
                 // A news round where every source was backing off returns nothing: keep what we have.
                 if !n.is_empty() {
+                    status.borrow_mut().ok(Layer::News, t, Some(format!("{}", n.len())));
                     state.borrow_mut().1 = n;
                 }
                 changed = true;

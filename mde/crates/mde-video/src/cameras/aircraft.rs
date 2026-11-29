@@ -183,8 +183,9 @@ pub fn urls(center: LatLon, radius_nm: u32) -> [String; 2] {
 }
 
 /// Fetch aircraft around Buffalo (50 mi is about 43 nautical miles; ask for 45 and filter). Tries adsb.fi
-/// then adsb.lol. Empty on failure: the map just shows no planes.
-pub fn fetch() -> Vec<Aircraft> {
+/// then adsb.lol. `None` when neither answered (so the status line can say so); `Some(empty)` is a
+/// genuinely quiet sky.
+pub fn fetch() -> Option<Vec<Aircraft>> {
     use std::io::Read;
     for url in urls(super::geo::BUFFALO, 45) {
         let Ok(resp) = ureq::get(&url).set("User-Agent", "neighbourhood-video aircraft overlay").timeout(std::time::Duration::from_secs(10)).call() else { continue };
@@ -194,10 +195,10 @@ pub fn fetch() -> Vec<Aircraft> {
         }
         let list = in_area(parse(&body));
         if !list.is_empty() || body.contains("\"ac\"") || body.contains("\"aircraft\"") {
-            return list;
+            return Some(list);
         }
     }
-    vec![]
+    None
 }
 
 #[cfg(test)]
@@ -303,7 +304,7 @@ mod tests {
     #[test]
     #[ignore]
     fn live_aircraft_over_wny() {
-        let a = fetch();
+        let a = fetch().expect("a feed answered");
         println!("{} aircraft within 50 miles of Buffalo", a.len());
         for p in a.iter().take(8) {
             println!("  {}", caption(p));
