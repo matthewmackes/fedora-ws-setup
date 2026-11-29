@@ -27,6 +27,7 @@ use nv::cameras::alerts::{self as alertpipe, Event as AlertEvent, Round, Takeove
 use nv::cameras::keycard::{self, Fader, HintState};
 use nv::cameras::border::Crossing;
 use nv::cameras::cards::{self, Focus};
+use nv::cameras::console::{self, Console};
 use nv::cameras::chyron::Item as NewsItem;
 use nv::cameras::model::Camera;
 use nv::cameras::motion::{Ease, Tween};
@@ -90,6 +91,9 @@ struct State {
     /// The layers as last baked, with the view they were baked for: while the view moves they are drawn
     /// transformed (cheap and smooth) instead of being rebuilt every frame.
     last_baked: Option<(f64, (f64, f64), (Layer, Layer, Layer))>,
+    /// The fullscreen console (F3 / Yellow / Menu), and who to tell when it goes up or down.
+    console: Console,
+    on_console: Option<Rc<dyn Fn(bool)>>,
     /// The alert takeover (one per alert, Severe and above) and whether it chimes.
     takeover: Takeover,
     /// The tour, what it plans from, the planes it may pick, and the card on screen.
@@ -161,6 +165,8 @@ impl Default for State {
             pan: (Tween::at_rest(0.0), Tween::at_rest(0.0)),
             pan_now: (0.0, 0.0),
             last_baked: None,
+            console: Console::new(),
+            on_console: None,
             takeover: Takeover::new(nv::cameras::weather::Severity::Severe, true),
             tour: Tour::new(),
             tour_data: TourData::default(),
@@ -222,6 +228,8 @@ mod imp {
         pub(super) ticking: Cell<bool>,
         /// Show every animation at its rest state (the radar on its latest frame).
         pub(super) frozen: Cell<bool>,
+        /// The screen-idle inhibit held while the fullscreen console is up (0 = none).
+        pub(super) inhibit: Cell<u32>,
     }
 
     #[glib::object_subclass]
@@ -244,54 +252,7 @@ mod imp {
             let weak = obj.downgrade();
             keys.connect_key_pressed(move |_, key, _, _| {
                 let Some(canvas) = weak.upgrade() else { return glib::Propagation::Proceed };
-                {
-                    let mut st = canvas.imp().state.borrow_mut();
-                    st.ticker.pause(now_ms());
-                    st.fader.touch(now_ms());
-                    st.tour.input(now_ms());
-                    st.card = None;
-                }
-                if key == gdk::Key::space {
-                    canvas.tour_toggle();
-                    return glib::Propagation::Stop;
-                }
-                canvas.ensure_tick();
-                // The bottom sheet gets its keys first: M, the function keys (the colour keys), and every
-                // navigation key while it is open.
-                let sheet_key = match key {
-                    gdk::Key::m | gdk::Key::M => Some(sheet::Key::Menu),
-                    gdk::Key::F1 => Some(sheet::Key::Red),
-                    gdk::Key::F2 => Some(sheet::Key::Green),
-                    gdk::Key::F4 => Some(sheet::Key::Blue),
-                    gdk::Key::Left => Some(sheet::Key::Left),
-                    gdk::Key::Right => Some(sheet::Key::Right),
-                    gdk::Key::Up => Some(sheet::Key::Up),
-                    gdk::Key::Down => Some(sheet::Key::Down),
-                    gdk::Key::Return | gdk::Key::KP_Enter => Some(sheet::Key::Ok),
-                    gdk::Key::Escape | gdk::Key::BackSpace => Some(sheet::Key::Back),
-                    _ => None,
-                };
-                if let Some(k) = sheet_key {
-                    if canvas.sheet_key(k) {
-                        return glib::Propagation::Stop;
-                    }
-                }
-                match key {
-                    gdk::Key::i | gdk::Key::I => {
-                        canvas.open_story();
-                    }
-                    gdk::Key::plus | gdk::Key::equal | gdk::Key::KP_Add => canvas.zoom_step(true),
-                    gdk::Key::minus | gdk::Key::underscore | gdk::Key::KP_Subtract => canvas.zoom_step(false),
-                    gdk::Key::z | gdk::Key::Z => canvas.zoom_cycle(),
-                    gdk::Key::Up => canvas.pin_move(Dir::Up),
-                    gdk::Key::Down => canvas.pin_move(Dir::Down),
-                    gdk::Key::Left => canvas.pin_move(Dir::Left),
-                    gdk::Key::Right => canvas.pin_move(Dir::Right),
-                    gdk::Key::Return | gdk::Key::KP_Enter => canvas.pin_activate(),
-                    gdk::Key::Escape if canvas.pin_back() => {}
-                    _ => return glib::Propagation::Proceed,
-                }
-                glib::Propagation::Stop
+                canvas.handle_key(key)
             });
             obj.add_controller(keys);
             // The wheel: one flick is one step.
@@ -663,6 +624,177 @@ impl Canvas {
         self.after_zoom_change(saved);
     }
 
+    /// One key press, as the keyboard controller and the demo's scripted keys both deliver it: the fullscreen
+    /// console first, then the sheet, then the map. `Stop` means it was used.
+    pub fn handle_key(&self, key: gdk::Key) -> glib::Propagation {
+        let canvas = self;
+        // In the fullscreen console only the tour controls stay; any other key leaves and is consumed.
+        let ckey = match key {
+            gdk::Key::space | gdk::Key::AudioPlay | gdk::Key::AudioPause => console::Key::PlayPause,
+            gdk::Key::Right | gdk::Key::AudioNext => console::Key::Skip,
+            _ => console::Key::Other,
+        };
+        if canvas.console_key(ckey) {
+            return glib::Propagation::Stop;
+        }
+        if key == gdk::Key::F3 {
+            canvas.console_toggle();
+            return glib::Propagation::Stop;
+        }
+        {
+            let mut st = canvas.imp().state.borrow_mut();
+            st.ticker.pause(now_ms());
+            st.fader.touch(now_ms());
+            st.tour.input(now_ms());
+            st.card = None;
+        }
+        if key == gdk::Key::space {
+            canvas.tour_toggle();
+            return glib::Propagation::Stop;
+        }
+        canvas.ensure_tick();
+        // The bottom sheet gets its keys first: M, the function keys (the colour keys), and every
+        // navigation key while it is open.
+        let sheet_key = match key {
+            gdk::Key::m | gdk::Key::M => Some(sheet::Key::Menu),
+            gdk::Key::F1 => Some(sheet::Key::Red),
+            gdk::Key::F2 => Some(sheet::Key::Green),
+            gdk::Key::F4 => Some(sheet::Key::Blue),
+            gdk::Key::Left => Some(sheet::Key::Left),
+            gdk::Key::Right => Some(sheet::Key::Right),
+            gdk::Key::Up => Some(sheet::Key::Up),
+            gdk::Key::Down => Some(sheet::Key::Down),
+            gdk::Key::Return | gdk::Key::KP_Enter => Some(sheet::Key::Ok),
+            gdk::Key::Escape | gdk::Key::BackSpace => Some(sheet::Key::Back),
+            _ => None,
+        };
+        if let Some(k) = sheet_key {
+            if canvas.sheet_key(k) {
+                return glib::Propagation::Stop;
+            }
+        }
+        match key {
+            gdk::Key::i | gdk::Key::I => {
+                canvas.open_story();
+            }
+            gdk::Key::plus | gdk::Key::equal | gdk::Key::KP_Add => canvas.zoom_step(true),
+            gdk::Key::minus | gdk::Key::underscore | gdk::Key::KP_Subtract => canvas.zoom_step(false),
+            gdk::Key::z | gdk::Key::Z => canvas.zoom_cycle(),
+            gdk::Key::Up => canvas.pin_move(Dir::Up),
+            gdk::Key::Down => canvas.pin_move(Dir::Down),
+            gdk::Key::Left => canvas.pin_move(Dir::Left),
+            gdk::Key::Right => canvas.pin_move(Dir::Right),
+            gdk::Key::Return | gdk::Key::KP_Enter => canvas.pin_activate(),
+            gdk::Key::Escape if canvas.pin_back() => {}
+            _ => return glib::Propagation::Proceed,
+        }
+        glib::Propagation::Stop
+    }
+
+    // ---- fullscreen console ----------------------------------------------------------------
+
+    /// Told when the console goes up (true) or down (false), after the window has been changed.
+    pub fn connect_console(&self, f: impl Fn(bool) + 'static) {
+        self.imp().state.borrow_mut().on_console = Some(Rc::new(f));
+    }
+
+    pub fn is_console(&self) -> bool {
+        self.imp().state.borrow().console.is_on()
+    }
+
+    /// F3 / Yellow / the Menu tile: up if down, down if up.
+    pub fn console_toggle(&self) {
+        if self.is_console() {
+            self.leave_console();
+        } else {
+            self.enter_console();
+        }
+    }
+
+    fn enter_console(&self) {
+        if self.imp().state.borrow().sheet.is_open() {
+            self.sheet_key(sheet::Key::Back);
+        }
+        {
+            let mut st = self.imp().state.borrow_mut();
+            let off = st.tour.is_off();
+            if st.console.enter(off).force_tour_on {
+                st.tour.start(now_ms());
+                st.tour_on = true;
+            }
+        }
+        self.apply_console_window(true);
+        self.ensure_tick();
+        self.queue_draw();
+    }
+
+    fn leave_console(&self) {
+        {
+            let mut st = self.imp().state.borrow_mut();
+            if st.console.leave().restore_tour_off {
+                st.tour.stop(now_ms());
+                st.tour_on = false;
+                st.card = None;
+            }
+        }
+        self.apply_console_window(false);
+        self.queue_draw();
+    }
+
+    /// A key while the console may be up. True when the console took it (the key is then not the map's).
+    fn console_key(&self, k: console::Key) -> bool {
+        let outcome = self.imp().state.borrow().console.key(k);
+        match outcome {
+            console::Outcome::NotOn => false,
+            console::Outcome::TourToggle => {
+                self.tour_toggle();
+                true
+            }
+            console::Outcome::TourSkip => {
+                self.imp().state.borrow_mut().tour_skip(now_ms());
+                self.ensure_tick();
+                self.queue_draw();
+                true
+            }
+            console::Outcome::Leave => {
+                self.leave_console();
+                true
+            }
+        }
+    }
+
+    /// Fullscreen, no pointer and a kept-awake screen while up; all of it undone on the way down.
+    fn apply_console_window(&self, on: bool) {
+        let win = self.root().and_then(|r| r.downcast::<gtk::Window>().ok());
+        let app = gtk::gio::Application::default().and_then(|a| a.downcast::<gtk::Application>().ok());
+        if on {
+            if self.imp().inhibit.get() == 0 {
+                if let (Some(app), Some(win)) = (&app, &win) {
+                    self.imp().inhibit.set(app.inhibit(Some(win), gtk::ApplicationInhibitFlags::IDLE, Some("WNY Now fullscreen console")));
+                }
+            }
+            self.set_cursor_from_name(Some("none"));
+            if let Some(win) = &win {
+                win.fullscreen();
+            }
+        } else {
+            self.set_cursor(None);
+            let cookie = self.imp().inhibit.replace(0);
+            if cookie != 0 {
+                if let Some(app) = &app {
+                    app.uninhibit(cookie);
+                }
+            }
+            if let Some(win) = &win {
+                win.unfullscreen();
+            }
+        }
+        let cb = self.imp().state.borrow().on_console.clone();
+        if let Some(cb) = cb {
+            cb(on);
+        }
+    }
+
     // ---- alert pipeline -------------------------------------------------------------------
 
     /// A fetched alert round (see `cameras::alerts`): shades the map, feeds the tour and the cards, and announces each
@@ -840,7 +972,8 @@ impl Canvas {
                     self.set_ticker_visible(on);
                 }
                 Action::TourToggle => self.tour_toggle(),
-                Action::Fullscreen | Action::OpenTab(_) => {}
+                Action::Fullscreen => self.console_toggle(),
+                Action::OpenTab(_) => {}
             }
         }
         if let Some((tab, r, Some(cb))) = row {
@@ -1914,6 +2047,21 @@ impl State {
                 let stop = p.stop.clone();
                 self.show_stop(&stop, now, theme::DUR_FLY);
             }
+        }
+    }
+
+    /// On to the next stop now (Right in the console).
+    fn tour_skip(&mut self, now: u64) {
+        let data = std::mem::take(&mut self.tour_data);
+        let aircraft = std::mem::take(&mut self.tour_aircraft);
+        let cameras: Vec<String> = self.pins.iter().filter(|p| matches!(p.kind, Kind::Camera(_)) && p.live).map(|p| p.id.clone()).collect();
+        let inputs = TourInputs { alerts: &data.alerts, aircraft: &aircraft, crossings: &data.crossings, headlines: data.headlines.len(), cameras: &cameras, radar: self.radar.is_some(), have_weather: data.conditions.is_some() };
+        self.tour.skip(now, &inputs);
+        self.tour_data = data;
+        self.tour_aircraft = aircraft;
+        if let Some((p, _)) = self.tour.current(now) {
+            let stop = p.stop.clone();
+            self.show_stop(&stop, now, theme::DUR_FLY);
         }
     }
 

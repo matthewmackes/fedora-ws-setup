@@ -563,56 +563,35 @@ pub fn demo_wnynow() -> glib::ExitCode {
         }
         // The demo never touches the real config; it reports what would be saved.
         canvas.connect_zoom_changed(|step| println!("zoom saved: {step}"));
+        canvas.connect_console(|on| println!("console: {}", if on { "up" } else { "down" }));
         canvas.set_focusable(true);
         canvas.grab_focus();
         for (ms, action) in demo.script.clone() {
             let canvas = canvas.clone();
             let fixture_for_script = fixture.clone();
             glib::timeout_add_local_once(std::time::Duration::from_millis(ms as u64), move || match action.as_str() {
-                "in" => canvas.zoom_step(true),
-                "out" => canvas.zoom_step(false),
                 "cycle" => canvas.zoom_cycle(),
-                "menu" => {
-                    canvas.sheet_key(nv::cameras::sheet::Key::Menu);
-                }
-                "f1" | "red" => {
-                    canvas.sheet_key(nv::cameras::sheet::Key::Red);
-                }
-                "f2" | "green" => {
-                    canvas.sheet_key(nv::cameras::sheet::Key::Green);
-                }
-                "f4" | "blue" => {
-                    canvas.sheet_key(nv::cameras::sheet::Key::Blue);
-                }
-                "up" => {
-                    if !canvas.sheet_key(nv::cameras::sheet::Key::Up) {
-                        canvas.pin_move(nv::cameras::pins::Dir::Up);
-                    }
-                }
-                "down" => {
-                    if !canvas.sheet_key(nv::cameras::sheet::Key::Down) {
-                        canvas.pin_move(nv::cameras::pins::Dir::Down);
-                    }
-                }
-                "left" => {
-                    if !canvas.sheet_key(nv::cameras::sheet::Key::Left) {
-                        canvas.pin_move(nv::cameras::pins::Dir::Left);
-                    }
-                }
-                "right" => {
-                    if !canvas.sheet_key(nv::cameras::sheet::Key::Right) {
-                        canvas.pin_move(nv::cameras::pins::Dir::Right);
-                    }
-                }
-                "ok" => {
-                    if !canvas.sheet_key(nv::cameras::sheet::Key::Ok) {
-                        canvas.pin_activate();
-                    }
-                }
-                "back" => {
-                    if !canvas.sheet_key(nv::cameras::sheet::Key::Back) {
-                        canvas.pin_back();
-                    }
+                // Keys go through the same handler as the keyboard, so a scripted key behaves exactly like a real one
+                // (the fullscreen console eats every key but its tour controls, and so on).
+                "in" | "out" | "up" | "down" | "left" | "right" | "ok" | "back" | "menu" | "f1" | "red" | "f2" | "green" | "f3" | "yellow" | "console" | "f4" | "blue" | "space" | "tour" => {
+                    use gtk::gdk::Key as K;
+                    let key = match action.as_str() {
+                        "in" => K::plus,
+                        "out" => K::minus,
+                        "up" => K::Up,
+                        "down" => K::Down,
+                        "left" => K::Left,
+                        "right" => K::Right,
+                        "ok" => K::Return,
+                        "back" => K::Escape,
+                        "menu" => K::m,
+                        "f1" | "red" => K::F1,
+                        "f2" | "green" => K::F2,
+                        "f3" | "yellow" | "console" => K::F3,
+                        "f4" | "blue" => K::F4,
+                        _ => K::space,
+                    };
+                    canvas.handle_key(key);
                 }
                 a if a.starts_with("focus:") => canvas.focus_pin(&a["focus:".len()..]),
                 a if a.starts_with("stop:") => {
@@ -620,10 +599,9 @@ pub fn demo_wnynow() -> glib::ExitCode {
                         canvas.show_stop(&stop, false);
                     }
                 }
-                "tour" => canvas.tour_toggle(),
                 "wheel-up" => canvas.zoom_wheel(-1.0),
                 "wheel-down" => canvas.zoom_wheel(1.0),
-                other => eprintln!("--script: unknown action {other:?} (this build knows: tour, stop:<intro|weather|aircraft|bridges|alert|lake|headline|camera|overview>, in, out, cycle, wheel-up, wheel-down, up, down, left, right, ok, back, menu, f1/red, f2/green, f4/blue, focus:<pin id>)"),
+                other => eprintln!("--script: unknown action {other:?} (this build knows: tour, f3/yellow/console, stop:<intro|weather|aircraft|bridges|alert|lake|headline|camera|overview>, in, out, cycle, wheel-up, wheel-down, up, down, left, right, ok, back, menu, f1/red, f2/green, f4/blue, focus:<pin id>)"),
             });
         }
         canvas.set_show_perf(demo.perf);
@@ -778,6 +756,10 @@ pub fn demo_wnynow() -> glib::ExitCode {
                 Some(D::CardLakeEffect) => demo_stop("lake", &fixture),
                 _ => None,
             };
+            if demo.state == Some(D::Fullscreen) {
+                let canvas = canvas.clone();
+                glib::timeout_add_local_once(std::time::Duration::from_millis(500), move || canvas.console_toggle());
+            }
             if demo.state == Some(D::Takeover) {
                 // The first round is what is "already in force" (silent); the second brings the alerts as new.
                 let canvas = canvas.clone();

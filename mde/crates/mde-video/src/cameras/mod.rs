@@ -13,6 +13,7 @@ pub mod alert_areas;
 pub mod alerts;
 pub mod cards;
 pub mod chyron;
+pub mod console;
 pub mod chyron_feed;
 pub mod config;
 pub mod dashboard;

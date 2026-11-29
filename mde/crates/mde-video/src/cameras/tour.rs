@@ -226,6 +226,31 @@ impl Tour {
         };
     }
 
+    /// Make the tour run now, from whatever it was doing: an off tour carries on where it was, a paused one begins
+    /// a fresh stop. (The fullscreen console forces the tour on this way.)
+    pub fn start(&mut self, now_ms: u64) {
+        match self.mode {
+            Mode::Touring => {}
+            Mode::Off => {
+                self.started_ms = now_ms.saturating_sub(self.held_ms);
+                self.mode = Mode::Touring;
+            }
+            Mode::Paused { .. } => {
+                self.held_ms = 0;
+                self.started_ms = now_ms;
+                self.mode = Mode::Touring;
+            }
+        }
+    }
+
+    /// Switch the tour off, keeping its place (the opposite of the Off case of `start`).
+    pub fn stop(&mut self, now_ms: u64) {
+        if self.mode != Mode::Off {
+            self.held_ms = self.elapsed(now_ms);
+            self.mode = Mode::Off;
+        }
+    }
+
     /// Any key or pointer input: pauses a running tour (an off tour stays off) and restarts the quiet timer
     /// of a paused one.
     pub fn input(&mut self, now_ms: u64) {
@@ -520,6 +545,31 @@ mod tests {
         assert!(t.is_touring());
         let (_, prog) = t.current(20_000).unwrap();
         assert!((prog - 2_000.0 / INTRO_MS as f64).abs() < 1e-9, "it carries on from where it was: {prog}");
+    }
+
+    #[test]
+    fn start_runs_an_off_tour_from_where_it_was_and_a_paused_one_from_a_fresh_stop_and_stop_keeps_the_place() {
+        let f = build(Scenario::Calm);
+        let c = cams();
+        let i = inputs(&f, &c);
+        let mut t = Tour::new();
+        t.tick(0, &i);
+        t.stop(3_000);
+        assert!(t.is_off());
+        t.start(50_000);
+        assert!(t.is_touring());
+        assert!((t.current(50_000).unwrap().1 - 3_000.0 / INTRO_MS as f64).abs() < 1e-9, "carries on from 3 s in");
+        // Paused by input: starts a fresh stop.
+        t.input(51_000);
+        t.start(52_000);
+        assert!(t.is_touring());
+        assert_eq!(t.current(52_000).unwrap().1, 0.0);
+        // Already running: nothing changes. Stopping twice is harmless.
+        t.start(53_000);
+        assert!((t.current(53_000).unwrap().1 - 1_000.0 / INTRO_MS as f64).abs() < 1e-9);
+        t.stop(54_000);
+        t.stop(90_000);
+        assert!((t.current(99_000).unwrap().1 - 2_000.0 / INTRO_MS as f64).abs() < 1e-9, "the second stop did not move the place");
     }
 
     #[test]
