@@ -83,6 +83,15 @@ impl Tween {
     }
 }
 
+/// The slow ring that breathes out from a live marker: every `BREATH` ms it grows from the marker's
+/// edge to `1 + GROW` times its size while fading out. Returns (scale, opacity).
+pub fn breath(now_ms: u64, period_ms: u64) -> (f64, f64) {
+    const GROW: f64 = 0.9;
+    const PEAK: f64 = 0.5;
+    let p = (now_ms % period_ms.max(1)) as f64 / period_ms.max(1) as f64;
+    (1.0 + GROW * ease_out_cubic(p), PEAK * (1.0 - p).powf(1.6))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -104,6 +113,23 @@ mod tests {
         assert!((ease_in_out_cubic(0.5) - 0.5).abs() < 1e-12, "symmetric about the middle");
         assert!(ease_out_cubic(0.5) > 0.8, "an entrance is mostly done by half time");
         assert!(ease_in_out_cubic(0.25) < 0.1, "a move starts gently");
+    }
+
+    #[test]
+    fn the_breathing_ring_grows_and_fades_each_period_and_starts_over() {
+        let (s0, a0) = breath(0, 3000);
+        assert_eq!(s0, 1.0, "starts at the marker's own size");
+        assert!(a0 > 0.4, "and is at its brightest");
+        let (s1, a1) = breath(1500, 3000);
+        assert!(s1 > s0 && a1 < a0, "grows and fades: {s1} {a1}");
+        let (s2, a2) = breath(2990, 3000);
+        assert!(s2 > s1 && a2 < 0.01, "nearly gone at the end: {a2}");
+        assert_eq!(breath(3000, 3000), breath(0, 3000), "the next breath is the same");
+        for t in (0..9000).step_by(97) {
+            let (s, a) = breath(t, 3000);
+            assert!((1.0..=1.9 + 1e-9).contains(&s) && (0.0..=0.5).contains(&a));
+        }
+        assert!(breath(5, 0).0.is_finite(), "a zero period does not divide by zero");
     }
 
     #[test]

@@ -28,6 +28,7 @@ pub mod mapdata;
 pub mod model;
 pub mod motion;
 pub mod perf;
+pub mod pins;
 pub mod placer;
 pub mod radar;
 pub mod radar_palette;

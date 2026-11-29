@@ -571,9 +571,18 @@ pub fn demo_wnynow() -> glib::ExitCode {
                 "in" => canvas.zoom_step(true),
                 "out" => canvas.zoom_step(false),
                 "cycle" => canvas.zoom_cycle(),
+                "up" => canvas.pin_move(nv::cameras::pins::Dir::Up),
+                "down" => canvas.pin_move(nv::cameras::pins::Dir::Down),
+                "left" => canvas.pin_move(nv::cameras::pins::Dir::Left),
+                "right" => canvas.pin_move(nv::cameras::pins::Dir::Right),
+                "ok" => canvas.pin_activate(),
+                "back" => {
+                    canvas.pin_back();
+                }
+                a if a.starts_with("focus:") => canvas.focus_pin(&a["focus:".len()..]),
                 "wheel-up" => canvas.zoom_wheel(-1.0),
                 "wheel-down" => canvas.zoom_wheel(1.0),
-                other => eprintln!("--script: unknown action {other:?} (this build knows: in, out, cycle, wheel-up, wheel-down)"),
+                other => eprintln!("--script: unknown action {other:?} (this build knows: in, out, cycle, wheel-up, wheel-down, up, down, left, right, ok, back, focus:<pin id>)"),
             });
         }
         canvas.set_show_perf(demo.perf);
@@ -581,6 +590,8 @@ pub fn demo_wnynow() -> glib::ExitCode {
             Some(st) => format!("{} / {}{}", demo.scenario.name(), st.name(), if demo.freeze { " / frozen" } else { "" }),
             None => format!("{}{}", demo.scenario.name(), if demo.freeze { " / frozen" } else { "" }),
         });
+        canvas.set_pins(nv::cameras::pins::from_fixture(&fixture));
+        canvas.connect_pin_activated(|p| println!("activated: {} ({})", p.name, p.id));
         canvas.set_frozen(demo.freeze);
         canvas.set_continuous(!demo.freeze);
         // Radar: the scenario's offline loop, or (with --live-radar) the real last hour from NOAA.

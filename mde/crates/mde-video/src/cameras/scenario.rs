@@ -346,7 +346,7 @@ fn base(scenario: Scenario, now: i64) -> Fixture {
         stale_layers: vec![],
         down_layers: vec![],
         // A weak patch of light rain far to the north-east.
-        radar_cells: vec![(0.78, 0.25, 0.20, 24.0)],
+        radar_cells: vec![(0.78, 0.25, 0.20, 17.0)],
         radar_drift: 0.004,
     }
 }

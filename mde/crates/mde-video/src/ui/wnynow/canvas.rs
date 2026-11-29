@@ -11,11 +11,13 @@ use super::{icons, rgba};
 use gtk4 as gtk;
 use gtk::subclass::prelude::*;
 use gtk::{gdk, glib, graphene, gsk, prelude::*};
+use nv::cameras::motion;
 use nv::cameras::perf::FrameMeter;
+use nv::cameras::pins::{self, Cluster, Dir, Kind, Pin};
 use nv::cameras::radar::{self, LoopClock};
 use nv::cameras::geo::LatLon;
 use nv::cameras::highways;
-use nv::cameras::labels::LABEL_PAD;
+use nv::cameras::labels::{Rect, LABEL_PAD};
 use nv::cameras::lucide::Spec;
 use nv::cameras::placer::{self, Class};
 use nv::cameras::towns;
@@ -42,6 +44,8 @@ struct StaticKey {
     /// Tint quantised to 1/50 so a slow dusk ease does not rebuild every frame.
     night_q: u32,
     generation: u32,
+    /// Which set of pins the labels were placed around.
+    pins_generation: u32,
 }
 
 struct State {
@@ -52,6 +56,17 @@ struct State {
     cache: StaticCache<StaticKey, (gsk::RenderNode, gsk::RenderNode)>,
     /// The radar loop, drawn between the two static nodes.
     radar: Option<RadarLayer>,
+    /// Everything pinned on the map, and the clusters it forms at this zoom.
+    pins: Vec<Pin>,
+    pins_generation: u32,
+    clusters: StaticCache<(i32, i32, u64, u32), Vec<Cluster>>,
+    /// The clusters of the last frame, for the keys that run between frames.
+    clusters_last: Vec<Cluster>,
+    /// The focused pin (the seed of its cluster) and, once OK is pressed on a cluster, which fanned-out
+    /// member is selected.
+    focus: Option<String>,
+    member: Option<usize>,
+    on_pin: Option<Rc<dyn Fn(&Pin)>>,
     /// The labels layer (towns, shields, ring distances): placed and drawn once per key.
     label_cache: StaticCache<StaticKey, gsk::RenderNode>,
     measure: Option<CachedMeasure<PangoMeasure>>,
@@ -72,6 +87,13 @@ impl Default for State {
             tint: Tint { night: 0.0 },
             cache: StaticCache::new(),
             radar: None,
+            pins: Vec::new(),
+            pins_generation: 0,
+            clusters: StaticCache::new(),
+            clusters_last: Vec::new(),
+            focus: None,
+            member: None,
+            on_pin: None,
             label_cache: StaticCache::new(),
             measure: None,
             meter: FrameMeter::new(),
@@ -127,6 +149,12 @@ mod imp {
                     gdk::Key::plus | gdk::Key::equal | gdk::Key::KP_Add => canvas.zoom_step(true),
                     gdk::Key::minus | gdk::Key::underscore | gdk::Key::KP_Subtract => canvas.zoom_step(false),
                     gdk::Key::z | gdk::Key::Z => canvas.zoom_cycle(),
+                    gdk::Key::Up => canvas.pin_move(Dir::Up),
+                    gdk::Key::Down => canvas.pin_move(Dir::Down),
+                    gdk::Key::Left => canvas.pin_move(Dir::Left),
+                    gdk::Key::Right => canvas.pin_move(Dir::Right),
+                    gdk::Key::Return | gdk::Key::KP_Enter => canvas.pin_activate(),
+                    gdk::Key::Escape if canvas.pin_back() => {}
                     _ => return glib::Propagation::Proceed,
                 }
                 glib::Propagation::Stop
@@ -155,7 +183,7 @@ mod imp {
             let ty = Type::for_output(h);
             let mut st = self.state.borrow_mut();
             let scope = Scope::new(w as f64, h as f64, st.miles);
-            let key = StaticKey { w, h, miles_bits: st.miles.to_bits(), night_q: (st.tint.night * 50.0).round() as u32, generation: st.generation };
+            let key = StaticKey { w, h, miles_bits: st.miles.to_bits(), night_q: (st.tint.night * 50.0).round() as u32, generation: st.generation, pins_generation: 0 };
             let tint = st.tint;
             let ctx = obj.pango_context();
             let node = st.cache.get_or_build(key, || build_static(&scope, ty, tint, &ctx)).clone();
@@ -165,10 +193,28 @@ mod imp {
                 radar.draw(snapshot, &scope, now);
             }
             snapshot.append_node(&node.1);
+            // Pins: clustered at this zoom, drawn over the scope furniture and under the labels.
+            let pin_key = (w, h, st.miles.to_bits(), st.pins_generation);
+            let tile_px = ty.px(nv::cameras::theme::PIN_CAMERA);
+            let clusters = {
+                let pins_ref = std::mem::take(&mut st.pins);
+                let c = st.clusters.get_or_build(pin_key, || pins::cluster(&pins_ref, &scope, tile_px * 1.1, tile_px)).clone();
+                st.pins = pins_ref;
+                c
+            };
+            st.clusters_last = clusters.clone();
+            let focus_cluster = resolve_focus(&clusters, &st.pins, st.focus.as_deref());
+            let pin_ctx = obj.pango_context();
+            let pin_measure = st.measure.take().unwrap_or_else(|| CachedMeasure::new(PangoMeasure { ctx: pin_ctx.clone(), face: text::MAP }));
+            let anim_now = if self.frozen.get() { 0 } else { now_ms() };
+            draw_pins(snapshot, &pin_ctx, &pin_measure, &scope, ty, st.tint, &st.pins, &clusters, focus_cluster, st.member, anim_now);
+            st.measure = Some(pin_measure);
             // Labels: towns, road shields and ring distances, all placed by the one placer.
             let measure = st.measure.take().unwrap_or_else(|| CachedMeasure::new(PangoMeasure { ctx: ctx.clone(), face: text::MAP }));
-            let lkey = StaticKey { w, h, miles_bits: st.miles.to_bits(), night_q: (st.tint.night * 50.0).round() as u32, generation: st.generation };
-            let labels = st.label_cache.get_or_build(lkey, || build_labels(&scope, ty, tint, &ctx, &measure)).clone();
+            let lkey = StaticKey { w, h, miles_bits: st.miles.to_bits(), night_q: (st.tint.night * 50.0).round() as u32, generation: st.generation, pins_generation: st.pins_generation };
+            // The pin tiles are reserved, so no town or shield label lands on a pin.
+            let reserved: Vec<Rect> = st.clusters_last.iter().map(|c| Rect { x: c.x - tile_px / 2.0, y: c.y - tile_px / 2.0, w: tile_px, h: tile_px }).collect();
+            let labels = st.label_cache.get_or_build(lkey, || build_labels(&scope, ty, tint, &ctx, &measure, &reserved)).clone();
             st.measure = Some(measure);
             snapshot.append_node(&labels);
             // Dynamic layers go here as their items land (radar, trails, sweep, pins, aircraft, labels).
@@ -304,6 +350,129 @@ impl Canvas {
     pub fn zoom_wheel(&self, dy: f64) {
         let saved = self.imp().state.borrow_mut().zoom.wheel(dy, now_ms());
         self.after_zoom_change(saved);
+    }
+
+    // ---- pins ----------------------------------------------------------------------------
+
+    /// Replace the pins on the map (cameras, bridges, feeds, Home, notable conditions).
+    pub fn set_pins(&self, pins: Vec<Pin>) {
+        {
+            let mut st = self.imp().state.borrow_mut();
+            st.pins = pins;
+            st.pins_generation = st.pins_generation.wrapping_add(1);
+            if st.focus.as_ref().is_some_and(|id| !st.pins.iter().any(|p| &p.id == id)) {
+                st.focus = None;
+                st.member = None;
+            }
+        }
+        self.queue_draw();
+    }
+
+    /// Called with the pin when OK is pressed on it.
+    pub fn connect_pin_activated(&self, f: impl Fn(&Pin) + 'static) {
+        self.imp().state.borrow_mut().on_pin = Some(Rc::new(f));
+    }
+
+    /// The pin the cursor is on (the selected member while a cluster is fanned out).
+    pub fn focused_pin(&self) -> Option<Pin> {
+        let st = self.imp().state.borrow();
+        let clusters = st.clusters_snapshot();
+        let ci = resolve_focus(&clusters, &st.pins, st.focus.as_deref())?;
+        let c = &clusters[ci];
+        let idx = st.member.map(|m| c.members[m % c.members.len()]).unwrap_or(c.members[0]);
+        st.pins.get(idx).cloned()
+    }
+
+    /// Put the cursor on a pin by id (the tour, the menu's distance list).
+    pub fn focus_pin(&self, id: &str) {
+        {
+            let mut st = self.imp().state.borrow_mut();
+            if st.pins.iter().any(|p| p.id == id) {
+                st.focus = Some(id.to_string());
+                st.member = None;
+            }
+        }
+        self.queue_draw();
+    }
+
+    /// Arrow keys: move the cursor to the nearest pin that way; inside a fanned-out cluster, step round it.
+    pub fn pin_move(&self, dir: Dir) {
+        {
+            let mut st = self.imp().state.borrow_mut();
+            let clusters = st.clusters_snapshot();
+            if clusters.is_empty() {
+                return;
+            }
+            let cur = resolve_focus(&clusters, &st.pins, st.focus.as_deref());
+            match (cur, st.member) {
+                (Some(ci), Some(m)) => {
+                    let n = clusters[ci].members.len();
+                    let next = if matches!(dir, Dir::Left | Dir::Up) { (m + n - 1) % n } else { (m + 1) % n };
+                    st.member = Some(next);
+                }
+                (Some(ci), None) => {
+                    let pts: Vec<(f64, f64)> = clusters.iter().map(|c| (c.x, c.y)).collect();
+                    if let Some(j) = pins::nav(&pts, ci, dir) {
+                        st.focus = Some(st.pins[clusters[j].members[0]].id.clone());
+                    }
+                }
+                (None, _) => {
+                    // The first press lands on the most important pin nearest the centre.
+                    let (cx, cy) = (self.width() as f64 / 2.0, self.height() as f64 / 2.0);
+                    let best = clusters.iter().enumerate().min_by(|a, b| {
+                        let da = (a.1.x - cx).hypot(a.1.y - cy) - st.pins[a.1.members[0]].kind.priority() as f64 * 40.0;
+                        let db = (b.1.x - cx).hypot(b.1.y - cy) - st.pins[b.1.members[0]].kind.priority() as f64 * 40.0;
+                        da.partial_cmp(&db).unwrap_or(std::cmp::Ordering::Equal)
+                    });
+                    if let Some((j, _)) = best {
+                        st.focus = Some(st.pins[clusters[j].members[0]].id.clone());
+                    }
+                }
+            }
+        }
+        self.queue_draw();
+    }
+
+    /// OK: on a single pin, activate it; on a cluster, step into it; on a fanned-out member, activate it.
+    pub fn pin_activate(&self) {
+        let (pin, cb) = {
+            let mut st = self.imp().state.borrow_mut();
+            let clusters = st.clusters_snapshot();
+            let Some(ci) = resolve_focus(&clusters, &st.pins, st.focus.as_deref()) else { return };
+            let c = &clusters[ci];
+            if c.is_single() {
+                (st.pins.get(c.members[0]).cloned(), st.on_pin.clone())
+            } else if let Some(m) = st.member {
+                (st.pins.get(c.members[m % c.members.len()]).cloned(), st.on_pin.clone())
+            } else {
+                st.member = Some(0);
+                (None, None)
+            }
+        };
+        if let (Some(pin), Some(cb)) = (pin, cb) {
+            cb(&pin);
+        }
+        self.queue_draw();
+    }
+
+    /// Back: leave a fanned-out cluster, else drop the cursor. Returns whether it did anything.
+    pub fn pin_back(&self) -> bool {
+        let changed = {
+            let mut st = self.imp().state.borrow_mut();
+            if st.member.is_some() {
+                st.member = None;
+                true
+            } else if st.focus.is_some() {
+                st.focus = None;
+                true
+            } else {
+                false
+            }
+        };
+        if changed {
+            self.queue_draw();
+        }
+        changed
     }
 
     // ---- radar ---------------------------------------------------------------------------
@@ -637,7 +806,7 @@ fn draw_text(snap: &gtk::Snapshot, ctx: &gtk::pango::Context, s: &str, size: f64
 
 /// Place and draw the map labels for this window and zoom: ring distances, road shields and towns.
 /// Pins, aircraft and the focus label join the same placement as their layers land (W973, W974).
-fn build_labels(scope: &Scope, ty: Type, tint: Tint, ctx: &gtk::pango::Context, measure: &CachedMeasure<PangoMeasure>) -> gsk::RenderNode {
+fn build_labels(scope: &Scope, ty: Type, tint: Tint, ctx: &gtk::pango::Context, measure: &CachedMeasure<PangoMeasure>, reserved: &[Rect]) -> gsk::RenderNode {
     let snap = gtk::Snapshot::new();
     let margin = ty.space(1.0);
     let mut items: Vec<placer::Item> = Vec::new();
@@ -667,7 +836,7 @@ fn build_labels(scope: &Scope, ty: Type, tint: Tint, ctx: &gtk::pango::Context, 
         items.push(placer::Item::beside(Class::Town, &t.name, ty.px(towns::font_px(t.tier)), x, y).ranked(towns::rank(t)));
         kinds.push(Kind::Town(t.tier));
     }
-    let placed = placer::place(&items, (0.0, 0.0, scope.w, scope.h), &[], measure);
+    let placed = placer::place(&items, (0.0, 0.0, scope.w, scope.h), reserved, measure);
     let ink = |hex: u32, a: f64| rgba(tint.apply(c(hex)), a);
     let halo = rgba(tint.apply(c(theme::BG_BASE)), 0.9);
     for ((item, rect), kind) in items.iter().zip(&placed).zip(&kinds) {
@@ -732,4 +901,163 @@ impl RadarLayer {
             snap.pop();
         }
     }
+}
+
+impl State {
+    /// The clusters computed for the last frame (empty before the first draw).
+    fn clusters_snapshot(&self) -> Vec<Cluster> {
+        self.clusters_last.clone()
+    }
+}
+
+/// Which cluster holds the focused pin.
+fn resolve_focus(clusters: &[Cluster], pins: &[Pin], focus: Option<&str>) -> Option<usize> {
+    let id = focus?;
+    clusters.iter().position(|c| c.members.iter().any(|&i| pins[i].id == id))
+}
+
+// ---- pins ----------------------------------------------------------------------------------------
+
+/// The chamfered tile behind a pin's icon.
+fn draw_tile(snap: &gtk::Snapshot, cx: f64, cy: f64, size: f64, ty: Type, fill: gdk::RGBA, edge: gdk::RGBA, edge_w: f64) {
+    let path = chamfer_path(cx - size / 2.0, cy - size / 2.0, size, size, ty.chamfer_tile() * 0.7);
+    snap.append_fill(&path, gsk::FillRule::Winding, &fill);
+    snap.append_stroke(&path, &gsk::Stroke::new(edge_w as f32), &edge);
+}
+
+fn draw_pin(snap: &gtk::Snapshot, pin: &Pin, cx: f64, cy: f64, ty: Type, tint: Tint, now_ms: u64) {
+    let size = ty.px(pin.kind.tile_px());
+    let dim = pin.kind.is_dim();
+    let stale = !pin.live && !dim;
+    let col = |hex: u32| tint.apply(c(hex));
+    // Meaning-bearing colours: flight category for airports, amber for a quake; otherwise the accent.
+    let accent = match &pin.kind {
+        Kind::Airport(cat) => tint.apply(theme::flight_category(cat).unwrap_or_else(|| c(theme::ACCENT))),
+        Kind::Quake => col(theme::STATE_STALE),
+        _ => col(theme::ACCENT),
+    };
+    let body = if dim { 0.7 } else if stale { 0.6 } else { 0.92 };
+    // A live pin breathes a ring out from its edge.
+    if pin.live && !dim && now_ms > 0 {
+        let (grow, a) = motion::breath(now_ms, (theme::BREATH_SECS * 1000.0) as u64);
+        let r = size / 2.0 * grow * 1.15;
+        snap.append_stroke(&circle_path(cx, cy, r), &gsk::Stroke::new(ty.hairline() as f32), &rgba(accent, a));
+    }
+    draw_tile(snap, cx, cy, size, ty, rgba(col(theme::BG_PANEL), body), rgba(accent, if dim { 0.35 } else { 0.55 }), ty.hairline());
+    let ink = if dim { rgba(col(theme::TEXT_SECONDARY), 0.85) } else { rgba(accent, if stale { 0.7 } else { 1.0 }) };
+    let _ = ink;
+    let icon_colour = if dim { col(theme::TEXT_SECONDARY) } else if matches!(pin.kind, Kind::Camera(_) | Kind::Border | Kind::Home) { col(theme::TEXT_PRIMARY) } else { accent };
+    icons::draw(snap, &Spec::new(pin.kind.icon(), (size * 0.62).round() as u32, icon_colour).alpha(if dim { 0.85 } else if stale { 0.7 } else { 1.0 }), cx, cy, 0.0);
+    if let Some(badge) = pin.kind.badge() {
+        // The camera's kind, small in the corner on a dark dot.
+        let (bx, by, br) = (cx + size / 2.0 - 1.0, cy - size / 2.0 + 1.0, size * 0.27);
+        snap.append_fill(&circle_path(bx, by, br), gsk::FillRule::Winding, &rgba(col(theme::BG_BASE), 0.96));
+        snap.append_stroke(&circle_path(bx, by, br), &gsk::Stroke::new(ty.hairline() as f32), &rgba(accent, 0.7));
+        icons::draw(snap, &Spec::new(badge, (br * 1.4).round().max(8.0) as u32, accent), bx, by, 0.0);
+    }
+}
+
+/// A count tile for a cluster of pins.
+fn draw_count_tile(snap: &gtk::Snapshot, ctx: &gtk::pango::Context, n: usize, cx: f64, cy: f64, ty: Type, tint: Tint) {
+    let size = ty.px(theme::PIN_CLUSTER);
+    let accent = tint.apply(c(theme::ACCENT));
+    draw_tile(snap, cx, cy, size, ty, rgba(tint.apply(c(theme::BG_PANEL)), 0.95), rgba(accent, 0.85), ty.hairline() * 1.5);
+    let layout = text::layout(ctx, &n.to_string(), &text::CARD_TITLE, ty.px(theme::SZ_MAP + 1.0));
+    let (tw, th) = text::size_px(&layout);
+    snap.save();
+    snap.translate(&graphene::Point::new((cx - tw / 2.0) as f32, (cy - th / 2.0) as f32));
+    snap.append_layout(&layout, &rgba(tint.apply(c(theme::TEXT_PRIMARY)), 1.0));
+    snap.restore();
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_pins(
+    snap: &gtk::Snapshot,
+    ctx: &gtk::pango::Context,
+    measure: &CachedMeasure<PangoMeasure>,
+    scope: &Scope,
+    ty: Type,
+    tint: Tint,
+    pins: &[Pin],
+    clusters: &[Cluster],
+    focus: Option<usize>,
+    member: Option<usize>,
+    now_ms: u64,
+) {
+    // The cluster list is remembered for the keys, which run between frames.
+    // Dim feeds first, the most important last, the focused one on top of everything.
+    let mut order: Vec<usize> = (0..clusters.len()).collect();
+    order.sort_by_key(|&i| (Some(i) == focus, pins[clusters[i].members[0]].kind.priority()));
+    let mut tiles: Vec<Rect> = Vec::new();
+    let tile = ty.px(theme::PIN_CAMERA);
+    let accent = tint.apply(c(theme::ACCENT));
+    for &i in &order {
+        let cl = &clusters[i];
+        if cl.is_single() {
+            draw_pin(snap, &pins[cl.members[0]], cl.x, cl.y, ty, tint, now_ms);
+        } else if Some(i) == focus {
+            // Fanned out: leader lines from the count tile to each member, the members round a ring.
+            let radius = pins::fan_radius(cl.members.len(), tile);
+            let spots = pins::fan_positions(cl, radius, (0.0, 0.0, scope.w, scope.h));
+            let b = gsk::PathBuilder::new();
+            for (x, y) in &spots {
+                b.move_to(cl.x as f32, cl.y as f32);
+                b.line_to(*x as f32, *y as f32);
+            }
+            snap.append_stroke(&b.to_path(), &gsk::Stroke::new(ty.hairline() as f32), &rgba(accent, 0.55));
+            draw_count_tile(snap, ctx, cl.members.len(), cl.x, cl.y, ty, tint);
+            for (k, (&mi, (x, y))) in cl.members.iter().zip(&spots).enumerate() {
+                draw_pin(snap, &pins[mi], *x, *y, ty, tint, now_ms);
+                if member == Some(k) {
+                    draw_focus_brackets(snap, *x, *y, ty.px(pins[mi].kind.tile_px()), ty, accent);
+                }
+                tiles.push(Rect { x: x - tile / 2.0, y: y - tile / 2.0, w: tile, h: tile });
+            }
+        } else {
+            draw_count_tile(snap, ctx, cl.members.len(), cl.x, cl.y, ty, tint);
+        }
+        tiles.push(Rect { x: cl.x - tile / 2.0, y: cl.y - tile / 2.0, w: tile, h: tile });
+    }
+    // The focus: brackets round the tile and its name beside it, placed by the one placer so it stays on the window.
+    if let Some(fi) = focus {
+        let cl = &clusters[fi];
+        let (mx, my, label, kind_size) = match member {
+            Some(k) if !cl.is_single() => {
+                let radius = pins::fan_radius(cl.members.len(), tile);
+                let spots = pins::fan_positions(cl, radius, (0.0, 0.0, scope.w, scope.h));
+                let k = k % cl.members.len();
+                (spots[k].0, spots[k].1, pins[cl.members[k]].name.clone(), pins[cl.members[k]].kind.tile_px())
+            }
+            _ => (cl.x, cl.y, pins::cluster_label(cl, pins), if cl.is_single() { pins[cl.members[0]].kind.tile_px() } else { theme::PIN_CLUSTER }),
+        };
+        if member.is_none() || cl.is_single() {
+            draw_focus_brackets(snap, mx, my, ty.px(kind_size), ty, accent);
+        }
+        let item = placer::Item::beside(Class::Focus, &label, ty.px(theme::SZ_CARD_TITLE - 6.0), mx, my);
+        let bounds = (0.0, 0.0, scope.w, scope.h);
+        let reserved: Vec<Rect> = tiles.iter().filter(|r| !(r.x < mx && mx < r.x + r.w && r.y < my && my < r.y + r.h)).copied().collect();
+        if let Some(r) = placer::place(&[item], bounds, &reserved, measure)[0] {
+            snap.append_fill(&chamfer_path(r.x, r.y, r.w, r.h, ty.chamfer_tile() * 0.6), gsk::FillRule::Winding, &rgba(tint.apply(c(theme::BG_PANEL)), 0.96));
+            snap.append_stroke(&chamfer_path(r.x, r.y, r.w, r.h, ty.chamfer_tile() * 0.6), &gsk::Stroke::new(ty.hairline() as f32), &rgba(accent, 0.7));
+            let layout = text::layout(ctx, &label, &text::MAP, ty.px(theme::SZ_CARD_TITLE - 6.0));
+            snap.save();
+            snap.translate(&graphene::Point::new((r.x + LABEL_PAD / 2.0) as f32, r.y as f32));
+            snap.append_layout(&layout, &rgba(tint.apply(c(theme::TEXT_PRIMARY)), 1.0));
+            snap.restore();
+        }
+    }
+}
+
+/// The focus marker: four corner brackets round a tile.
+fn draw_focus_brackets(snap: &gtk::Snapshot, cx: f64, cy: f64, size: f64, ty: Type, accent: theme::Rgb) {
+    let half = size / 2.0 + 5.0 * ty.scale;
+    let arm = (6.0 * ty.scale).max(4.0);
+    let b = gsk::PathBuilder::new();
+    for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+        let (x, y) = (cx + sx * half, cy + sy * half);
+        b.move_to((x - sx * arm) as f32, y as f32);
+        b.line_to(x as f32, y as f32);
+        b.line_to(x as f32, (y - sy * arm) as f32);
+    }
+    snap.append_stroke(&b.to_path(), &gsk::Stroke::new((2.0 * ty.scale).max(1.5) as f32), &rgba(accent, 1.0));
 }
