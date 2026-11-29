@@ -43,26 +43,18 @@ pub struct Lake {
     pub rings: Vec<Vec<[f64; 2]>>,
 }
 
-/// A river centreline (draw it as a wide stroke: see [`River::width_miles`]).
+/// A water area other than the two lakes: the Niagara River's outline (first ring is the bank, extra
+/// rings are islands such as Grand Island; fill even-odd).
 #[derive(Debug, Clone, Deserialize, PartialEq)]
-pub struct River {
-    pub name: String,
-    pub line: Vec<[f64; 2]>,
-}
-
-impl River {
-    /// How wide to draw the Niagara River at a latitude: the upper river above the Falls is about half a
-    /// mile across; below them it runs in a gorge about a sixth of that.
-    pub fn width_miles(lat: f64) -> f64 {
-        if lat > 43.085 { 0.15 } else { 0.5 }
-    }
+pub struct Area {
+    pub rings: Vec<Vec<[f64; 2]>>,
 }
 
 #[derive(Deserialize)]
 struct Lakes {
     lakes: Vec<Lake>,
     #[serde(default)]
-    rivers: Vec<River>,
+    river_areas: Vec<Area>,
 }
 
 #[derive(Debug, Clone, Deserialize, PartialEq)]
@@ -78,8 +70,8 @@ pub struct Terrain {
     pub border: Border,
     /// Lake Erie and Lake Ontario to about 20 m (OpenStreetMap).
     pub lakes: Vec<Lake>,
-    /// The Niagara River centreline pieces (OpenStreetMap).
-    pub rivers: Vec<River>,
+    /// The Niagara River's outline, islands included (OpenStreetMap).
+    pub river_areas: Vec<Area>,
 }
 
 /// The bundled data, parsed once.
@@ -92,7 +84,7 @@ pub fn get() -> &'static Terrain {
         marine: serde_json::from_str::<Marine>(MARINE_JSON).expect("marine_zones.json").zones,
         border: serde_json::from_str(BORDER_JSON).expect("border.json"),
         lakes: lakes.lakes,
-        rivers: lakes.rivers,
+        river_areas: lakes.river_areas,
         }
     })
 }
@@ -120,6 +112,11 @@ impl Terrain {
     /// so an island is land.
     pub fn is_lake(&self, p: LatLon) -> bool {
         self.lakes.iter().any(|l| l.rings.iter().filter(|r| ring_contains(r, p)).count() % 2 == 1)
+    }
+
+    /// Is the point on the Niagara River (not on one of its islands)?
+    pub fn is_river(&self, p: LatLon) -> bool {
+        self.river_areas.iter().any(|a| a.rings.iter().filter(|r| ring_contains(r, p)).count() % 2 == 1)
     }
 
     pub fn is_canada(&self, p: LatLon) -> bool {
@@ -207,22 +204,36 @@ mod tests {
     }
 
     #[test]
-    fn the_niagara_river_is_bundled_and_narrows_into_the_gorge_below_the_falls() {
+    fn the_niagara_river_has_its_real_outline_with_grand_island_as_land() {
         let t = get();
-        assert!(!t.rivers.is_empty());
-        assert!(t.rivers.iter().all(|r| r.name == "Niagara River" && r.line.len() >= 2));
-        // The river runs from Buffalo's end of it to Lake Ontario: pieces reach both latitudes.
-        let lats: Vec<f64> = t.rivers.iter().flat_map(|r| r.line.iter().map(|p| p[1])).collect();
-        assert!(lats.iter().any(|l| *l < 42.95), "the Buffalo end");
-        assert!(lats.iter().any(|l| *l > 43.24), "the Lake Ontario end");
-        assert_eq!(River::width_miles(42.95), 0.5, "wide above the Falls");
-        assert_eq!(River::width_miles(43.2), 0.15, "a gorge below them");
+        assert!(!t.river_areas.is_empty());
+        let a = &t.river_areas[0];
+        assert!(a.rings[0].len() > 300, "{} bank points", a.rings[0].len());
+        assert!(a.rings.len() > 5, "islands are extra rings");
+        // Scan the stretch between Buffalo and the Falls: there is river water in it, and none of it is Buffalo itself.
+        let mut wet = 0;
+        for i in 0..80 {
+            for j in 0..60 {
+                let q = p(42.88 + i as f64 * 0.003, -79.10 + j as f64 * 0.004);
+                if t.is_river(q) {
+                    wet += 1;
+                }
+            }
+        }
+        assert!(wet > 100, "{wet} river cells found");
+        assert!(!t.is_river(BUFFALO));
+        // An island's own centre is land (an even number of rings contain it).
+        let island = &a.rings[1];
+        let (lon, lat) = (island.iter().map(|q| q[0]).sum::<f64>() / island.len() as f64, island.iter().map(|q| q[1]).sum::<f64>() / island.len() as f64);
+        if ring_contains(island, p(lat, lon)) {
+            assert!(!t.is_river(p(lat, lon)), "an island's centre is not water");
+        }
     }
 
     #[test]
     fn every_bundled_point_is_inside_the_clip_box_and_finite() {
         let t = get();
-        let all = t.counties.iter().chain(t.marine.iter()).flat_map(|z| z.rings.iter()).chain(t.border.us.iter()).chain(t.border.canada.iter()).chain(t.lakes.iter().flat_map(|l| l.rings.iter()));
+        let all = t.counties.iter().chain(t.marine.iter()).flat_map(|z| z.rings.iter()).chain(t.border.us.iter()).chain(t.border.canada.iter()).chain(t.lakes.iter().flat_map(|l| l.rings.iter())).chain(t.river_areas.iter().flat_map(|a| a.rings.iter()));
         for ring in all {
             assert!(ring.len() >= 4, "closed ring");
             assert_eq!(ring.first(), ring.last(), "rings are closed");

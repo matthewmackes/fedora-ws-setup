@@ -59,24 +59,6 @@ def fetch():
     return overpass(q, "osm_lakes_raw.json")
 
 
-def river_lines():
-    """The Niagara River centreline ways, merged and clipped to the working box."""
-    from shapely.ops import linemerge
-
-    d = overpass('[out:json][timeout:60];way["waterway"="river"]["name"="Niagara River"];out geom;', "osm_niagara_raw.json")
-    parts = [LineString([(p["lon"], p["lat"]) for p in e["geometry"]]) for e in d["elements"] if len(e.get("geometry") or []) >= 2]
-    merged = linemerge(parts)
-    pieces = [merged] if merged.geom_type == "LineString" else list(merged.geoms)
-    out = []
-    for ln in pieces:
-        c = ln.intersection(WORK)
-        for g in ([c] if c.geom_type == "LineString" else getattr(c, "geoms", [])):
-            if g.geom_type == "LineString" and g.length > 0.01:
-                g = g.simplify(SIMPLIFY * 2, preserve_topology=True)
-                out.append([[round(x, 5), round(y, 5)] for x, y in g.coords])
-    return out
-
-
 def main():
     lines = []
     for rel in fetch()["elements"]:
@@ -110,9 +92,7 @@ def main():
         rings = [[[round(x, 5), round(y, 5)] for x, y in g.exterior.coords]] + [[[round(x, 5), round(y, 5)] for x, y in r.coords] for r in g.interiors if r.length > 0.002]
         lakes.append({"name": name, "rings": rings})
         print(name, "exterior", len(rings[0]), "points,", len(rings) - 1, "islands")
-    rivers = [{"name": "Niagara River", "line": ln} for ln in river_lines()]
-    print(len(rivers), "Niagara River pieces,", sum(len(r["line"]) for r in rivers), "points")
-    json.dump({"_note": "Lake Erie and Lake Ontario outlines and the Niagara River centreline: (c) OpenStreetMap contributors, ODbL 1.0, https://www.openstreetmap.org/copyright. Fetched via Overpass 2026-11-29, clipped to the area, simplified to about 20 m. Lake islands are extra rings (draw even-odd). The river is a centreline: draw it as a wide stroke.", "lakes": lakes, "rivers": rivers},
+    json.dump({"_note": "Lake Erie and Lake Ontario outlines: (c) OpenStreetMap contributors, ODbL 1.0, https://www.openstreetmap.org/copyright. Fetched via Overpass 2026-11-29, clipped to the area, simplified to about 20 m. Lake islands are extra rings (draw even-odd). (The Niagara River's outline is added by tools/build_river_areas.py.)", "lakes": lakes},
               open(OUT, "w"), separators=(",", ":"))
     print("lakes.json", os.path.getsize(OUT), "bytes")
 

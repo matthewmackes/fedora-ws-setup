@@ -13,6 +13,7 @@ use gtk::subclass::prelude::*;
 use gtk::{gdk, glib, graphene, gsk, prelude::*};
 use nv::cameras::perf::FrameMeter;
 use nv::cameras::geo::LatLon;
+use nv::cameras::highways;
 use nv::cameras::scope::{Scope, StaticCache};
 use nv::cameras::terrain;
 use nv::cameras::text;
@@ -362,6 +363,7 @@ fn rings_path<'a>(scope: &Scope, rings: impl IntoIterator<Item = &'a Vec<[f64; 2
     b.to_path()
 }
 
+#[allow(dead_code)]
 fn line_path(scope: &Scope, line: &[[f64; 2]]) -> gsk::Path {
     let b = gsk::PathBuilder::new();
     for (i, p) in line.iter().enumerate() {
@@ -380,20 +382,6 @@ fn round_stroke(width: f64) -> gsk::Stroke {
     st.set_line_cap(gsk::LineCap::Round);
     st.set_line_join(gsk::LineJoin::Round);
     st
-}
-
-/// The river as short segments, each with its own pixel width, so the stroke can narrow into the gorge.
-/// Never thinner than 3 px, so it still reads at the widest zoom.
-fn river_segments(scope: &Scope, ty: Type) -> Vec<(gsk::Path, f64)> {
-    let mut out = Vec::new();
-    for river in &terrain::get().rivers {
-        for pair in river.line.windows(2) {
-            let mid_lat = (pair[0][1] + pair[1][1]) / 2.0;
-            let width = (terrain::River::width_miles(mid_lat) * scope.px_per_mile()).max(3.0 * ty.scale);
-            out.push((line_path(scope, pair), width));
-        }
-    }
-    out
 }
 
 /// The layers that only change with window size, zoom or tint (spec 6.2, bottom up): the page, US land
@@ -429,24 +417,14 @@ fn build_static(scope: &Scope, ty: Type, tint: Tint) -> gsk::RenderNode {
             // Even-odd, so the islands (extra rings) stay land.
             snap.append_fill(&rings_path(scope, lake.rings.iter()), gsk::FillRule::EvenOdd, &water);
         }
-        // The Niagara River: a wide water-coloured stroke whose width follows the river (a half mile above
-        // the Falls, a gorge below), cased with the same glowing edge as the lakes.
+        // The Niagara River: its real outline filled like the lakes (Grand Island and the others stay land).
+        for area in &t.river_areas {
+            snap.append_fill(&rings_path(scope, area.rings.iter()), gsk::FillRule::EvenOdd, &water);
+        }
         let coast = tint.apply(c(theme::ACCENT));
-        let segments = river_segments(scope, ty);
-        snap.push_blur(4.0 * ty.scale);
-        for (path, width) in &segments {
-            snap.append_stroke(path, &round_stroke(width + 5.0 * ty.scale), &rgba(coast, theme::COAST_GLOW_ALPHA));
-        }
-        snap.pop();
-        for (path, width) in &segments {
-            snap.append_stroke(path, &round_stroke(width + 2.5 * ty.hairline()), &rgba(coast, theme::COAST_ALPHA));
-        }
-        for (path, width) in &segments {
-            snap.append_stroke(path, &round_stroke(*width), &water);
-        }
         // The coast: a crisp accent line with a soft glow behind it (spec Q31, Q38). The glow is the same
         // stroke, wider and blurred; it is drawn first so the line sits on top.
-        let shores: Vec<gsk::Path> = t.lakes.iter().map(|l| rings_path(scope, l.rings.iter())).collect();
+        let shores: Vec<gsk::Path> = t.lakes.iter().map(|l| rings_path(scope, l.rings.iter())).chain(t.river_areas.iter().map(|r| rings_path(scope, r.rings.iter()))).collect();
         snap.push_blur(4.0 * ty.scale);
         let wide = gsk::Stroke::new((5.0 * ty.scale) as f32);
         for path in &shores {
@@ -468,6 +446,26 @@ fn build_static(scope: &Scope, ty: Type, tint: Tint) -> gsk::RenderNode {
                 snap.append_stroke(&rings_path(scope, std::iter::once(ring)), &stroke, &col);
             }
         }
+    }
+    // The highway skeleton: motorways at every zoom, trunk routes only once zoomed in to 25 miles or closer.
+    for road in highways::all() {
+        if !road.is_motorway() && scope.miles > 25.0 {
+            continue;
+        }
+        let (width, alpha) = highways::line_style(road.is_motorway(), scope.miles);
+        let b = gsk::PathBuilder::new();
+        for line in &road.lines {
+            for (i, pt) in line.iter().enumerate() {
+                let (x, y) = scope.to_px(LatLon { lat: pt[1], lon: pt[0] });
+                if i == 0 {
+                    b.move_to(x as f32, y as f32);
+                } else {
+                    b.line_to(x as f32, y as f32);
+                }
+            }
+        }
+        let col = tint.apply(c(if road.is_motorway() { theme::ROAD_HWY } else { theme::ROAD_MINOR }));
+        snap.append_stroke(&b.to_path(), &round_stroke(width * ty.scale), &rgba(col, alpha));
     }
     // Outside the 50-mile scope everything is dimmed to 45 %, then fades into the page by 60 miles: that
     // hides where the bundled data ends (about 60 miles out), which a wide window shows at the widest zoom.

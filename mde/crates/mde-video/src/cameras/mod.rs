@@ -16,6 +16,7 @@ pub mod dashboard;
 pub mod feeds;
 pub mod geo;
 pub mod hazard_colours;
+pub mod highways;
 pub mod infoband;
 pub mod layers;
 pub mod labels;

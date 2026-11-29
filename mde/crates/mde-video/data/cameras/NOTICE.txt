@@ -11,7 +11,11 @@ WNY Now terrain and boundaries (built by tools/build_boundaries.py and tools/bui
   counties.json      NWS county zones for the ten counties around Buffalo (US government, public domain), clipped and simplified.
   marine_zones.json  NWS Lake Erie and Lake Ontario forecast zones (US government, public domain), clipped and simplified.
   border.json        United States and Canada land polygons from Natural Earth (public domain), clipped and simplified.
-  lakes.json         Lake Erie and Lake Ontario shores to about 20 m, and the Niagara River centreline:
+  highways.json      Motorways and trunk roads with a route number (I 90, I 190, I 290, US 219, NY 33 ...):
+                     (c) OpenStreetMap contributors, ODbL 1.0, https://www.openstreetmap.org/copyright . Fetched via
+                     Overpass on 2026-11-29 by tools/build_highways.py, clipped and simplified. Credited in Settings > About.
+  lakes.json         Lake Erie and Lake Ontario shores to about 20 m, and the Niagara River outline (tools/build_lakes.py and
+                     tools/build_river_areas.py):
                      (c) OpenStreetMap contributors, licensed under the Open Database Licence (ODbL) 1.0,
                      https://www.openstreetmap.org/copyright . Fetched via Overpass on 2026-11-29 by tools/build_lakes.py,
                      clipped and simplified. Credited in Settings > About.
