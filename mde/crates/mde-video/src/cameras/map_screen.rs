@@ -107,6 +107,19 @@ impl MapScreen {
         self
     }
 
+    /// Update a border pin's wait text (live CBP data arrives after the screen is built).
+    pub fn set_border_label(&mut self, port: &str, text: &str) -> bool {
+        for e in &mut self.extras {
+            if let Extra::Border { port: p, label, .. } = &mut e.extra {
+                if p == port {
+                    *label = text.to_string();
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
     pub fn extras(&self) -> &[ExtraPin] {
         &self.extras
     }
@@ -376,6 +389,15 @@ mod tests {
         }
         assert!(found, "an extra pin can be reached by the D-pad");
         assert!(h.effects.iter().any(|e| matches!(e, Effect::Custom(c) if c.starts_with("border:") || c.starts_with("feed:"))), "{:?}", h.effects);
+    }
+
+    #[test]
+    fn a_border_wait_can_be_updated_live() {
+        let mut s = screen().with_extras(extras());
+        assert!(s.set_border_label("090101", "2 min"));
+        assert!(!s.set_border_label("999999", "x"), "unknown port");
+        let label = s.extras().iter().find_map(|e| if let Extra::Border { port, label, .. } = &e.extra { (port == "090101").then(|| label.clone()) } else { None });
+        assert_eq!(label.as_deref(), Some("2 min"));
     }
 
     #[test]

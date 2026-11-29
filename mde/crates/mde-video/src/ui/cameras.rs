@@ -5,10 +5,11 @@
 use gtk4 as gtk;
 use gtk::cairo;
 use gtk::prelude::*;
-use nv::cameras::geo::RADIUS_MILES;
+use nv::cameras::aircraft::{altitude_label, trend, Aircraft};
+use nv::cameras::geo::{LatLon, RADIUS_MILES};
 use leanback::screen::Screen;
 use nv::cameras::map_screen::{Extra, MapScreen, EXTRA_BASE};
-use nv::cameras::mapdata::{radar_rect, ring_radii, to_screen, water};
+use nv::cameras::mapdata::{pin, radar_rect, ring_radii, to_screen, water};
 use nv::cameras::model::CameraKind;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -33,8 +34,11 @@ pub struct MapView {
     radar: gtk::Picture,
     fixed: gtk::Fixed,
     base: gtk::DrawingArea,
+    air: gtk::DrawingArea,
+    planes: Rc<RefCell<Vec<(Aircraft, LatLon)>>>,
     pins: gtk::DrawingArea,
     screen: Rc<RefCell<MapScreen>>,
+    weather: gtk::Label,
 }
 
 /// The square the map is drawn in, centred in the widget: (left, top, side).
@@ -111,6 +115,62 @@ impl MapView {
         radar.set_can_target(false);
         radar.set_content_fit(gtk::ContentFit::Fill);
         radar.set_visible(false);
+
+        // Aircraft: above the radar, below the pins (so a pin is never hidden by a plane).
+        let planes: Rc<RefCell<Vec<(Aircraft, LatLon)>>> = Rc::default();
+        let air = gtk::DrawingArea::new();
+        air.set_hexpand(true);
+        air.set_vexpand(true);
+        air.set_can_target(false);
+        {
+            let planes = planes.clone();
+            air.set_draw_func(move |_, cr, w, h| {
+                let (left, top, side) = square(w, h);
+                cr.save().ok();
+                cr.translate(left, top);
+                cr.rectangle(0.0, 0.0, side, side);
+                cr.clip();
+                cr.select_font_face("IBM Plex Mono", cairo::FontSlant::Normal, cairo::FontWeight::Normal);
+                for (a, ll) in planes.borrow().iter() {
+                    let Some((x, y)) = pin(*ll, side) else { continue };
+                    if a.on_ground {
+                        cr.set_source_rgba(0.8, 0.8, 0.8, 0.7);
+                        cr.arc(x, y, 2.5, 0.0, std::f64::consts::TAU);
+                        let _ = cr.fill();
+                        continue;
+                    }
+                    let (r, g, b) = if a.emergency { (1.0, 0.25, 0.25) } else { (0.92, 0.95, 1.0) };
+                    cr.save().ok();
+                    cr.translate(x, y);
+                    cr.rotate(a.track_deg.unwrap_or(0.0).to_radians());
+                    // A small airliner glyph pointing "up" (north) before rotation.
+                    let path = [(0.0, -9.0), (1.6, -3.0), (9.0, 2.0), (9.0, 4.0), (1.6, 2.0), (1.4, 7.0), (4.5, 9.0), (4.5, 10.5), (0.0, 9.5), (-4.5, 10.5), (-4.5, 9.0), (-1.4, 7.0), (-1.6, 2.0), (-9.0, 4.0), (-9.0, 2.0), (-1.6, -3.0)];
+                    cr.move_to(path[0].0, path[0].1);
+                    for p in &path[1..] {
+                        cr.line_to(p.0, p.1);
+                    }
+                    cr.close_path();
+                    cr.set_source_rgba(0.0, 0.0, 0.0, 0.7);
+                    cr.set_line_width(3.0);
+                    let _ = cr.stroke_preserve();
+                    cr.set_source_rgb(r, g, b);
+                    let _ = cr.fill();
+                    cr.restore().ok();
+                    // Callsign and altitude, outlined so they read over radar and water.
+                    cr.set_font_size(11.0);
+                    cr.move_to(x + 12.0, y - 2.0);
+                    cr.text_path(&a.callsign);
+                    cr.move_to(x + 12.0, y + 10.0);
+                    cr.text_path(&format!("{}{}", altitude_label(a), trend(a)));
+                    cr.set_source_rgba(0.0, 0.0, 0.0, 0.85);
+                    cr.set_line_width(3.0);
+                    let _ = cr.stroke_preserve();
+                    cr.set_source_rgb(r, g, b);
+                    let _ = cr.fill();
+                }
+                cr.restore().ok();
+            });
+        }
 
         let pins = gtk::DrawingArea::new();
         pins.set_hexpand(true);
@@ -204,11 +264,21 @@ impl MapView {
         let root = gtk::Overlay::new();
         root.set_child(Some(&base));
         root.add_overlay(&fixed);
+        root.add_overlay(&air);
         root.add_overlay(&pins);
+        // Current conditions, top-left, drawn over everything (Q9).
+        let weather = gtk::Label::new(None);
+        weather.add_css_class("lb-heading");
+        weather.set_halign(gtk::Align::Start);
+        weather.set_valign(gtk::Align::Start);
+        weather.set_margin_start(16);
+        weather.set_margin_top(12);
+        weather.set_can_target(false);
+        root.add_overlay(&weather);
         root.add_css_class("lb-root");
         // The technical face for the whole Cameras interface (user request).
         root.add_css_class("lb-tech");
-        Self { root, radar, fixed, base, pins, screen }
+        Self { root, radar, fixed, base, air, planes, pins, screen, weather }
     }
 
     pub fn widget(&self) -> &gtk::Overlay {
@@ -218,6 +288,17 @@ impl MapView {
     /// Redraw after the model changed.
     pub fn update(&self) {
         self.pins.queue_draw();
+    }
+
+    /// Replace the aircraft on the map (positions already dead-reckoned to now).
+    pub fn set_planes(&self, list: Vec<(Aircraft, LatLon)>) {
+        *self.planes.borrow_mut() = list;
+        self.air.queue_draw();
+    }
+
+    /// The current-conditions line (e.g. "KBUF 46°F, Cloudy").
+    pub fn set_weather(&self, text: &str) {
+        self.weather.set_text(text);
     }
 
     /// Show a radar image placed by the same projection as the pins, or hide it.

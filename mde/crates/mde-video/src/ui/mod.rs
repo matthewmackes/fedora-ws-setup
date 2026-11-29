@@ -596,6 +596,52 @@ pub fn demo_cameras() -> glib::ExitCode {
             }
         };
         upd();
+        // Live data that needs no key: CBP border waits and Buffalo's current conditions (NWS).
+        let (dtx, drx) = std::sync::mpsc::channel::<(Vec<(String, String)>, Option<String>)>();
+        std::thread::spawn(move || {
+            let waits: Vec<(String, String)> = nv::cameras::live::border_waits().into_iter().map(|(port, c)| (port, nv::cameras::border::label(&c.passenger))).collect();
+            let stations = nv::cameras::live::stations_near(42.8864, -78.8784);
+            let wx = nv::cameras::weather::nearest_station(&stations, nv::cameras::geo::BUFFALO).and_then(|(st, _)| nv::cameras::live::conditions(&st.id).map(|c| format!("{} {}", st.id, nv::cameras::weather::badge(&c))));
+            let _ = dtx.send((waits, wx));
+        });
+        {
+            let (screen, view, caption, upd) = (screen.clone(), view.clone(), caption.clone(), upd.clone());
+            glib::timeout_add_local(std::time::Duration::from_millis(300), move || {
+                if let Ok((waits, wx)) = drx.try_recv() {
+                    for (port, label) in waits {
+                        screen.borrow_mut().set_border_label(&port, &label);
+                    }
+                    if let Some(w) = wx {
+                        caption.set_tooltip_text(Some(&w));
+                        view.set_weather(&w);
+                    }
+                    upd();
+                    return glib::ControlFlow::Break;
+                }
+                glib::ControlFlow::Continue
+            });
+        }
+        // Live aircraft (ADS-B, keyless): poll every 5 s off the UI thread, glide between polls.
+        let (atx, arx) = std::sync::mpsc::channel::<Vec<nv::cameras::aircraft::Aircraft>>();
+        std::thread::spawn(move || loop {
+            if atx.send(nv::cameras::aircraft::fetch()).is_err() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_secs_f64(nv::cameras::aircraft::POLL_SECS));
+        });
+        {
+            let view = view.clone();
+            let tracker = std::cell::RefCell::new(nv::cameras::aircraft::Tracker::default());
+            let t0 = std::time::Instant::now();
+            glib::timeout_add_local(std::time::Duration::from_millis(500), move || {
+                let now = t0.elapsed().as_secs_f64();
+                while let Ok(list) = arx.try_recv() {
+                    tracker.borrow_mut().update(list, now);
+                }
+                view.set_planes(tracker.borrow().now(now));
+                glib::ControlFlow::Continue
+            });
+        }
         let keys = gtk::EventControllerKey::new();
         {
             let (screen, upd) = (screen.clone(), upd.clone());
