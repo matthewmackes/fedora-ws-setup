@@ -33,6 +33,22 @@ impl Account {
         self.channels.iter().map(|c| c.id.clone()).collect()
     }
 
+    /// Mark a video watched or not in the LOCAL list (nothing is sent to YouTube). True if the list changed.
+    pub fn set_watched(&mut self, video_id: &str, watched: bool) -> bool {
+        let has = self.watched.iter().any(|w| w == video_id);
+        match (watched, has) {
+            (true, false) => {
+                self.watched.push(video_id.to_string());
+                true
+            }
+            (false, true) => {
+                self.watched.retain(|w| w != video_id);
+                true
+            }
+            _ => false,
+        }
+    }
+
     pub fn is_linked(&self) -> bool {
         self.synced_at > 0
     }
@@ -290,6 +306,17 @@ pub fn resolve_channel(input: &str) -> Result<Channel> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn watched_marks_are_local_idempotent_and_reversible() {
+        let mut a = super::Account::default();
+        assert!(a.set_watched("v1", true));
+        assert!(!a.set_watched("v1", true), "marking twice changes nothing");
+        assert!(a.watched == vec!["v1".to_string()]);
+        assert!(a.set_watched("v1", false));
+        assert!(!a.set_watched("v1", false));
+        assert!(a.watched.is_empty());
+    }
+
     use super::*;
 
     const INI: &str = "[Install4F96D1932A9F858E]\nDefault=Profiles/abc.default-release\nLocked=1\n\n[Profile1]\nName=old\nIsRelative=1\nPath=Profiles/zzz.default\n\n[Profile0]\nName=default-release\nIsRelative=1\nPath=Profiles/abc.default-release\nDefault=1\n\n[General]\nStartWithLastProfile=1\n";

@@ -89,3 +89,16 @@ Round 5 is in progress (3 of 10).
 | 5.10 | Guide to tune path | Test: OK on the airing programme tunes the channel number, and Down then OK tunes the next channel |
 
 Round 5 (10 passes) complete.
+
+## Round 6: YouTube shelf and dead ends
+
+| Pass | Focus | Result |
+|---|---|---|
+| 6.1 | W858 YouTube shelf | The YouTube route opens the Shelf guide (a row per subscribed channel, newest videos beside it, watched marks) when there are subscriptions and videos; the plain grid stays as the fallback |
+| 6.2 | Look at it | `--demo-guide --shelf` shows the shelf over made-up channels (screenshot checked) |
+| 6.3 | Play from the shelf | The shelf's play effect (channel id + video id) starts that video |
+| 6.4 | Watched marks | Yellow on a shelf video marks it watched in the local list (`Account::set_watched`, tested; nothing is sent to YouTube) and updates the shelf at once |
+| 6.5 | Dead ends | Movies, Shows, Live TV, YouTube and Bookmarks no longer open an empty screen: a toast says why and what to do next |
+| 6.6 | Wording | `empty_message` is one tested function, one short sentence with the next step per route |
+
+Round 6 is in progress (6 of 10).

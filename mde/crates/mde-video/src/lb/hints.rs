@@ -12,8 +12,30 @@ pub fn playback_hint(live: bool, seen: u32) -> Option<&'static str> {
     Some(if live { "Ch + / Ch -: change channel   ·   OK: pause   ·   Info: options" } else { "Left / Right: skip   ·   OK: pause   ·   Info: options" })
 }
 
+/// What to say instead of opening an empty screen: a list with nothing in it is a dead end on a remote.
+pub fn empty_message(route: &str) -> &'static str {
+    match route {
+        "live" => "No live channels yet. Open Live TV in the desktop view once to load them",
+        "youtube" => "No YouTube videos yet. Add subscriptions in the desktop view (YouTube tab)",
+        "bookmarks" => "No bookmarks yet. Press Yellow on a YouTube video to save it",
+        "movies" => "No movies found on this server",
+        "shows" => "No shows found on this server",
+        _ => "Nothing here yet",
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn every_empty_screen_has_a_plain_message_with_the_next_step() {
+        for r in ["live", "youtube", "bookmarks", "movies", "shows", "other"] {
+            let m = super::empty_message(r);
+            assert!(!m.is_empty() && m.len() < 100, "{r}: {m}");
+        }
+        assert!(super::empty_message("bookmarks").contains("Yellow"));
+        assert_eq!(super::empty_message("zzz"), "Nothing here yet");
+    }
+
     use super::*;
 
     #[test]

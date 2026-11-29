@@ -376,13 +376,20 @@ pub fn demo_guide() -> glib::ExitCode {
     use leanback::guide::{Badges, GuideChannel, GuideLayout, GuideProgramme, GuideSource, Provenance};
     struct Fake;
     impl GuideSource for Fake {
-        fn layout(&self) -> GuideLayout { GuideLayout::Timeline }
+        fn layout(&self) -> GuideLayout { if std::env::args().any(|a| a == "--shelf") { GuideLayout::Shelf } else { GuideLayout::Timeline } }
         fn name(&self) -> &str { "Demo" }
         fn channels(&self) -> Vec<GuideChannel> {
             (0..24).map(|i| GuideChannel { id: format!("c{i}"), number: Some(i + 3), name: format!("Channel {}", i + 3), logo_url: None, streamable: true, source: "Pluto".into() }).collect()
         }
         fn programmes(&self, id: &str, from: i64, to: i64, _limit: usize) -> Vec<GuideProgramme> {
             let n: i64 = id.trim_start_matches('c').parse().unwrap_or(0);
+            if self.layout() == GuideLayout::Shelf {
+                // Newest first, one video per day.
+                return (0..6).map(|k| GuideProgramme {
+                    id: format!("v{n}-{k}"), title: format!("Video {} from channel {}", 6 - k, n + 1), start: to - k as i64 * 86400, end: to - k as i64 * 86400,
+                    description: None, description_from: Provenance::Provider, poster_url: None, poster_from: Provenance::Provider, badges: Badges::default(), watched: k % 3 == 2,
+                }).collect();
+            }
             let len = 1800 * (2 + n % 3);
             let mut out = vec![];
             let mut t = (from / 1800) * 1800 - len;
@@ -405,6 +412,20 @@ pub fn demo_guide() -> glib::ExitCode {
         let m = leanback::view::metrics_for_display(&display);
         let _theme = leanback::view::install_theme(&display, &m);
         let win = adw::ApplicationWindow::builder().application(app).default_width(1280).default_height(720).title("Guide demo").build();
+        if std::env::args().any(|a| a == "--shelf") {
+            let mut g = leanback::guide_model::ShelfGuide::new(Box::new(Fake));
+            g.set_viewport(4, 5);
+            let v = leanback::guide_view::ShelfView::new(&m);
+            win.set_content(Some(v.widget()));
+            win.present();
+            let (g, v) = (std::rc::Rc::new(std::cell::RefCell::new(g)), std::rc::Rc::new(std::cell::RefCell::new(v)));
+            let (g2, v2) = (g.clone(), v.clone());
+            v.borrow().widget().add_tick_callback(move |_, _| {
+                v2.borrow_mut().update(&g2.borrow(), 4);
+                glib::ControlFlow::Continue
+            });
+            return;
+        }
         let g = std::rc::Rc::new(std::cell::RefCell::new(leanback::guide_model::TimelineGuide::new(Box::new(Fake), chrono::Utc::now().timestamp())));
         let v = std::rc::Rc::new(std::cell::RefCell::new(leanback::guide_view::TimelineView::new(&m)));
         win.set_content(Some(v.borrow().widget()));

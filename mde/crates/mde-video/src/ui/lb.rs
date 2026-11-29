@@ -88,6 +88,8 @@ enum View {
     Playback(Rc<RefCell<PlaybackScreen>>),
     /// The Pluto programme guide (W850): a time grid with a sticky channel column.
     Timeline(Rc<RefCell<leanback::guide_model::TimelineGuide>>, Rc<RefCell<leanback::guide_view::TimelineView>>),
+    /// YouTube subscriptions (W858): a row per channel, newest videos beside it.
+    Shelf(Rc<RefCell<leanback::guide_model::ShelfGuide>>, Rc<RefCell<leanback::guide_view::ShelfView>>),
 }
 
 impl View {
@@ -99,9 +101,13 @@ impl View {
             View::Options(_, w) => Some(w.root.clone().upcast()),
             View::Playback(_) => None,
             View::Timeline(_, v) => Some(v.borrow().widget().clone().upcast()),
+            View::Shelf(_, v) => Some(v.borrow().widget().clone().upcast()),
         }
     }
 }
+
+/// Channel rows shown at once in the YouTube shelf.
+const SHELF_ROWS: usize = 4;
 
 struct HomeWidgets {
     root: gtk::Box,
@@ -360,6 +366,34 @@ impl Lb {
                 }
             }
             "search" => self.run_search(app, rest),
+            // Yellow on a shelf video: "<video id>:<1|0>" marks it watched (a local mark; YouTube is not told).
+            "watched" => {
+                if let Some((video, flag)) = rest.rsplit_once(':') {
+                    let on = flag == "1";
+                    let path = nv::ytaccount::path();
+                    let mut acct = nv::ytaccount::load(&path);
+                    if acct.set_watched(video, on) {
+                        let _ = nv::ytaccount::save(&path, &acct);
+                    }
+                    for v in self.views.borrow().iter() {
+                        if let View::Shelf(g, _) = v {
+                            g.borrow_mut().mark_watched(video, on);
+                        }
+                    }
+                }
+            }
+            // From the YouTube shelf: "<channel id>:<video id>" plays that video.
+            "play" => {
+                let video = rest.rsplit(':').next().unwrap_or("");
+                let entry = self.feed.borrow().iter().find(|e| e.video_id == video).cloned();
+                if let Some(e) = entry {
+                    let watched: HashSet<String> = nv::ytaccount::load(&nv::ytaccount::path()).watched.into_iter().collect();
+                    if let Some(it) = nv::ytfeed::to_items(&[e], &watched).into_iter().next() {
+                        self.origin.set(Origin::Feed);
+                        player_page::start_youtube(app, &it);
+                    }
+                }
+            }
             "launch" => {
                 let msg = match nv::lb::launch::launch(&format!("launch:{rest}")) {
                     Ok(()) => "Opening Neighbourhood Music…".to_string(),
@@ -612,6 +646,23 @@ impl Lb {
         true
     }
 
+    /// Push the YouTube subscriptions shelf (W858). False when there are no subscriptions or no videos yet.
+    fn push_shelf(self: &Rc<Self>) -> bool {
+        let account = nv::ytaccount::load(&nv::ytaccount::path());
+        let entries: Vec<nv::ytfeed::Entry> = self.feed.borrow().clone();
+        if account.channels.is_empty() || entries.is_empty() {
+            return false;
+        }
+        let Some(display) = gdk::Display::default() else { return false };
+        let src = nv::lb::guide_src::YouTubeShelf::new(&account, entries);
+        let mut guide = leanback::guide_model::ShelfGuide::new(Box::new(src));
+        guide.set_viewport(SHELF_ROWS, 5);
+        let g = Rc::new(RefCell::new(guide));
+        let view = Rc::new(RefCell::new(leanback::guide_view::ShelfView::new(&metrics_for_display(&display))));
+        self.push_screen(g.clone(), View::Shelf(g, view));
+        true
+    }
+
     fn push_browse(self: &Rc<Self>, route: Route, tiles: Vec<Tile>) {
         let s = Rc::new(RefCell::new(BrowseScreen::new(route, tiles, 5)));
         let w = build_browse_widgets(self, &s.borrow());
@@ -630,6 +681,10 @@ impl Lb {
                 self.osd.show(OsdModel::Toast("Loading…".into()), self.now_ms());
                 bg(move || be.items(&ItemQuery { kinds, sort_by: Some("DateCreated".into()), descending: true, limit: 60, ..Default::default() }).map(|p| p.items).unwrap_or_default(), move |items| {
                     if let Some(lb) = app2.lb.borrow().clone() {
+                        if items.is_empty() {
+                            lb.toast(nv::lb::hints::empty_message(if r2 == Route::Movies { "movies" } else { "shows" }));
+                            return;
+                        }
                         let tiles = lb.tiles_for(&app2, &items);
                         lb.push_browse(r2, tiles);
                         lb.render(&app2);
@@ -641,16 +696,30 @@ impl Lb {
                 // otherwise (Pluto not loaded yet, or no guide data).
                 if !self.push_timeline(app) {
                     let tiles = self.pluto_tiles(app, 400);
+                    if tiles.is_empty() {
+                        self.toast(nv::lb::hints::empty_message("live"));
+                        return;
+                    }
                     self.push_browse(Route::LiveGuide, tiles);
                 }
             }
             Route::YouTubeGuide if allow => {
-                // TODO(W858): Shelf layout via leanback `guide_view`; `YouTubeShelf` is ready.
-                let tiles = self.youtube_tiles(app, 60);
-                self.push_browse(Route::YouTubeGuide, tiles);
+                // Subscriptions as a shelf when there are channels and videos; the plain grid otherwise.
+                if !self.push_shelf() {
+                    let tiles = self.youtube_tiles(app, 60);
+                    if tiles.is_empty() {
+                        self.toast(nv::lb::hints::empty_message("youtube"));
+                        return;
+                    }
+                    self.push_browse(Route::YouTubeGuide, tiles);
+                }
             }
             Route::Bookmarks if allow => {
                 let tiles = self.bookmark_tiles(app);
+                if tiles.is_empty() {
+                    self.toast(nv::lb::hints::empty_message("bookmarks"));
+                    return;
+                }
                 self.push_browse(Route::Bookmarks, tiles);
             }
             Route::Search => self.push_search(app, allow),
@@ -1084,6 +1153,10 @@ impl Lb {
             View::Playback(_) => Legend::default(),
             View::Timeline(g, v) => {
                 v.borrow_mut().update(&g.borrow());
+                g.borrow().legend()
+            }
+            View::Shelf(g, v) => {
+                v.borrow_mut().update(&g.borrow(), SHELF_ROWS);
                 g.borrow().legend()
             }
         };
