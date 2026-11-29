@@ -435,11 +435,41 @@ pub fn demo_guide() -> glib::ExitCode {
         win.present();
         let t0 = std::time::Instant::now();
         let (g2, v2) = (g.clone(), v.clone());
-        v.borrow().widget().add_tick_callback(move |_, _| {
+        let bench = std::env::args().any(|a| a == "--bench");
+        let last_step = std::cell::Cell::new(0u64);
+        let last_frame = std::cell::Cell::new(None::<i64>);
+        let frames = std::cell::RefCell::new(Vec::<f64>::new());
+        v.borrow().widget().add_tick_callback(move |_, clock| {
             use leanback::screen::Screen;
             let t = t0.elapsed().as_millis() as u64;
             // A little scripted movement so a screenshot shows the focus ring away from the corner.
-            if t > 1500 && t < 1600 { g2.borrow_mut().handle(leanback::Action::Down, t); g2.borrow_mut().handle(leanback::Action::Right, t); }
+            if t > 1500 && t < 1600 && !bench { g2.borrow_mut().handle(leanback::Action::Down, t); g2.borrow_mut().handle(leanback::Action::Right, t); }
+            if bench {
+                // W886: scripted scrolling for 10 s, one move every ~120 ms, then report the frame times.
+                let step = t / 120;
+                if step != last_step.get() && t > 1000 {
+                    last_step.set(step);
+                    let a = match (step / 30) % 3 { 0 => leanback::Action::Down, 1 => leanback::Action::Right, _ => leanback::Action::Up };
+                    g2.borrow_mut().handle(a, t);
+                }
+                let now_us = clock.frame_time();
+                if t > 1000 {
+                    if let Some(prev) = last_frame.replace(Some(now_us)) {
+                        frames.borrow_mut().push((now_us - prev) as f64 / 1000.0);
+                    }
+                }
+                if t > 11_000 {
+                    let mut f = frames.borrow().clone();
+                    f.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                    let pct = |p: f64| f.get(((f.len() as f64 - 1.0) * p) as usize).copied().unwrap_or(0.0);
+                    let (med, p95, p99, max) = (pct(0.5), pct(0.95), pct(0.99), f.last().copied().unwrap_or(0.0));
+                    let rss_mb = std::fs::read_to_string("/proc/self/status").ok().and_then(|s| s.lines().find(|l| l.starts_with("VmRSS:")).and_then(|l| l.split_whitespace().nth(1).and_then(|k| k.parse::<f64>().ok()))).unwrap_or(0.0) / 1024.0;
+                    let ok = med <= 16.7 && p99 <= 33.4;
+                    println!("guide scroll: {} frames, median {med:.1} ms, p95 {p95:.1} ms, p99 {p99:.1} ms, max {max:.1} ms, rss {rss_mb:.0} MB, rows {} cells {}", f.len(), v2.borrow().row_widgets(), v2.borrow().cell_widgets());
+                    println!("R9 budget (median <= 16 ms, p99 <= 33 ms): {}", if ok { "MET" } else { "NOT MET" });
+                    std::process::exit(if ok { 0 } else { 1 });
+                }
+            }
             v2.borrow_mut().update(&g2.borrow());
             glib::ControlFlow::Continue
         });

@@ -64,6 +64,17 @@ struct RowWidgets {
 }
 
 /// The Timeline grid: chips, time header, a sticky channel column, 30-minute columns and the now line.
+/// A cheap fingerprint of what a view would draw. `update()` is called every frame by some hosts;
+/// rebuilding GTK widgets each time dropped frames (W886), so unchanged state is skipped.
+fn signature(parts: &[&dyn std::fmt::Debug]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for p in parts {
+        format!("{p:?}").hash(&mut h);
+    }
+    h.finish()
+}
+
 pub struct TimelineView {
     root: gtk::Box,
     chips: gtk::Box,
@@ -73,6 +84,7 @@ pub struct TimelineView {
     col_px: i32,
     chan_px: i32,
     row_px: i32,
+    last_sig: std::cell::Cell<Option<u64>>,
 }
 
 impl TimelineView {
@@ -86,7 +98,7 @@ impl TimelineView {
         root.append(&chips);
         root.append(&header);
         root.append(&body);
-        Self { root, chips, header, body, rows: Vec::new(), col_px: m.tile_w, chan_px: m.menu_w * 7 / 10, row_px: m.row_h }
+        Self { root, chips, header, body, rows: Vec::new(), col_px: m.tile_w, chan_px: m.menu_w * 7 / 10, row_px: m.row_h, last_sig: Default::default() }
     }
 
     pub fn widget(&self) -> &gtk::Box {
@@ -132,6 +144,12 @@ impl TimelineView {
     }
 
     pub fn update(&mut self, g: &TimelineGuide) {
+        let (vis, chips, header, cols) = (g.visible_rows(), g.chips(), g.header(), g.cols());
+        let sig = signature(&[&vis, &chips, &header, &cols]);
+        if self.last_sig.get() == Some(sig) {
+            return;
+        }
+        self.last_sig.set(Some(sig));
         let cols = g.cols();
         self.ensure_rows(g.viewport_rows(), cols);
 
@@ -150,7 +168,6 @@ impl TimelineView {
             self.header.put(&l, (self.chan_px + i as i32 * self.col_px) as f64, 0.0);
         }
 
-        let vis = g.visible_rows();
         for (i, rw) in self.rows.iter().enumerate() {
             match vis.get(i) {
                 Some(v) => {
@@ -232,13 +249,14 @@ pub struct ShelfView {
     root: gtk::Box,
     rows: Vec<(gtk::Box, gtk::Label, gtk::Box)>,
     m: Metrics,
+    last_sig: std::cell::Cell<Option<u64>>,
 }
 
 impl ShelfView {
     pub fn new(m: &Metrics) -> Self {
         let root = gtk::Box::new(gtk::Orientation::Vertical, m.gap / 3);
         root.add_css_class("lb-root");
-        Self { root, rows: Vec::new(), m: *m }
+        Self { root, rows: Vec::new(), m: *m, last_sig: Default::default() }
     }
 
     pub fn widget(&self) -> &gtk::Box {
@@ -265,6 +283,12 @@ impl ShelfView {
     }
 
     pub fn update(&mut self, g: &ShelfGuide, viewport_rows: usize) {
+        let vis = g.visible_rows();
+        let sig = signature(&[&vis, &viewport_rows]);
+        if self.last_sig.get() == Some(sig) {
+            return;
+        }
+        self.last_sig.set(Some(sig));
         while self.rows.len() < viewport_rows {
             let row = gtk::Box::new(gtk::Orientation::Horizontal, self.m.gap / 2);
             let chan = label("", &["lb-guide-chan"]);
@@ -275,7 +299,6 @@ impl ShelfView {
             self.root.append(&row);
             self.rows.push((row, chan, cards));
         }
-        let vis = g.visible_rows();
         for (i, (row, chan, cards)) in self.rows.iter().enumerate() {
             let Some(v) = vis.get(i) else {
                 row.set_visible(false);

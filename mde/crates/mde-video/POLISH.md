@@ -142,3 +142,12 @@ Round 7 (10 passes) complete.
 | 8.10 | Captured codes end to end | Test pushes the codes captured from the real remote through the whole input hub (map, de-duplication, OK on release) |
 
 Round 8 (10 passes) complete.
+
+## Round 9: measure and keep alive
+
+| Pass | Focus | Result |
+|---|---|---|
+| 9.1 | Any key counts as "I am here" | A remote button the app has no action for (for example one the remote sends that is unmapped) now still resets the 3-hour "Still watching?" and wakes the screensaver; before, only mapped keys did |
+| 9.2 | **W886 guide scroll benchmark, measured on the T480** | `neighbourhood-video --demo-guide --bench`: 596 frames, median 16.7 ms, p99 16.7 ms, max 33.3 ms, 109 MB, 8 rows and 19 cells alive for 24 channels. R9 budget met; the command exits non-zero when it is missed |
+
+Round 9 is in progress (2 of 10).

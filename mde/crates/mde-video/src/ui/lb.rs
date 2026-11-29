@@ -256,6 +256,10 @@ impl Lb {
 
     /// Evdev/gamepad events from the reader threads (the same raw stream feeds both modes).
     pub fn raw(self: &Rc<Self>, app: &Rc<App>, r: Raw) {
+        // Any key press counts as activity, mapped or not (a remote button we have no action for still means "I am here").
+        if r.ev.ty == nv::lb::input::EV_KEY && r.ev.value == 1 && self.mode.get() == Mode::LeanBack && self.activity() {
+            return;
+        }
         let acts = self.hub.borrow_mut().raw(r, self.now_ms());
         self.feed(app, r.source, acts);
     }
@@ -265,19 +269,24 @@ impl Lb {
         self.feed(app, Source::Mpris, acts);
     }
 
+    /// A key was pressed on any device: restart the idle clocks and withdraw the idle overlays. Returns true when the
+    /// screensaver was up, so the key only wakes the screen and must not also act.
+    fn activity(self: &Rc<Self>) -> bool {
+        let now = self.now_ms();
+        let was_saver = self.still.borrow().screensaver(now);
+        if self.still.borrow_mut().input(now) == nv::lb::still::StillAction::Dismiss {
+            self.still_view.dismiss();
+        }
+        if was_saver {
+            self.saver.hide();
+        }
+        was_saver
+    }
+
     /// Route actions: mode toggles and volume first, then the active screen.
     fn feed(self: &Rc<Self>, app: &Rc<App>, source: Source, actions: Vec<Action>) {
-        if !actions.is_empty() {
-            let now = self.now_ms();
-            let was_saver = self.still.borrow().screensaver(now);
-            if self.still.borrow_mut().input(now) == nv::lb::still::StillAction::Dismiss {
-                self.still_view.dismiss();
-            }
-            if was_saver {
-                // The first key after the screensaver only wakes the screen; it must not also act.
-                self.saver.hide();
-                return;
-            }
+        if !actions.is_empty() && self.activity() {
+            return; // the screensaver was up: this key only woke the screen
         }
         for a in actions {
             match (self.mode.get(), a) {
