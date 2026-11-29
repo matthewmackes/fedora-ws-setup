@@ -37,10 +37,16 @@ pub fn freshness(cam: &Camera, age_secs: Option<f64>, loading: bool) -> String {
     match (age_secs, every) {
         _ if loading && age_secs.is_none() => "Loading…".to_string(),
         (None, _) => "Waiting for the first picture…".to_string(),
-        (Some(a), Some(e)) if a > e.max(2.0) * STALE_FACTOR => format!("<span foreground='#f2a33c'>Old picture ({}), refreshing every {e:.0} s</span>", super::status::ago(a)),
+        (Some(a), Some(e)) if a > e.max(2.0) * STALE_FACTOR => format!("<span foreground='#f2a33c'>Old picture ({}), refreshing every {e:.0} s</span>", picture_age(a)),
         (Some(a), Some(e)) => format!("Updated {} · refreshes every {e:.0} s", super::status::ago(a)),
         (Some(_), None) => "Live".to_string(),
     }
+}
+
+/// How old a picture is, in words that never contradict "old": seconds under a minute, then minutes.
+pub fn picture_age(secs: f64) -> String {
+    let s = secs.max(0.0);
+    if s < 60.0 { format!("{} s old", s.round() as i64) } else if s < 3600.0 { format!("{} min old", (s / 60.0).round() as i64) } else { format!("{} h old", (s / 3600.0).round() as i64) }
 }
 
 /// Third line: the scanner feeds that cover this camera ("3 scanner feeds cover this area — F2"), or nothing.
@@ -97,7 +103,10 @@ mod tests {
         assert_eq!(freshness(&c, Some(4.0), false), "Updated just now · refreshes every 10 s");
         assert!(freshness(&c, Some(30.0), false).starts_with("Updated "), "30 s is within three refreshes");
         let old = freshness(&c, Some(120.0), false);
-        assert!(old.contains("Old picture") && old.contains("2 min ago") && old.contains("every 10 s"), "{old}");
+        assert!(old.contains("Old picture") && old.contains("2 min old") && old.contains("every 10 s"), "{old}");
+        assert!(freshness(&c, Some(40.0), false).contains("40 s old"), "never \"old (just now)\"");
+        assert_eq!(picture_age(12.0), "12 s old");
+        assert_eq!(picture_age(7200.0), "2 h old");
     }
 
     #[test]

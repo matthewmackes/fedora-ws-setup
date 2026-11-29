@@ -42,3 +42,18 @@ screenshot-checked. Epic W950–W959 in `../WORKLIST.md`.
 8. **Focus returns to the map after the 511NY key dialog** closes, so the keyboard keeps working.
 9. **Back closes the Menu and the distance list before anything else** (tested: the first Back never reaches the "leave" prompt).
 10. **Page Up/Down steps to another camera while a picture is open** (the model's Channel Up/Down), and the hint line says so.
+
+## Round 4 — the camera viewer (2026-11-29)
+
+1. **Kind and colour:** the headline carries the camera's type in its map colour (`● I-190 at Church St · Traffic · 511NY · 0.4 mi`).
+2. **The refresh interval is shown** ("refreshes every 3 s").
+3. **Picture age, and an amber "Old picture" warning** once it is older than three refreshes.
+4. **A "Nearby:" weather line** (nearest station's current conditions).
+5. **A scanner hint** ("12 scanner feeds cover this area (F2)") counting each feed once.
+6. **Names are escaped for markup** (a camera called "Church St & Elm" shows correctly).
+7. **The picture size follows the window** (about 38 % of the map width, 300 to 520 px, 16:9).
+8. **The last good picture stays on screen** with a warning under it when the camera stops answering (it no longer blanks).
+9. **Network errors read plainly** — "could not reach the camera" — instead of a URL and a socket error.
+10. **Age wording never contradicts itself** ("40 s old", "2 min old", never "old (just now)"); found by stopping the test server and looking.
+
+Tests: `cameras/viewer_text.rs` (6) and `still.rs`; checked on screen with a local test server, including the stale state.

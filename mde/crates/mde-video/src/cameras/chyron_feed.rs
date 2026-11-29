@@ -69,8 +69,16 @@ fn get(url: &str) -> Result<String, FetchError> {
 }
 
 /// Fetch every news feed that is not backing off. Returns the headlines and which sources failed.
-pub fn fetch_news(backoff: &mut Backoff, now: u64) -> (Vec<Item>, Vec<(String, FetchError)>) {
-    let (mut items, mut failures) = (Vec::new(), Vec::new());
+/// What a news round returns: headlines, the sources that failed, and each source's own logo URL where its
+/// feed offers one.
+pub struct NewsRound {
+    pub items: Vec<Item>,
+    pub failures: Vec<(String, FetchError)>,
+    pub logos: Vec<(String, String)>,
+}
+
+pub fn fetch_news(backoff: &mut Backoff, now: u64) -> NewsRound {
+    let (mut items, mut failures, mut logos) = (Vec::new(), Vec::new(), Vec::new());
     for (name, url) in NEWS_FEEDS {
         if !backoff.allowed(name, now) {
             continue;
@@ -78,6 +86,9 @@ pub fn fetch_news(backoff: &mut Backoff, now: u64) -> (Vec<Item>, Vec<(String, F
         match get(url) {
             Ok(body) => {
                 backoff.ok(name);
+                if let Some(l) = chyron::parse_channel_logo(&body) {
+                    logos.push((name.to_string(), l));
+                }
                 items.extend(chyron::parse_rss(&body, name));
             }
             Err(e) => {
@@ -86,7 +97,7 @@ pub fn fetch_news(backoff: &mut Backoff, now: u64) -> (Vec<Item>, Vec<(String, F
             }
         }
     }
-    (items, failures)
+    NewsRound { items, failures, logos }
 }
 
 /// NWS land alerts, NWS Great Lakes marine alerts and the IPAWS archive, as ticker items.
@@ -147,8 +158,9 @@ mod tests {
     #[ignore]
     fn live_chyron_feeds() {
         let mut b = Backoff::default();
-        let (news, failures) = fetch_news(&mut b, 0);
-        println!("{} headlines; failures: {:?}", news.len(), failures);
+        let round = fetch_news(&mut b, 0);
+        let (news, failures) = (round.items, round.failures);
+        println!("{} headlines; failures: {:?}; logos: {:?}", news.len(), failures, round.logos.iter().map(|(s, _)| s.as_str()).collect::<Vec<_>>());
         let alerts = fetch_alerts(chrono::Utc::now().timestamp());
         println!("{} alerts", alerts.len());
         let now = chrono::Utc::now().timestamp();

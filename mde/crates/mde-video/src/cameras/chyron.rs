@@ -73,6 +73,15 @@ pub fn parse_rss(xml: &str, source: &str) -> Vec<Item> {
         .collect()
 }
 
+/// The feed's own channel logo (`<channel><image><url>`): the image a publisher offers for showing with
+/// its headlines. http(s) only.
+pub fn parse_channel_logo(xml: &str) -> Option<String> {
+    let doc = roxmltree::Document::parse(xml).ok()?;
+    let channel = doc.descendants().find(|n| n.has_tag_name("channel"))?;
+    let url = channel.children().find(|n| n.has_tag_name("image"))?.children().find(|n| n.has_tag_name("url"))?.text()?.trim().to_string();
+    (url.starts_with("https://") || url.starts_with("http://")).then_some(url)
+}
+
 /// Turn NWS alerts into ticker items. Minor alerts (a wind advisory) are included but sort after the
 /// serious ones.
 pub fn alert_items(alerts: &[Alert], now: i64) -> Vec<Item> {
@@ -165,6 +174,18 @@ pub fn parse_marine(json: &str) -> Vec<Item> {
         .unwrap_or_default()
 }
 
+/// Where OK on a ticker item goes: the story's own address for news; the NWS Buffalo page for NWS alerts;
+/// FEMA's alerts page for IPAWS. Only http(s) addresses are ever returned.
+pub fn story_url(p: &Placed) -> Option<String> {
+    let url = match (&p.url, p.source.as_str()) {
+        (Some(u), _) => Some(u.clone()),
+        (None, "NWS") | (None, "NWS Marine") => Some("https://www.weather.gov/buf/".to_string()),
+        (None, "IPAWS") => Some("https://www.ready.gov/alerts".to_string()),
+        _ => None,
+    };
+    url.filter(|u| u.starts_with("https://") || u.starts_with("http://"))
+}
+
 // -------------------------------------------------------------- ordering ---
 
 fn norm(s: &str) -> String {
@@ -217,7 +238,11 @@ pub fn order(items: Vec<Item>, now: i64) -> Vec<Item> {
 pub struct Placed {
     pub text: String,
     pub x: f64,
+    pub width: f64,
     pub alert: Option<Severity>,
+    /// Who said it (for the logo shown on the left) and where the story lives.
+    pub source: String,
+    pub url: Option<String>,
 }
 
 #[derive(Debug)]
@@ -275,6 +300,12 @@ impl Ticker {
         }
     }
 
+    /// The item at the left edge of a bar `width` px wide: the first one whose text has not fully scrolled
+    /// out. This is the "source being displayed" for the logo, and the story OK opens.
+    pub fn current(&self, width: f64) -> Option<Placed> {
+        self.layout(width).into_iter().find(|p| p.x + p.width > 0.0)
+    }
+
     /// The pieces of text to draw across a bar `width` px wide at the current scroll position. The run
     /// repeats seamlessly, so a short list still fills the bar.
     pub fn layout(&self, width: f64) -> Vec<Placed> {
@@ -291,7 +322,7 @@ impl Ticker {
                 let line = it.line();
                 let w = line.chars().count() as f64 * self.char_px;
                 if x + w > 0.0 && x < width {
-                    out.push(Placed { text: line, x, alert: if let Kind::Alert(s) = it.kind { Some(s) } else { None } });
+                    out.push(Placed { text: line, x, width: w, alert: if let Kind::Alert(s) = it.kind { Some(s) } else { None }, source: it.source.clone(), url: it.url.clone() });
                 }
                 x += w + sep;
             }
@@ -417,6 +448,42 @@ mod tests {
         let x0 = t.layout(300.0)[0].x;
         t.advance(10.0);
         assert_eq!(t.layout(300.0)[0].x, x0);
+    }
+
+    #[test]
+    fn a_feeds_own_logo_is_read_from_the_channel_image() {
+        let xml = r#"<rss version="2.0"><channel><title>X</title><image><url>https://www.wivb.com/logo.png?w=32</url><title>X</title></image><item><title>a</title></item></channel></rss>"#;
+        assert_eq!(parse_channel_logo(xml).as_deref(), Some("https://www.wivb.com/logo.png?w=32"));
+        assert_eq!(parse_channel_logo("<rss><channel><title>X</title></channel></rss>"), None, "no image, no logo");
+        let bad = r#"<rss><channel><image><url>javascript:alert(1)</url></image></channel></rss>"#;
+        assert_eq!(parse_channel_logo(bad), None, "only http(s) logos");
+        assert_eq!(parse_channel_logo("not xml"), None);
+    }
+
+    #[test]
+    fn stories_open_at_the_publisher_and_alerts_at_the_weather_service() {
+        let mk = |source: &str, url: Option<&str>| Placed { text: "t".into(), x: 0.0, width: 10.0, alert: None, source: source.into(), url: url.map(String::from) };
+        assert_eq!(story_url(&mk("WIVB", Some("https://www.wivb.com/a"))).as_deref(), Some("https://www.wivb.com/a"));
+        assert_eq!(story_url(&mk("NWS", None)).as_deref(), Some("https://www.weather.gov/buf/"));
+        assert_eq!(story_url(&mk("NWS Marine", None)).as_deref(), Some("https://www.weather.gov/buf/"));
+        assert_eq!(story_url(&mk("IPAWS", None)).as_deref(), Some("https://www.ready.gov/alerts"));
+        assert_eq!(story_url(&mk("WKBW", None)), None, "no address, nothing to open");
+        assert_eq!(story_url(&mk("WIVB", Some("javascript:alert(1)"))), None, "only web addresses");
+        assert_eq!(story_url(&mk("WIVB", Some("file:///etc/passwd"))), None);
+    }
+
+    #[test]
+    fn the_current_item_is_the_one_at_the_left_edge_with_its_source_and_story() {
+        let mut t = Ticker::new(100.0, 10.0);
+        let mut first = n("WIVB", "first story", 0);
+        first.url = Some("https://www.wivb.com/a".into());
+        t.set_items(vec![first, n("WKBW", "second story", 0)]);
+        let cur = t.current(600.0).unwrap();
+        assert_eq!((cur.source.as_str(), cur.url.as_deref()), ("WIVB", Some("https://www.wivb.com/a")));
+        // Scroll until the first headline has left the bar: the second becomes current.
+        t.advance((("WIVB: first story".chars().count() as f64) * 10.0 + 5.0) / 100.0);
+        assert_eq!(t.current(600.0).unwrap().source, "WKBW");
+        assert!(Ticker::new(100.0, 10.0).current(600.0).is_none());
     }
 
     const IPAWS: &str = r#"{"IpawsArchivedAlerts":[

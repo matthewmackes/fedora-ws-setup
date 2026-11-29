@@ -19,6 +19,7 @@ pub mod icons;
 pub mod layers;
 pub mod labels;
 pub mod live;
+pub mod logo;
 pub mod map_screen;
 pub mod mapdata;
 pub mod model;

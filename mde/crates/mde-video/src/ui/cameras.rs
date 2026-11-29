@@ -467,9 +467,21 @@ impl MapView {
     }
 
     /// Show or hide the camera viewer; `info` is the line under the picture.
-    pub fn set_viewer(&self, visible: bool, info: &str) {
+    pub fn set_viewer(&self, visible: bool, markup: &str) {
+        if visible {
+            // The picture follows the window: about 38 % of the map's width, between 300 and 520 px, 16:9.
+            let w = ((self.base.width() as f64) * 0.38).clamp(300.0, 520.0) as i32;
+            self.viewer_pic.set_size_request(w, w * 9 / 16);
+            self.viewer_info.set_max_width_chars((w / 10).max(28));
+        }
         self.viewer.set_visible(visible);
-        self.viewer_info.set_text(info);
+        self.viewer_info.set_markup(markup);
+    }
+
+    /// The current-conditions text (e.g. "KBUF 46°F, Cloudy"), empty until it has loaded.
+    pub fn weather_text(&self) -> String {
+        let t = self.weather.text().to_string();
+        if t.starts_with("Loading") { String::new() } else { t }
     }
 
     pub fn set_viewer_picture(&self, tex: Option<&gtk::gdk::Texture>) {
@@ -722,7 +734,7 @@ pub fn build_tab_with(cameras: Vec<nv::cameras::model::Camera>) -> Rc<CamerasTab
     col.append(chyron.widget());
     col.append(&caption);
     col.append(&notice);
-    let hints = gtk::Label::new(Some("Arrows move  ·  Enter opens  ·  F1 weather  ·  F2 scanner  ·  F3 dashboard  ·  F4 distance list  ·  Esc closes"));
+    let hints = gtk::Label::new(None);
     hints.add_css_class("lb-small");
     hints.add_css_class("lb-dim");
     hints.add_css_class("lb-tech");
@@ -796,6 +808,12 @@ impl CamerasTab {
             return gtk::glib::Propagation::Stop;
         }
         self.chyron.pause_for_input();
+        // I (Info) opens the story whose logo is showing in the chyron (Q4: OK/Info opens it in the browser).
+        if matches!(a, leanback::Action::Info) {
+            let msg = if self.chyron.open_current() { "Opening the story in your browser…" } else { "This item has no story to open." };
+            self.caption.set_text(msg);
+            return gtk::glib::Propagation::Stop;
+        }
         let effects = self.screen.borrow_mut().handle(a, 0);
         for e in effects {
             if let leanback::screen::Effect::Custom(c) = e {
@@ -951,7 +969,7 @@ impl CamerasTab {
         } else if s.options_open().is_some() || s.bands_open() {
             "Up/Down choose  ·  Enter  ·  Esc closes"
         } else {
-            "Arrows move  ·  Enter opens  ·  1-9 nearest cameras  ·  M menu  ·  F1 weather  ·  F2 scanner  ·  F3 dashboard  ·  F4 distance list"
+            "Arrows move  ·  Enter opens  ·  1-9 nearest cameras  ·  M menu  ·  I opens the headline  ·  F1 weather  ·  F2 scanner  ·  F3 dashboard  ·  F4 distance list"
         };
         self.hints.set_text(text);
     }
@@ -1033,20 +1051,38 @@ impl CamerasTab {
     pub(crate) fn view_camera(self: &Rc<Self>, id: &str) {
         use nv::cameras::model::Media;
         use nv::cameras::still::{self, Fetched};
+        use nv::cameras::viewer_text;
         use std::sync::atomic::{AtomicBool, Ordering};
         let Some(cam) = self.screen.borrow().cameras().iter().find(|c| c.id == id).cloned() else { return };
         self.stop_viewing();
         let stop = Arc::new(AtomicBool::new(false));
         *self.viewing.borrow_mut() = Some((cam.id.clone(), stop.clone()));
-        let head = format!("{}  ·  {}  ·  {}", cam.name, cam.source, nv::cameras::map_screen::miles_label(cam.pos().unwrap_or(nv::cameras::geo::BUFFALO)));
+        let miles = cam.miles().unwrap_or(0.0);
         let (url, every) = match &cam.media {
             Media::Still { url, every_secs } => (url.clone(), (*every_secs).max(2)),
             Media::Stream(_) => {
-                self.view.set_viewer(true, &format!("{head}\nLive video cameras are not connected yet."));
+                self.view.set_viewer(true, &format!("{}\nLive video cameras are not connected yet.", viewer_text::headline(&cam, miles)));
+                self.update_hints();
                 return;
             }
         };
-        self.view.set_viewer(true, &format!("{head}\nLoading…"));
+        let feeds = self.feeds.clone();
+        // Seconds (monotonic) when the last picture arrived, and the last error worth showing.
+        let last_pic: Rc<std::cell::Cell<Option<f64>>> = Rc::default();
+        let last_err: Rc<RefCell<Option<String>>> = Rc::default();
+        let text = {
+            let (cam, feeds, view, last_pic, last_err) = (cam.clone(), feeds.clone(), self.view.clone(), last_pic.clone(), last_err.clone());
+            move || {
+                let now = gtk::glib::monotonic_time() as f64 / 1_000_000.0;
+                let age = last_pic.get().map(|t| now - t);
+                let mut t = viewer_text::info(&cam, miles, age, true, &feeds, Some(&view.weather_text()));
+                if let Some(e) = last_err.borrow().as_ref() {
+                    t.push_str(&format!("\n<span foreground='#f2a33c'>Not responding: {}. Still trying.</span>", e.replace('&', "&amp;").replace('<', "&lt;")));
+                }
+                t
+            }
+        };
+        self.view.set_viewer(true, &text());
         self.update_hints();
         enum Msg {
             Picture(Vec<u8>),
@@ -1082,25 +1118,33 @@ impl CamerasTab {
         });
         let this = Rc::downgrade(self);
         let id = cam.id.clone();
+        let mut tick = 0u32;
         gtk::glib::timeout_add_local(std::time::Duration::from_millis(300), move || {
             let Some(t) = this.upgrade() else { return gtk::glib::ControlFlow::Break };
             if t.viewing.borrow().as_ref().map(|(v, _)| v != &id).unwrap_or(true) {
                 return gtk::glib::ControlFlow::Break;
             }
+            let mut changed = false;
             while let Ok(m) = rx.try_recv() {
                 match m {
-                    Msg::Picture(b) => {
-                        match gtk::gdk::Texture::from_bytes(&gtk::glib::Bytes::from_owned(b)) {
-                            Ok(tex) => {
-                                t.view.set_viewer_picture(Some(&tex));
-                                t.view.set_viewer(true, &format!("{head}\nupdated {}", chrono::Local::now().format("%-I:%M:%S %p")));
-                            }
-                            // A picture that arrives but cannot be decoded must say so, not sit on "Loading…".
-                            Err(e) => t.view.set_viewer(true, &format!("{head}\nThe picture arrived but could not be shown: {e}")),
+                    Msg::Picture(b) => match gtk::gdk::Texture::from_bytes(&gtk::glib::Bytes::from_owned(b)) {
+                        Ok(tex) => {
+                            t.view.set_viewer_picture(Some(&tex));
+                            last_pic.set(Some(gtk::glib::monotonic_time() as f64 / 1_000_000.0));
+                            *last_err.borrow_mut() = None;
                         }
-                    }
-                    Msg::Failed(e) => t.view.set_viewer(true, &format!("{head}\nNot responding: {e}. Still trying.")),
+                        // A picture that arrives but cannot be decoded must say so, not sit on "Loading…".
+                        Err(e) => *last_err.borrow_mut() = Some(format!("the picture could not be shown ({e})")),
+                    },
+                    // The last good picture stays on screen, with the warning under it.
+                    Msg::Failed(e) => *last_err.borrow_mut() = Some(e),
                 }
+                changed = true;
+            }
+            // Refresh the words about once a second so "updated 12 s ago" keeps counting and an old picture is flagged.
+            tick += 1;
+            if changed || tick % 3 == 0 {
+                t.view.set_viewer(true, &text());
             }
             gtk::glib::ControlFlow::Continue
         });
@@ -1143,6 +1187,7 @@ impl CamerasTab {
             refresh_caption(&screen, &caption);
             view.update();
         }));
+        self.update_hints();
         self.chyron.start(self.view.status());
         // Alerts for the Dashboard's banner (the chyron has its own copy for the ticker).
         let (tx, rx) = std::sync::mpsc::channel::<Vec<nv::cameras::weather::Alert>>();
@@ -1166,34 +1211,46 @@ pub struct ChyronBar {
     ticker: Rc<RefCell<nv::cameras::chyron::Ticker>>,
     /// Each key press pauses the ticker; only the newest pause's timer may resume it.
     pause_gen: std::cell::Cell<u64>,
+    /// Source name -> its decoded logo (from the publisher's own feed), as a cairo surface.
+    logos: Rc<RefCell<std::collections::HashMap<String, cairo::ImageSurface>>>,
 }
 
 const CHYRON_FONT_PX: f64 = 18.0;
 /// IBM Plex Mono's advance is 0.6 em, so layout needs no font measuring.
 const CHYRON_CHAR_PX: f64 = CHYRON_FONT_PX * 0.6;
+/// The left-hand bug that shows the logo of the source now on screen.
+const BUG_W: f64 = 150.0;
 
 impl ChyronBar {
     pub fn new() -> Rc<Self> {
         use nv::cameras::chyron::Ticker;
         let ticker = Rc::new(RefCell::new(Ticker::new(70.0, CHYRON_CHAR_PX)));
+        let logos: Rc<RefCell<std::collections::HashMap<String, cairo::ImageSurface>>> = Rc::default();
         let area = gtk::DrawingArea::new();
         area.set_content_height(40);
         area.set_hexpand(true);
         area.add_css_class("lb-tech");
         {
-            let ticker = ticker.clone();
+            let (ticker, logos) = (ticker.clone(), logos.clone());
             area.set_draw_func(move |_, cr, w, h| {
                 cr.set_source_rgba(0.03, 0.04, 0.05, 0.94);
                 let _ = cr.paint();
                 cr.select_font_face("IBM Plex Mono", cairo::FontSlant::Normal, cairo::FontWeight::Bold);
                 cr.set_font_size(CHYRON_FONT_PX);
                 let baseline = h as f64 / 2.0 + CHYRON_FONT_PX * 0.35;
+                let lane = (w as f64 - BUG_W).max(0.0);
                 if ticker.borrow().items().is_empty() {
                     cr.set_source_rgba(0.9, 0.93, 0.96, 0.55);
                     cr.move_to(16.0, baseline);
                     let _ = cr.show_text("Loading news and alerts…");
+                    return;
                 }
-                for p in ticker.borrow().layout(w as f64) {
+                // The headlines scroll in a lane to the right of the bug, clipped so they slide out beneath it.
+                cr.save().ok();
+                cr.rectangle(BUG_W, 0.0, lane, h as f64);
+                cr.clip();
+                cr.translate(BUG_W, 0.0);
+                for p in ticker.borrow().layout(lane) {
                     let width = p.text.chars().count() as f64 * CHYRON_CHAR_PX;
                     if p.alert.is_some() {
                         // An alert is a red tag with white text; the worse the alert, the redder.
@@ -1207,6 +1264,40 @@ impl ChyronBar {
                     }
                     cr.move_to(p.x, baseline);
                     let _ = cr.show_text(&p.text);
+                }
+                cr.restore().ok();
+                // The bug: the logo of the source whose headline is at the left, or a text badge when it has none.
+                let current = ticker.borrow().current(lane);
+                if let Some(cur) = current {
+                    cr.set_source_rgba(0.03, 0.04, 0.05, 1.0);
+                    cr.rectangle(0.0, 0.0, BUG_W, h as f64);
+                    let _ = cr.fill();
+                    let logos = logos.borrow();
+                    if let Some(surf) = logos.get(&cur.source) {
+                        let (lw, lh) = nv::cameras::logo::fit_logo(surf.width() as u32, surf.height() as u32, h as f64 - 10.0, BUG_W - 16.0);
+                        let (x, y) = (8.0 + (BUG_W - 16.0 - lw) / 2.0, (h as f64 - lh) / 2.0);
+                        cr.save().ok();
+                        cr.translate(x, y);
+                        cr.scale(lw / surf.width() as f64, lh / surf.height() as f64);
+                        let _ = cr.set_source_surface(surf, 0.0, 0.0);
+                        let _ = cr.paint();
+                        cr.restore().ok();
+                    } else {
+                        let text = nv::cameras::logo::badge_text(&cur.source);
+                        let (r, g, b) = nv::cameras::logo::badge_rgb(&cur.source);
+                        cr.set_source_rgb(r, g, b);
+                        cr.rectangle(6.0, 5.0, BUG_W - 12.0, h as f64 - 10.0);
+                        let _ = cr.fill();
+                        cr.set_source_rgb(1.0, 1.0, 1.0);
+                        cr.set_font_size(14.0);
+                        let ext = cr.text_extents(&text).unwrap_or(cairo::TextExtents::new(0.0, 0.0, 0.0, 0.0, 0.0, 0.0));
+                        cr.move_to(6.0 + (BUG_W - 12.0 - ext.width()) / 2.0 - ext.x_bearing(), h as f64 / 2.0 + 5.0);
+                        let _ = cr.show_text(&text);
+                    }
+                    // A thin edge where the text slides out.
+                    cr.set_source_rgba(1.0, 1.0, 1.0, 0.18);
+                    cr.rectangle(BUG_W - 1.0, 6.0, 1.0, h as f64 - 12.0);
+                    let _ = cr.fill();
                 }
             });
         }
@@ -1223,7 +1314,31 @@ impl ChyronBar {
                 gtk::glib::ControlFlow::Continue
             });
         }
-        Rc::new(Self { area, ticker, pause_gen: std::cell::Cell::new(0) })
+        Rc::new(Self { area, ticker, pause_gen: std::cell::Cell::new(0), logos })
+    }
+
+    /// The story at the left of the bar (the one whose logo is showing): its address, if it has one and
+    /// it is a web address. Alerts without one point at the NWS Buffalo page.
+    pub fn current_story_url(&self) -> Option<String> {
+        let lane = (self.area.width() as f64 - BUG_W).max(0.0);
+        let cur = self.ticker.borrow().current(lane)?;
+        nv::cameras::chyron::story_url(&cur)
+    }
+
+    /// Open the current story in the browser (only http(s) addresses are ever opened).
+    pub fn open_current(&self) -> bool {
+        match self.current_story_url() {
+            Some(u) => gtk::gio::AppInfo::launch_default_for_uri(&u, None::<&gtk::gio::AppLaunchContext>).is_ok(),
+            None => false,
+        }
+    }
+
+    /// Register a source's logo from decoded RGBA pixels (already scaled down).
+    pub fn set_logo(&self, source: &str, d: &leanback::art_view::Decoded) {
+        let data = nv::cameras::logo::rgba_to_cairo_argb32(&d.rgba);
+        if let Ok(surf) = cairo::ImageSurface::create_for_data(data, cairo::Format::ARgb32, d.width as i32, d.height as i32, d.width as i32 * 4) {
+            self.logos.borrow_mut().insert(source.to_string(), surf);
+        }
     }
 
     pub fn widget(&self) -> &gtk::DrawingArea {
@@ -1262,13 +1377,16 @@ impl ChyronBar {
         let (atx, arx) = mpsc::channel::<Vec<chyron::Item>>();
         worker(visible.clone(), atx, Duration::from_secs(chyron_feed::ALERTS_EVERY_SECS), Arc::default(), || Some(chyron_feed::fetch_alerts(chrono::Utc::now().timestamp())));
         let news_fails: Arc<AtomicU32> = Arc::default();
-        let (ntx, nrx) = mpsc::channel::<Vec<chyron::Item>>();
+        let (ntx, nrx) = mpsc::channel::<(Vec<chyron::Item>, Vec<(String, String)>)>();
+        // Logos are fetched once per source, off the UI thread, and decoded small.
+        let (ltx, lrx) = mpsc::channel::<(String, leanback::art_view::Decoded)>();
+        let known_logos: std::sync::Arc<std::sync::Mutex<std::collections::HashSet<String>>> = Default::default();
         let backoff = std::sync::Mutex::new(chyron_feed::Backoff::default());
         worker(visible, ntx, Duration::from_secs(chyron_feed::NEWS_EVERY_SECS), news_fails.clone(), move || {
             let now = chrono::Utc::now().timestamp();
-            let (items, failures) = chyron_feed::fetch_news(&mut backoff.lock().unwrap(), now as u64);
+            let round = chyron_feed::fetch_news(&mut backoff.lock().unwrap(), now as u64);
             // Every source failed this round: a failed round. (All backing off is not a failure.)
-            if items.is_empty() && !failures.is_empty() { None } else { Some(items) }
+            if round.items.is_empty() && !round.failures.is_empty() { None } else { Some((round.items, round.logos)) }
         });
         let this = self.clone();
         let state: RefCell<(Vec<chyron::Item>, Vec<chyron::Item>)> = RefCell::new((vec![], vec![]));
@@ -1276,12 +1394,27 @@ impl ChyronBar {
             let mut changed = false;
             let t = gtk::glib::monotonic_time() as f64 / 1_000_000.0;
             status.borrow_mut().set_fails(Layer::News, news_fails.load(Ordering::Relaxed));
+            while let Ok((source, d)) = lrx.try_recv() {
+                this.set_logo(&source, &d);
+            }
             while let Ok(a) = arx.try_recv() {
                 state.borrow_mut().0 = a;
                 status.borrow_mut().ok(Layer::Alerts, t, Some(format!("{}", state.borrow().0.len())));
                 changed = true;
             }
-            while let Ok(n) = nrx.try_recv() {
+            while let Ok((n, logo_urls)) = nrx.try_recv() {
+                for (source, url) in logo_urls {
+                    if known_logos.lock().unwrap().insert(source.clone()) {
+                        let ltx = ltx.clone();
+                        std::thread::spawn(move || {
+                            if let Ok(nv::cameras::still::Fetched::Image { bytes, .. }) = nv::cameras::still::fetch(&url, None) {
+                                if let Some(d) = leanback::art_view::decode_scaled(&bytes, 160, 60) {
+                                    let _ = ltx.send((source, d));
+                                }
+                            }
+                        });
+                    }
+                }
                 // A news round where every source was backing off returns nothing: keep what we have.
                 if !n.is_empty() {
                     status.borrow_mut().ok(Layer::News, t, Some(format!("{}", n.len())));

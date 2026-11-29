@@ -25,7 +25,8 @@ impl std::fmt::Display for StillError {
             StillError::NotAnImage => write!(f, "the camera sent something that is not a picture"),
             StillError::TooLarge => write!(f, "the picture is too large"),
             StillError::Http(c) => write!(f, "the camera's server answered {c}"),
-            StillError::Network(e) => write!(f, "could not reach the camera ({e})"),
+            // The transport detail (a URL and socket error) is noise to a viewer; it stays in the value for logs.
+            StillError::Network(_) => write!(f, "could not reach the camera"),
         }
     }
 }
@@ -121,6 +122,12 @@ mod tests {
     fn an_error_page_is_not_shown_as_a_picture() {
         let url = serve(vec![http("200 OK", "Content-Type: text/html\r\n", b"<html>please log in</html>")]);
         assert_eq!(fetch(&url, None), Err(StillError::NotAnImage), "the bytes decide, not the content type");
+    }
+
+    #[test]
+    fn a_network_failure_reads_plainly_without_technical_detail() {
+        let e = StillError::Network("http://127.0.0.1:1/x: Connection Failed: Connect error: refused".into());
+        assert_eq!(e.to_string(), "could not reach the camera");
     }
 
     #[test]
