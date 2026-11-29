@@ -3730,7 +3730,7 @@ Requested **2026-11-28**: "After all work is complete, run 10 rounds of 10 polis
 |-------|-------|--------|
 | 1 | First-run and empty states, plain-words errors | done — 2026-11-29 (10 of 10, see `mde-video/POLISH-CAMERAS.md`) |
 | 2 | Map readability (labels, overlap, clusters, zoom, contrast) | done — 2026-11-29 (10 of 10, see `mde-video/POLISH-CAMERAS.md`; zoom is not in scope for the offline map) |
-| 3 | Remote and keyboard flow (every action reachable, focus, shortcuts, hints) | todo |
+| 3 | Remote and keyboard flow (every action reachable, focus, shortcuts, hints) | done — 2026-11-29 (10 of 10, see `mde-video/POLISH-CAMERAS.md`) |
 | 4 | Camera viewer (refresh, buffering, failure, switching) | todo |
 | 5 | Scanner panel and audio behaviour | todo |
 | 6 | Weather, aircraft and layer presentation | todo |

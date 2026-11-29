@@ -666,6 +666,7 @@ pub struct CamerasTab {
     chyron: Rc<ChyronBar>,
     notice: gtk::Label,
     keys_btn: gtk::Button,
+    hints: gtk::Label,
     dash: RefCell<Option<nv::cameras::dashboard::Dashboard>>,
     alerts: Rc<RefCell<Vec<nv::cameras::weather::Alert>>>,
     feeds: Vec<nv::cameras::model::AudioFeed>,
@@ -737,7 +738,7 @@ pub fn build_tab_with(cameras: Vec<nv::cameras::model::Camera>) -> Rc<CamerasTab
     col.append(&keys_btn);
     // Keys: the same actions as Lean Back; the map takes focus when the tab opens.
     view.widget().set_focusable(true);
-    let tab = Rc::new(CamerasTab { widget: col.upcast(), started: std::cell::Cell::new(false), view: view.clone(), screen, caption, chyron, notice, keys_btn: keys_btn.clone(), dash: RefCell::new(None), alerts: Rc::default(), feeds, panel: RefCell::new(None), playing: RefCell::new(None), viewing: RefCell::new(None) });
+    let tab = Rc::new(CamerasTab { widget: col.upcast(), started: std::cell::Cell::new(false), view: view.clone(), screen, caption, chyron, notice, keys_btn: keys_btn.clone(), hints: hints.clone(), dash: RefCell::new(None), alerts: Rc::default(), feeds, panel: RefCell::new(None), playing: RefCell::new(None), viewing: RefCell::new(None) });
     let keys = gtk::EventControllerKey::new();
     {
         let tab = Rc::downgrade(&tab);
@@ -809,6 +810,7 @@ impl CamerasTab {
         if self.dash.borrow().is_none() {
             refresh_caption(&self.screen, &self.caption);
         }
+        self.render_overlay();
         self.view.update();
         gtk::glib::Propagation::Stop
     }
@@ -821,8 +823,9 @@ impl CamerasTab {
         }
         let cameras = self.screen.borrow().cameras().len();
         *self.dash.borrow_mut() = Some(nv::cameras::dashboard::Dashboard::new(cameras, Self::now()));
-        self.caption.set_visible(false);
         self.notice.set_visible(false);
+        self.caption.set_text("Dashboard — press any key to leave");
+        self.update_hints();
         if let Some(win) = self.widget.root().and_then(|r| r.downcast::<gtk::Window>().ok()) {
             win.fullscreen();
         }
@@ -892,10 +895,64 @@ impl CamerasTab {
                 _ => return,
             };
             this.caption.set_text(&msg);
+            this.view.widget().grab_focus();
             this.keys_btn.set_label(if matches!(id, "save") && cfg.has_511() { "Replace your 511NY key…" } else { "Add your 511NY key…" });
         });
         let win = self.widget.root().and_then(|r| r.downcast::<gtk::Window>().ok());
         d.present(win.as_ref());
+    }
+
+    /// The Menu list and the distance list share the overlay with the Scanner panel (only one is up at a time).
+    pub(crate) fn render_overlay(&self) {
+        if self.panel.borrow().is_some() {
+            self.render_panel();
+            return;
+        }
+        let esc = |t: &str| t.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+        let s = self.screen.borrow();
+        if let Some(cur) = s.options_open() {
+            let mut m = String::from("<b>MENU</b>  <small>Up/Down choose · Enter · Esc closes</small>\n");
+            for (i, (label, _)) in nv::cameras::map_screen::MapScreen::OPTIONS.iter().enumerate() {
+                let key = ["F1", "F2", "F3", "F4"][i];
+                let line = format!("{}{}  <small>({key})</small>", if i == cur { "▶ " } else { "   " }, label);
+                m.push_str(&if i == cur { format!("<b>{line}</b>\n") } else { format!("{line}\n") });
+            }
+            self.view.set_panel(Some(&m));
+        } else if s.bands_open() {
+            let mut m = String::from("<b>CAMERAS BY DISTANCE</b>  <small>Esc closes</small>\n");
+            let list = s.band_list();
+            if list.is_empty() {
+                m.push_str("\n<i>No cameras yet. Border crossings and scanner feeds are on the map.</i>");
+            }
+            for (band, names) in list {
+                m.push_str(&format!("\n<b>{band}</b>  <small>({})</small>\n", names.len()));
+                for n in names.iter().take(8) {
+                    m.push_str(&format!("   {}\n", esc(n)));
+                }
+            }
+            self.view.set_panel(Some(&m));
+        } else {
+            self.view.set_panel(None);
+        }
+        drop(s);
+        self.update_hints();
+    }
+
+    /// The hint line follows what is open, so the keys shown are the keys that work.
+    fn update_hints(&self) {
+        let s = self.screen.borrow();
+        let text = if self.dash.borrow().as_ref().is_some_and(|d| d.is_active()) {
+            "Dashboard  ·  any key leaves"
+        } else if self.viewing.borrow().is_some() {
+            "Page Up/Down other camera  ·  Esc closes the picture"
+        } else if self.panel.borrow().is_some() {
+            "Up/Down choose  ·  1-9 pick  ·  Enter opens Broadcastify  ·  Esc closes"
+        } else if s.options_open().is_some() || s.bands_open() {
+            "Up/Down choose  ·  Enter  ·  Esc closes"
+        } else {
+            "Arrows move  ·  Enter opens  ·  1-9 nearest cameras  ·  M menu  ·  F1 weather  ·  F2 scanner  ·  F3 dashboard  ·  F4 distance list"
+        };
+        self.hints.set_text(text);
     }
 
     /// Green: the police and fire feeds that cover the focused spot (a camera or a pin), nearest first.
@@ -937,7 +994,7 @@ impl CamerasTab {
         use leanback::screen::{Effect, Screen};
         if matches!(a, leanback::Action::Back | leanback::Action::Green) {
             *self.panel.borrow_mut() = None;
-            self.render_panel();
+            self.render_overlay();
             return;
         }
         let effects = self.panel.borrow_mut().as_mut().map(|p| p.handle(a, 0)).unwrap_or_default();
@@ -967,6 +1024,7 @@ impl CamerasTab {
         }
         self.view.set_viewer(false, "");
         self.view.set_viewer_picture(None);
+        self.update_hints();
     }
 
     /// Open a camera (one at a time): a still refreshes at its own interval and never faster than the
@@ -988,6 +1046,7 @@ impl CamerasTab {
             }
         };
         self.view.set_viewer(true, &format!("{head}\nLoading…"));
+        self.update_hints();
         enum Msg {
             Picture(Vec<u8>),
             Failed(String),
@@ -1050,11 +1109,12 @@ impl CamerasTab {
         *self.dash.borrow_mut() = None;
         self.view.set_banner(None);
         self.caption.set_visible(true);
-        self.notice.set_visible(true);
+        self.notice.set_visible(self.screen.borrow().cameras().is_empty());
         if let Some(win) = self.widget.root().and_then(|r| r.downcast::<gtk::Window>().ok()) {
             win.unfullscreen();
         }
         refresh_caption(&self.screen, &self.caption);
+        self.update_hints();
     }
 
     pub fn screen(&self) -> Rc<RefCell<MapScreen>> {

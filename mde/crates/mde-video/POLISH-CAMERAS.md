@@ -29,3 +29,16 @@ screenshot-checked. Epic W950–W959 in `../WORKLIST.md`.
 8. **The focused pin shows its name on the map** (camera name, "N cameras" for a cluster, border crossing with its wait, feed name), placed clear of the edge.
 9. **A one-line symbol legend** (camera kinds, border diamond, police/fire/both triangles, aircraft) in the colours the map uses.
 10. **A shorter icon credit** ("Icons: Font-GIS (J.-M. Viglino), Font Awesome Free · CC BY 4.0") that no longer runs under the map title; attribution kept.
+
+## Round 3 — remote and keyboard flow (2026-11-29)
+
+1. **A Menu key (M) opens a list of everything the colour keys do** — Weather, Scanner, Dashboard, Distance list — so every colour-key action is reachable without colour keys (rule R2). Test: each entry reachable from the menu.
+2. **The Menu shows each action's shortcut** (F1–F4) so people learn the fast route.
+3. **Number keys jump to the Nth nearest camera** (1 = nearest, 0 = the tenth); out-of-range numbers do nothing.
+4. **Number keys pick the Nth feed in the Scanner panel.**
+5. **The distance list now has an on-screen view:** cameras grouped by 0–10 / 10–25 / 25–50 miles with counts and names, and an honest "No cameras yet" when there are none (it was a model flag with no picture before).
+6. **The hint line follows what is open** (map, camera picture, scanner panel, menu or distance list, dashboard), so the keys shown are the keys that work.
+7. **The Dashboard says "press any key to leave."**
+8. **Focus returns to the map after the 511NY key dialog** closes, so the keyboard keeps working.
+9. **Back closes the Menu and the distance list before anything else** (tested: the first Back never reaches the "leave" prompt).
+10. **Page Up/Down steps to another camera while a picture is open** (the model's Channel Up/Down), and the hint line says so.

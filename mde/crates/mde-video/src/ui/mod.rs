@@ -574,6 +574,17 @@ pub fn demo_cameras() -> glib::ExitCode {
             // In the app the Home page owns the tab; here nothing does, so keep it alive for the run.
             std::mem::forget(tab.clone());
             tab.ensure_loaded();
+            // `--menu` / `--bands`: open the Menu list or the distance list by itself (for screenshots).
+            for (flag, action) in [("--menu", leanback::Action::Menu), ("--bands", leanback::Action::Blue)] {
+                if std::env::args().any(|a| a == flag) {
+                    let t = tab.clone();
+                    glib::timeout_add_local_once(std::time::Duration::from_secs(5), move || {
+                        use leanback::screen::Screen;
+                        let _ = t.screen().borrow_mut().handle(action, 0);
+                        t.render_overlay();
+                    });
+                }
+            }
             // `--keydialog`: open the 511NY key dialog by itself (for screenshots).
             if std::env::args().any(|a| a == "--keydialog") {
                 let t = tab.clone();

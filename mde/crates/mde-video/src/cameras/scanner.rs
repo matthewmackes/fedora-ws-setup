@@ -118,6 +118,13 @@ impl Screen for ScannerPanel {
         match action {
             Action::Up => self.cursor = self.cursor.saturating_sub(1),
             Action::Down => self.cursor = (self.cursor + 1).min(self.rows.len().saturating_sub(1)),
+            // Number keys pick the Nth feed (1 = first, 0 = the tenth).
+            Action::Digit(n) => {
+                let idx = if n == 0 { 9 } else { n as usize - 1 };
+                if idx < self.rows.len() {
+                    self.cursor = idx;
+                }
+            }
             Action::Ok => {
                 let Some(row) = self.rows.get(self.cursor) else { return vec![] };
                 match &row.action {
@@ -222,6 +229,15 @@ mod tests {
         let mut h = Harness::new(Box::new(ScannerPanel::for_camera(&f, &cam(), Access::default(), None)));
         h.run("Ok");
         assert!(h.effects.iter().any(|e| matches!(e, Effect::Toast(_))));
+    }
+
+    #[test]
+    fn number_keys_pick_the_nth_feed() {
+        let mut h = Harness::new(Box::new(ScannerPanel::for_camera(&feeds(), &cam(), Access::default(), None)));
+        h.run("Digit3");
+        assert_eq!(h.focused(), Some(2));
+        h.run("Digit9");
+        assert_eq!(h.focused(), Some(2), "a number past the end does nothing");
     }
 
     #[test]

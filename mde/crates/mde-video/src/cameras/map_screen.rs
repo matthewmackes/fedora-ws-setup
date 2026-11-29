@@ -81,6 +81,9 @@ pub struct MapScreen {
     list_open: Option<usize>,
     popup_cursor: usize,
     bands_open: bool,
+    /// The Menu key's list (R2: every colour-key action is also reachable without colour keys).
+    options_open: bool,
+    options_cursor: usize,
 }
 
 impl MapScreen {
@@ -93,7 +96,7 @@ impl MapScreen {
         let mut by_distance: Vec<usize> = nodes.iter().flat_map(|n| n.members.iter().copied()).collect();
         by_distance.sort_by(|&a, &b| cams[a].miles().partial_cmp(&cams[b].miles()).unwrap_or(std::cmp::Ordering::Equal).then_with(|| cams[a].id.cmp(&cams[b].id)));
         // Start on the pin nearest Buffalo (the first node).
-        Self { cams, extras: Vec::new(), nodes, graph, by_distance, size, list_open: None, popup_cursor: 0, bands_open: false }
+        Self { cams, extras: Vec::new(), nodes, graph, by_distance, size, list_open: None, popup_cursor: 0, bands_open: false, options_open: false, options_cursor: 0 }
     }
 
     /// Add border-crossing and feed pins. Positions outside the map are left out. Each pin is a
@@ -155,6 +158,18 @@ impl MapScreen {
 
     pub fn bands_open(&self) -> bool {
         self.bands_open
+    }
+
+    /// The Menu list: (label, effect name). Mirrors the colour keys.
+    pub const OPTIONS: [(&'static str, &'static str); 4] = [("Weather layers", "weather"), ("Scanner feeds", "scanner"), ("Dashboard", "dashboard"), ("Distance list", "bands")];
+
+    pub fn options_open(&self) -> Option<usize> {
+        self.options_open.then_some(self.options_cursor)
+    }
+
+    /// Cameras grouped by distance band, nearest first, as (band label, camera names) for the distance list.
+    pub fn band_list(&self) -> Vec<(&'static str, Vec<String>)> {
+        super::model::by_band(&self.cams).into_iter().map(|(b, v)| (b.label(), v.iter().map(|c| c.name.clone()).collect())).collect()
     }
 
     /// The camera the focus is on: the pin itself, or a cluster's nearest member.
@@ -219,11 +234,45 @@ impl Screen for MapScreen {
             }
             return vec![];
         }
+        if self.options_open {
+            match action {
+                Action::Up => self.options_cursor = self.options_cursor.saturating_sub(1),
+                Action::Down => self.options_cursor = (self.options_cursor + 1).min(Self::OPTIONS.len() - 1),
+                Action::Ok => {
+                    self.options_open = false;
+                    let (_, name) = Self::OPTIONS[self.options_cursor];
+                    if name == "bands" {
+                        self.bands_open = true;
+                        return vec![];
+                    }
+                    return vec![Effect::Custom(name.into())];
+                }
+                Action::Back | Action::Menu => self.options_open = false,
+                _ => {}
+            }
+            return vec![];
+        }
         if let Some(d) = Dir::from_action(action) {
             self.graph.move_focus(d);
             return vec![];
         }
         match action {
+            // Menu opens the list of everything the colour keys do (rule R2).
+            Action::Menu => {
+                self.options_open = true;
+                self.options_cursor = 0;
+                vec![]
+            }
+            // Number keys jump to the Nth camera by distance (1 = nearest, 0 = the tenth).
+            Action::Digit(n) => {
+                let idx = if n == 0 { 9 } else { n as usize - 1 };
+                if let Some(&cam) = self.by_distance.get(idx) {
+                    if let Some(node) = self.nodes.iter().position(|nd| nd.members.contains(&cam)) {
+                        self.graph.set_focus(node as u32);
+                    }
+                }
+                vec![]
+            }
             Action::Ok if self.focused_extra().is_some() => match &self.focused_extra().unwrap().extra {
                 Extra::Border { port, .. } => vec![Effect::Custom(format!("border:{port}"))],
                 Extra::Feed { id, .. } => vec![Effect::Custom(format!("feed:{id}"))],
@@ -264,7 +313,7 @@ impl Screen for MapScreen {
     }
 
     fn captures_back(&self) -> bool {
-        self.list_open.is_some() || self.bands_open
+        self.list_open.is_some() || self.bands_open || self.options_open
     }
 }
 
@@ -444,6 +493,53 @@ mod tests {
         }
         let l = screen().legend();
         assert_eq!((l.yellow.as_deref(), l.green.as_deref(), l.red.as_deref(), l.blue.as_deref()), (Some("Dashboard"), Some("Scanner"), Some("Weather"), Some("Distance list")));
+    }
+
+    #[test]
+    fn number_keys_jump_to_the_nth_nearest_camera() {
+        let mut h = Harness::new(Box::new(screen()));
+        h.run("Digit4");
+        let c = h.nav.top().focused().unwrap();
+        // The 4th nearest of the six US cameras is the one at Lockport/Niagara distance, not downtown.
+        assert_ne!(c, 0, "moved off the downtown cluster");
+        h.run("Digit1");
+        assert_eq!(h.focused(), Some(0), "1 is the nearest (downtown)");
+        h.run("Digit9 Digit0");
+        assert!(h.focused().is_some(), "out-of-range numbers do nothing and never panic");
+    }
+
+    #[test]
+    fn the_menu_reaches_every_colour_key_action_without_colour_keys() {
+        for (i, (_, effect)) in MapScreen::OPTIONS.iter().enumerate() {
+            let mut h = Harness::new(Box::new(screen()));
+            h.run("Menu");
+            assert!(h.nav.top().captures_back(), "the menu is open");
+            for _ in 0..i {
+                h.run("Down");
+            }
+            h.run("Ok");
+            if *effect == "bands" {
+                assert!(h.nav.top().captures_back(), "the distance list opened");
+            } else {
+                assert!(h.took(&Effect::Custom((*effect).into())), "{effect} is reachable from the menu: {:?}", h.effects);
+            }
+        }
+    }
+
+    #[test]
+    fn back_closes_the_menu_before_anything_else() {
+        let mut h = Harness::new(Box::new(screen()));
+        h.run("Menu Back");
+        assert!(!h.took(&Effect::AskLeave), "the first Back only closes the menu");
+        assert!(!h.nav.top().captures_back());
+    }
+
+    #[test]
+    fn the_distance_list_groups_cameras_by_band() {
+        let s = screen();
+        let l = s.band_list();
+        assert_eq!(l.iter().map(|(b, _)| *b).collect::<Vec<_>>(), vec!["0–10 miles", "10–25 miles", "25–50 miles"]);
+        assert_eq!(l[0].1.len(), 3, "the three downtown cameras are in the first band");
     }
 
     #[test]
