@@ -16,3 +16,16 @@ screenshot-checked. Epic W950–W959 in `../WORKLIST.md`.
 8. **Key button says what it will do:** "Add your 511NY key…" or, once saved, "Replace your 511NY key…".
 9. **Border caption in plain words:** "no wait time reported" instead of "wait —".
 10. **A one-line key hint on the desktop tab:** Arrows move · Enter opens · F1 weather · F2 scanner · F3 dashboard · F4 distance list · Esc closes.
+
+## Round 2 — map readability (2026-11-29)
+
+1. **Aircraft labels no longer collide:** a label that would land on another is left out (the plane icon stays) — `cameras/labels.rs::place`, 7 tests.
+2. **Labels flip at the edge** instead of being cut off by the map border.
+3. **Emergencies win:** an emergency plane's label is placed first and the plane is drawn last, so it is never hidden or covered.
+4. **Labels keep clear of pins:** camera, border and feed pins reserve space, so a plane label never sits on a pin.
+5. **Ring distances readable:** "10 mi / 25 mi / 50 mi" are outlined and brighter over water and radar.
+6. **Radar slightly see-through (85 %)** so shorelines and rings stay visible under the echoes.
+7. **Scanner-feed pins smaller and a little dim,** so cameras and border crossings stay the stars where feeds crowd downtown.
+8. **The focused pin shows its name on the map** (camera name, "N cameras" for a cluster, border crossing with its wait, feed name), placed clear of the edge.
+9. **A one-line symbol legend** (camera kinds, border diamond, police/fire/both triangles, aircraft) in the colours the map uses.
+10. **A shorter icon credit** ("Icons: Font-GIS (J.-M. Viglino), Font Awesome Free · CC BY 4.0") that no longer runs under the map title; attribution kept.

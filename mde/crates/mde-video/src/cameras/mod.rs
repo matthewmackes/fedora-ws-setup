@@ -17,6 +17,7 @@ pub mod feeds;
 pub mod geo;
 pub mod icons;
 pub mod layers;
+pub mod labels;
 pub mod live;
 pub mod map_screen;
 pub mod mapdata;

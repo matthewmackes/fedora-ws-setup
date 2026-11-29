@@ -108,11 +108,16 @@ impl MapView {
                     cr.set_source_rgba(1.0, 1.0, 1.0, 0.18);
                     cr.arc(side / 2.0, side / 2.0, *r, 0.0, std::f64::consts::TAU);
                     let _ = cr.stroke();
-                    cr.set_source_rgba(1.0, 1.0, 1.0, 0.35);
                     cr.select_font_face("IBM Plex Mono", cairo::FontSlant::Normal, cairo::FontWeight::Normal);
                     cr.set_font_size(12.0);
                     cr.move_to(side / 2.0 + 4.0, side / 2.0 - r + 14.0);
-                    let _ = cr.show_text(label);
+                    // Outlined so the distance reads over water and radar.
+                    cr.text_path(label);
+                    cr.set_source_rgba(0.0, 0.0, 0.0, 0.8);
+                    cr.set_line_width(3.0);
+                    let _ = cr.stroke_preserve();
+                    cr.set_source_rgba(1.0, 1.0, 1.0, 0.62);
+                    let _ = cr.fill();
                 }
                 // A compass in the corner (Font-GIS), north is up.
                 cr.select_font_face(nv::cameras::icons::FAMILY, cairo::FontSlant::Normal, cairo::FontWeight::Normal);
@@ -129,6 +134,8 @@ impl MapView {
         radar.set_can_target(false);
         radar.set_content_fit(gtk::ContentFit::Fill);
         radar.set_visible(false);
+        // A little see-through so shorelines and rings stay visible under the echoes.
+        radar.set_opacity(0.85);
 
         // Aircraft: above the radar, below the pins (so a pin is never hidden by a plane).
         let planes: Rc<RefCell<Vec<(Aircraft, LatLon)>>> = Rc::default();
@@ -138,6 +145,7 @@ impl MapView {
         air.set_can_target(false);
         {
             let planes = planes.clone();
+            let screen2 = screen.clone();
             air.set_draw_func(move |_, cr, w, h| {
                 let (left, top, side) = square(w, h);
                 cr.save().ok();
@@ -145,14 +153,33 @@ impl MapView {
                 cr.rectangle(0.0, 0.0, side, side);
                 cr.clip();
                 cr.select_font_face("IBM Plex Mono", cairo::FontSlant::Normal, cairo::FontWeight::Normal);
-                for (a, ll) in planes.borrow().iter() {
-                    let Some((x, y)) = pin(*ll, side) else { continue };
-                    if a.on_ground {
+                use nv::cameras::labels::{mono_width, place, Rect, Want};
+                let list = planes.borrow();
+                // Marker positions, then label placement: emergencies first, flipping at the edge, no overlaps,
+                // and never on top of a camera or border pin.
+                let airborne: Vec<(&Aircraft, (f64, f64))> = list.iter().filter(|(a, _)| !a.on_ground).filter_map(|(a, ll)| pin(*ll, side).map(|p| (a, p))).collect();
+                let texts: Vec<(String, String)> = airborne.iter().map(|(a, _)| (a.callsign.clone(), format!("{}{}", altitude_label(a), trend(a)))).collect();
+                let wants: Vec<Want> = airborne.iter().zip(&texts).map(|((a, (x, y)), (c, alt))| Want { x: *x, y: *y, w: mono_width(c, 11.0).max(mono_width(alt, 11.0)) + 4.0, h: 26.0, priority: if a.emergency { 100 } else { 0 } }).collect();
+                let k = side / screen2.borrow().size();
+                let reserved: Vec<Rect> = {
+                    let s = screen2.borrow();
+                    s.nodes().iter().map(|n| (n.x, n.y)).chain(s.extras().iter().map(|e| (e.x, e.y))).map(|(x, y)| Rect { x: x * k - 14.0, y: y * k - 14.0, w: 28.0, h: 28.0 }).collect()
+                };
+                let placed = place(&wants, side, &reserved);
+                // Ground traffic: a faint dot, no label.
+                for (a, ll) in list.iter().filter(|(a, _)| a.on_ground) {
+                    if let Some((x, y)) = pin(*ll, side) {
+                        let _ = a;
                         cr.set_source_rgba(0.8, 0.8, 0.8, 0.7);
                         cr.arc(x, y, 2.5, 0.0, std::f64::consts::TAU);
                         let _ = cr.fill();
-                        continue;
                     }
+                }
+                // Draw ordinary planes first and emergencies last so an emergency is never hidden.
+                let mut order: Vec<usize> = (0..airborne.len()).collect();
+                order.sort_by_key(|&i| airborne[i].0.emergency);
+                for i in order {
+                    let (a, (x, y)) = airborne[i];
                     let (r, g, b) = if a.emergency { (1.0, 0.25, 0.25) } else { (0.92, 0.95, 1.0) };
                     // Font Awesome's plane (it points east), turned to the heading and centred on the fix.
                     cr.save().ok();
@@ -170,18 +197,19 @@ impl MapView {
                     cr.set_source_rgb(r, g, b);
                     let _ = cr.fill();
                     cr.restore().ok();
-                    cr.select_font_face("IBM Plex Mono", cairo::FontSlant::Normal, cairo::FontWeight::Normal);
-                    // Callsign and altitude, outlined so they read over radar and water.
-                    cr.set_font_size(11.0);
-                    cr.move_to(x + 12.0, y - 2.0);
-                    cr.text_path(&a.callsign);
-                    cr.move_to(x + 12.0, y + 10.0);
-                    cr.text_path(&format!("{}{}", altitude_label(a), trend(a)));
-                    cr.set_source_rgba(0.0, 0.0, 0.0, 0.85);
-                    cr.set_line_width(3.0);
-                    let _ = cr.stroke_preserve();
-                    cr.set_source_rgb(r, g, b);
-                    let _ = cr.fill();
+                    if let Some(lab) = placed[i] {
+                        cr.select_font_face("IBM Plex Mono", cairo::FontSlant::Normal, cairo::FontWeight::Normal);
+                        cr.set_font_size(11.0);
+                        cr.move_to(lab.x, lab.y + 11.0);
+                        cr.text_path(&texts[i].0);
+                        cr.move_to(lab.x, lab.y + 23.0);
+                        cr.text_path(&texts[i].1);
+                        cr.set_source_rgba(0.0, 0.0, 0.0, 0.85);
+                        cr.set_line_width(3.0);
+                        let _ = cr.stroke_preserve();
+                        cr.set_source_rgb(r, g, b);
+                        let _ = cr.fill();
+                    }
                 }
                 cr.restore().ok();
             });
@@ -260,10 +288,13 @@ impl MapView {
                             let _ = cr.fill();
                         }
                         Extra::Feed { service, .. } => {
+                            // Scanner feeds are many and sit together downtown: smaller and a little dim so cameras and
+                            // crossings stay the stars.
+                            let r = 7.0;
                             match service {
-                                nv::cameras::model::Service::Police => cr.set_source_rgb(0.35, 0.60, 0.98),
-                                nv::cameras::model::Service::Fire => cr.set_source_rgb(0.93, 0.33, 0.30),
-                                nv::cameras::model::Service::Combined => cr.set_source_rgb(0.72, 0.50, 0.95),
+                                nv::cameras::model::Service::Police => cr.set_source_rgba(0.35, 0.60, 0.98, 0.85),
+                                nv::cameras::model::Service::Fire => cr.set_source_rgba(0.93, 0.33, 0.30, 0.85),
+                                nv::cameras::model::Service::Combined => cr.set_source_rgba(0.72, 0.50, 0.95, 0.85),
                             }
                             cr.move_to(x, y - r);
                             cr.line_to(x + r, y + r * 0.8);
@@ -271,6 +302,30 @@ impl MapView {
                             cr.close_path();
                             let _ = cr.fill();
                         }
+                    }
+                }
+                // The focused pin's name, right on the map (placed clear of the screen edge).
+                let focus_label: Option<(f64, f64, String)> = match (s.focused_camera(), s.focused_extra()) {
+                    (Some(c), _) => s.focused().and_then(|f| s.nodes().get(f as usize)).map(|n| (n.x, n.y, if n.is_cluster() { format!("{} cameras", n.members.len()) } else { c.name.clone() })),
+                    (None, Some(e)) => Some((e.x, e.y, match &e.extra {
+                        Extra::Border { name, label, .. } => if label == "—" { name.clone() } else { format!("{name} {label}") },
+                        Extra::Feed { name, .. } => name.clone(),
+                    })),
+                    _ => None,
+                };
+                if let Some((fx, fy, text)) = focus_label {
+                    cr.select_font_face("IBM Plex Mono", cairo::FontSlant::Normal, cairo::FontWeight::Bold);
+                    cr.set_font_size(15.0);
+                    let w = nv::cameras::labels::mono_width(&text, 15.0) + 4.0;
+                    let want = nv::cameras::labels::Want { x: fx, y: fy - 26.0, w, h: 22.0, priority: 200 };
+                    if let Some(r) = nv::cameras::labels::place(&[want], side, &[])[0] {
+                        cr.move_to(r.x, r.y + 16.0);
+                        cr.text_path(&text);
+                        cr.set_source_rgba(0.0, 0.0, 0.0, 0.9);
+                        cr.set_line_width(4.0);
+                        let _ = cr.stroke_preserve();
+                        cr.set_source_rgb(1.0, 1.0, 1.0);
+                        let _ = cr.fill();
                     }
                 }
                 cr.restore().ok();
@@ -651,6 +706,17 @@ pub fn build_tab_with(cameras: Vec<nv::cameras::model::Camera>) -> Rc<CamerasTab
     let col = gtk::Box::new(gtk::Orientation::Vertical, 4);
     view.widget().set_vexpand(true);
     col.append(view.widget());
+    // What the symbols mean, one dim line (colours match the map).
+    let legend = gtk::Label::new(None);
+    legend.set_use_markup(true);
+    legend.set_markup("<span foreground='#f2bf33'>●</span> traffic  <span foreground='#66bff2'>●</span> weather  <span foreground='#73d98c'>●</span> scenic  <span foreground='#8c99f2'>●</span> harbour  <span foreground='#d98cd9'>●</span> city   ◆ border wait   <span foreground='#5999fa'>▲</span> police  <span foreground='#ed544d'>▲</span> fire  <span foreground='#b880f2'>▲</span> both   ✈ aircraft");
+    legend.add_css_class("lb-small");
+    legend.add_css_class("lb-dim");
+    legend.add_css_class("lb-tech");
+    legend.set_xalign(0.0);
+    legend.set_margin_start(12);
+    legend.set_margin_top(2);
+    col.append(&legend);
     let chyron = ChyronBar::new();
     col.append(chyron.widget());
     col.append(&caption);
