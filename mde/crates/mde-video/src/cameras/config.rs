@@ -82,7 +82,7 @@ mod tests {
     fn keys_round_trip_through_a_private_file() {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("sub").join("cameras.json");
-        let c = CameraConfig { ny511_key: Some(" abc123 ".into()), broadcastify_user: Some("me".into()), broadcastify_password: Some("pw".into()) };
+        let c = CameraConfig { ny511_key: Some(" abc123 ".into()), broadcastify_user: Some("me".into()), broadcastify_password: Some("pw".into()), home: Some(HomePlace { label: "Home".into(), lat: 43.0, lon: -78.75 }) };
         c.save(&p).unwrap();
         assert_eq!(CameraConfig::load(&p), c);
         assert_eq!(c.key_511(), Some("abc123"), "whitespace trimmed");
