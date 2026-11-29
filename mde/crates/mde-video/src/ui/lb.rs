@@ -172,6 +172,10 @@ pub struct Lb {
     feed: RefCell<Vec<nv::ytfeed::Entry>>,
     /// Tile size from the 10-foot metrics of the current output.
     tile_size: Cell<(i32, i32)>,
+    /// Guide live preview (W853): a muted corner player, started only after focus has rested.
+    preview: RefCell<leanback::preview::PreviewController>,
+    preview_pic: gtk::Picture,
+    preview_player: RefCell<Option<Rc<nv::player::Player>>>,
 }
 
 type Arc2 = std::sync::Arc<std::sync::atomic::AtomicBool>;
@@ -200,6 +204,17 @@ impl Lb {
         root.set_child(Some(&backdrop));
         root.add_overlay(&scrim);
         root.add_overlay(&content);
+        // The guide's live preview sits in the top-right corner and takes no clicks.
+        let preview_pic = gtk::Picture::new();
+        preview_pic.add_css_class("lb-preview");
+        preview_pic.set_halign(gtk::Align::End);
+        preview_pic.set_valign(gtk::Align::Start);
+        preview_pic.set_size_request(384, 216);
+        preview_pic.set_margin_top(54);
+        preview_pic.set_margin_end(96);
+        preview_pic.set_can_target(false);
+        preview_pic.set_visible(false);
+        root.add_overlay(&preview_pic);
 
         let allow = app.external_sources_allowed();
         let home_rc = Rc::new(RefCell::new(HomeScreen::new(&HomeInputs::default(), allow)));
@@ -235,6 +250,9 @@ impl Lb {
             mode: Cell::new(Mode::Desktop),
             feed: RefCell::new(vec![]),
             tile_size: Cell::new((200, 300)),
+            preview: RefCell::new(leanback::preview::PreviewController::new(app.settings.borrow().lean_preview)),
+            preview_pic,
+            preview_player: RefCell::new(None),
         });
         // Timer: held-OK detection, digit commit, OSD expiry, phone text, playback clock.
         let (a, l) = (app.clone(), lb.clone());
@@ -1040,6 +1058,8 @@ impl Lb {
         }
         self.osd.refresh(now);
         self.tick_still(app, now);
+        let cmd = self.preview.borrow_mut().tick(now);
+        self.apply_preview(app, cmd);
         // The programme guide keeps its own clock (the "now" line, "starting soon" tints, reminders).
         if now / 1000 != self.last_guide_tick.get() {
             self.last_guide_tick.set(now / 1000);
@@ -1225,6 +1245,57 @@ impl Lb {
             }
         };
         self.legend.set(&legend);
+        self.preview_follow_focus(app);
+    }
+
+    /// Feed the guide's focused channel to the preview controller; any other screen closes it.
+    fn preview_follow_focus(self: &Rc<Self>, app: &Rc<App>) {
+        let focused = match self.views.borrow().last() {
+            Some(View::Timeline(g, _)) => g.borrow().focused_channel().filter(|c| c.streamable).map(|c| c.id.clone()),
+            _ => None,
+        };
+        let on_guide = focused.is_some() || matches!(self.views.borrow().last(), Some(View::Timeline(..)));
+        let now = self.now_ms();
+        let cmd = {
+            let mut p = self.preview.borrow_mut();
+            let _ = p.set_enabled(app.settings.borrow().lean_preview);
+            if on_guide { p.focus(focused.as_deref(), now) } else { p.close() }
+        };
+        self.apply_preview(app, cmd);
+    }
+
+    fn apply_preview(self: &Rc<Self>, app: &Rc<App>, cmd: Option<leanback::preview::PreviewCommand>) {
+        use leanback::preview::PreviewCommand as C;
+        match cmd {
+            Some(C::Stop) => {
+                if let Some(p) = self.preview_player.borrow().as_ref() {
+                    p.stop();
+                }
+                self.preview_pic.set_visible(false);
+            }
+            Some(C::Start(channel)) => {
+                let url = app.live.borrow().session.clone().filter(|s| s.is_fresh(chrono::Utc::now().timestamp())).map(|s| s.stream_url(&channel));
+                let Some(url) = url else { return };
+                let player = self.preview_player.borrow().clone().or_else(|| {
+                    let sink = gstreamer::ElementFactory::make("gtk4paintablesink").build().ok()?;
+                    let paintable = sink.property::<gdk::Paintable>("paintable");
+                    // The preview has no sound: a fake audio sink, and volume 0 as well.
+                    let audio = gstreamer::ElementFactory::make("fakesink").build().ok()?;
+                    let p = Rc::new(nv::player::Player::new(Some(sink), Some(audio)).ok()?);
+                    p.set_volume(0.0);
+                    self.preview_pic.set_paintable(Some(&paintable));
+                    *self.preview_player.borrow_mut() = Some(p.clone());
+                    Some(p)
+                });
+                if let Some(p) = player {
+                    p.set_live(true);
+                    p.set_uri(&url);
+                    let _ = p.play();
+                    self.preview_pic.set_visible(true);
+                }
+            }
+            None => {}
+        }
     }
 
     fn set_backdrop(&self, url: Option<String>) {

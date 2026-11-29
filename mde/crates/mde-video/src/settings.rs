@@ -130,6 +130,8 @@ pub struct Settings {
     pub tv_mode: bool,
     /// The window was in Lean Back when the app last ran (W837).
     pub leanback_last: bool,
+    /// The guide plays the focused channel muted in a corner after focus rests on it (W853).
+    pub lean_preview: bool,
     /// Playbacks in Lean Back that have shown the key-hint toast (it stops after a few).
     pub leanback_hints_seen: u32,
     /// Manual quality choice in Lean Back (index into `QUALITY_PRESETS`); None = automatic (W867).
@@ -175,6 +177,7 @@ impl Default for Settings {
             reduced_motion: false,
             tv_mode: false,
             leanback_last: false,
+            lean_preview: true,
             leanback_hints_seen: 0,
             leanback_quality: None,
             download_cap_gb: 50,
