@@ -86,6 +86,8 @@ enum View {
     Search(Rc<RefCell<SearchScreen>>, Rc<SearchWidgets>),
     Options(Rc<RefCell<OptionsScreen>>, Rc<OptionsWidgets>),
     Playback(Rc<RefCell<PlaybackScreen>>),
+    /// The Pluto programme guide (W850): a time grid with a sticky channel column.
+    Timeline(Rc<RefCell<leanback::guide_model::TimelineGuide>>, Rc<RefCell<leanback::guide_view::TimelineView>>),
 }
 
 impl View {
@@ -96,6 +98,7 @@ impl View {
             View::Search(_, w) => Some(w.root.clone().upcast()),
             View::Options(_, w) => Some(w.root.clone().upcast()),
             View::Playback(_) => None,
+            View::Timeline(_, v) => Some(v.borrow().widget().clone().upcast()),
         }
     }
 }
@@ -588,6 +591,27 @@ impl Lb {
         self.views.borrow_mut().push(v);
     }
 
+    /// Push the Timeline guide over the Pluto channels and the guide already loaded for the Live tab (no network
+    /// on the UI thread: the loader reads that snapshot). Returns false when there is nothing to show.
+    fn push_timeline(self: &Rc<Self>, app: &Rc<App>) -> bool {
+        let channels = {
+            let l = app.live.borrow();
+            let ordered: Vec<nv::pluto::Channel> = if l.order.is_empty() { l.channels.clone() } else { l.order.iter().filter_map(|id| l.channels.iter().find(|c| &c.id == id).cloned()).collect() };
+            ordered.into_iter().filter(|c| c.stitched).collect::<Vec<_>>()
+        };
+        let guide = app.live.borrow().guide.clone();
+        if channels.is_empty() || guide.is_empty() {
+            return false;
+        }
+        let loader: nv::lb::guide_src::PlutoLoader = Box::new(move |ids, _from, _to| ids.iter().filter_map(|id| guide.get(id).map(|p| (id.clone(), p.clone()))).collect());
+        let src = nv::lb::guide_src::PlutoGuide::new(&channels, loader, Box::new(|| chrono::Utc::now().timestamp()));
+        let g = Rc::new(RefCell::new(leanback::guide_model::TimelineGuide::new(Box::new(src), now_unix())));
+        let Some(display) = gdk::Display::default() else { return false };
+        let view = Rc::new(RefCell::new(leanback::guide_view::TimelineView::new(&metrics_for_display(&display))));
+        self.push_screen(g.clone(), View::Timeline(g, view));
+        true
+    }
+
     fn push_browse(self: &Rc<Self>, route: Route, tiles: Vec<Tile>) {
         let s = Rc::new(RefCell::new(BrowseScreen::new(route, tiles, 5)));
         let w = build_browse_widgets(self, &s.borrow());
@@ -613,10 +637,12 @@ impl Lb {
                 });
             }
             Route::LiveGuide if allow => {
-                // TODO(W850): replace this channel grid with leanback `guide_view` once that lands;
-                // the Pluto/Jellyfin `GuideSource`s in `nv::lb::guide_src` are ready for it.
-                let tiles = self.pluto_tiles(app, 400);
-                self.push_browse(Route::LiveGuide, tiles);
+                // The real programme guide when the channel list and guide are loaded; the plain channel grid
+                // otherwise (Pluto not loaded yet, or no guide data).
+                if !self.push_timeline(app) {
+                    let tiles = self.pluto_tiles(app, 400);
+                    self.push_browse(Route::LiveGuide, tiles);
+                }
             }
             Route::YouTubeGuide if allow => {
                 // TODO(W858): Shelf layout via leanback `guide_view`; `YouTubeShelf` is ready.
@@ -1056,6 +1082,10 @@ impl Lb {
                 Legend::default()
             }
             View::Playback(_) => Legend::default(),
+            View::Timeline(g, v) => {
+                v.borrow_mut().update(&g.borrow());
+                g.borrow().legend()
+            }
         };
         self.legend.set(&legend);
     }

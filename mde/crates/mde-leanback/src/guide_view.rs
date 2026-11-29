@@ -143,7 +143,11 @@ impl TimelineView {
         clear_fixed(&self.header);
         self.header.set_size_request(self.chan_px + self.col_px * cols as i32, self.row_px);
         for (i, t) in g.header().iter().enumerate() {
-            self.header.put(&label(&fmt_hm(*t, g.timezone()), &["lb-guide-header"]), (self.chan_px + i as i32 * self.col_px) as f64, 0.0);
+            // A label placed in a Fixed gets no width of its own and would show only "…": give it a column.
+            let l = label(&fmt_hm(*t, g.timezone()), &["lb-guide-header"]);
+            l.set_size_request(self.col_px, -1);
+            l.set_xalign(0.0);
+            self.header.put(&l, (self.chan_px + i as i32 * self.col_px) as f64, 0.0);
         }
 
         let vis = g.visible_rows();

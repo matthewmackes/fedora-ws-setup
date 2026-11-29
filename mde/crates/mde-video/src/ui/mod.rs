@@ -368,3 +368,57 @@ pub fn demo_buffering() -> glib::ExitCode {
     });
     app.run_with_args::<&str>(&[])
 }
+
+
+/// `--demo-guide`: the Lean Back programme guide over made-up channels and programmes (for looking at it and for
+/// screenshots). Nothing is played and no server is contacted.
+pub fn demo_guide() -> glib::ExitCode {
+    use leanback::guide::{Badges, GuideChannel, GuideLayout, GuideProgramme, GuideSource, Provenance};
+    struct Fake;
+    impl GuideSource for Fake {
+        fn layout(&self) -> GuideLayout { GuideLayout::Timeline }
+        fn name(&self) -> &str { "Demo" }
+        fn channels(&self) -> Vec<GuideChannel> {
+            (0..24).map(|i| GuideChannel { id: format!("c{i}"), number: Some(i + 3), name: format!("Channel {}", i + 3), logo_url: None, streamable: true, source: "Pluto".into() }).collect()
+        }
+        fn programmes(&self, id: &str, from: i64, to: i64, _limit: usize) -> Vec<GuideProgramme> {
+            let n: i64 = id.trim_start_matches('c').parse().unwrap_or(0);
+            let len = 1800 * (2 + n % 3);
+            let mut out = vec![];
+            let mut t = (from / 1800) * 1800 - len;
+            let mut k = 0;
+            while t < to {
+                out.push(GuideProgramme {
+                    id: format!("{id}-{k}"), title: format!("{} {}", ["News Now", "Classic Movie", "Cooking Hour", "Cartoons", "Nature Special"][((n + k) % 5) as usize], k + 1),
+                    start: t, end: t + len, description: Some("A made-up programme for the demo".into()), description_from: Provenance::Provider, poster_url: None, poster_from: Provenance::Provider,
+                    badges: Badges { new: (n + k) % 4 == 0, live: false, hd: true, repeat: (n + k) % 7 == 0 }, watched: false,
+                });
+                t += len;
+                k += 1;
+            }
+            out
+        }
+    }
+    let app = adw::Application::builder().application_id("org.mde.NeighbourhoodVideoGuideDemo").build();
+    app.connect_activate(|app| {
+        let display = gdk::Display::default().expect("a display");
+        let m = leanback::view::metrics_for_display(&display);
+        let _theme = leanback::view::install_theme(&display, &m);
+        let win = adw::ApplicationWindow::builder().application(app).default_width(1280).default_height(720).title("Guide demo").build();
+        let g = std::rc::Rc::new(std::cell::RefCell::new(leanback::guide_model::TimelineGuide::new(Box::new(Fake), chrono::Utc::now().timestamp())));
+        let v = std::rc::Rc::new(std::cell::RefCell::new(leanback::guide_view::TimelineView::new(&m)));
+        win.set_content(Some(v.borrow().widget()));
+        win.present();
+        let t0 = std::time::Instant::now();
+        let (g2, v2) = (g.clone(), v.clone());
+        v.borrow().widget().add_tick_callback(move |_, _| {
+            use leanback::screen::Screen;
+            let t = t0.elapsed().as_millis() as u64;
+            // A little scripted movement so a screenshot shows the focus ring away from the corner.
+            if t > 1500 && t < 1600 { g2.borrow_mut().handle(leanback::Action::Down, t); g2.borrow_mut().handle(leanback::Action::Right, t); }
+            v2.borrow_mut().update(&g2.borrow());
+            glib::ControlFlow::Continue
+        });
+    });
+    app.run_with_args::<&str>(&[])
+}

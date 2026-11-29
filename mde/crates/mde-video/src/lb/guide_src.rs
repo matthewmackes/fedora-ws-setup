@@ -323,6 +323,24 @@ mod tests {
         PlutoGuide::new(&[pch("c1", 4, true), pch("c2", 5, true), pch("c3", 6, false)], loader, Box::new(|| 100_000))
     }
 
+    /// What `ui/lb.rs::push_timeline` builds: the Live tab's loaded guide behind a loader, no network.
+    #[test]
+    fn the_loaded_guide_drives_the_timeline_and_ok_tunes_by_number() {
+        use leanback::screen::{Effect, Screen};
+        let now = 100_000i64;
+        let mut snapshot: HashMap<String, Vec<pluto::Program>> = HashMap::new();
+        snapshot.insert("c1".into(), vec![prog("Now on 4", now - 600, now + 1800)]);
+        snapshot.insert("c2".into(), vec![prog("Now on 5", now - 600, now + 1800)]);
+        let loader: PlutoLoader = Box::new(move |ids, _f, _t| ids.iter().filter_map(|id| snapshot.get(id).map(|p| (id.clone(), p.clone()))).collect());
+        let src = PlutoGuide::new(&[pch("c1", 4, true), pch("c2", 5, true)], loader, Box::new(move || now));
+        let mut g = leanback::guide_model::TimelineGuide::new(Box::new(src), now);
+        let fx = g.handle(leanback::Action::Ok, 0);
+        assert!(fx.contains(&Effect::Tune(4)), "OK on the airing programme of the first channel tunes channel 4: {fx:?}");
+        g.handle(leanback::Action::Down, 10);
+        let fx = g.handle(leanback::Action::Ok, 20);
+        assert!(fx.contains(&Effect::Tune(5)), "{fx:?}");
+    }
+
     #[test]
     fn pluto_channels_keep_numbers_and_mark_unstreamable() {
         let g = pluto_guide(Default::default());

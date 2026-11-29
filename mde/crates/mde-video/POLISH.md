@@ -83,3 +83,9 @@ Round 5 is in progress (3 of 10).
 | 5.4 | W836 key hints | New `lb/hints.rs` (2 tests): the first three playbacks in Lean Back show a toast with the keys ("Ch + / Ch -: change channel · OK: pause · Info: options", or Left/Right for on-demand), then it stops. The count is saved in settings |
 | 5.5 | W848 tile art | Tile posters are decoded and shrunk to twice the tile size on a worker thread (never enlarged) instead of decoding full-size files on the UI thread. Test: 800x600 to 200x150, a small image stays small, junk and missing files are ignored |
 | 5.6 | Backdrop lag | The Home backdrop is decoded at screen size off the UI thread, and a result that arrives after focus moved on is dropped (a fast D-pad move cannot put an old backdrop on top of a new one) |
+| 5.7 | W850/W857 the programme guide | The Lean Back "Live TV" route now opens the real Timeline guide (sticky channel column, 30-minute columns, badges, focus ring, colour keys) over the Pluto channels and the guide already loaded for the Live tab, with no network on the UI thread; the plain channel grid stays as the fallback when nothing is loaded |
+| 5.8 | **Bug found by looking at it:** guide time header | The time labels showed only "…" because a label placed in a `Fixed` has no width. Each header label now gets one column of width (fixed in `mde-leanback`) |
+| 5.9 | Look at it without a server | `neighbourhood-video --demo-guide` shows the guide over made-up channels |
+| 5.10 | Guide to tune path | Test: OK on the airing programme tunes the channel number, and Down then OK tunes the next channel |
+
+Round 5 (10 passes) complete.

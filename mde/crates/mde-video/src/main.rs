@@ -5,6 +5,9 @@ fn main() -> gtk4::glib::ExitCode {
         mde_media_core::ytdlp::set_local_dir(nv::ytupkeep::local_dir());
         std::process::exit(nv::selftest::run());
     }
+    if std::env::args().any(|a| a == "--demo-guide") {
+        return ui::demo_guide();
+    }
     if std::env::args().any(|a| a == "--demo-buffering") {
         return ui::demo_buffering();
     }
