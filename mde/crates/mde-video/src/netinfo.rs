@@ -345,7 +345,10 @@ fn rtt_probe(addr: SocketAddr) -> (Option<f64>, Option<f64>, u8) {
 fn sample_loop(weak: std::sync::Weak<Mutex<Shared>>) {
     let mut prev_rx: Option<(String, u64, Instant)> = None;
     let mut prev_st: Option<(Station, Instant)> = None;
+    let mut cycle = 0u64;
+    let mut last_wifi: Option<Snapshot> = None;
     loop {
+        cycle += 1;
         let Some(arc) = weak.upgrade() else { return };
         let Some((host, port)) = arc.lock().unwrap_or_else(|e| e.into_inner()).target.clone() else {
             drop(arc);
@@ -380,7 +383,16 @@ fn sample_loop(weak: std::sync::Weak<Mutex<Shared>>) {
                 }
                 prev_rx = Some((iface.clone(), rx, now));
             }
-            if wifi {
+            if wifi && cycle % 2 == 0 && last_wifi.is_some() {
+                // `iw` is two process launches: every other round reuses the last Wi-Fi reading.
+                let w = last_wifi.as_ref().unwrap();
+                s.ssid = w.ssid.clone();
+                s.freq_mhz = w.freq_mhz;
+                s.signal_dbm = w.signal_dbm;
+                s.rx_link_mbps = w.rx_link_mbps;
+                s.tx_link_mbps = w.tx_link_mbps;
+                s.retry_pct = w.retry_pct;
+            } else if wifi {
                 let out = |args: &[&str]| std::process::Command::new("iw").args(args).output().ok().map(|o| String::from_utf8_lossy(&o.stdout).to_string());
                 if let Some(l) = out(&["dev", iface, "link"]).and_then(|t| parse_iw_link(&t)) {
                     s.ssid = l.ssid;
@@ -401,6 +413,9 @@ fn sample_loop(weak: std::sync::Weak<Mutex<Shared>>) {
                     prev_st = Some((st, now));
                 }
             }
+        }
+        if s.kind == LinkKind::Wifi && cycle % 2 == 1 {
+            last_wifi = Some(s.clone());
         }
         if let Some(a) = addr {
             let (r, j, loss) = rtt_probe(SocketAddr::new(a.ip(), a.port()));

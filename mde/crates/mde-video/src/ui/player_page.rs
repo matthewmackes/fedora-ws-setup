@@ -898,7 +898,14 @@ fn tick_live_health(app: &Rc<App>, v: &Rc<PlayerView>, pos: f64) {
         app.live.borrow().net.set_target(&h, p);
     }
 
-    let mut st = app.player.live_stats();
+    // Walking the pipeline for queue levels is not free: twice a second is plenty for a bar.
+    let mut st = {
+        let mut l = app.live.borrow_mut();
+        if now_ms() - l.stats_at.0 >= 500 {
+            l.stats_at = (now_ms(), app.player.live_stats());
+        }
+        l.stats_at.1
+    };
     let recording = app.live.borrow().recorder.as_ref().and_then(|r| r.ahead_secs(pos));
     if let Some(a) = recording {
         st.ahead = Some(a);
@@ -934,12 +941,19 @@ fn tick_live_health(app: &Rc<App>, v: &Rc<PlayerView>, pos: f64) {
             format!("Jellyfin · {}", match method { PlayMethod::DirectPlay => "Direct Play", PlayMethod::DirectStream => "Direct Stream", _ => "Transcode" })
         };
         let (text, class) = nv::plutocache::bar_text(&source, h, recording, &net);
-        for c in ["nv-cache-good", "nv-cache-low", "nv-cache-bad"] {
-            v.cache_badge.remove_css_class(c);
+        // Touch the widget only when something changed (every set_text re-measures the label).
+        if !v.cache_badge.has_css_class(class) {
+            for c in ["nv-cache-good", "nv-cache-low", "nv-cache-bad"] {
+                v.cache_badge.remove_css_class(c);
+            }
+            v.cache_badge.add_css_class(class);
         }
-        v.cache_badge.add_css_class(class);
-        v.cache_badge.set_text(&text);
-        v.cache_badge.set_visible(true);
+        if v.cache_badge.text() != text {
+            v.cache_badge.set_text(&text);
+        }
+        if !v.cache_badge.is_visible() {
+            v.cache_badge.set_visible(true);
+        }
         if playing && now.saturating_sub(h.last_summary_ms()) >= 30_000 {
             h.mark_summary(now);
             nv::plutocache::append_health_log(&root, &format!("ok \"{}\" {text}", item.title));
@@ -985,7 +999,9 @@ fn update_buffer_signals(app: &Rc<App>, v: &Rc<PlayerView>) {
     v.buf.signals.set(nv::bufscreen::Signals { reconnect, prerolled, started, buffered, stalled: started && waiting });
     v.buf_waiting.set(waiting);
     if let Some((h, _)) = match is_pluto { true => Some(("boot.pluto.tv".to_string(), 443u16)), false => v.pb.borrow().as_ref().and_then(|p| nv::netinfo::host_port(&p.plan.url)) } {
-        *v.buf.host.borrow_mut() = h;
+        if *v.buf.host.borrow() != h {
+            *v.buf.host.borrow_mut() = h;
+        }
     }
     let goal = if is_pluto && l.recorder.is_some() { Some(app.settings.borrow().pluto_buffer_secs) } else { None };
     v.buf.goal.set(goal);

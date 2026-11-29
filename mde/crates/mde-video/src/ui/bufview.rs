@@ -27,6 +27,7 @@ pub struct BufView {
     pub show_info: Cell<bool>,
     pub info_text: RefCell<String>,
     pub reconnect: Cell<Option<(u32, u32)>>,
+    last_draw: Cell<u64>,
     waiting: Cell<bool>,
     t0: std::time::Instant,
     /// The user's volume, remembered while the sound is faded down.
@@ -91,7 +92,7 @@ impl BufView {
             root, bars, step, detail, countdown, hint, info,
             model: RefCell::new(BufferScreen::default()), signals: Cell::new(Signals::default()), host: RefCell::new(String::new()),
             back_to: RefCell::new(None), goal: Cell::new(None), net_hint: RefCell::new(None), show_info: Cell::new(false), info_text: RefCell::new(String::new()),
-            reconnect: Cell::new(None), waiting: Cell::new(false), t0: std::time::Instant::now(), fade_base: Cell::new(None),
+            reconnect: Cell::new(None), last_draw: Cell::new(0), waiting: Cell::new(false), t0: std::time::Instant::now(), fade_base: Cell::new(None),
         });
 
         // The bars: five rounded columns rising and falling in sequence. Still when animations are off.
@@ -130,17 +131,27 @@ impl BufView {
             (m.opacity(), m.is_active(), timeout, m.countdown_secs(now_ms))
         };
         self.waiting.set(waiting);
-        self.root.set_opacity(opacity);
-        self.root.set_visible(active);
-        // The cover takes the clicks while it is up; otherwise the picture underneath does.
-        self.root.set_can_target(active);
+        if (self.root.opacity() - opacity).abs() > 0.002 {
+            self.root.set_opacity(opacity);
+        }
+        if self.root.is_visible() != active {
+            self.root.set_visible(active);
+            // The cover takes the clicks while it is up; otherwise the picture underneath does.
+            self.root.set_can_target(active);
+        }
         if active {
-            self.step.set_text(step.label());
+            // Labels only change when their text does (this runs every frame).
+            let set = |l: &gtk::Label, t: &str| {
+                if l.text() != t {
+                    l.set_text(t);
+                }
+            };
+            set(&self.step, step.label());
             let host = self.host.borrow().clone();
-            self.detail.set_text(&nv::bufscreen::detail(step, &host, sig.buffered, self.goal.get(), sig.reconnect));
+            set(&self.detail, &nv::bufscreen::detail(step, &host, sig.buffered, self.goal.get(), sig.reconnect));
             match countdown {
-                Some(s) => self.countdown.set_text(&nv::bufscreen::countdown_text(s, self.back_to.borrow().as_deref())),
-                None => self.countdown.set_text(""),
+                Some(s) => set(&self.countdown, &nv::bufscreen::countdown_text(s, self.back_to.borrow().as_deref())),
+                None => set(&self.countdown, ""),
             }
             let hint = self.net_hint.borrow().clone();
             self.hint.set_visible(hint.is_some());
@@ -149,7 +160,11 @@ impl BufView {
             if self.show_info.get() {
                 self.info.set_text(&self.info_text.borrow());
             }
-            self.bars.queue_draw();
+            // The bars move slowly: 30 frames a second looks the same as 60 and costs half the CPU.
+            if now_ms.saturating_sub(self.last_draw.get()) >= 32 {
+                self.last_draw.set(now_ms);
+                self.bars.queue_draw();
+            }
         }
         (opacity, timeout)
     }

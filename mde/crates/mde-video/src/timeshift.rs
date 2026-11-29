@@ -712,11 +712,11 @@ fn handle(mut stream: TcpStream, s: &Shared) -> std::io::Result<()> {
 }
 
 /// Pure routing so it can be tested without sockets: (status, content type, body).
-fn route(path: &str, s: &Shared) -> (&'static str, &'static str, Vec<u8>) {
+fn route(path: &str, s: &Shared) -> (&'static str, &'static str, Arc<Vec<u8>>) {
     const M3U8: &str = "application/vnd.apple.mpegurl";
-    let not_found = || ("404 Not Found", "text/plain", b"not found".to_vec());
+    let not_found = || ("404 Not Found", "text/plain", Arc::new(b"not found".to_vec()));
     if path == "/m.m3u8" {
-        return ("200 OK", M3U8, s.master_text.clone().into_bytes());
+        return ("200 OK", M3U8, Arc::new(s.master_text.clone().into_bytes()));
     }
     let track = |name: &str| match name {
         "v" => Some(&s.video),
@@ -727,14 +727,14 @@ fn route(path: &str, s: &Shared) -> (&'static str, &'static str, Vec<u8>) {
         let Some(t) = track(name) else { return not_found() };
         let r = t.ring.lock().unwrap_or_else(|e| e.into_inner());
         if r.segs.is_empty() {
-            return ("503 Service Unavailable", "text/plain", b"warming up".to_vec());
+            return ("503 Service Unavailable", "text/plain", Arc::new(b"warming up".to_vec()));
         }
         let window = r.window(hold_secs(&s.cfg, r.target.max(1.0)), 6);
-        return ("200 OK", M3U8, render_media(&r, &window, t.name).into_bytes());
+        return ("200 OK", M3U8, Arc::new(render_media(&r, &window, t.name).into_bytes()));
     }
     if let Some(id) = path.strip_prefix("/k/").and_then(|p| p.strip_suffix(".key")).and_then(|n| n.parse::<u32>().ok()) {
         return match s.key_bytes.lock().unwrap_or_else(|e| e.into_inner()).get(&id) {
-            Some(k) => ("200 OK", "application/octet-stream", k.clone()),
+            Some(k) => ("200 OK", "application/octet-stream", Arc::new(k.clone())),
             None => not_found(),
         };
     }
@@ -748,7 +748,7 @@ fn route(path: &str, s: &Shared) -> (&'static str, &'static str, Vec<u8>) {
             }
         }
         return match r.segs.iter().find(|x| x.seq == seq) {
-            Some(seg) => ("200 OK", "video/mp2t", seg.data.as_ref().clone()),
+            Some(seg) => ("200 OK", "video/mp2t", seg.data.clone()), // shared, not copied
             None => not_found(),
         };
     }

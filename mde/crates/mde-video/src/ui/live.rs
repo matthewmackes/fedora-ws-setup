@@ -30,6 +30,8 @@ pub struct LiveData {
     /// Network probe for the player's top bar (interface, Wi-Fi, round-trip time).
     pub net: nv::netinfo::Monitor,
     /// The channel playing now and the one watched before it (where the buffering screen goes back to).
+    /// Last pipeline measurement and when it was taken (the walk over the pipeline is not free).
+    pub stats_at: (i64, nv::player::LiveStats),
     pub cur_channel: Option<String>,
     pub prev_channel: Option<String>,
 }

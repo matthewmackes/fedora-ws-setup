@@ -36,3 +36,20 @@ New `tests/robustness.rs` (deterministic pseudo-random input, 3000 cases each) a
 | 2.10 | Navigator under random keys | 5000 random actions: the root is never popped, and afterwards Back always reaches "leave Lean Back" (R3: no trap) |
 
 Round 2 (10 passes) complete. One real bug found (IPv6 hosts), fixed.
+
+## Round 3: efficiency
+
+| Pass | Focus | Result |
+|---|---|---|
+| 3.1 | Pipeline measurement | `live_stats()` walks the whole pipeline; it now runs at most twice a second instead of every 150 ms tick |
+| 3.2 | Top bar widget | The label text and colour class are set only when they change (each `set_text` re-measures the label) |
+| 3.3 | Buffering cover widgets | Per-frame updates touch opacity, visibility and labels only when their value changed |
+| 3.4 | Host string and hint churn | The probe host is compared before it is rewritten |
+| 3.5 | `iw` process launches | Wi-Fi details (two `iw` runs) are read every other round; the other round reuses the last reading |
+| 3.6 | Recorder server | Segments are served from the shared buffer instead of being copied per request |
+| 3.7 | Bar animation | The loading bars redraw at 30 fps instead of 60 (they move slowly). Measured on the demo screen, software-rendered: about 7 % of one core while animating |
+| 3.8 | Health log | Checked: it writes one line per 30 s and trims only past 200 KB; no change needed |
+| 3.9 | Audio fade | Checked: the volume is touched only while a fade is under way; no change needed |
+| 3.10 | Recorder memory | Checked: each track is capped at half of 160 MB and evicts behind the served window; no change needed |
+
+Round 3 (10 passes) complete.
