@@ -14,6 +14,7 @@ mod profile_ui;
 mod player_page;
 mod remote;
 mod syncplay_ui;
+mod wnynow;
 mod servers;
 mod tuning_dialog;
 mod widgets;
@@ -525,6 +526,41 @@ pub fn demo_zoom() -> glib::ExitCode {
             show();
             glib::ControlFlow::Continue
         });
+    });
+    app.run_with_args::<&str>(&[])
+}
+
+/// `neighbourhood-video --demo-wnynow`: the WNY Now canvas on its own, for screenshots and frame-rate
+/// checks. Flags: `--perf` shows the frame meter, `--zoom MILES`, `--night` applies the night tint,
+/// `--exit-after SECS` prints the measured frame rate and quits.
+pub fn demo_wnynow() -> glib::ExitCode {
+    let args: Vec<String> = std::env::args().collect();
+    let flag = {
+        let args = args.clone();
+        move |f: &str| args.iter().any(|a| a == f)
+    };
+    let value = move |f: &str| args.iter().position(|a| a == f).and_then(|i| args.get(i + 1)).and_then(|s| s.parse::<f64>().ok());
+    let app = adw::Application::builder().application_id("org.mde.NeighbourhoodVideoWnyNowDemo").build();
+    app.connect_activate(move |app| {
+        adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceDark);
+        let display = gdk::Display::default().expect("a display");
+        let win = adw::ApplicationWindow::builder().application(app).default_width(1280).default_height(720).title("WNY Now").build();
+        let tint = nv::cameras::theme::Tint { night: if flag("--night") { 1.0 } else { 0.0 } };
+        let _css = wnynow::install_css(&display, 720, tint);
+        let canvas = wnynow::canvas::Canvas::new();
+        canvas.set_tint(tint);
+        canvas.set_zoom(value("--zoom").unwrap_or(25.0));
+        canvas.set_show_perf(flag("--perf"));
+        canvas.set_continuous(true);
+        win.set_content(Some(&canvas));
+        win.present();
+        if let Some(secs) = value("--exit-after") {
+            let (app, canvas) = (app.clone(), canvas.clone());
+            glib::timeout_add_seconds_local_once(secs as u32, move || {
+                println!("{}  static builds: {}", canvas.frame_summary(), canvas.static_builds());
+                app.quit();
+            });
+        }
     });
     app.run_with_args::<&str>(&[])
 }
