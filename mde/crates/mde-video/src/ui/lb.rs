@@ -90,6 +90,8 @@ enum View {
     Timeline(Rc<RefCell<leanback::guide_model::TimelineGuide>>, Rc<RefCell<leanback::guide_view::TimelineView>>),
     /// YouTube subscriptions (W858): a row per channel, newest videos beside it.
     Shelf(Rc<RefCell<leanback::guide_model::ShelfGuide>>, Rc<RefCell<leanback::guide_view::ShelfView>>),
+    /// The Cameras map (W921): the same screen model and view as the desktop tab.
+    Cameras(Rc<RefCell<nv::cameras::map_screen::MapScreen>>, Rc<super::cameras::MapView>),
 }
 
 impl View {
@@ -102,6 +104,7 @@ impl View {
             View::Playback(_) => None,
             View::Timeline(_, v) => Some(v.borrow().widget().clone().upcast()),
             View::Shelf(_, v) => Some(v.borrow().widget().clone().upcast()),
+            View::Cameras(_, v) => Some(v.widget().clone().upcast()),
         }
     }
 }
@@ -170,6 +173,8 @@ pub struct Lb {
     was_fullscreen: Cell<bool>,
     mode: Cell<Mode>,
     feed: RefCell<Vec<nv::ytfeed::Entry>>,
+    /// The Cameras tab model/view, built on first use and shared with the desktop UI's tab.
+    cameras: RefCell<Option<Rc<super::cameras::CamerasTab>>>,
     /// Tile size from the 10-foot metrics of the current output.
     tile_size: Cell<(i32, i32)>,
     /// Guide live preview (W853): a muted corner player, started only after focus has rested.
@@ -249,6 +254,7 @@ impl Lb {
             was_fullscreen: Cell::new(false),
             mode: Cell::new(Mode::Desktop),
             feed: RefCell::new(vec![]),
+            cameras: RefCell::new(None),
             tile_size: Cell::new((200, 300)),
             preview: RefCell::new(leanback::preview::PreviewController::new(app.settings.borrow().lean_preview)),
             preview_pic,
@@ -379,6 +385,21 @@ impl Lb {
 
     // ---------------------------------------------------------- effects ---
 
+    /// OK on a map pin: a border crossing shows its wait, a feed says where it plays, a camera opens
+    /// its viewer (cameras arrive with the sources, W910/W911).
+    fn map_pin(self: &Rc<Self>, verb: &str, rest: &str) {
+        let now = self.now_ms();
+        let text = match verb {
+            "border" => {
+                let tab = self.cameras.borrow().clone();
+                tab.and_then(|t| t.border_text(rest)).unwrap_or_else(|| "No wait time yet".into())
+            }
+            "feed" => "Scanner feeds play from the Scanner panel (Green)".into(),
+            _ => "The camera viewer is not connected yet".into(),
+        };
+        self.osd.show(OsdModel::Toast(text), now);
+    }
+
     fn custom(self: &Rc<Self>, app: &Rc<App>, s: &str) {
         let (verb, rest) = s.split_once(':').unwrap_or((s, ""));
         match verb {
@@ -394,6 +415,7 @@ impl Lb {
                     self.toggle_bookmark(app, &n.item);
                 }
             }
+            "border" | "feed" | "camera" => self.map_pin(verb, rest),
             "search" => self.run_search(app, rest),
             // Reminders were added or removed: keep them on disk.
             "reminders-changed" => {
@@ -714,6 +736,22 @@ impl Lb {
         true
     }
 
+    /// The Cameras map. One screen and view are kept for the session so the live layers start once; the
+    /// map takes the whole content area.
+    fn push_cameras(self: &Rc<Self>) {
+        let (screen, view) = {
+            let mut slot = self.cameras.borrow_mut();
+            if slot.is_none() {
+                let tab = super::cameras::build_tab();
+                *slot = Some(tab);
+            }
+            let tab = slot.as_ref().unwrap().clone();
+            tab.ensure_loaded();
+            (tab.screen(), tab.map_view())
+        };
+        self.push_screen(screen.clone(), View::Cameras(screen, view));
+    }
+
     fn push_browse(self: &Rc<Self>, route: Route, tiles: Vec<Tile>) {
         let s = Rc::new(RefCell::new(BrowseScreen::new(route, tiles, 5)));
         let w = build_browse_widgets(self, &s.borrow());
@@ -791,6 +829,7 @@ impl Lb {
                 }
                 self.push_browse(Route::Bookmarks, tiles);
             }
+            Route::Other(k) if k == "cameras" && allow => self.push_cameras(),
             Route::Search => self.push_search(app, allow),
             Route::Settings => self.osd.show(OsdModel::Toast("Settings live in the desktop UI (Ctrl+L)".into()), self.now_ms()),
             _ => {}
@@ -1241,6 +1280,10 @@ impl Lb {
             }
             View::Shelf(g, v) => {
                 v.borrow_mut().update(&g.borrow(), SHELF_ROWS);
+                g.borrow().legend()
+            }
+            View::Cameras(g, v) => {
+                v.update();
                 g.borrow().legend()
             }
         };

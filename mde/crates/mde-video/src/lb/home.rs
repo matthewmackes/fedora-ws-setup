@@ -150,6 +150,7 @@ pub enum MenuItem {
     Shows,
     LiveTv,
     YouTube,
+    Cameras,
     Bookmarks,
     Music,
     Search,
@@ -164,6 +165,7 @@ impl MenuItem {
             MenuItem::Shows => "TV",
             MenuItem::LiveTv => "Live TV",
             MenuItem::YouTube => "YouTube",
+            MenuItem::Cameras => "Cameras",
             MenuItem::Bookmarks => "Bookmarks",
             MenuItem::Music => "Music",
             MenuItem::Search => "Search",
@@ -174,7 +176,7 @@ impl MenuItem {
 
 pub fn menu(allow_external: bool) -> Vec<MenuItem> {
     use MenuItem::*;
-    [Home, Movies, Shows, LiveTv, YouTube, Bookmarks, Music, Search, Settings].into_iter().filter(|m| allow_external || !matches!(m, LiveTv | YouTube | Bookmarks)).collect()
+    [Home, Movies, Shows, LiveTv, YouTube, Cameras, Bookmarks, Music, Search, Settings].into_iter().filter(|m| allow_external || !matches!(m, LiveTv | YouTube | Cameras | Bookmarks)).collect()
 }
 
 const MENU_W: i32 = 260;
@@ -278,6 +280,7 @@ impl HomeScreen {
             MenuItem::Shows => vec![Effect::Push(Route::Shows)],
             MenuItem::LiveTv => vec![Effect::Push(Route::LiveGuide)],
             MenuItem::YouTube => vec![Effect::Push(Route::YouTubeGuide)],
+            MenuItem::Cameras => vec![Effect::Push(Route::Other("cameras".into()))],
             MenuItem::Bookmarks => vec![Effect::Push(Route::Bookmarks)],
             MenuItem::Music => vec![Effect::Custom("launch:music".into())],
             MenuItem::Search => vec![Effect::Push(Route::Search)],
@@ -483,9 +486,18 @@ mod tests {
         assert_eq!(keys, vec![RowKey::ContinueWatching, RowKey::RecentlyAdded]);
         assert!(rows.iter().flat_map(|r| &r.tiles).all(|t| !t.source.is_external()), "the YouTube resume tile is dropped too");
         let labels: Vec<_> = menu(false).iter().map(|m| m.label()).collect();
-        assert!(!labels.contains(&"Live TV") && !labels.contains(&"YouTube") && !labels.contains(&"Bookmarks") && labels.contains(&"Movies"));
+        assert!(!labels.contains(&"Live TV") && !labels.contains(&"YouTube") && !labels.contains(&"Cameras") && !labels.contains(&"Bookmarks") && labels.contains(&"Movies"));
         let s = HomeScreen::new(&inputs(), false);
         assert!(s.legend().red.is_none(), "no Live guide shortcut either");
+    }
+
+    #[test]
+    fn cameras_is_in_the_menu_for_normal_profiles_and_opens_the_map() {
+        let labels: Vec<_> = menu(true).iter().map(|m| m.label()).collect();
+        let pos = |l: &str| labels.iter().position(|x| *x == l).unwrap();
+        assert!(pos("Cameras") > pos("YouTube") && pos("Cameras") < pos("Bookmarks"), "{labels:?}");
+        let s = HomeScreen::new(&inputs(), true);
+        assert_eq!(s.activate_menu(MenuItem::Cameras), vec![Effect::Push(Route::Other("cameras".into()))]);
     }
 
     #[test]

@@ -517,6 +517,21 @@ fn refresh_caption(screen: &Rc<RefCell<MapScreen>>, caption: &gtk::Label) {
 }
 
 impl CamerasTab {
+    pub fn screen(&self) -> Rc<RefCell<MapScreen>> {
+        self.screen.clone()
+    }
+
+    pub fn map_view(&self) -> Rc<MapView> {
+        self.view.clone()
+    }
+
+    /// "Peace Bridge: 12 min wait" for a border pin by CBP port number.
+    pub fn border_text(&self, port: &str) -> Option<String> {
+        self.screen.borrow().extras().iter().find_map(|e| match &e.extra {
+            Extra::Border { port: p, name, label } if p == port => Some(if label == "—" { format!("{name}: no wait time reported") } else { format!("{name}: {label} wait") }),
+            _ => None,
+        })
+    }
     /// Called when the tab is first shown: starts the live layers (nothing is fetched before that).
     pub fn ensure_loaded(self: &Rc<Self>) {
         if self.started.replace(true) {
