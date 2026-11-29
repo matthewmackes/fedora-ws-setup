@@ -237,6 +237,10 @@ impl Screen for MapScreen {
                 self.bands_open = !self.bands_open;
                 vec![]
             }
+            // The colour keys are accelerators (R2): Dashboard, Scanner panel and weather layers.
+            Action::Yellow => vec![Effect::Custom("dashboard".into())],
+            Action::Green => vec![Effect::Custom("scanner".into())],
+            Action::Red => vec![Effect::Custom("weather".into())],
             Action::Back if self.bands_open => {
                 self.bands_open = false;
                 vec![]
@@ -246,7 +250,7 @@ impl Screen for MapScreen {
     }
 
     fn legend(&self) -> Legend {
-        Legend { red: Some("Weather".into()), green: Some("Scanner".into()), yellow: None, blue: Some("Distance list".into()) }
+        Legend { red: Some("Weather".into()), green: Some("Scanner".into()), yellow: Some("Dashboard".into()), blue: Some("Distance list".into()) }
     }
 
     fn focused(&self) -> Option<u32> {
@@ -414,6 +418,17 @@ mod tests {
         s.graph.set_focus(EXTRA_BASE);
         assert!(s.focused_camera().is_none());
         assert_eq!(s.focused_extra().map(|e| matches!(e.extra, Extra::Border { .. })), Some(true));
+    }
+
+    #[test]
+    fn the_colour_keys_open_the_dashboard_scanner_and_weather() {
+        let mut h = Harness::new(Box::new(screen()));
+        h.run("Yellow Green Red");
+        for want in ["dashboard", "scanner", "weather"] {
+            assert!(h.took(&Effect::Custom(want.into())), "{want}");
+        }
+        let l = screen().legend();
+        assert_eq!((l.yellow.as_deref(), l.green.as_deref(), l.red.as_deref(), l.blue.as_deref()), (Some("Dashboard"), Some("Scanner"), Some("Weather"), Some("Distance list")));
     }
 
     #[test]

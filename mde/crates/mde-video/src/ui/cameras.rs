@@ -39,6 +39,7 @@ pub struct MapView {
     pins: gtk::DrawingArea,
     screen: Rc<RefCell<MapScreen>>,
     weather: gtk::Label,
+    banner: gtk::Label,
 }
 
 /// The square the map is drawn in, centred in the widget: (left, top, side).
@@ -282,6 +283,17 @@ impl MapView {
         weather.set_margin_top(12);
         weather.set_can_target(false);
         root.add_overlay(&weather);
+        // The Dashboard's alert banner, top-centre: red, large, hidden until a serious new alert arrives.
+        let banner = gtk::Label::new(None);
+        banner.add_css_class("lb-title");
+        banner.add_css_class("lb-tech");
+        banner.set_halign(gtk::Align::Center);
+        banner.set_valign(gtk::Align::Start);
+        banner.set_margin_top(18);
+        banner.set_can_target(false);
+        banner.set_visible(false);
+        banner.set_css_classes(&["lb-title", "lb-tech", "lb-alert-banner"]);
+        root.add_overlay(&banner);
         // Title with the Font-GIS earth icon, bottom-left, with the icon credit (CC BY 4.0).
         let title = gtk::Label::new(None);
         title.set_use_markup(true);
@@ -307,7 +319,7 @@ impl MapView {
         root.add_css_class("lb-root");
         // The technical face for the whole Cameras interface (user request).
         root.add_css_class("lb-tech");
-        Self { root, radar, fixed, base, air, planes, pins, screen, weather }
+        Self { root, radar, fixed, base, air, planes, pins, screen, weather, banner }
     }
 
     pub fn widget(&self) -> &gtk::Overlay {
@@ -323,6 +335,17 @@ impl MapView {
     pub fn set_planes(&self, list: Vec<(Aircraft, LatLon)>) {
         *self.planes.borrow_mut() = list;
         self.air.queue_draw();
+    }
+
+    /// Show or clear the red alert banner.
+    pub fn set_banner(&self, text: Option<&str>) {
+        match text {
+            Some(t) => {
+                self.banner.set_text(t);
+                self.banner.set_visible(true);
+            }
+            None => self.banner.set_visible(false),
+        }
     }
 
     /// The current-conditions line (e.g. "KBUF 46°F, Cloudy").
@@ -467,6 +490,9 @@ pub struct CamerasTab {
     screen: Rc<RefCell<MapScreen>>,
     caption: gtk::Label,
     chyron: Rc<ChyronBar>,
+    notice: gtk::Label,
+    dash: RefCell<Option<nv::cameras::dashboard::Dashboard>>,
+    alerts: Rc<RefCell<Vec<nv::cameras::weather::Alert>>>,
 }
 
 pub fn build_tab() -> Rc<CamerasTab> {
@@ -495,21 +521,17 @@ pub fn build_tab() -> Rc<CamerasTab> {
     col.append(&notice);
     // Keys: the same actions as Lean Back; the map takes focus when the tab opens.
     view.widget().set_focusable(true);
+    let tab = Rc::new(CamerasTab { widget: col.upcast(), started: std::cell::Cell::new(false), view: view.clone(), screen, caption, chyron, notice, dash: RefCell::new(None), alerts: Rc::default() });
     let keys = gtk::EventControllerKey::new();
     {
-        let (screen, view, caption) = (screen.clone(), view.clone(), caption.clone());
-        keys.connect_key_pressed(move |_, key, _, _| {
-            if let Some(a) = leanback::view::key_to_action(key, false, true) {
-                let _ = screen.borrow_mut().handle(a, 0);
-                refresh_caption(&screen, &caption);
-                view.update();
-                return gtk::glib::Propagation::Stop;
-            }
-            gtk::glib::Propagation::Proceed
+        let tab = Rc::downgrade(&tab);
+        keys.connect_key_pressed(move |_, key, _, _| match tab.upgrade() {
+            Some(t) => t.key(key),
+            None => gtk::glib::Propagation::Proceed,
         });
     }
     view.widget().add_controller(keys);
-    Rc::new(CamerasTab { widget: col.upcast(), started: std::cell::Cell::new(false), view, screen, caption, chyron })
+    tab
 }
 
 fn refresh_caption(screen: &Rc<RefCell<MapScreen>>, caption: &gtk::Label) {
@@ -526,6 +548,76 @@ fn refresh_caption(screen: &Rc<RefCell<MapScreen>>, caption: &gtk::Label) {
 }
 
 impl CamerasTab {
+    fn now() -> f64 {
+        gtk::glib::monotonic_time() as f64 / 1_000_000.0
+    }
+
+    /// One key press: any key leaves the Dashboard first (and is not also acted on); otherwise it is
+    /// mapped to an action for the map, and the map's effects are handled.
+    fn key(self: &Rc<Self>, key: gtk::gdk::Key) -> gtk::glib::Propagation {
+        if self.dash.borrow_mut().as_mut().is_some_and(|d| d.is_active() && d.key()) {
+            self.leave_dashboard();
+            return gtk::glib::Propagation::Stop;
+        }
+        let Some(a) = leanback::view::key_to_action(key, false, true) else { return gtk::glib::Propagation::Proceed };
+        let effects = self.screen.borrow_mut().handle(a, 0);
+        for e in effects {
+            if let leanback::screen::Effect::Custom(c) = e {
+                match c.as_str() {
+                    "dashboard" => self.enter_dashboard(),
+                    "scanner" => self.caption.set_text("Scanner: select a camera first. Feeds follow the camera's area."),
+                    "weather" => self.caption.set_text("Weather layers (radar, conditions, alerts) are on."),
+                    _ => {}
+                }
+            }
+        }
+        if self.dash.borrow().is_none() {
+            refresh_caption(&self.screen, &self.caption);
+        }
+        self.view.update();
+        gtk::glib::Propagation::Stop
+    }
+
+    /// Dashboard mode (W917): full-screen, hands-off. Hides the captions, goes full-screen, raises a red
+    /// banner for serious new alerts. Any key leaves.
+    pub(crate) fn enter_dashboard(self: &Rc<Self>) {
+        if self.dash.borrow().as_ref().is_some_and(|d| d.is_active()) {
+            return;
+        }
+        let cameras = self.screen.borrow().cameras().len();
+        *self.dash.borrow_mut() = Some(nv::cameras::dashboard::Dashboard::new(cameras, Self::now()));
+        self.caption.set_visible(false);
+        self.notice.set_visible(false);
+        if let Some(win) = self.widget.root().and_then(|r| r.downcast::<gtk::Window>().ok()) {
+            win.fullscreen();
+        }
+        let this = Rc::downgrade(self);
+        gtk::glib::timeout_add_local(std::time::Duration::from_secs(1), move || {
+            let Some(t) = this.upgrade() else { return gtk::glib::ControlFlow::Break };
+            let now = Self::now();
+            let mut guard = t.dash.borrow_mut();
+            let Some(d) = guard.as_mut() else { return gtk::glib::ControlFlow::Break };
+            if !d.is_active() {
+                return gtk::glib::ControlFlow::Break;
+            }
+            let alerts = t.alerts.borrow().clone();
+            let _ = d.tick(now, &alerts);
+            t.view.set_banner(d.banner(now));
+            gtk::glib::ControlFlow::Continue
+        });
+    }
+
+    fn leave_dashboard(&self) {
+        *self.dash.borrow_mut() = None;
+        self.view.set_banner(None);
+        self.caption.set_visible(true);
+        self.notice.set_visible(true);
+        if let Some(win) = self.widget.root().and_then(|r| r.downcast::<gtk::Window>().ok()) {
+            win.unfullscreen();
+        }
+        refresh_caption(&self.screen, &self.caption);
+    }
+
     pub fn screen(&self) -> Rc<RefCell<MapScreen>> {
         self.screen.clone()
     }
@@ -552,6 +644,16 @@ impl CamerasTab {
             view.update();
         }));
         self.chyron.start();
+        // Alerts for the Dashboard's banner (the chyron has its own copy for the ticker).
+        let (tx, rx) = std::sync::mpsc::channel::<Vec<nv::cameras::weather::Alert>>();
+        worker(visibility_flag(self.widget.upcast_ref()), tx, std::time::Duration::from_secs(120), || Some(nv::cameras::live::alerts()));
+        let alerts = self.alerts.clone();
+        gtk::glib::timeout_add_local(std::time::Duration::from_secs(1), move || {
+            while let Ok(a) = rx.try_recv() {
+                *alerts.borrow_mut() = a;
+            }
+            gtk::glib::ControlFlow::Continue
+        });
         self.view.widget().grab_focus();
     }
 }

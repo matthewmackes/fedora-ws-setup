@@ -564,6 +564,11 @@ pub fn demo_cameras() -> glib::ExitCode {
             win.set_content(Some(&tab.widget));
             win.present();
             tab.ensure_loaded();
+            // `--dashboard`: enter Dashboard mode by itself (for screenshots; a person presses Yellow / F3).
+            if std::env::args().any(|a| a == "--dashboard") {
+                let t = tab.clone();
+                glib::timeout_add_local_once(std::time::Duration::from_secs(6), move || t.enter_dashboard());
+            }
             return;
         }
         use nv::cameras::map_screen::Extra;
