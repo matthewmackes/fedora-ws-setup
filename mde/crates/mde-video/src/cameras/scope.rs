@@ -98,6 +98,63 @@ impl Scope {
     }
 }
 
+/// A bearing tick on the 50-mile ring: `outer` is on the ring, `inner` is toward the centre.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Tick {
+    pub deg: u32,
+    /// Every 30 degrees; the others are minor.
+    pub major: bool,
+    pub outer: (f64, f64),
+    pub inner: (f64, f64),
+}
+
+impl Scope {
+    /// The point on the 50-mile ring at a compass bearing (0 = north, clockwise), `inset` px inside it.
+    pub fn ring_point(&self, deg: f64, inset: f64) -> (f64, f64) {
+        let (cx, cy) = self.centre();
+        let r = self.scope_radius_px() - inset;
+        let a = deg.to_radians();
+        (cx + r * a.sin(), cy - r * a.cos())
+    }
+
+    /// Bearing ticks every 10 degrees around the ring, pointing inward (`minor` and `major` px long).
+    /// A tick whose outer end is off the window (with 1 px of slack for the edge) is left out, so a
+    /// zoomed-in view, where the ring is off screen, has none.
+    pub fn bearing_ticks(&self, minor: f64, major: f64) -> Vec<Tick> {
+        (0..36)
+            .filter_map(|i| {
+                let deg = i * 10;
+                let is_major = deg % 30 == 0;
+                let outer = self.ring_point(deg as f64, 0.0);
+                if !self.on_window(outer.0, outer.1, 1.0) {
+                    return None;
+                }
+                let inner = self.ring_point(deg as f64, if is_major { major } else { minor });
+                Some(Tick { deg, major: is_major, outer, inner })
+            })
+            .collect()
+    }
+
+    /// The bearing labels just inside the ring: N, E, S, W at the quarters and the bearing in degrees
+    /// ("30", "60", "120" ...) at the other 30-degree marks. Off-window ones are left out.
+    pub fn bearing_labels(&self, inset: f64) -> Vec<(String, f64, f64)> {
+        (0..12)
+            .filter_map(|i| {
+                let deg = i * 30;
+                let (x, y) = self.ring_point(deg as f64, inset);
+                let text = match deg {
+                    0 => "N".to_string(),
+                    90 => "E".to_string(),
+                    180 => "S".to_string(),
+                    270 => "W".to_string(),
+                    d => d.to_string(),
+                };
+                self.on_window(x, y, 0.0).then_some((text, x, y))
+            })
+            .collect()
+    }
+}
+
 /// One built value kept until its key changes. Used for the static layers: the key is (window size,
 /// zoom, data generation), so they are rebuilt only when one of those changes.
 #[derive(Debug)]
@@ -209,6 +266,46 @@ mod tests {
         // Zoomed far in, only the rings whose label point is on the window remain.
         let near = Scope::new(1000.0, 800.0, 5.0).ring_label_points(10.0);
         assert_eq!(near.iter().map(|p| p.0).collect::<Vec<_>>(), vec![5.0]);
+    }
+
+    #[test]
+    fn bearing_ticks_run_every_ten_degrees_with_a_major_every_thirty_and_north_is_up() {
+        // A square window at the widest zoom: the 50-mile ring touches all four edges.
+        let s = Scope::new(800.0, 800.0, 50.0);
+        let ticks = s.bearing_ticks(6.0, 12.0);
+        assert_eq!(ticks.len(), 36);
+        assert_eq!(ticks.iter().filter(|t| t.major).count(), 12);
+        let n = ticks.iter().find(|t| t.deg == 0).unwrap();
+        assert!((n.outer.0 - 400.0).abs() < 1e-6 && n.outer.1.abs() < 1e-6, "north is the top centre: {:?}", n.outer);
+        let e = ticks.iter().find(|t| t.deg == 90).unwrap();
+        assert!((e.outer.0 - 800.0).abs() < 1e-6 && (e.outer.1 - 400.0).abs() < 1e-6, "east is the right edge");
+        let south = ticks.iter().find(|t| t.deg == 180).unwrap();
+        assert!((south.outer.1 - 800.0).abs() < 1e-6);
+        // Ticks point inward, by their own length.
+        let len = |t: &Tick| (t.outer.0 - t.inner.0).hypot(t.outer.1 - t.inner.1);
+        assert!((len(n) - 12.0).abs() < 1e-6 && (len(ticks.iter().find(|t| t.deg == 10).unwrap()) - 6.0).abs() < 1e-6);
+        assert!(ticks.iter().all(|t| (t.inner.0 - 400.0).hypot(t.inner.1 - 400.0) < (t.outer.0 - 400.0).hypot(t.outer.1 - 400.0)));
+    }
+
+    #[test]
+    fn the_bearing_labels_are_the_four_letters_and_the_other_thirty_degree_numbers() {
+        let s = Scope::new(800.0, 800.0, 50.0);
+        let l = s.bearing_labels(24.0);
+        let text: Vec<&str> = l.iter().map(|x| x.0.as_str()).collect();
+        assert_eq!(text, vec!["N", "30", "60", "E", "120", "150", "S", "210", "240", "W", "300", "330"]);
+        let (_, nx, ny) = &l[0];
+        assert!((nx - 400.0).abs() < 1e-6 && (ny - 24.0).abs() < 1e-6, "just inside the top of the ring");
+    }
+
+    #[test]
+    fn zoomed_in_where_the_ring_is_off_the_window_there_are_no_ticks_or_bearing_labels() {
+        let s = Scope::new(800.0, 800.0, 25.0); // the 50-mile ring is 800 px from the centre
+        assert!(s.bearing_ticks(6.0, 12.0).is_empty());
+        assert!(s.bearing_labels(24.0).is_empty());
+        // A wide window at the widest zoom still has all of them: the ring only touches the short edges.
+        let wide = Scope::new(1280.0, 720.0, 50.0);
+        assert_eq!(wide.bearing_ticks(6.0, 12.0).len(), 36);
+        assert_eq!(wide.bearing_labels(24.0).len(), 12);
     }
 
     #[test]

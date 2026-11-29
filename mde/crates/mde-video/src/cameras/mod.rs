@@ -29,6 +29,8 @@ pub mod model;
 pub mod motion;
 pub mod perf;
 pub mod placer;
+pub mod radar;
+pub mod radar_palette;
 pub mod refresh;
 pub mod scanner;
 pub mod scenario;

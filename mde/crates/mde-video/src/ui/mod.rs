@@ -535,7 +535,7 @@ pub fn demo_zoom() -> glib::ExitCode {
 /// `--freeze` (stop all motion), `--perf` (frame meter), `--zoom MILES`, `--exit-after SECS` (prints the
 /// measured frame rate and quits). See `nv::cameras::scenario`.
 pub fn demo_wnynow() -> glib::ExitCode {
-    use nv::cameras::{layers, scenario, theme};
+    use nv::cameras::{layers, radar, scenario, theme};
     let argv: Vec<String> = std::env::args().collect();
     let demo = match scenario::DemoArgs::parse(&argv) {
         Ok(d) => d,
@@ -581,7 +581,39 @@ pub fn demo_wnynow() -> glib::ExitCode {
             Some(st) => format!("{} / {}{}", demo.scenario.name(), st.name(), if demo.freeze { " / frozen" } else { "" }),
             None => format!("{}{}", demo.scenario.name(), if demo.freeze { " / frozen" } else { "" }),
         });
+        canvas.set_frozen(demo.freeze);
         canvas.set_continuous(!demo.freeze);
+        // Radar: the scenario's offline loop, or (with --live-radar) the real last hour from NOAA.
+        {
+            let scope = nv::cameras::scope::Scope::new(1280.0, 720.0, canvas.zoom());
+            let bbox = radar::view_bbox(&scope, 0.0);
+            let (rw, rh) = radar::request_size(&scope);
+            if demo.live_radar {
+                let (tx, rx) = std::sync::mpsc::channel::<Vec<radar::Frame>>();
+                std::thread::spawn(move || {
+                    let frames: Vec<radar::Frame> = radar::fetch_times()
+                        .map(|t| radar::frame_times(&t))
+                        .unwrap_or_default()
+                        .into_iter()
+                        .filter_map(|t| radar::fetch_frame(bbox, rw, rh, t))
+                        .collect();
+                    let _ = tx.send(frames);
+                });
+                let canvas = canvas.clone();
+                glib::timeout_add_local(std::time::Duration::from_millis(250), move || match rx.try_recv() {
+                    Ok(frames) => {
+                        println!("live radar: {} frames", frames.len());
+                        canvas.set_radar(&frames, bbox);
+                        glib::ControlFlow::Break
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+                    Err(_) => glib::ControlFlow::Break,
+                });
+            } else if !fixture.radar_cells.is_empty() {
+                let frames = radar::synthetic_frames(rw, rh, &fixture.radar_cells, fixture.radar_drift, 12, fixture.now_unix * 1000);
+                canvas.set_radar(&frames, bbox);
+            }
+        }
         win.set_content(Some(&canvas));
         win.present();
         if let Some(secs) = demo.exit_after {

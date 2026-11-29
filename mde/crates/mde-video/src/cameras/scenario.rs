@@ -145,19 +145,22 @@ pub struct DemoArgs {
     pub exit_after: Option<u32>,
     /// Timed actions for driving a screen without a keyboard: `--script 1000:out,2500:cycle`.
     pub script: Vec<(u32, String)>,
+    /// Fetch the real last hour of radar instead of the scenario's offline loop.
+    pub live_radar: bool,
 }
 
 impl DemoArgs {
     /// Parse the flags after `--demo-wnynow`. An unknown scenario, state or a missing value is an
     /// error whose text lists the valid choices.
     pub fn parse(args: &[String]) -> Result<DemoArgs, String> {
-        let mut out = DemoArgs { scenario: Scenario::Calm, state: None, freeze: false, perf: false, zoom: None, exit_after: None, script: vec![] };
+        let mut out = DemoArgs { scenario: Scenario::Calm, state: None, freeze: false, perf: false, zoom: None, exit_after: None, script: vec![], live_radar: false };
         let mut it = args.iter().peekable();
         let value = |name: &str, v: Option<&String>| v.cloned().ok_or_else(|| format!("{name} needs a value"));
         while let Some(a) = it.next() {
             match a.as_str() {
                 "--freeze" => out.freeze = true,
                 "--perf" => out.perf = true,
+                "--live-radar" => out.live_radar = true,
                 "--night" => out.scenario = Scenario::Night,
                 "--scenario" => {
                     let v = value("--scenario", it.next())?;
@@ -212,6 +215,10 @@ pub struct Fixture {
     /// Layers to show as stale (old data) and as down (no answer), by their health-icon names.
     pub stale_layers: Vec<&'static str>,
     pub down_layers: Vec<&'static str>,
+    /// Radar echo cells for the offline loop: (centre x, centre y, radius, peak dBZ) as window fractions.
+    pub radar_cells: Vec<(f64, f64, f64, f64)>,
+    /// How far the cells move east per frame, as a window fraction.
+    pub radar_drift: f64,
 }
 
 /// Unix seconds for 2026-11-29 at `h_utc`:00 UTC (17 is noon Eastern, 7 is 2 am Eastern).
@@ -338,6 +345,9 @@ fn base(scenario: Scenario, now: i64) -> Fixture {
         quakes: vec![],
         stale_layers: vec![],
         down_layers: vec![],
+        // A weak patch of light rain far to the north-east.
+        radar_cells: vec![(0.78, 0.25, 0.20, 24.0)],
+        radar_drift: 0.004,
     }
 }
 
@@ -363,6 +373,8 @@ pub fn build(s: Scenario) -> Fixture {
                 metar("KIAG", 67.0, 230, 16, 28, "4 SM", "MVFR", "KIAG 291700Z 23016G28KT 4SM TSRA BKN025CB 19/17 A2963"),
                 metar("KDKK", 66.0, 240, 14, 0, "8 SM", "VFR", "KDKK 291700Z 24014KT 8SM SCT040 19/16 A2965"),
             ];
+            f.radar_cells = vec![(0.30, 0.55, 0.20, 52.0), (0.52, 0.40, 0.15, 46.0), (0.72, 0.62, 0.13, 40.0), (0.15, 0.30, 0.10, 34.0)];
+            f.radar_drift = 0.02;
             f.gauges[0].height_ft = Some(6.8);
             f.gauges[0].discharge_cfs = Some(1_450.0);
             f.news.insert(0, story("WGRZ", "Storms bring flooding to south towns", 6, noon));
@@ -384,6 +396,9 @@ pub fn build(s: Scenario) -> Fixture {
                 metar("KIAG", 22.0, 250, 18, 0, "3 SM", "MVFR", "KIAG 291700Z 25018KT 3SM -SN BKN020 M05/M08 A2990"),
                 metar("KDKK", 23.0, 250, 20, 30, "1 SM", "IFR", "KDKK 291700Z 25020G30KT 1SM SN OVC008 M05/M07 A2989"),
             ];
+            // A band off Lake Erie: a line of cells from the south-west across the south towns.
+            f.radar_cells = vec![(0.22, 0.78, 0.11, 30.0), (0.34, 0.68, 0.11, 34.0), (0.46, 0.58, 0.11, 37.0), (0.58, 0.49, 0.11, 34.0), (0.70, 0.40, 0.11, 30.0)];
+            f.radar_drift = 0.004;
             f.lake.water_temp_f = Some(49.0);
             f.news.insert(0, story("WKBW", "Lake effect snow band settles over southern Erie County", 9, noon));
             f
@@ -403,6 +418,7 @@ pub fn build(s: Scenario) -> Fixture {
             f.down_layers = vec!["aircraft", "radar", "news"];
             f.aircraft.clear();
             f.news.clear();
+            f.radar_cells.clear();
             f
         }
     }
@@ -491,6 +507,16 @@ mod tests {
     }
 
     #[test]
+    fn storms_and_lake_effect_have_radar_and_the_stale_scenario_has_none() {
+        assert!(build(Scenario::Storm).radar_cells.iter().any(|c| c.3 >= 50.0), "a storm has a strong core");
+        let le = build(Scenario::LakeEffect);
+        assert!(le.radar_cells.len() >= 4, "a band is a line of cells");
+        assert!(le.radar_cells.iter().all(|c| c.3 < 45.0), "snow is not as strong as thunderstorms");
+        assert!(build(Scenario::Stale).radar_cells.is_empty(), "the radar layer is down");
+        assert!(build(Scenario::Calm).radar_cells.iter().all(|c| c.3 < 30.0), "calm weather is light");
+    }
+
+    #[test]
     fn scenario_and_state_names_round_trip_and_are_unique() {
         for s in Scenario::ALL {
             assert_eq!(Scenario::parse(s.name()), Some(s));
@@ -507,7 +533,7 @@ mod tests {
     #[test]
     fn flags_parse_and_bad_ones_say_what_is_valid() {
         let a = DemoArgs::parse(&args(&["nv", "--demo-wnynow", "--scenario", "storm", "--state", "card-alert", "--freeze", "--perf", "--zoom", "10", "--exit-after", "5"])).unwrap();
-        assert_eq!(a, DemoArgs { scenario: Scenario::Storm, state: Some(DemoState::CardAlert), freeze: true, perf: true, zoom: Some(10.0), exit_after: Some(5), script: vec![] });
+        assert_eq!(a, DemoArgs { scenario: Scenario::Storm, state: Some(DemoState::CardAlert), freeze: true, perf: true, zoom: Some(10.0), exit_after: Some(5), script: vec![], live_radar: false });
         let d = DemoArgs::parse(&args(&["nv", "--demo-wnynow"])).unwrap();
         assert_eq!((d.scenario, d.state, d.freeze, d.zoom), (Scenario::Calm, None, false, None));
         assert_eq!(DemoArgs::parse(&args(&["--night"])).unwrap().scenario, Scenario::Night);
@@ -519,6 +545,7 @@ mod tests {
         assert!(DemoArgs::parse(&args(&["--zoom", "-3"])).is_err());
         assert!(DemoArgs::parse(&args(&["--zoom", "far"])).is_err());
         assert!(DemoArgs::parse(&args(&["--exit-after", "x"])).is_err());
+        assert!(DemoArgs::parse(&args(&["--live-radar"])).unwrap().live_radar);
         let s = DemoArgs::parse(&args(&["--script", "1000:out,2500:cycle"])).unwrap();
         assert_eq!(s.script, vec![(1000, "out".to_string()), (2500, "cycle".to_string())]);
         assert!(DemoArgs::parse(&args(&["--script", "out"])).is_err(), "needs a time");

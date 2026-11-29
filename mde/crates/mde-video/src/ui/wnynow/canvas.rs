@@ -7,14 +7,16 @@
 //! Zoom (W966): `+`/`-`/`Z` and the mouse wheel step through 5/10/25/50 miles with a 600 ms ease;
 //! the owner is told the step to save through `connect_zoom_changed`.
 
-use super::rgba;
+use super::{icons, rgba};
 use gtk4 as gtk;
 use gtk::subclass::prelude::*;
 use gtk::{gdk, glib, graphene, gsk, prelude::*};
 use nv::cameras::perf::FrameMeter;
+use nv::cameras::radar::{self, LoopClock};
 use nv::cameras::geo::LatLon;
 use nv::cameras::highways;
 use nv::cameras::labels::LABEL_PAD;
+use nv::cameras::lucide::Spec;
 use nv::cameras::placer::{self, Class};
 use nv::cameras::towns;
 use nv::cameras::scope::{Scope, StaticCache};
@@ -47,7 +49,9 @@ struct State {
     miles: f64,
     zoom: Zoom,
     tint: Tint,
-    cache: StaticCache<StaticKey, gsk::RenderNode>,
+    cache: StaticCache<StaticKey, (gsk::RenderNode, gsk::RenderNode)>,
+    /// The radar loop, drawn between the two static nodes.
+    radar: Option<RadarLayer>,
     /// The labels layer (towns, shields, ring distances): placed and drawn once per key.
     label_cache: StaticCache<StaticKey, gsk::RenderNode>,
     measure: Option<CachedMeasure<PangoMeasure>>,
@@ -67,6 +71,7 @@ impl Default for State {
             zoom: Zoom::new(None, None),
             tint: Tint { night: 0.0 },
             cache: StaticCache::new(),
+            radar: None,
             label_cache: StaticCache::new(),
             measure: None,
             meter: FrameMeter::new(),
@@ -94,6 +99,8 @@ mod imp {
         /// A frame-clock callback is installed. It removes itself when nothing is animating, so a still
         /// screen asks for no frames and the GPU idles.
         pub(super) ticking: Cell<bool>,
+        /// Show every animation at its rest state (the radar on its latest frame).
+        pub(super) frozen: Cell<bool>,
     }
 
     #[glib::object_subclass]
@@ -150,10 +157,15 @@ mod imp {
             let scope = Scope::new(w as f64, h as f64, st.miles);
             let key = StaticKey { w, h, miles_bits: st.miles.to_bits(), night_q: (st.tint.night * 50.0).round() as u32, generation: st.generation };
             let tint = st.tint;
-            let node = st.cache.get_or_build(key, || build_static(&scope, ty, tint)).clone();
-            snapshot.append_node(&node);
-            // Labels: towns, road shields and ring distances, all placed by the one placer.
             let ctx = obj.pango_context();
+            let node = st.cache.get_or_build(key, || build_static(&scope, ty, tint, &ctx)).clone();
+            snapshot.append_node(&node.0);
+            if let Some(radar) = &st.radar {
+                let now = if self.frozen.get() { u64::MAX / 2 } else { now_ms() };
+                radar.draw(snapshot, &scope, now);
+            }
+            snapshot.append_node(&node.1);
+            // Labels: towns, road shields and ring distances, all placed by the one placer.
             let measure = st.measure.take().unwrap_or_else(|| CachedMeasure::new(PangoMeasure { ctx: ctx.clone(), face: text::MAP }));
             let lkey = StaticKey { w, h, miles_bits: st.miles.to_bits(), night_q: (st.tint.night * 50.0).round() as u32, generation: st.generation };
             let labels = st.label_cache.get_or_build(lkey, || build_labels(&scope, ty, tint, &ctx, &measure)).clone();
@@ -294,6 +306,31 @@ impl Canvas {
         self.after_zoom_change(saved);
     }
 
+    // ---- radar ---------------------------------------------------------------------------
+
+    /// Give the canvas the radar loop to show: frames oldest first, each decoded for `bbox`
+    /// (west, south, east, north). They are recoloured into the console ramp here. Starts the loop.
+    pub fn set_radar(&self, frames: &[radar::Frame], bbox: (f64, f64, f64, f64)) {
+        let layer = RadarLayer::new(frames, bbox);
+        let animate = layer.is_some() && !self.imp().frozen.get();
+        self.imp().state.borrow_mut().radar = layer;
+        if animate {
+            self.set_continuous(true);
+        }
+        self.queue_draw();
+    }
+
+    /// How many radar frames are loaded.
+    pub fn radar_frames(&self) -> usize {
+        self.imp().state.borrow().radar.as_ref().map(|r| r.frames.len()).unwrap_or(0)
+    }
+
+    /// Freeze every animation at its rest state (screenshots, rule R-W2).
+    pub fn set_frozen(&self, on: bool) {
+        self.imp().frozen.set(on);
+        self.queue_draw();
+    }
+
     // ---- appearance ----------------------------------------------------------------------
 
     pub fn set_tint(&self, tint: Tint) {
@@ -401,7 +438,7 @@ fn round_stroke(width: f64) -> gsk::Stroke {
 /// The layers that only change with window size, zoom or tint (spec 6.2, bottom up): the page, US land
 /// with its terrain shading (Canada is left blank), the lakes and river, county lines, the dimming
 /// outside the 50-mile scope, the range rings and the four corner brackets.
-fn build_static(scope: &Scope, ty: Type, tint: Tint) -> gsk::RenderNode {
+fn build_static(scope: &Scope, ty: Type, tint: Tint, ctx: &gtk::pango::Context) -> (gsk::RenderNode, gsk::RenderNode) {
     let snap = gtk::Snapshot::new();
     let (w, h) = (scope.w as f32, scope.h as f32);
     let page = rgba(tint.apply(c(theme::BG_BASE)), 1.0);
@@ -481,6 +518,10 @@ fn build_static(scope: &Scope, ty: Type, tint: Tint) -> gsk::RenderNode {
         let col = tint.apply(c(if road.is_motorway() { theme::ROAD_HWY } else { theme::ROAD_MINOR }));
         snap.append_stroke(&b.to_path(), &round_stroke(width * ty.scale), &rgba(col, alpha));
     }
+    // Everything above is the base: the radar loop is drawn over it, then the rest (the veil, the rings and
+    // the scope furniture) on top, so the radar is dimmed outside the scope like everything else.
+    let base = snap.to_node().expect("the base layer draws something");
+    let snap = gtk::Snapshot::new();
     // Outside the 50-mile scope everything is dimmed to 45 %, then fades into the page by 60 miles: that
     // hides where the bundled data ends (about 60 miles out), which a wide window shows at the widest zoom.
     {
@@ -512,6 +553,39 @@ fn build_static(scope: &Scope, ty: Type, tint: Tint) -> gsk::RenderNode {
         let alpha = if solid { 0.55 } else { 0.22 };
         snap.append_stroke(&circle_path(cx, cy, r), &stroke, &rgba(accent, alpha));
     }
+    // Bearing ticks every 10 degrees on the 50-mile ring (a longer one every 30), with N/E/S/W and the
+    // bearing numbers just inside it: the look of a real scope. Only while the ring is on the window.
+    {
+        let minor = (theme::BRACKET_ARM * 0.45 * ty.scale).round();
+        let major = (theme::BRACKET_ARM * 0.9 * ty.scale).round();
+        let ticks = scope.bearing_ticks(minor, major);
+        let (minor_path, major_path) = (gsk::PathBuilder::new(), gsk::PathBuilder::new());
+        for t in &ticks {
+            let b = if t.major { &major_path } else { &minor_path };
+            b.move_to(t.outer.0 as f32, t.outer.1 as f32);
+            b.line_to(t.inner.0 as f32, t.inner.1 as f32);
+        }
+        if !ticks.is_empty() {
+            snap.append_stroke(&minor_path.to_path(), &gsk::Stroke::new(hair), &rgba(accent, 0.35));
+            snap.append_stroke(&major_path.to_path(), &gsk::Stroke::new(hair * 1.5), &rgba(accent, 0.7));
+        }
+        let dim = rgba(tint.apply(c(theme::ACCENT_DIM)), 1.0);
+        let bright = rgba(accent, 0.95);
+        let halo = rgba(tint.apply(c(theme::BG_BASE)), 0.9);
+        for (label, x, y) in scope.bearing_labels(major + ty.space(1.5)) {
+            let size = ty.px(theme::SZ_MAP - 2.0);
+            let layout = text::layout(ctx, &label, &text::LABEL, size);
+            let (tw, th) = text::size_px(&layout);
+            let cardinal = matches!(label.as_str(), "N" | "E" | "S" | "W");
+            snap.save();
+            snap.translate(&graphene::Point::new((x - tw / 2.0) as f32, (y - th / 2.0) as f32));
+            snap.append_layout(&layout, if cardinal { &bright } else { &dim });
+            snap.restore();
+            let _ = halo; // the labels sit on the dim scope disc, which needs no halo
+        }
+    }
+    // The crosshair at Buffalo, the origin of the scope.
+    icons::draw(&snap, &Spec::new("crosshair", ty.px(30.0) as u32, tint.apply(c(theme::ACCENT))).alpha(0.9), cx, cy, 0.0);
     // Corner brackets (spec 6.1): 14 px arms in the accent colour.
     let arm = (theme::BRACKET_ARM * ty.scale) as f32;
     let inset = ty.space(1.0) as f32;
@@ -523,7 +597,7 @@ fn build_static(scope: &Scope, ty: Type, tint: Tint) -> gsk::RenderNode {
     }
     let bracket = gsk::Stroke::new(theme::LUCIDE_STROKE as f32 * ty.scale as f32);
     snap.append_stroke(&b.to_path(), &bracket, &rgba(accent, 0.9));
-    snap.to_node().expect("the static layer draws something")
+    (base, snap.to_node().expect("the top layer draws something"))
 }
 
 // ---- labels ----------------------------------------------------------------------------------
@@ -619,4 +693,43 @@ fn build_labels(scope: &Scope, ty: Type, tint: Tint, ctx: &gtk::pango::Context, 
     }
     // A window too small for any label has nothing to draw: an empty container, not a panic.
     snap.to_node().unwrap_or_else(|| gsk::ContainerNode::new(&[]).upcast())
+}
+
+// ---- radar layer -------------------------------------------------------------------------------
+
+/// The decoded, recoloured radar frames as textures, with the box they cover.
+struct RadarLayer {
+    frames: Vec<gdk::Texture>,
+    bbox: (f64, f64, f64, f64),
+    clock: LoopClock,
+}
+
+impl RadarLayer {
+    fn new(frames: &[radar::Frame], bbox: (f64, f64, f64, f64)) -> Option<Self> {
+        let textures: Vec<gdk::Texture> = frames
+            .iter()
+            .filter(|f| f.w > 0 && f.h > 0 && f.rgba.len() == (f.w * f.h * 4) as usize)
+            .map(|f| {
+                let px = radar::recolour(&f.rgba);
+                let bytes = glib::Bytes::from_owned(px);
+                gdk::MemoryTexture::new(f.w as i32, f.h as i32, gdk::MemoryFormat::R8g8b8a8Premultiplied, &bytes, f.w as usize * 4).upcast()
+            })
+            .collect();
+        (!textures.is_empty()).then(|| RadarLayer { clock: LoopClock::new(textures.len()), frames: textures, bbox })
+    }
+
+    /// Draw the current frame (and the next, fading in) over the window. `now_ms` far in the future
+    /// (frozen) lands on the hold, which is the latest frame.
+    fn draw(&self, snap: &gtk::Snapshot, scope: &Scope, now_ms: u64) {
+        let pos = self.clock.at(now_ms);
+        let (x, y, w, h) = radar::bbox_rect(scope, self.bbox);
+        let rect = graphene::Rect::new(x as f32, y as f32, w as f32, h as f32);
+        // Linear filtering: the radar is 1 km pixels, which would show as squares when magnified.
+        snap.append_scaled_texture(&self.frames[pos.from], gsk::ScalingFilter::Linear, &rect);
+        if pos.to != pos.from && pos.blend > 0.0 {
+            snap.push_opacity(pos.blend);
+            snap.append_scaled_texture(&self.frames[pos.to], gsk::ScalingFilter::Linear, &rect);
+            snap.pop();
+        }
+    }
 }
