@@ -9,6 +9,7 @@
 
 pub mod feeds;
 pub mod geo;
+pub mod map_screen;
 pub mod mapdata;
 pub mod model;
 pub mod weather;

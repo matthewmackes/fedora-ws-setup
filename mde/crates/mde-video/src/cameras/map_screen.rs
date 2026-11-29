@@ -1,0 +1,307 @@
+//! The map-first Cameras screen model (Q15 B, Q16 B, Q17 A): pins on the offline map, crowded pins
+//! collapse into numbered clusters, the D-pad moves to the nearest pin or cluster in the direction
+//! pressed, OK opens a camera (or a cluster's list), Channel Up/Down steps cameras by distance.
+//! Pure model, driven by `Action` (rule R5); the view only draws it.
+
+use super::geo::{miles_from_buffalo, LatLon};
+use super::mapdata::pin;
+use super::model::{keep, Camera};
+use leanback::focus::{Dir, FocusGraph, Rect};
+use leanback::screen::{Effect, Legend, Route, Screen};
+use leanback::Action;
+
+/// Pins closer than this many pixels merge into a cluster.
+pub const CLUSTER_PX: f64 = 40.0;
+/// Hit box of a pin or cluster, for the spatial navigation.
+const HIT: i32 = 36;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Node {
+    /// Indices into the camera list.
+    pub members: Vec<usize>,
+    pub x: f64,
+    pub y: f64,
+}
+
+impl Node {
+    pub fn is_cluster(&self) -> bool {
+        self.members.len() > 1
+    }
+}
+
+/// Greedy single-pass clustering by pixel distance, nearest-to-Buffalo first so downtown (the
+/// densest area) gets a stable cluster centre. Cameras outside the map are left out.
+pub fn cluster(cams: &[Camera], size: f64) -> Vec<Node> {
+    let mut order: Vec<usize> = (0..cams.len()).filter(|&i| keep(&cams[i])).collect();
+    order.sort_by(|&a, &b| cams[a].miles().partial_cmp(&cams[b].miles()).unwrap_or(std::cmp::Ordering::Equal).then_with(|| cams[a].id.cmp(&cams[b].id)));
+    let mut nodes: Vec<Node> = Vec::new();
+    for i in order {
+        let Some(ll) = cams[i].pos() else { continue };
+        let Some((x, y)) = pin(ll, size) else { continue };
+        match nodes.iter_mut().find(|n| ((n.x - x).powi(2) + (n.y - y).powi(2)).sqrt() <= CLUSTER_PX) {
+            Some(n) => {
+                // Move the centre to the mean so a growing cluster stays centred on its members.
+                let k = n.members.len() as f64;
+                n.x = (n.x * k + x) / (k + 1.0);
+                n.y = (n.y * k + y) / (k + 1.0);
+                n.members.push(i);
+            }
+            None => nodes.push(Node { members: vec![i], x, y }),
+        }
+    }
+    nodes
+}
+
+pub struct MapScreen {
+    cams: Vec<Camera>,
+    nodes: Vec<Node>,
+    graph: FocusGraph,
+    /// Cameras in distance order, for Channel Up/Down.
+    by_distance: Vec<usize>,
+    size: f64,
+    list_open: Option<usize>,
+    popup_cursor: usize,
+    bands_open: bool,
+}
+
+impl MapScreen {
+    pub fn new(cams: Vec<Camera>, size: f64) -> Self {
+        let nodes = cluster(&cams, size);
+        let mut graph = FocusGraph::new();
+        for (i, n) in nodes.iter().enumerate() {
+            graph.add(i as u32, Rect::new(n.x as i32 - HIT / 2, n.y as i32 - HIT / 2, HIT, HIT));
+        }
+        let mut by_distance: Vec<usize> = nodes.iter().flat_map(|n| n.members.iter().copied()).collect();
+        by_distance.sort_by(|&a, &b| cams[a].miles().partial_cmp(&cams[b].miles()).unwrap_or(std::cmp::Ordering::Equal).then_with(|| cams[a].id.cmp(&cams[b].id)));
+        // Start on the pin nearest Buffalo (the first node).
+        Self { cams, nodes, graph, by_distance, size, list_open: None, popup_cursor: 0, bands_open: false }
+    }
+
+    pub fn nodes(&self) -> &[Node] {
+        &self.nodes
+    }
+
+    pub fn cameras(&self) -> &[Camera] {
+        &self.cams
+    }
+
+    pub fn size(&self) -> f64 {
+        self.size
+    }
+
+    /// The cluster whose list is open, if any, and the cursor inside it.
+    pub fn open_list(&self) -> Option<(&Node, usize)> {
+        self.list_open.and_then(|i| self.nodes.get(i)).map(|n| (n, self.popup_cursor))
+    }
+
+    pub fn bands_open(&self) -> bool {
+        self.bands_open
+    }
+
+    /// The camera the focus is on: the pin itself, or a cluster's nearest member.
+    pub fn focused_camera(&self) -> Option<&Camera> {
+        let n = self.nodes.get(self.graph.focused()? as usize)?;
+        n.members.first().map(|&i| &self.cams[i])
+    }
+
+    fn focused_node(&self) -> Option<usize> {
+        self.graph.focused().map(|f| f as usize)
+    }
+
+    /// Cameras of a cluster, nearest first.
+    fn members_sorted(&self, node: usize) -> Vec<usize> {
+        let mut m = self.nodes[node].members.clone();
+        m.sort_by(|&a, &b| self.cams[a].miles().partial_cmp(&self.cams[b].miles()).unwrap_or(std::cmp::Ordering::Equal).then_with(|| self.cams[a].id.cmp(&self.cams[b].id)));
+        m
+    }
+
+    fn open_camera(&self, cam: usize) -> Vec<Effect> {
+        vec![Effect::Custom(format!("camera:{}", self.cams[cam].id))]
+    }
+
+    fn step(&mut self, delta: i32) -> Vec<Effect> {
+        if self.by_distance.is_empty() {
+            return vec![];
+        }
+        let cur = self.focused_camera().map(|c| c.id.clone());
+        let pos = cur.and_then(|id| self.by_distance.iter().position(|&i| self.cams[i].id == id)).unwrap_or(0);
+        let next = (pos as i32 + delta).rem_euclid(self.by_distance.len() as i32) as usize;
+        let cam = self.by_distance[next];
+        if let Some(n) = self.nodes.iter().position(|n| n.members.contains(&cam)) {
+            self.graph.set_focus(n as u32);
+        }
+        self.open_camera(cam)
+    }
+}
+
+impl Screen for MapScreen {
+    fn route(&self) -> Route {
+        Route::Other("cameras-map".into())
+    }
+
+    fn handle(&mut self, action: Action, _now_ms: u64) -> Vec<Effect> {
+        // A cluster's pop-up list takes the keys while it is open.
+        if let Some(n) = self.list_open {
+            let members = self.members_sorted(n);
+            match action {
+                Action::Up => self.popup_cursor = self.popup_cursor.saturating_sub(1),
+                Action::Down => self.popup_cursor = (self.popup_cursor + 1).min(members.len() - 1),
+                Action::Ok => {
+                    let cam = members[self.popup_cursor.min(members.len() - 1)];
+                    self.list_open = None;
+                    return self.open_camera(cam);
+                }
+                Action::Back => self.list_open = None,
+                _ => {}
+            }
+            return vec![];
+        }
+        if let Some(d) = Dir::from_action(action) {
+            self.graph.move_focus(d);
+            return vec![];
+        }
+        match action {
+            Action::Ok => match self.focused_node() {
+                Some(i) if self.nodes[i].is_cluster() => {
+                    self.list_open = Some(i);
+                    self.popup_cursor = 0;
+                    vec![]
+                }
+                Some(i) => self.open_camera(self.nodes[i].members[0]),
+                None => vec![],
+            },
+            Action::ChannelUp => self.step(1),
+            Action::ChannelDown => self.step(-1),
+            Action::Blue => {
+                self.bands_open = !self.bands_open;
+                vec![]
+            }
+            Action::Back if self.bands_open => {
+                self.bands_open = false;
+                vec![]
+            }
+            _ => vec![],
+        }
+    }
+
+    fn legend(&self) -> Legend {
+        Legend { red: Some("Weather".into()), green: Some("Scanner".into()), yellow: None, blue: Some("Distance list".into()) }
+    }
+
+    fn focused(&self) -> Option<u32> {
+        self.graph.focused()
+    }
+
+    fn captures_back(&self) -> bool {
+        self.list_open.is_some() || self.bands_open
+    }
+}
+
+/// Distance label for a camera ("3.2 mi").
+pub fn miles_label(ll: LatLon) -> String {
+    format!("{:.1} mi", miles_from_buffalo(ll))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cameras::model::{CameraKind, Media, SourceClass};
+    use leanback::testkit::{dpad_reachability_failures, Harness};
+
+    fn cam(id: &str, lat: f64, lon: f64) -> Camera {
+        Camera { id: id.into(), name: id.into(), kind: CameraKind::Traffic, source: "s".into(), class: SourceClass::Official, lat, lon, state: "NY".into(), county: None, media: Media::Still { url: "https://x/a.jpg".into(), every_secs: 10 } }
+    }
+
+    fn sample() -> Vec<Camera> {
+        vec![
+            cam("dt1", 42.8864, -78.8784),
+            cam("dt2", 42.8890, -78.8760), // downtown: clusters with dt1
+            cam("dt3", 42.8840, -78.8800),
+            cam("niagara", 43.0962, -79.0377),
+            cam("lockport", 43.1706, -78.6903),
+            cam("dunkirk", 42.4895, -79.3349),
+            cam("canada", 42.9, -78.93),
+        ]
+    }
+
+    fn screen() -> MapScreen {
+        MapScreen::new(sample().into_iter().map(|mut c| { if c.id == "canada" { c.state = "ON".into(); } c }).collect(), 800.0)
+    }
+
+    #[test]
+    fn crowded_downtown_pins_collapse_and_canada_is_left_out() {
+        let s = screen();
+        let n: Vec<usize> = s.nodes().iter().map(|n| n.members.len()).collect();
+        assert_eq!(n, vec![3, 1, 1, 1], "downtown cluster of 3, then Niagara, Lockport, Dunkirk: {n:?}");
+        assert!(s.nodes().iter().all(|n| n.members.iter().all(|&i| s.cameras()[i].id != "canada")), "Q5: US only");
+    }
+
+    #[test]
+    fn dpad_moves_to_the_nearest_node_in_the_direction() {
+        let mut h = Harness::new(Box::new(screen()));
+        assert_eq!(h.focused(), Some(0), "starts on the downtown cluster");
+        h.run("Up");
+        let up = h.focused();
+        assert_ne!(up, Some(0), "Niagara/Lockport are north of downtown");
+        // Every node can be reached by the D-pad alone (R2).
+        let s = screen();
+        let ids: Vec<u32> = (0..s.nodes().len() as u32).collect();
+        assert!(dpad_reachability_failures(&s.graph, &ids).is_empty());
+    }
+
+    #[test]
+    fn ok_on_a_single_pin_opens_the_camera_and_on_a_cluster_opens_a_list() {
+        let mut h = Harness::new(Box::new(screen()));
+        h.run("Ok");
+        assert!(h.effects.is_empty(), "a cluster opens its list, not a camera");
+        // The list takes Up/Down/OK; the first entry is the cluster's nearest camera.
+        h.run("Down Ok");
+        assert_eq!(h.effects.len(), 1);
+        let Effect::Custom(c) = &h.effects[0] else { panic!() };
+        assert!(c.starts_with("camera:dt"), "{c}");
+        // A single pin opens directly.
+        let mut h = Harness::new(Box::new(screen()));
+        h.run("Up Ok");
+        assert!(matches!(&h.effects[0], Effect::Custom(c) if c.starts_with("camera:")), "{:?}", h.effects);
+    }
+
+    #[test]
+    fn back_closes_the_list_before_leaving_the_screen() {
+        let mut h = Harness::new(Box::new(screen()));
+        h.run("Ok Back");
+        assert!(!h.took(&Effect::AskLeave), "the first Back only closes the list");
+        h.run("Back");
+        assert!(h.took(&Effect::AskLeave), "the next Back goes on to the navigator");
+    }
+
+    #[test]
+    fn channel_up_and_down_step_cameras_nearest_first_and_wrap() {
+        let mut h = Harness::new(Box::new(screen()));
+        h.run("ChannelUp ChannelUp ChannelUp ChannelUp ChannelUp ChannelUp");
+        let ids: Vec<String> = h.effects.iter().filter_map(|e| if let Effect::Custom(c) = e { c.strip_prefix("camera:").map(String::from) } else { None }).collect();
+        assert_eq!(ids.len(), 6);
+        assert_eq!(ids[1], ids[5], "six cameras, so six steps wrap back to the second");
+        let miles: Vec<f64> = ids.iter().take(3).map(|id| sample().iter().find(|c| &c.id == id).unwrap().miles().unwrap()).collect();
+        assert!(miles.windows(2).all(|w| w[0] <= w[1] + 1e-9), "walks outward from Buffalo: {miles:?}");
+        let mut h = Harness::new(Box::new(screen()));
+        h.run("ChannelDown");
+        assert!(matches!(&h.effects[0], Effect::Custom(c) if c == "camera:dunkirk"), "Down from the first wraps to the farthest: {:?}", h.effects);
+    }
+
+    #[test]
+    fn the_distance_list_toggles_with_blue_and_back_closes_it() {
+        let mut h = Harness::new(Box::new(screen()));
+        h.run("Blue");
+        assert!(h.nav.top().captures_back());
+        h.run("Back");
+        assert!(!h.nav.top().captures_back());
+        assert!(!h.took(&Effect::AskLeave));
+    }
+
+    #[test]
+    fn an_empty_map_is_harmless() {
+        let mut h = Harness::new(Box::new(MapScreen::new(vec![], 800.0)));
+        h.run("Up Ok ChannelUp Blue");
+        assert!(h.effects.is_empty());
+    }
+}
