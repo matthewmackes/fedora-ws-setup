@@ -32,3 +32,7 @@ New `tests/robustness.rs` (deterministic pseudo-random input, 3000 cases each) a
 | 2.6 | Health model | Survives NaN, infinity, negative and time-reversed readings |
 | 2.7 | Disk cache | Eight threads writing and reading at once: the file is always whole |
 | 2.8 | Recorder's local server | Junk, truncated, oversized and path-traversal requests are ignored; it keeps serving |
+| 2.9 | Lean Back screens under random keys | Home (with and without external sources), an empty Browse grid and Search take 4000 random actions each with random timing: no panic |
+| 2.10 | Navigator under random keys | 5000 random actions: the root is never popped, and afterwards Back always reaches "leave Lean Back" (R3: no trap) |
+
+Round 2 (10 passes) complete. One real bug found (IPv6 hosts), fixed.

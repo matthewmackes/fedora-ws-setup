@@ -124,3 +124,65 @@ fn the_disk_cache_is_safe_against_two_writers() {
     assert!(got.is_some_and(|g| g.body.starts_with("body-")), "whatever won, the file is whole");
     let _ = std::fs::remove_dir_all(dir);
 }
+
+mod screens {
+    use leanback::{screen::Screen, Action};
+    use nv::lb::home::{BrowseScreen, HomeInputs, HomeScreen};
+
+    const ALL: [Action; 30] = [
+        Action::Up, Action::Down, Action::Left, Action::Right, Action::Ok, Action::OkLong, Action::Back, Action::Home, Action::Menu,
+        Action::Info, Action::Guide, Action::ChannelUp, Action::ChannelDown, Action::PlayPause, Action::Stop, Action::SeekBack,
+        Action::SeekForward, Action::Next, Action::Previous, Action::Digit(0), Action::Digit(7), Action::Digit(9), Action::Red, Action::Green,
+        Action::Yellow, Action::Blue, Action::Search, Action::PageUp, Action::PageDown, Action::Mute,
+    ];
+
+    fn hammer(mut s: Box<dyn Screen>, seed: u64) {
+        let mut x = seed;
+        let mut now = 0u64;
+        for _ in 0..4000 {
+            x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            now += (x >> 40) % 700;
+            let a = ALL[((x >> 33) as usize) % ALL.len()];
+            let _ = s.handle(a, now);
+            let _ = (s.focused(), s.legend());
+        }
+    }
+
+    #[test]
+    fn home_and_browse_survive_any_key_sequence_empty_or_not() {
+        hammer(Box::new(HomeScreen::new(&HomeInputs::default(), true)), 1);
+        hammer(Box::new(HomeScreen::new(&HomeInputs::default(), false)), 2);
+        hammer(Box::new(BrowseScreen::new(leanback::screen::Route::Home, vec![], 4)), 3);
+    }
+
+    #[test]
+    fn search_survives_any_key_sequence() {
+        hammer(Box::new(nv::lb::search::SearchScreen::new(Box::new(|_| vec!["news".into()]), true)), 4);
+        hammer(Box::new(nv::lb::search::SearchScreen::new(Box::new(|_| vec![]), false)), 5);
+    }
+
+    #[test]
+    fn the_navigator_never_loses_its_root_and_always_lets_you_leave() {
+        use leanback::screen::{Effect, Navigator};
+        let mut nav = Navigator::new(Box::new(HomeScreen::new(&HomeInputs::default(), true)));
+        let mut x = 9u64;
+        let mut now = 0u64;
+        for _ in 0..5000 {
+            x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            now += (x >> 40) % 900;
+            let a = ALL[((x >> 33) as usize) % ALL.len()];
+            let _ = nav.dispatch(a, now);
+            let _ = nav.tick(now);
+            assert!(nav.depth() >= 1, "the root is never popped");
+        }
+        // From wherever it ended, Back (pressed enough times) leaves Lean Back: no trap (R3).
+        let mut left = false;
+        for i in 0..40u64 {
+            if nav.dispatch(Action::Back, now + 10_000 + i * 100).contains(&Effect::LeaveLeanBack) {
+                left = true;
+                break;
+            }
+        }
+        assert!(left, "Back must always get out");
+    }
+}
