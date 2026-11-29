@@ -130,6 +130,8 @@ pub struct Settings {
     pub tv_mode: bool,
     /// The window was in Lean Back when the app last ran (W837).
     pub leanback_last: bool,
+    /// Playbacks in Lean Back that have shown the key-hint toast (it stops after a few).
+    pub leanback_hints_seen: u32,
     /// Manual quality choice in Lean Back (index into `QUALITY_PRESETS`); None = automatic (W867).
     pub leanback_quality: Option<usize>,
     pub download_cap_gb: u32,
@@ -173,6 +175,7 @@ impl Default for Settings {
             reduced_motion: false,
             tv_mode: false,
             leanback_last: false,
+            leanback_hints_seen: 0,
             leanback_quality: None,
             download_cap_gb: 50,
             download_dir: None,

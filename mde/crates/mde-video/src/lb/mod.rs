@@ -6,6 +6,7 @@
 
 pub mod bookmarks;
 pub mod guide_src;
+pub mod hints;
 pub mod home;
 pub mod input;
 pub mod launch;

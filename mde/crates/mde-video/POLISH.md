@@ -80,3 +80,6 @@ Round 4 (10 passes) complete.
 | 5.3 | Leaving Lean Back | The prompt and screensaver are cleared when the mode switches to the desktop UI |
 
 Round 5 is in progress (3 of 10).
+| 5.4 | W836 key hints | New `lb/hints.rs` (2 tests): the first three playbacks in Lean Back show a toast with the keys ("Ch + / Ch -: change channel · OK: pause · Info: options", or Left/Right for on-demand), then it stops. The count is saved in settings |
+| 5.5 | W848 tile art | Tile posters are decoded and shrunk to twice the tile size on a worker thread (never enlarged) instead of decoding full-size files on the UI thread. Test: 800x600 to 200x150, a small image stays small, junk and missing files are ignored |
+| 5.6 | Backdrop lag | The Home backdrop is decoded at screen size off the UI thread, and a result that arrives after focus moved on is dropped (a fast D-pad move cannot put an old backdrop on top of a new one) |

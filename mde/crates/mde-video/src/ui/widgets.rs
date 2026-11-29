@@ -29,6 +29,40 @@ pub fn load_art(url: Option<String>, picture: &gtk::Picture) {
     });
 }
 
+/// Like [`load_art`] for tiles: the picture is decoded and scaled down to at most `max` pixels on a worker thread
+/// (never enlarged), so scrolling a shelf does not stall decoding full-size posters on the UI thread (W848).
+pub fn load_art_scaled(url: Option<String>, picture: &gtk::Picture, max: (i32, i32)) {
+    load_art_scaled_guarded(url, picture, max, || true);
+}
+
+/// As [`load_art_scaled`], but the picture is only set if `still_wanted()` is true when the decode finishes (a fast
+/// d-pad move must not let an old backdrop land on top of a newer one).
+pub fn load_art_scaled_guarded(url: Option<String>, picture: &gtk::Picture, max: (i32, i32), still_wanted: impl Fn() -> bool + 'static) {
+    let Some(url) = url else { return };
+    let weak = picture.downgrade();
+    bg(move || {
+        let path = art_cache().cached(&url).map(|p| p.to_path_buf()).or_else(|| art_cache().fetch(&url).ok())?;
+        decode_scaled(&path, max)
+    }, move |decoded| {
+        if !still_wanted() {
+            return;
+        }
+        if let (Some(pic), Some((bytes, w, h, stride, alpha))) = (weak.upgrade(), decoded) {
+            let fmt = if alpha { gtk::gdk::MemoryFormat::R8g8b8a8 } else { gtk::gdk::MemoryFormat::R8g8b8 };
+            let tex = gtk::gdk::MemoryTexture::new(w, h, fmt, &bytes, stride as usize);
+            pic.set_paintable(Some(&tex));
+        }
+    });
+}
+
+/// Decode `path` and shrink it to fit `max` (never enlarged). (pixels, width, height, row stride, has alpha).
+fn decode_scaled(path: &std::path::Path, max: (i32, i32)) -> Option<(glib::Bytes, i32, i32, i32, bool)> {
+    let pb = gtk::gdk_pixbuf::Pixbuf::from_file(path).ok()?;
+    let (w, h) = leanback::meta::art::fit_size(pb.width() as u32, pb.height() as u32, max.0.max(1) as u32, max.1.max(1) as u32);
+    let pb = if (w as i32, h as i32) != (pb.width(), pb.height()) && w > 0 { pb.scale_simple(w as i32, h as i32, gtk::gdk_pixbuf::InterpType::Bilinear)? } else { pb };
+    Some((pb.read_pixel_bytes(), pb.width(), pb.height(), pb.rowstride(), pb.has_alpha()))
+}
+
 pub fn art_picture(width: i32, height: i32) -> gtk::Picture {
     let p = gtk::Picture::new();
     p.set_content_fit(gtk::ContentFit::Cover);
@@ -233,6 +267,30 @@ pub fn idle(f: impl FnOnce() + 'static) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn art_is_shrunk_to_the_box_and_never_enlarged_and_junk_is_ignored() {
+        let dir = std::env::temp_dir().join(format!("nv-art-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mk = |name: &str, w: i32, h: i32| {
+            let pb = gtk::gdk_pixbuf::Pixbuf::new(gtk::gdk_pixbuf::Colorspace::Rgb, true, 8, w, h).unwrap();
+            pb.fill(0x336699ff);
+            let p = dir.join(name);
+            pb.savev(&p, "png", &[]).unwrap();
+            p
+        };
+        let big = mk("big.png", 800, 600);
+        let (bytes, w, h, stride, alpha) = super::decode_scaled(&big, (200, 200)).unwrap();
+        assert_eq!((w, h, alpha), (200, 150, true));
+        assert!(bytes.len() >= (stride * h) as usize - stride as usize, "pixel data is there");
+        let small = mk("small.png", 64, 48);
+        let (_, w, h, _, _) = super::decode_scaled(&small, (200, 200)).unwrap();
+        assert_eq!((w, h), (64, 48), "a small poster is not enlarged");
+        let junk = dir.join("junk.png");
+        std::fs::write(&junk, b"not an image").unwrap();
+        assert!(super::decode_scaled(&junk, (200, 200)).is_none());
+        assert!(super::decode_scaled(&dir.join("missing.png"), (10, 10)).is_none());
+        let _ = std::fs::remove_dir_all(dir);
+    }
     use super::*;
 
     #[test]

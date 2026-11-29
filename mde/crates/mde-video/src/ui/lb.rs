@@ -135,6 +135,7 @@ pub struct Lb {
     pub root: gtk::Overlay,
     backdrop: gtk::Picture,
     backdrop_url: RefCell<Option<String>>,
+    self_weak: RefCell<Option<std::rc::Weak<Lb>>>,
     content: gtk::Box,
     osd: OsdView,
     /// "Still watching?" after 3 h with no key (W844).
@@ -198,6 +199,7 @@ impl Lb {
             root,
             backdrop,
             backdrop_url: RefCell::new(None),
+            self_weak: RefCell::new(None),
             content,
             osd: OsdView::new(),
             still: RefCell::new(nv::lb::still::StillGuard::new(0)),
@@ -231,6 +233,7 @@ impl Lb {
             }
             glib::ControlFlow::Continue
         });
+        *lb.self_weak.borrow_mut() = Some(Rc::downgrade(&lb));
         lb
     }
 
@@ -953,6 +956,13 @@ impl Lb {
         *self.last_item.borrow_mut() = String::new();
         self.show_lean_page(app, false);
         self.render(app);
+        // First few playbacks: say which keys do what.
+        let seen = app.settings.borrow().leanback_hints_seen;
+        if let Some(h) = nv::lb::hints::playback_hint(n.live, seen) {
+            self.toast(h);
+            app.settings.borrow_mut().leanback_hints_seen = seen + 1;
+            app.save_settings();
+        }
     }
 
     /// Toasts in Lean Back are drawn by the OSD, large and at the bottom.
@@ -1056,7 +1066,14 @@ impl Lb {
         }
         *self.backdrop_url.borrow_mut() = url.clone();
         match url {
-            Some(u) => widgets::load_art(Some(u), &self.backdrop),
+            Some(u) => {
+                // Decode at screen size off the UI thread; drop the result if focus has moved on meanwhile.
+                let want = u.clone();
+                let app_lb = self.self_weak.borrow().clone();
+                widgets::load_art_scaled_guarded(Some(u), &self.backdrop, (1920, 1080), move || {
+                    app_lb.as_ref().and_then(|w| w.upgrade()).map(|lb| lb.backdrop_url.borrow().as_deref() == Some(want.as_str())).unwrap_or(false)
+                });
+            }
             None => self.backdrop.set_paintable(None::<&gdk::Paintable>),
         }
     }
@@ -1076,7 +1093,8 @@ fn tile_button(t: &Tile, size: (i32, i32)) -> gtk::Button {
     let pic = widgets::art_picture(1, 1);
     pic.set_can_shrink(true);
     pic.set_content_fit(if t.source == Src::Pluto { gtk::ContentFit::Contain } else { gtk::ContentFit::Cover });
-    widgets::load_art(t.art_url.clone(), &pic);
+    // Tiles are small: decode the poster at tile size (twice, for sharpness), off the UI thread.
+    widgets::load_art_scaled(t.art_url.clone(), &pic, (size.0 * 2, size.1 * 2));
     ov.set_child(Some(&pic));
     let cap = gtk::Box::new(gtk::Orientation::Vertical, 0);
     cap.add_css_class("lb-tile-caption-box");
