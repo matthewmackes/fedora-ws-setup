@@ -150,4 +150,8 @@ Round 8 (10 passes) complete.
 | 9.1 | Any key counts as "I am here" | A remote button the app has no action for (for example one the remote sends that is unmapped) now still resets the 3-hour "Still watching?" and wakes the screensaver; before, only mapped keys did |
 | 9.2 | **W886 guide scroll benchmark, measured on the T480** | `neighbourhood-video --demo-guide --bench`: 596 frames, median 16.7 ms, p99 16.7 ms, max 33.3 ms, 109 MB, 8 rows and 19 cells alive for 24 channels. R9 budget met; the command exits non-zero when it is missed |
 
-Round 9 is in progress (2 of 10).
+ 
+| 9.3 | **Idle CPU and memory on Home (R9), measured** | With a server connected, the Home page used 30 to 44 % of a core and grew from 520 to 680 MB in 30 s while nothing was happening: the hero's slow zoom was a continuous CSS animation that made GTK re-render the whole page 60 times a second. The zoom is now stepped (40 steps over 20 s, about two renders a second, visually the same). Same click-through test after the change: 0 to 10 % (mostly 0 to 5 %) and a steady 170 MB |
+| 9.4 | Measuring tool | `--demo-zoom [steps]` shows the zoom alone for measuring; the click-through test used python-xlib's XTEST to press the server row so the measurement needs no one at the keyboard |
+
+Round 9 is in progress (4 of 10).

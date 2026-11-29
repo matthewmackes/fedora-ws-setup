@@ -9,6 +9,9 @@ fn main() -> gtk4::glib::ExitCode {
         let secs = std::env::args().nth(i + 1).and_then(|s| s.parse().ok()).unwrap_or(60);
         std::process::exit(nv::selftest::remote_test(secs));
     }
+    if std::env::args().any(|a| a == "--demo-zoom") {
+        return ui::demo_zoom();
+    }
     if std::env::args().any(|a| a == "--demo-guide") {
         return ui::demo_guide();
     }

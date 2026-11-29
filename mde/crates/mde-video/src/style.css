@@ -7,7 +7,7 @@ window.nv-window, .nv-bg { background: #0b0d10; color: #f3f5f7; }
 .nv-shelf-title { font-size: 1.2rem; font-weight: 700; margin: 0 48px; }
 .nv-hero { min-height: 420px; }
 .nv-kb { transform: scale(1.0); }
-.nv-kb.nv-kb-run { transform: scale(1.06); transition: transform 20s linear; }
+.nv-kb.nv-kb-run { transform: scale(1.06); transition: transform 20s steps(40, end); }
 .nv-hero-scrim { background-image: linear-gradient(to top, #0b0d10 4%, alpha(#0b0d10, 0.55) 45%, alpha(#0b0d10, 0.05) 100%),
                                     linear-gradient(to right, alpha(#0b0d10, 0.85) 0%, alpha(#0b0d10, 0) 60%); }
 .nv-card { padding: 0; border-radius: 10px; background: transparent; transition: transform 120ms ease-out, box-shadow 120ms; }
