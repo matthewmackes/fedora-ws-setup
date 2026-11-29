@@ -118,7 +118,7 @@ mod tests {
     use super::*;
 
     fn alert(id: &str, sev: Severity) -> Alert {
-        Alert { id: id.into(), event: "Lake Effect Snow Warning".into(), severity: sev, headline: String::new(), area: "Erie".into(), ends: None, zones: vec![] }
+        Alert { id: id.into(), event: "Lake Effect Snow Warning".into(), severity: sev, headline: String::new(), area: "Erie".into(), ends: None, zones: vec![], polygon: vec![] }
     }
 
     #[test]

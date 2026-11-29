@@ -2,6 +2,7 @@
 //! `nv::cameras::*`; this module only draws them. Spec: `mde-video/EPIC-WNY-NOW.md`.
 
 pub mod canvas;
+pub mod hud;
 pub mod icons;
 
 use gtk4 as gtk;

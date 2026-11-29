@@ -241,10 +241,12 @@ pub fn altitude_colour(ft: Option<i64>) -> Rgb {
 const RADAR_STOPS: [(f64, u32, f64); 5] =
     [(10.0, 0x0e4f5c, 0.45), (20.0, 0x0891b2, 0.60), (30.0, 0x22d3ee, 0.75), (45.0, 0xe0f7ff, 0.85), (55.0, 0xff3df0, 0.90)];
 
-/// Console radar colour and opacity for a reflectivity in dBZ; nothing (alpha 0) below 10 dBZ.
+/// Console radar colour and opacity for a reflectivity in dBZ. Nothing shows below 6 dBZ; from 6 the echo
+/// fades in to its full first-stop opacity at 10, so a weak echo has a soft edge instead of a hard one.
 pub fn radar_colour(dbz: f64) -> (Rgb, f64) {
     if dbz < RADAR_STOPS[0].0 {
-        return (c(RADAR_STOPS[0].1), 0.0);
+        let feather = ((dbz - 6.0) / (RADAR_STOPS[0].0 - 6.0)).clamp(0.0, 1.0);
+        return (c(RADAR_STOPS[0].1), RADAR_STOPS[0].2 * feather);
     }
     for w in RADAR_STOPS.windows(2) {
         if dbz <= w[1].0 {
@@ -525,8 +527,10 @@ mod tests {
     }
 
     #[test]
-    fn radar_ramp_is_transparent_below_ten_dbz_and_hot_magenta_at_the_top() {
+    fn radar_ramp_is_transparent_below_six_dbz_feathers_in_to_ten_and_is_hot_magenta_at_the_top() {
         assert_eq!(radar_colour(5.0).1, 0.0);
+        let soft = radar_colour(8.0).1;
+        assert!(soft > 0.0 && soft < 0.45, "a weak echo fades in rather than starting hard: {soft}");
         assert!((radar_colour(10.0).1 - 0.45).abs() < 1e-9);
         assert_eq!(radar_colour(30.0).0.css(), "#22d3ee");
         let (top, a) = radar_colour(70.0);

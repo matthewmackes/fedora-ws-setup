@@ -472,7 +472,7 @@ mod tests {
 
     #[test]
     fn nws_alerts_become_red_items_with_their_end_time() {
-        let al = vec![Alert { id: "1".into(), event: "Lake Effect Snow Warning".into(), severity: Severity::Severe, headline: String::new(), area: "Southern Erie".into(), ends: Some("2026-11-30T12:00:00-05:00".into()), zones: vec![] }];
+        let al = vec![Alert { id: "1".into(), event: "Lake Effect Snow Warning".into(), severity: Severity::Severe, headline: String::new(), area: "Southern Erie".into(), ends: Some("2026-11-30T12:00:00-05:00".into()), zones: vec![], polygon: vec![] }];
         let it = alert_items(&al, 100);
         assert_eq!(it[0].line(), "LAKE EFFECT SNOW WARNING: Southern Erie");
         assert_eq!(it[0].kind, Kind::Alert(Severity::Severe));

@@ -7,6 +7,7 @@
 //! Zoom (W966): `+`/`-`/`Z` and the mouse wheel step through 5/10/25/50 miles with a 600 ms ease;
 //! the owner is told the step to save through `connect_zoom_changed`.
 
+use super::hud::{self, HudData};
 use super::{icons, rgba};
 use gtk4 as gtk;
 use gtk::subclass::prelude::*;
@@ -15,7 +16,12 @@ use nv::cameras::motion;
 use nv::cameras::perf::FrameMeter;
 use nv::cameras::pins::{self, Cluster, Dir, Kind, Pin};
 use nv::cameras::radar::{self, LoopClock};
+use nv::cameras::aircraft::{self, Aircraft, Tracker};
+use nv::cameras::alert_areas::{self, Shade};
+use nv::cameras::weather::Alert;
+use nv::cameras::flow::{self, Flow};
 use nv::cameras::geo::LatLon;
+use nv::cameras::trails::Trails;
 use nv::cameras::highways;
 use nv::cameras::labels::{Rect, LABEL_PAD};
 use nv::cameras::lucide::Spec;
@@ -46,6 +52,8 @@ struct StaticKey {
     generation: u32,
     /// Which set of pins the labels were placed around.
     pins_generation: u32,
+    /// The 10 fps step of the planes the labels sit beside (0 when nothing flies).
+    plane_bucket: u64,
 }
 
 struct State {
@@ -56,6 +64,23 @@ struct State {
     cache: StaticCache<StaticKey, (gsk::RenderNode, gsk::RenderNode)>,
     /// The radar loop, drawn between the two static nodes.
     radar: Option<RadarLayer>,
+    /// The top HUD's data.
+    hud: Option<HudData>,
+    /// Where active alerts apply, shaded in their hazard colours.
+    shades: Vec<Shade>,
+    /// The wind layer: observations, the particles, how many to run (the quality ladder), the last step.
+    wind: Vec<flow::Sample>,
+    flow: Flow,
+    flow_quality: f64,
+    flow_last_ms: u64,
+    /// The planes: latest fixes (dead-reckoned between polls), their trails, and the positions at the
+    /// current 10 fps step.
+    tracker: Tracker,
+    trails: Trails,
+    planes: Vec<(Aircraft, LatLon)>,
+    plane_bucket: u64,
+    /// While frozen, the instant (seconds) the planes are shown at.
+    plane_fixed_s: f64,
     /// Everything pinned on the map, and the clusters it forms at this zoom.
     pins: Vec<Pin>,
     pins_generation: u32,
@@ -87,6 +112,17 @@ impl Default for State {
             tint: Tint { night: 0.0 },
             cache: StaticCache::new(),
             radar: None,
+            hud: None,
+            shades: Vec::new(),
+            wind: Vec::new(),
+            flow: Flow::new(0, 0x5EED),
+            flow_quality: 1.0,
+            flow_last_ms: 0,
+            tracker: Tracker::default(),
+            trails: Trails::new(),
+            planes: Vec::new(),
+            plane_bucket: u64::MAX,
+            plane_fixed_s: 0.0,
             pins: Vec::new(),
             pins_generation: 0,
             clusters: StaticCache::new(),
@@ -183,16 +219,56 @@ mod imp {
             let ty = Type::for_output(h);
             let mut st = self.state.borrow_mut();
             let scope = Scope::new(w as f64, h as f64, st.miles);
-            let key = StaticKey { w, h, miles_bits: st.miles.to_bits(), night_q: (st.tint.night * 50.0).round() as u32, generation: st.generation, pins_generation: 0 };
+            let key = StaticKey { w, h, miles_bits: st.miles.to_bits(), night_q: (st.tint.night * 50.0).round() as u32, generation: st.generation, pins_generation: 0, plane_bucket: 0 };
             let tint = st.tint;
             let ctx = obj.pango_context();
-            let node = st.cache.get_or_build(key, || build_static(&scope, ty, tint, &ctx)).clone();
+            let shades_ref = std::mem::take(&mut st.shades);
+            let node = st.cache.get_or_build(key, || build_static(&scope, ty, tint, &ctx, &shades_ref)).clone();
+            st.shades = shades_ref;
             snapshot.append_node(&node.0);
+            draw_hatch(snapshot, &scope, ty, st.tint, &st.shades, if self.frozen.get() { 0 } else { now_ms() });
             if let Some(radar) = &st.radar {
                 let now = if self.frozen.get() { u64::MAX / 2 } else { now_ms() };
                 radar.draw(snapshot, &scope, now);
             }
+            // The wind: particles drift with the observed wind, between the radar and the scope furniture.
+            {
+                let want = flow::particle_count(w as f64, h as f64, st.flow_quality);
+                if st.flow.particles.len() != want {
+                    st.flow.set_count(want);
+                }
+                if !self.frozen.get() && !st.wind.is_empty() {
+                    let now = now_ms();
+                    let dt = if st.flow_last_ms == 0 { 0.0 } else { ((now - st.flow_last_ms) as f64 / 1000.0).min(0.1) };
+                    st.flow_last_ms = now;
+                    let wind = std::mem::take(&mut st.wind);
+                    st.flow.step(dt, &wind);
+                    st.wind = wind;
+                }
+                draw_flow(snapshot, &scope, ty, st.tint, &st.flow, &st.wind);
+            }
             snapshot.append_node(&node.1);
+            // Planes advance at 10 fps: the tracker is read once per 100 ms step (or once, frozen).
+            let frozen = self.frozen.get();
+            let step = if frozen { 0 } else { now_ms() / 100 };
+            let plane_s = if frozen { st.plane_fixed_s } else { now_ms() as f64 / 1000.0 };
+            if st.plane_bucket != step {
+                st.plane_bucket = step;
+                st.planes = st.tracker.now(plane_s);
+                let live: std::collections::HashSet<String> = st.planes.iter().map(|(a, _)| a.hex.clone()).collect();
+                let current: Vec<(String, LatLon)> = st.planes.iter().filter(|(a, _)| !a.on_ground).map(|(a, p)| (a.hex.clone(), *p)).collect();
+                if !frozen {
+                    for (hex, pos) in current {
+                        st.trails.record(&hex, pos, plane_s);
+                    }
+                    st.trails.prune(plane_s, &live);
+                }
+            }
+            let plane_ms = if frozen { st.plane_fixed_s as u64 * 1000 } else { now_ms() };
+            draw_trails(snapshot, &scope, ty, st.tint, &st.planes, &st.trails, plane_s);
+            // The sweep: one slow turn every 8 s, at rest (a fixed angle) when frozen.
+            let sweep = if frozen { SWEEP_REST_DEG } else { motion::sweep_deg(now_ms(), (theme::SWEEP_SECS * 1000.0) as u64) };
+            draw_sweep(snapshot, &scope, ty, st.tint, sweep);
             // Pins: clustered at this zoom, drawn over the scope furniture and under the labels.
             let pin_key = (w, h, st.miles.to_bits(), st.pins_generation);
             let tile_px = ty.px(nv::cameras::theme::PIN_CAMERA);
@@ -209,15 +285,22 @@ mod imp {
             let anim_now = if self.frozen.get() { 0 } else { now_ms() };
             draw_pins(snapshot, &pin_ctx, &pin_measure, &scope, ty, st.tint, &st.pins, &clusters, focus_cluster, st.member, anim_now);
             st.measure = Some(pin_measure);
+            draw_planes(snapshot, &scope, ty, st.tint, &st.planes, if frozen { 0 } else { plane_ms }, sweep);
             // Labels: towns, road shields and ring distances, all placed by the one placer.
             let measure = st.measure.take().unwrap_or_else(|| CachedMeasure::new(PangoMeasure { ctx: ctx.clone(), face: text::MAP }));
-            let lkey = StaticKey { w, h, miles_bits: st.miles.to_bits(), night_q: (st.tint.night * 50.0).round() as u32, generation: st.generation, pins_generation: st.pins_generation };
+            let lkey = StaticKey { w, h, miles_bits: st.miles.to_bits(), night_q: (st.tint.night * 50.0).round() as u32, generation: st.generation, pins_generation: st.pins_generation, plane_bucket: if st.planes.is_empty() { 0 } else { st.plane_bucket } };
             // The pin tiles are reserved, so no town or shield label lands on a pin.
             let reserved: Vec<Rect> = st.clusters_last.iter().map(|c| Rect { x: c.x - tile_px / 2.0, y: c.y - tile_px / 2.0, w: tile_px, h: tile_px }).collect();
-            let labels = st.label_cache.get_or_build(lkey, || build_labels(&scope, ty, tint, &ctx, &measure, &reserved)).clone();
+            let planes_ref = std::mem::take(&mut st.planes);
+            let labels = st.label_cache.get_or_build(lkey, || build_labels(&scope, ty, tint, &ctx, &measure, &reserved, &planes_ref)).clone();
+            st.planes = planes_ref;
             st.measure = Some(measure);
             snapshot.append_node(&labels);
             // Dynamic layers go here as their items land (radar, trails, sweep, pins, aircraft, labels).
+            // The HUD goes on top of the map.
+            if let Some(d) = &st.hud {
+                hud::draw(snapshot, &obj.pango_context(), w as f64, h as f64, ty, tint, d);
+            }
             if st.show_perf {
                 let line = if st.label.is_empty() { st.meter.summary() } else { format!("{} · {}", st.label, st.meter.summary()) };
                 let line = format!("{line} · {:.0} mi", st.miles);
@@ -350,6 +433,80 @@ impl Canvas {
     pub fn zoom_wheel(&self, dy: f64) {
         let saved = self.imp().state.borrow_mut().zoom.wheel(dy, now_ms());
         self.after_zoom_change(saved);
+    }
+
+    // ---- HUD -----------------------------------------------------------------------------
+
+    /// Set what the top HUD shows.
+    pub fn set_hud(&self, data: HudData) {
+        self.imp().state.borrow_mut().hud = Some(data);
+        self.queue_draw();
+    }
+
+    // ---- alerts --------------------------------------------------------------------------
+
+    /// The active alerts to shade on the map (the one alert pipeline's list, W987): each in its NWS hazard
+    /// colour over its polygon, or the counties and lake zones it names.
+    pub fn set_alerts(&self, alerts: &[Alert]) {
+        self.imp().state.borrow_mut().shades = alert_areas::shades(alerts, terrain::get());
+        self.invalidate_static();
+    }
+
+    /// How many alert areas are shaded.
+    pub fn shaded_alerts(&self) -> usize {
+        self.imp().state.borrow().shades.len()
+    }
+
+    // ---- wind ----------------------------------------------------------------------------
+
+    /// The wind observations the particles follow (see `cameras::flow::samples_from`). When the canvas is
+    /// frozen the swarm is advanced a fixed amount at once so a screenshot shows streaks spread over the scope.
+    pub fn set_wind(&self, samples: Vec<flow::Sample>) {
+        {
+            let mut st = self.imp().state.borrow_mut();
+            st.wind = samples;
+            if self.imp().frozen.get() && !st.wind.is_empty() {
+                let want = flow::particle_count(self.width().max(1280) as f64, self.height().max(720) as f64, st.flow_quality);
+                st.flow.set_count(want);
+                let wind = std::mem::take(&mut st.wind);
+                for _ in 0..60 {
+                    st.flow.step(0.1, &wind);
+                }
+                st.wind = wind;
+            }
+        }
+        self.queue_draw();
+    }
+
+    /// The share of the full particle count to run, 0.0 to 1.0 (the adaptive quality ladder turns it down).
+    pub fn set_flow_quality(&self, q: f64) {
+        self.imp().state.borrow_mut().flow_quality = q.clamp(0.0, 1.0);
+        self.queue_draw();
+    }
+
+    // ---- aircraft ------------------------------------------------------------------------
+
+    /// A fresh poll of the planes (adsb.fi / adsb.lol). `seed_history` fills in each new plane's last
+    /// minutes by flying it backwards along its heading, so a trail shows at once (screenshots, a map
+    /// that has only just started); live use leaves it off and the trails build as planes are watched.
+    pub fn set_aircraft(&self, list: Vec<Aircraft>, seed_history: bool) {
+        {
+            let mut st = self.imp().state.borrow_mut();
+            let now_s = if self.imp().frozen.get() { st.plane_fixed_s } else { now_ms() as f64 / 1000.0 };
+            if seed_history {
+                for a in &list {
+                    st.trails.seed_backwards(a, now_s, 150.0);
+                }
+            }
+            st.tracker.update(list, now_s);
+            st.plane_bucket = u64::MAX;
+        }
+        self.queue_draw();
+    }
+
+    /// While frozen, the instant (in seconds) the planes are shown at; set before `set_aircraft`.
+    pub fn set_plane_clock(&self, seconds: f64) {
+        self.imp().state.borrow_mut().plane_fixed_s = seconds;
     }
 
     // ---- pins ----------------------------------------------------------------------------
@@ -607,7 +764,7 @@ fn round_stroke(width: f64) -> gsk::Stroke {
 /// The layers that only change with window size, zoom or tint (spec 6.2, bottom up): the page, US land
 /// with its terrain shading (Canada is left blank), the lakes and river, county lines, the dimming
 /// outside the 50-mile scope, the range rings and the four corner brackets.
-fn build_static(scope: &Scope, ty: Type, tint: Tint, ctx: &gtk::pango::Context) -> (gsk::RenderNode, gsk::RenderNode) {
+fn build_static(scope: &Scope, ty: Type, tint: Tint, ctx: &gtk::pango::Context, shades: &[Shade]) -> (gsk::RenderNode, gsk::RenderNode) {
     let snap = gtk::Snapshot::new();
     let (w, h) = (scope.w as f32, scope.h as f32);
     let page = rgba(tint.apply(c(theme::BG_BASE)), 1.0);
@@ -666,6 +823,14 @@ fn build_static(scope: &Scope, ty: Type, tint: Tint, ctx: &gtk::pango::Context) 
                 snap.append_stroke(&rings_path(scope, std::iter::once(ring)), &stroke, &col);
             }
         }
+    }
+    // Alert areas: each alert's footprint as a faint veil in its official hazard colour, outlined so its edge
+    // reads. Worst last, so the worst shows on top where they overlap. (The hatch drifts over it: draw_hatch.)
+    for shade in shades {
+        let path = rings_path(scope, shade.rings.iter());
+        let col = tint.apply(shade.colour);
+        snap.append_fill(&path, gsk::FillRule::Winding, &rgba(col, alert_areas::fill_alpha(shade.severity)));
+        snap.append_stroke(&path, &gsk::Stroke::new((1.5 * ty.scale).max(1.0) as f32), &rgba(col, 0.55));
     }
     // The highway skeleton: motorways at every zoom, trunk routes only once zoomed in to 25 miles or closer.
     for road in highways::all() {
@@ -806,7 +971,7 @@ fn draw_text(snap: &gtk::Snapshot, ctx: &gtk::pango::Context, s: &str, size: f64
 
 /// Place and draw the map labels for this window and zoom: ring distances, road shields and towns.
 /// Pins, aircraft and the focus label join the same placement as their layers land (W973, W974).
-fn build_labels(scope: &Scope, ty: Type, tint: Tint, ctx: &gtk::pango::Context, measure: &CachedMeasure<PangoMeasure>, reserved: &[Rect]) -> gsk::RenderNode {
+fn build_labels(scope: &Scope, ty: Type, tint: Tint, ctx: &gtk::pango::Context, measure: &CachedMeasure<PangoMeasure>, reserved: &[Rect], planes: &[(Aircraft, LatLon)]) -> gsk::RenderNode {
     let snap = gtk::Snapshot::new();
     let margin = ty.space(1.0);
     let mut items: Vec<placer::Item> = Vec::new();
@@ -815,6 +980,7 @@ fn build_labels(scope: &Scope, ty: Type, tint: Tint, ctx: &gtk::pango::Context, 
         Ring,
         Shield,
         Town(u8),
+        Plane { emergency: bool, ft: Option<i64> },
     }
     let mut kinds: Vec<Kind> = Vec::new();
     for (miles, x, y) in scope.ring_label_points(margin) {
@@ -836,6 +1002,20 @@ fn build_labels(scope: &Scope, ty: Type, tint: Tint, ctx: &gtk::pango::Context, 
         items.push(placer::Item::beside(Class::Town, &t.name, ty.px(towns::font_px(t.tier)), x, y).ranked(towns::rank(t)));
         kinds.push(Kind::Town(t.tier));
     }
+    for (a, pos) in planes {
+        if a.on_ground {
+            continue;
+        }
+        let (x, y) = scope.to_px(*pos);
+        if !scope.on_window(x, y, -margin) {
+            continue;
+        }
+        let trend = aircraft::trend(a);
+        let label = format!("{} {}{}", a.callsign, aircraft::altitude_label(a), trend);
+        let class = if a.emergency { Class::Emergency } else { Class::Aircraft };
+        items.push(placer::Item::beside(class, &label, ty.px(theme::SZ_MAP - 3.0), x, y));
+        kinds.push(Kind::Plane { emergency: a.emergency, ft: a.altitude_ft });
+    }
     let placed = placer::place(&items, (0.0, 0.0, scope.w, scope.h), reserved, measure);
     let ink = |hex: u32, a: f64| rgba(tint.apply(c(hex)), a);
     let halo = rgba(tint.apply(c(theme::BG_BASE)), 0.9);
@@ -850,6 +1030,10 @@ fn build_labels(scope: &Scope, ty: Type, tint: Tint, ctx: &gtk::pango::Context, 
                 let edge = gsk::Stroke::new(ty.hairline() as f32);
                 snap.append_stroke(&chamfer_path(r.x, r.y, r.w, r.h, ty.chamfer_tile() * 0.6), &edge, &ink(theme::ACCENT, theme::LINE_HAIR_ALPHA + 0.15));
                 draw_text(&snap, ctx, &item.text, item.size_px, r.x + pad, r.y, ink(theme::TEXT_SECONDARY, 1.0), rgba(tint.apply(c(theme::BG_PANEL)), 0.0));
+            }
+            Kind::Plane { emergency, ft } => {
+                let col = if *emergency { c(theme::EMERGENCY) } else { theme::altitude_colour(*ft) };
+                draw_text(&snap, ctx, &item.text, item.size_px, r.x + pad, r.y, rgba(tint.apply(col), 1.0), halo);
             }
             Kind::Town(tier) => {
                 // A small dot at the place, and the name beside it.
@@ -1060,4 +1244,172 @@ fn draw_focus_brackets(snap: &gtk::Snapshot, cx: f64, cy: f64, size: f64, ty: Ty
         b.line_to(x as f32, (y - sy * arm) as f32);
     }
     snap.append_stroke(&b.to_path(), &gsk::Stroke::new((2.0 * ty.scale).max(1.5) as f32), &rgba(accent, 1.0));
+}
+
+// ---- aircraft ------------------------------------------------------------------------------------
+
+/// Fading trails behind each plane: short segments, brightest at the plane, in its altitude colour.
+fn draw_trails(snap: &gtk::Snapshot, scope: &Scope, ty: Type, tint: Tint, planes: &[(Aircraft, LatLon)], trails: &Trails, now_s: f64) {
+    for (a, pos) in planes {
+        if a.on_ground {
+            continue;
+        }
+        let pts = trails.points(&a.hex, now_s);
+        if pts.is_empty() {
+            continue;
+        }
+        let col = tint.apply(if a.emergency { c(theme::EMERGENCY) } else { theme::altitude_colour(a.altitude_ft) });
+        let mut xy: Vec<((f64, f64), f64)> = pts.iter().map(|(p, alpha)| (scope.to_px(*p), *alpha)).collect();
+        xy.push((scope.to_px(*pos), 1.0));
+        let stroke = round_stroke((1.6 * ty.scale).max(1.0));
+        for w in xy.windows(2) {
+            let (a0, a1) = (w[0], w[1]);
+            if !scope.on_window(a0.0 .0, a0.0 .1, 40.0) && !scope.on_window(a1.0 .0, a1.0 .1, 40.0) {
+                continue;
+            }
+            let b = gsk::PathBuilder::new();
+            b.move_to(a0.0 .0 as f32, a0.0 .1 as f32);
+            b.line_to(a1.0 .0 as f32, a1.0 .1 as f32);
+            snap.append_stroke(&b.to_path(), &stroke, &rgba(col, 0.55 * (a0.1 + a1.1) / 2.0));
+        }
+    }
+}
+
+/// The planes themselves: Lucide's plane turned to the heading, in the altitude colour with a light fill.
+/// A squawking emergency blinks in the emergency colour and is drawn last so nothing covers it; a plane
+/// brightens as the radar sweep passes it.
+fn draw_planes(snap: &gtk::Snapshot, scope: &Scope, ty: Type, tint: Tint, planes: &[(Aircraft, LatLon)], now_ms: u64, sweep: f64) {
+    let mut order: Vec<usize> = (0..planes.len()).collect();
+    order.sort_by_key(|&i| planes[i].0.emergency);
+    let (cx, cy) = scope.centre();
+    let size = ty.px(24.0);
+    for i in order {
+        let (a, pos) = &planes[i];
+        let (x, y) = scope.to_px(*pos);
+        if !scope.on_window(x, y, size) {
+            continue;
+        }
+        if a.on_ground {
+            snap.append_fill(&circle_path(x, y, 2.5 * ty.scale), gsk::FillRule::Winding, &rgba(tint.apply(c(theme::ALT_UNKNOWN)), 0.8));
+            continue;
+        }
+        let glow = motion::sweep_glow(motion::bearing_deg(x - cx, y - cy), sweep);
+        let base = tint.apply(if a.emergency { c(theme::EMERGENCY) } else { theme::altitude_colour(a.altitude_ft) });
+        let alpha = (0.78 + 0.22 * glow) * if a.emergency && now_ms != 0 { motion::blink(now_ms, theme::BLINK_HZ) } else { 1.0 };
+        let px = (size * (1.0 + 0.12 * glow)).round() as u32;
+        let rot = (a.track_deg.unwrap_or(90.0) - 45.0) as f32;
+        let halo = Spec::new("plane", px, c(theme::BG_BASE)).alpha(0.8 * alpha).stroke(4.0);
+        icons::draw(snap, &halo, x, y, rot);
+        icons::draw(snap, &Spec::new("plane", px, base).alpha(alpha).filled(base, 0.35), x, y, rot);
+        if a.emergency {
+            snap.append_stroke(&circle_path(x, y, size * 0.9), &gsk::Stroke::new((2.0 * ty.scale) as f32), &rgba(base, 0.8 * alpha));
+        }
+    }
+}
+
+// ---- sweep ---------------------------------------------------------------------------------------
+
+/// Where the sweep rests when everything is frozen for a screenshot (rule R-W2).
+const SWEEP_REST_DEG: f64 = 35.0;
+
+/// The radar sweep: a bright hairline from the centre to the scope's edge at `deg` (clockwise from north)
+/// and a soft wedge fading out behind it, all inside the 50-mile disc. Very low opacity: it is
+/// decoration that gives the scope its life, and a plane brightens as the line passes it.
+fn draw_sweep(snap: &gtk::Snapshot, scope: &Scope, ty: Type, tint: Tint, deg: f64) {
+    let (cx, cy) = scope.centre();
+    let r = scope.scope_radius_px();
+    let accent = tint.apply(c(theme::ACCENT));
+    let wedge = 50.0; // degrees of afterglow behind the line
+    snap.push_fill(&circle_path(cx, cy, r), gsk::FillRule::Winding);
+    let side = (r * 2.0) as f32;
+    let bounds = graphene::Rect::new((cx - r) as f32, (cy - r) as f32, side, side);
+    let head = (wedge / 360.0) as f32;
+    let stops = [
+        gsk::ColorStop::new(0.0, rgba(accent, 0.0)),
+        gsk::ColorStop::new(head, rgba(accent, 0.16)),
+        gsk::ColorStop::new(head + 0.0005, rgba(accent, 0.0)),
+        gsk::ColorStop::new(1.0, rgba(accent, 0.0)),
+    ];
+    snap.append_conic_gradient(&bounds, &graphene::Point::new(cx as f32, cy as f32), (deg - wedge) as f32, &stops);
+    // The leading line.
+    let a = deg.to_radians();
+    let b = gsk::PathBuilder::new();
+    b.move_to(cx as f32, cy as f32);
+    b.line_to((cx + r * a.sin()) as f32, (cy - r * a.cos()) as f32);
+    snap.append_stroke(&b.to_path(), &gsk::Stroke::new((1.5 * ty.scale).max(1.0) as f32), &rgba(accent, 0.5));
+    snap.pop();
+}
+
+// ---- wind ----------------------------------------------------------------------------------------
+
+/// Faint streaks, one per particle, pointing along the wind there; brightness rises and falls with the
+/// particle's age so they fade in and out. Length grows with the wind speed.
+fn draw_flow(snap: &gtk::Snapshot, scope: &Scope, ty: Type, tint: Tint, flow: &Flow, wind: &[flow::Sample]) {
+    if wind.is_empty() {
+        return;
+    }
+    let col = tint.apply(c(theme::TEXT_SECONDARY));
+    let stroke = round_stroke((1.3 * ty.scale).max(1.0));
+    for p in &flow.particles {
+        let a = p.opacity();
+        if a <= 0.02 {
+            continue;
+        }
+        let (x, y) = scope.miles_to_px(p.x, p.y);
+        if !scope.on_window(x, y, 0.0) {
+            continue;
+        }
+        let Some((east, north)) = flow::wind_at(wind, flow::unproject(p.x, p.y)) else { continue };
+        let mph = east.hypot(north);
+        if mph < 0.5 {
+            continue;
+        }
+        // The streak trails behind the particle: against the wind direction, on screen (y runs down).
+        let len = (mph * 0.7).clamp(5.0, 18.0) * ty.scale;
+        let (ux, uy) = (east / mph, -north / mph);
+        let b = gsk::PathBuilder::new();
+        b.move_to((x - ux * len) as f32, (y - uy * len) as f32);
+        b.line_to(x as f32, y as f32);
+        snap.append_stroke(&b.to_path(), &stroke, &rgba(col, 0.22 * a));
+    }
+}
+
+// ---- alert hatch ---------------------------------------------------------------------------------
+
+/// A slow diagonal hatch over each alert area, drifting like a barber pole's slow cousin (at rest when frozen).
+fn draw_hatch(snap: &gtk::Snapshot, scope: &Scope, ty: Type, tint: Tint, shades: &[Shade], now_ms: u64) {
+    if shades.is_empty() {
+        return;
+    }
+    let gap = alert_areas::HATCH_GAP * ty.scale;
+    let off = alert_areas::hatch_offset(now_ms, ty.scale);
+    let stroke = gsk::Stroke::new(ty.hairline() as f32);
+    for shade in shades {
+        // The rings' bounding box in pixels.
+        let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+        for p in shade.rings.iter().flatten() {
+            let (x, y) = scope.to_px(LatLon { lat: p[1], lon: p[0] });
+            x0 = x0.min(x);
+            y0 = y0.min(y);
+            x1 = x1.max(x);
+            y1 = y1.max(y);
+        }
+        // Skip areas wholly off the window.
+        if x1 < 0.0 || y1 < 0.0 || x0 > scope.w || y0 > scope.h {
+            continue;
+        }
+        let (x0, y0, x1, y1) = (x0.max(-gap), y0.max(-gap), x1.min(scope.w + gap), y1.min(scope.h + gap));
+        let h = y1 - y0;
+        let b = gsk::PathBuilder::new();
+        let mut t = x0 - h + off;
+        while t < x1 {
+            // 45-degree lines rising to the right.
+            b.move_to(t as f32, y1 as f32);
+            b.line_to((t + h) as f32, y0 as f32);
+            t += gap;
+        }
+        snap.push_fill(&rings_path(scope, shade.rings.iter()), gsk::FillRule::Winding);
+        snap.append_stroke(&b.to_path(), &stroke, &rgba(tint.apply(shade.colour), 0.28));
+        snap.pop();
+    }
 }

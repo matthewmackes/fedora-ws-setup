@@ -593,6 +593,31 @@ pub fn demo_wnynow() -> glib::ExitCode {
         canvas.set_pins(nv::cameras::pins::from_fixture(&fixture));
         canvas.connect_pin_activated(|p| println!("activated: {} ({})", p.name, p.id));
         canvas.set_frozen(demo.freeze);
+        canvas.set_alerts(&fixture.alerts);
+        {
+            use nv::cameras::hud as hudm;
+            let local = chrono::DateTime::from_timestamp(fixture.now_unix - 5 * 3600, 0).map(|d| d.naive_utc()).unwrap_or_default();
+            let health: Vec<hudm::Health> = hudm::LAYERS.iter().map(|(name, ..)| hudm::health_in(name, &fixture.stale_layers, &fixture.down_layers)).collect();
+            canvas.set_hud(wnynow::hud::HudData {
+                now: local,
+                sun,
+                night: tint.night > 0.5,
+                conditions: Some(fixture.conditions.clone()),
+                pill: hudm::alert_pill(&fixture.alerts),
+                health,
+                counts: (fixture.aircraft.len(), fixture.crossings.len(), fixture.cameras.len()),
+                summary: nv::cameras::summary::summarise(&nv::cameras::summary::Input {
+                    alerts: &fixture.alerts,
+                    aircraft: &fixture.aircraft,
+                    crossings: &fixture.crossings,
+                    conditions: Some(&fixture.conditions),
+                    temp_trend: None,
+                }),
+            });
+        }
+        canvas.set_wind(nv::cameras::flow::samples_from(&fixture.conditions, &fixture.metars));
+        canvas.set_plane_clock(fixture.now_unix as f64);
+        canvas.set_aircraft(fixture.aircraft.clone(), true);
         canvas.set_continuous(!demo.freeze);
         // Radar: the scenario's offline loop, or (with --live-radar) the real last hour from NOAA.
         {

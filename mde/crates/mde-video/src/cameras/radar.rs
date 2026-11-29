@@ -108,7 +108,7 @@ pub fn dbz_of(r: u8, g: u8, b: u8) -> f64 {
 }
 
 /// Recolour straight-alpha RGBA pixels (a decoded frame) into premultiplied RGBA in the console ramp:
-/// transparent stays transparent, echoes under 10 dBZ vanish, the rest take `theme::radar_colour`.
+/// transparent stays transparent, echoes under 6 dBZ vanish (6 to 10 fade in), the rest take `theme::radar_colour`.
 pub fn recolour(rgba: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(rgba.len());
     let mut memo: std::collections::HashMap<u32, [u8; 4]> = std::collections::HashMap::new();
@@ -336,13 +336,15 @@ mod tests {
     #[test]
     fn recolouring_keeps_transparent_drops_clear_air_and_brightens_with_intensity() {
         let px = |dbz: f64| ramp_colour(dbz);
-        let src: Vec<u8> = [[0, 0, 0, 0], px(-20.0), px(8.0), px(25.0), px(40.0), px(48.0)].concat();
+        let src: Vec<u8> = [[0, 0, 0, 0], px(-20.0), px(5.0), px(25.0), px(40.0), px(48.0)].concat();
         let out = recolour(&src);
         assert_eq!(out.len(), src.len());
         let a = |i: usize| out[i * 4 + 3];
         assert_eq!(a(0), 0, "transparent stays transparent");
         assert_eq!(a(1), 0, "clear-air returns vanish");
-        assert_eq!(a(2), 0, "under 10 dBZ vanishes");
+        assert_eq!(a(2), 0, "under 6 dBZ vanishes");
+        let feathered = recolour(&px(8.0));
+        assert!(feathered[3] > 0 && (feathered[3] as f64) < 0.45 * 255.0, "between 6 and 10 it fades in: {}", feathered[3]);
         assert!(a(3) > 100, "a real echo shows");
         assert!(a(5) >= a(4) && a(4) > a(3), "stronger is more opaque: {} {} {}", a(3), a(4), a(5));
         // Premultiplied: no channel exceeds its alpha.

@@ -266,7 +266,7 @@ fn wait(minutes: u32, lanes: u32) -> Wait {
 }
 
 fn alert(id: &str, event: &str, severity: Severity, area: &str, zones: &[&str]) -> Alert {
-    Alert { id: id.into(), event: event.into(), severity, headline: format!("{event} issued for {area}"), area: area.into(), ends: Some("4:00 PM EST".into()), zones: zones.iter().map(|z| z.to_string()).collect() }
+    Alert { id: id.into(), event: event.into(), severity, headline: format!("{event} issued for {area}"), area: area.into(), ends: Some("4:00 PM EST".into()), zones: zones.iter().map(|z| z.to_string()).collect(), polygon: vec![] }
 }
 
 fn story(source: &str, text: &str, age_min: i64, now: i64) -> Item {
