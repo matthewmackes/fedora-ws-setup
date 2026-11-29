@@ -12,6 +12,26 @@ pub fn playback_hint(live: bool, seen: u32) -> Option<&'static str> {
     Some(if live { "Ch + / Ch -: change channel   ·   OK: pause   ·   Info: options" } else { "Left / Right: skip   ·   OK: pause   ·   Info: options" })
 }
 
+/// Where guide reminders are kept so they survive a restart (W855).
+pub fn reminders_path() -> std::path::PathBuf {
+    dirs::data_dir().unwrap_or_else(|| std::path::PathBuf::from(".")).join("neighbourhood-video").join("reminders.json")
+}
+
+/// Load reminders; a missing or corrupt file is an empty list, never an error.
+pub fn load_reminders(path: &std::path::Path) -> leanback::guide_model::ReminderList {
+    std::fs::read_to_string(path).ok().and_then(|t| leanback::guide_model::ReminderList::from_json(&t).ok()).unwrap_or_default()
+}
+
+/// Save atomically (write beside, then rename).
+pub fn save_reminders(path: &std::path::Path, list: &leanback::guide_model::ReminderList) -> std::io::Result<()> {
+    if let Some(d) = path.parent() {
+        std::fs::create_dir_all(d)?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, list.to_json())?;
+    std::fs::rename(tmp, path)
+}
+
 /// What to say instead of opening an empty screen: a list with nothing in it is a dead end on a remote.
 pub fn empty_message(route: &str) -> &'static str {
     match route {
@@ -26,6 +46,19 @@ pub fn empty_message(route: &str) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn reminders_survive_a_restart_and_a_bad_file_is_just_empty() {
+        let d = std::env::temp_dir().join(format!("nv-rem-{}", std::process::id()));
+        let p = d.join("reminders.json");
+        assert_eq!(load_reminders(&p), Default::default(), "no file yet");
+        let list = leanback::guide_model::ReminderList::default();
+        save_reminders(&p, &list).unwrap();
+        assert_eq!(load_reminders(&p), list);
+        std::fs::write(&p, "{ not json").unwrap();
+        assert_eq!(load_reminders(&p), Default::default());
+        let _ = std::fs::remove_dir_all(d);
+    }
+
     #[test]
     fn every_empty_screen_has_a_plain_message_with_the_next_step() {
         for r in ["live", "youtube", "bookmarks", "movies", "shows", "other"] {

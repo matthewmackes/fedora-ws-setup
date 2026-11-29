@@ -32,6 +32,8 @@ pub struct LiveData {
     /// The channel playing now and the one watched before it (where the buffering screen goes back to).
     /// Last pipeline measurement and when it was taken (the walk over the pipeline is not free).
     pub stats_at: (i64, nv::player::LiveStats),
+    /// The guide in `guide` reaches this far ahead (unix seconds), so it is not fetched again on every open.
+    pub guide_until: i64,
     pub cur_channel: Option<String>,
     pub prev_channel: Option<String>,
 }

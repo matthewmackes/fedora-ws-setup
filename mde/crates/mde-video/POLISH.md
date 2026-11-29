@@ -101,4 +101,9 @@ Round 5 (10 passes) complete.
 | 6.5 | Dead ends | Movies, Shows, Live TV, YouTube and Bookmarks no longer open an empty screen: a toast says why and what to do next |
 | 6.6 | Wording | `empty_message` is one tested function, one short sentence with the next step per route |
 
-Round 6 is in progress (6 of 10).
+| 6.7 | Guide beyond 4 h | Opening the guide fetches the next 8 hours once (off the UI thread, "Loading the guide…") and merges them without duplicates (`merge_guides`, tested), so the guide is no longer empty past the first 4 h; it is not refetched on every open |
+| 6.8 | Guide clock | The open guide's clock ticks every second (the "now" line, "starting soon" tints, due reminders) instead of staying at the moment it was opened |
+| 6.9 | Reminder prompt | A due reminder says on screen "Starting now on <channel>: <title>. OK to watch, Back to dismiss" (the model had the prompt but nothing drew it) |
+| 6.10 | Reminders survive restart | Reminders are saved to `~/.local/share/neighbourhood-video/reminders.json` when they change and loaded when the guide opens; a missing or corrupt file is an empty list. Tested |
+
+Round 6 (10 passes) complete.

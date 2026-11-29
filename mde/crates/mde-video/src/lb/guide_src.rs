@@ -204,6 +204,20 @@ impl GuideSource for YouTubeShelf {
 
 // --------------------------------------------------------- Jellyfin Live TV ---
 
+/// Add the programmes in `extra` to `base`: per channel, sorted by start, a programme already there (same start) is
+/// kept as it was. Used to extend the loaded guide with a later window (W857).
+pub fn merge_guides(base: &mut HashMap<String, Vec<pluto::Program>>, extra: HashMap<String, Vec<pluto::Program>>) {
+    for (ch, progs) in extra {
+        let list = base.entry(ch).or_default();
+        for p in progs {
+            if !list.iter().any(|q| q.start == p.start) {
+                list.push(p);
+            }
+        }
+        list.sort_by_key(|p| p.start);
+    }
+}
+
 /// Parse `/LiveTv/Programs` into guide programmes (pure).
 pub fn parse_programs(v: &serde_json::Value) -> Vec<GuideProgramme> {
     let t = |s: &serde_json::Value| chrono::DateTime::parse_from_rfc3339(s.as_str().unwrap_or("")).ok().map(|d| d.timestamp());
@@ -339,6 +353,19 @@ mod tests {
         g.handle(leanback::Action::Down, 10);
         let fx = g.handle(leanback::Action::Ok, 20);
         assert!(fx.contains(&Effect::Tune(5)), "{fx:?}");
+    }
+
+    #[test]
+    fn a_later_window_extends_the_guide_without_duplicating() {
+        let mut base: HashMap<String, Vec<pluto::Program>> = HashMap::new();
+        base.insert("c1".into(), vec![prog("A", 0, 100), prog("B", 100, 200)]);
+        let mut extra: HashMap<String, Vec<pluto::Program>> = HashMap::new();
+        extra.insert("c1".into(), vec![prog("B again", 100, 200), prog("C", 200, 300)]);
+        extra.insert("c2".into(), vec![prog("X", 0, 50)]);
+        merge_guides(&mut base, extra);
+        let titles: Vec<&str> = base["c1"].iter().map(|p| p.title.as_str()).collect();
+        assert_eq!(titles, ["A", "B", "C"], "the overlap keeps the original; the new one is appended in order");
+        assert_eq!(base["c2"].len(), 1);
     }
 
     #[test]

@@ -145,6 +145,7 @@ pub struct Lb {
     backdrop: gtk::Picture,
     backdrop_url: RefCell<Option<String>>,
     self_weak: RefCell<Option<std::rc::Weak<Lb>>>,
+    last_guide_tick: Cell<u64>,
     content: gtk::Box,
     osd: OsdView,
     /// "Still watching?" after 3 h with no key (W844).
@@ -209,6 +210,7 @@ impl Lb {
             backdrop,
             backdrop_url: RefCell::new(None),
             self_weak: RefCell::new(None),
+            last_guide_tick: Cell::new(0),
             content,
             osd: OsdView::new(),
             still: RefCell::new(nv::lb::still::StillGuard::new(0)),
@@ -366,6 +368,20 @@ impl Lb {
                 }
             }
             "search" => self.run_search(app, rest),
+            // Reminders were added or removed: keep them on disk.
+            "reminders-changed" => {
+                let list = self.views.borrow().last().and_then(|v| if let View::Timeline(g, _) = v { Some(g.borrow().reminders().clone()) } else { None });
+                if let Some(l) = list {
+                    let _ = nv::lb::hints::save_reminders(&nv::lb::hints::reminders_path(), &l);
+                }
+            }
+            // A reminder came due: the guide holds a Watch / Dismiss prompt (OK / Back). Say so on screen.
+            "reminder" => {
+                let text = self.views.borrow().last().and_then(|v| if let View::Timeline(g, _) = v { g.borrow().prompt().map(|r| format!("Starting now on {}: {}. OK to watch, Back to dismiss", r.channel_name, r.title)) } else { None });
+                if let Some(t) = text {
+                    self.osd.show(OsdModel::Toast(t), self.now_ms());
+                }
+            }
             // Yellow on a shelf video: "<video id>:<1|0>" marks it watched (a local mark; YouTube is not told).
             "watched" => {
                 if let Some((video, flag)) = rest.rsplit_once(':') {
@@ -627,6 +643,12 @@ impl Lb {
 
     /// Push the Timeline guide over the Pluto channels and the guide already loaded for the Live tab (no network
     /// on the UI thread: the loader reads that snapshot). Returns false when there is nothing to show.
+    /// True when a session exists and the guide loaded for the Live tab (about 4 h) has not been extended yet.
+    fn guide_needs_extending(&self, app: &Rc<App>) -> bool {
+        let l = app.live.borrow();
+        l.session.is_some() && !l.guide.is_empty() && l.guide_until < now_unix() + 3600
+    }
+
     fn push_timeline(self: &Rc<Self>, app: &Rc<App>) -> bool {
         let channels = {
             let l = app.live.borrow();
@@ -639,7 +661,9 @@ impl Lb {
         }
         let loader: nv::lb::guide_src::PlutoLoader = Box::new(move |ids, _from, _to| ids.iter().filter_map(|id| guide.get(id).map(|p| (id.clone(), p.clone()))).collect());
         let src = nv::lb::guide_src::PlutoGuide::new(&channels, loader, Box::new(|| chrono::Utc::now().timestamp()));
-        let g = Rc::new(RefCell::new(leanback::guide_model::TimelineGuide::new(Box::new(src), now_unix())));
+        let mut guide = leanback::guide_model::TimelineGuide::new(Box::new(src), now_unix());
+        guide.set_reminders(nv::lb::hints::load_reminders(&nv::lb::hints::reminders_path()));
+        let g = Rc::new(RefCell::new(guide));
         let Some(display) = gdk::Display::default() else { return false };
         let view = Rc::new(RefCell::new(leanback::guide_view::TimelineView::new(&metrics_for_display(&display))));
         self.push_screen(g.clone(), View::Timeline(g, view));
@@ -690,6 +714,24 @@ impl Lb {
                         lb.render(&app2);
                     }
                 });
+            }
+            Route::LiveGuide if allow && self.guide_needs_extending(app) => {
+                // Fetch the next 8 hours once (off the UI thread), then open the guide with them.
+                self.toast("Loading the guide…");
+                let session = app.live.borrow().session.clone();
+                let ids: Vec<String> = app.live.borrow().channels.iter().filter(|c| c.stitched).map(|c| c.id.clone()).collect();
+                let (app2, from) = (app.clone(), chrono::Utc::now() + chrono::Duration::minutes(240));
+                bg(move || session.map(|s| s.guide(&ids, from, 480)).unwrap_or_default(), move |extra| {
+                    if let Some(lb) = app2.lb.borrow().clone() {
+                        {
+                            let mut l = app2.live.borrow_mut();
+                            nv::lb::guide_src::merge_guides(&mut l.guide, extra);
+                            l.guide_until = from.timestamp() + 480 * 60; // also set when the fetch failed: do not retry on every open
+                        }
+                        lb.push_route(&app2, Route::LiveGuide);
+                    }
+                });
+                return;
             }
             Route::LiveGuide if allow => {
                 // The real programme guide when the channel list and guide are loaded; the plain channel grid
@@ -989,6 +1031,19 @@ impl Lb {
         }
         self.osd.refresh(now);
         self.tick_still(app, now);
+        // The programme guide keeps its own clock (the "now" line, "starting soon" tints, reminders).
+        if now / 1000 != self.last_guide_tick.get() {
+            self.last_guide_tick.set(now / 1000);
+            let tl = self.views.borrow().last().and_then(|v| if let View::Timeline(g, _) = v { Some(g.clone()) } else { None });
+            if let Some(g) = tl {
+                let fx = g.borrow_mut().tick(now_unix());
+                if !fx.is_empty() {
+                    self.apply(app, fx);
+                } else {
+                    self.render(app);
+                }
+            }
+        }
         // Phone text arrives once per send.
         if let Some(text) = self.phone.take() {
             for v in self.views.borrow().iter() {
