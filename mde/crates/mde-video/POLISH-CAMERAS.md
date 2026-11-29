@@ -118,3 +118,4 @@ Screenshot-checked 2026-11-29.
 - Credit shortened so it is not cut off; hints reduced to the keys that matter, with "M menu for more" (the menu reaches the rest).
 - Bug: the radar image spilled over the legend, chyron and hint bars; the map area now clips it.
 Left as is: ring labels, compass, city icon, Home pin (each carries information nothing else does).
+- Removed on request: the "Live now: …" explainer under the map and the layer status line at the top left (the model still tracks layer health).

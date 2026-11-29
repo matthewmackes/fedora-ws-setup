@@ -498,7 +498,7 @@ impl MapView {
         status_label.set_margin_start(16);
         status_label.set_margin_top(52);
         status_label.set_can_target(false);
-        root.add_overlay(&status_label);
+        // The layer status line ("news loading…") is no longer drawn (user request); the model still tracks it.
         {
             let (status, label) = (status.clone(), status_label.clone());
             let t0 = std::time::Instant::now();
@@ -882,7 +882,9 @@ pub fn build_tab_with(cameras: Vec<nv::cameras::model::Camera>) -> Rc<CamerasTab
     notice.set_margin_end(12);
     // The "no sources yet" note is only true while there are no cameras.
     let cameras_empty = screen.borrow().cameras().is_empty();
-    notice.set_visible(cameras_empty);
+    // The "Live now" explainer was removed (user request): the screen shows what is live by itself.
+    let _ = cameras_empty;
+    notice.set_visible(false);
     let caption = gtk::Label::new(None);
     caption.add_css_class("lb-heading");
     caption.add_css_class("lb-tech");
@@ -1432,7 +1434,7 @@ impl CamerasTab {
             }
         }
         self.caption.set_visible(true);
-        self.notice.set_visible(self.screen.borrow().cameras().is_empty());
+        self.notice.set_visible(false);
         if let Some(win) = self.widget.root().and_then(|r| r.downcast::<gtk::Window>().ok()) {
             win.unfullscreen();
         }
