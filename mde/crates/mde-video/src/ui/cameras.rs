@@ -17,6 +17,37 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 
+thread_local! {
+    /// Rasterised Lucide icons as cairo surfaces, by their full request (name, size, colour, stroke, fill).
+    static ICON_SURFACES: RefCell<std::collections::HashMap<String, Option<cairo::ImageSurface>>> = RefCell::new(std::collections::HashMap::new());
+}
+
+/// Draw a Lucide icon `px` square, centred on (cx, cy) and turned by `rot` radians. `k` is the
+/// current cairo scale, so the icon is rasterised at its final size and stays sharp when zoomed.
+fn draw_icon(cr: &cairo::Context, spec: &nv::cameras::lucide::Spec, k: f64, cx: f64, cy: f64, rot: f64) {
+    let device = nv::cameras::lucide::Spec { px: ((spec.px as f64) * k).round().max(1.0) as u32, ..*spec };
+    let key = format!("{device:?}");
+    let surface = ICON_SURFACES.with(|m| {
+        m.borrow_mut()
+            .entry(key)
+            .or_insert_with(|| {
+                let r = nv::cameras::lucide::rasterise(&device)?;
+                let stride = r.px as i32 * 4;
+                cairo::ImageSurface::create_for_data(r.to_cairo_argb32(), cairo::Format::ARgb32, r.px as i32, r.px as i32, stride).ok()
+            })
+            .clone()
+    });
+    let Some(surface) = surface else { return };
+    cr.save().ok();
+    cr.translate(cx, cy);
+    cr.rotate(rot);
+    cr.scale(1.0 / k, 1.0 / k);
+    let half = device.px as f64 / 2.0;
+    let _ = cr.set_source_surface(&surface, -half, -half);
+    let _ = cr.paint();
+    cr.restore().ok();
+}
+
 const BG: (f64, f64, f64) = (0.043, 0.051, 0.063);
 const WATER: (f64, f64, f64) = (0.07, 0.17, 0.27);
 const SHORE: (f64, f64, f64) = (0.20, 0.38, 0.55);
@@ -196,12 +227,6 @@ impl MapView {
                     let _ = cr.fill();
                 }
                 cr.restore().ok();
-                // A compass in the window's corner (Font-GIS), north is up.
-                cr.select_font_face(nv::cameras::icons::FAMILY, cairo::FontSlant::Normal, cairo::FontWeight::Normal);
-                cr.set_font_size(34.0);
-                cr.set_source_rgba(1.0, 1.0, 1.0, 0.55);
-                cr.move_to(w as f64 - 52.0, 48.0);
-                let _ = cr.show_text(&nv::cameras::icons::COMPASS_ROSE_N.to_string());
             });
         }
 
@@ -260,22 +285,16 @@ impl MapView {
                     let (a, (x, y)) = airborne[i];
                     // Colour by altitude (warm low, cool high); an emergency is always red.
                     let (r, g, b) = if a.emergency { (1.0, 0.25, 0.25) } else { nv::cameras::layers::altitude_rgb(a.altitude_ft) };
-                    // Font Awesome's plane (it points east), turned to the heading and centred on the fix.
-                    cr.save().ok();
-                    cr.translate(x, y);
-                    cr.rotate(nv::cameras::icons::plane_rotation(a.track_deg.unwrap_or(90.0)));
-                    cr.select_font_face(nv::cameras::icons::FA_FAMILY, cairo::FontSlant::Normal, cairo::FontWeight::Bold);
-                    cr.set_font_size(22.0);
-                    let glyph = nv::cameras::icons::PLANE.to_string();
-                    let ext = cr.text_extents(&glyph).unwrap_or(cairo::TextExtents::new(0.0, 0.0, 0.0, 0.0, 0.0, 0.0));
-                    cr.move_to(-ext.width() / 2.0 - ext.x_bearing(), -ext.height() / 2.0 - ext.y_bearing());
-                    cr.text_path(&glyph);
-                    cr.set_source_rgba(0.0, 0.0, 0.0, 0.75);
-                    cr.set_line_width(3.0);
-                    let _ = cr.stroke_preserve();
-                    cr.set_source_rgb(r, g, b);
-                    let _ = cr.fill();
-                    cr.restore().ok();
+                    // Lucide's plane (it points north-east), turned to the heading and centred on the fix:
+                    // a dark halo first, then the coloured, lightly filled outline.
+                    {
+                        use nv::cameras::lucide::{plane_rotation, Spec};
+                        use nv::cameras::theme::Rgb;
+                        let rot = plane_rotation(a.track_deg.unwrap_or(90.0));
+                        let ink = Rgb::new(r, g, b);
+                        draw_icon(cr, &Spec::new("plane", 26, Rgb::new(0.0, 0.0, 0.0)).alpha(0.75).stroke(4.0), 1.0, x, y, rot);
+                        draw_icon(cr, &Spec::new("plane", 26, ink).filled(ink, 0.35), 1.0, x, y, rot);
+                    }
                     if let Some(lab) = placed[i] {
                         cr.select_font_face("IBM Plex Mono", cairo::FontSlant::Normal, cairo::FontWeight::Normal);
                         cr.set_font_size(11.0);
@@ -309,20 +328,15 @@ impl MapView {
                 cr.save().ok();
                 cr.translate(left, top);
                 cr.scale(k, k);
-                // The centre of the map: the city (Font Awesome "city"), Buffalo's Niagara Square, not a stop.
+                // The centre of the map: a crosshair at Buffalo's Niagara Square, not a stop.
                 {
                     let (cx, cy) = (side / 2.0, side / 2.0);
-                    cr.select_font_face(nv::cameras::icons::FA_FAMILY, cairo::FontSlant::Normal, cairo::FontWeight::Bold);
-                    cr.set_font_size(30.0);
-                    let glyph = nv::cameras::icons::CITY.to_string();
-                    let ext = cr.text_extents(&glyph).unwrap_or(cairo::TextExtents::new(0.0, 0.0, 0.0, 0.0, 0.0, 0.0));
-                    cr.move_to(cx - ext.width() / 2.0 - ext.x_bearing(), cy - ext.height() / 2.0 - ext.y_bearing());
-                    cr.text_path(&glyph);
-                    cr.set_source_rgba(0.0, 0.0, 0.0, 0.8);
-                    cr.set_line_width(4.0);
-                    let _ = cr.stroke_preserve();
-                    cr.set_source_rgba(0.96, 0.85, 0.55, 0.95);
-                    let _ = cr.fill();
+                    {
+                        use nv::cameras::lucide::Spec;
+                        use nv::cameras::theme::Rgb;
+                        draw_icon(cr, &Spec::new("crosshair", 30, Rgb::new(0.0, 0.0, 0.0)).alpha(0.8).stroke(4.0), k, cx, cy, 0.0);
+                        draw_icon(cr, &Spec::new("crosshair", 30, Rgb::new(0.96, 0.85, 0.55)).alpha(0.95), k, cx, cy, 0.0);
+                    }
                     cr.select_font_face("IBM Plex Mono", cairo::FontSlant::Normal, cairo::FontWeight::Bold);
                     cr.set_font_size(12.0);
                     cr.move_to(cx - 22.0, cy + 30.0);
@@ -395,19 +409,14 @@ impl MapView {
                             }
                         }
                         Extra::Home { label } => {
-                            // The user's home: Font-GIS's home pin, warm and larger than the other markers.
-                            cr.select_font_face(nv::cameras::icons::FAMILY, cairo::FontSlant::Normal, cairo::FontWeight::Normal);
-                            cr.set_font_size(34.0);
-                            let glyph = nv::cameras::icons::POI_HOME.to_string();
-                            let ext = cr.text_extents(&glyph).unwrap_or(cairo::TextExtents::new(0.0, 0.0, 0.0, 0.0, 0.0, 0.0));
-                            // The pin's point is at the place: draw it so its bottom centre sits on (x, y).
-                            cr.move_to(x - ext.width() / 2.0 - ext.x_bearing(), y - ext.height() - ext.y_bearing());
-                            cr.text_path(&glyph);
-                            cr.set_source_rgba(0.0, 0.0, 0.0, 0.85);
-                            cr.set_line_width(4.0);
-                            let _ = cr.stroke_preserve();
-                            cr.set_source_rgb(1.0, 0.70, 0.28);
-                            let _ = cr.fill();
+                            // The user's home: Lucide's house, warm and larger than the other markers, sitting
+                            // just above the place so its base is on (x, y).
+                            {
+                                use nv::cameras::lucide::Spec;
+                                use nv::cameras::theme::Rgb;
+                                draw_icon(cr, &Spec::new("house", 32, Rgb::new(0.0, 0.0, 0.0)).alpha(0.85).stroke(4.0), k, x, y - 16.0, 0.0);
+                                draw_icon(cr, &Spec::new("house", 32, Rgb::new(1.0, 0.70, 0.28)), k, x, y - 16.0, 0.0);
+                            }
                             cr.select_font_face("IBM Plex Mono", cairo::FontSlant::Normal, cairo::FontWeight::Bold);
                             cr.set_font_size(13.0);
                             // Flip to the left of the pin when the name would run off the window's right edge.
@@ -548,10 +557,9 @@ impl MapView {
         viewer.set_can_target(false);
         viewer.set_visible(false);
         root.add_overlay(&viewer);
-        // Title with the Font-GIS earth icon, bottom-left, with the icon credit (CC BY 4.0).
+        // The view title, bottom-left.
         let title = gtk::Label::new(None);
-        title.set_use_markup(true);
-        title.set_markup(&nv::cameras::icons::icon_text(nv::cameras::icons::EARTH, &format!("{:.0} MI VIEW", zoom.get())));
+        title.set_text(&format!("{:.0} MI VIEW", zoom.get()));
         title.add_css_class("lb-heading");
         title.set_halign(gtk::Align::Start);
         title.set_valign(gtk::Align::End);
@@ -559,17 +567,6 @@ impl MapView {
         title.set_margin_bottom(12);
         title.set_can_target(false);
         root.add_overlay(&title);
-        // The icon credit the CC BY 4.0 licences require, small and dim, bottom-right.
-        let credit = gtk::Label::new(Some(nv::cameras::icons::CREDIT));
-        credit.add_css_class("lb-small");
-        credit.add_css_class("lb-dim");
-        credit.set_halign(gtk::Align::End);
-        credit.set_valign(gtk::Align::End);
-        credit.set_margin_end(16);
-        credit.set_margin_bottom(4);
-        credit.set_opacity(0.6);
-        credit.set_can_target(false);
-        root.add_overlay(&credit);
         root.add_css_class("lb-root");
         // The technical face for the whole Cameras interface (user request).
         root.add_css_class("lb-tech");
@@ -682,7 +679,7 @@ impl MapView {
     /// Set the view radius (miles) and re-lay the map out.
     pub fn set_zoom(&self, miles: f64) {
         self.zoom.set(miles);
-        self.title.set_markup(&nv::cameras::icons::icon_text(nv::cameras::icons::EARTH, &format!("{miles:.0} MI VIEW")));
+        self.title.set_text(&format!("{miles:.0} MI VIEW"));
         self.sync_geometry();
     }
 
