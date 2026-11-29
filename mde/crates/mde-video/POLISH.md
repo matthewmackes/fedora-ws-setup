@@ -17,3 +17,18 @@ one measurable check, and is only logged when the code was actually changed and 
 | 1.10 | Dead fields | `store`, `ended` and `volume` removed: mde-video now builds with no warnings of its own |
 
 Round 1 (10 passes) complete: warnings, panic safety, cover edge cases, probe cost, thresholds, resume grace, regression sweep, network hints, dead fields.
+
+## Round 2: hostile and odd input
+
+New `tests/robustness.rs` (deterministic pseudo-random input, 3000 cases each) and one server test.
+
+| Pass | Focus | Result |
+|---|---|---|
+| 2.1 | HLS parsers (`parse_master`, `parse_media`, `parse_attrs`, `resolve`) | No panic on garbage |
+| 2.2 | Network parsers (`iw`, station dump, route table, URLs) | No panic on garbage |
+| 2.3 | **Bug found:** IPv6 hosts | `host_port` kept the brackets (`[::1]`), the resolver rejected it, and the buffering screen would have blamed "the source is not answering". Brackets are stripped and an IPv6-only host is now probed for round-trip time |
+| 2.4 | Pluto JSON parsers | No panic on garbled JSON |
+| 2.5 | Buffering screen state machine | 20 000 random events: opacity and sound gain stay in 0..1 and add to 1, the countdown never exceeds 12 s |
+| 2.6 | Health model | Survives NaN, infinity, negative and time-reversed readings |
+| 2.7 | Disk cache | Eight threads writing and reading at once: the file is always whole |
+| 2.8 | Recorder's local server | Junk, truncated, oversized and path-traversal requests are ignored; it keeps serving |

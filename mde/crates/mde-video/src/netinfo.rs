@@ -313,6 +313,8 @@ pub fn host_port(url: &str) -> Option<(String, u16)> {
         Some((h, p)) if p.chars().all(|c| c.is_ascii_digit()) && !p.is_empty() => (h, p.parse().ok()?),
         _ => (authority, if https { 443 } else { 80 }),
     };
+    // An IPv6 literal arrives as "[::1]": the resolver wants it without the brackets.
+    let h = h.trim_start_matches('[').trim_end_matches(']');
     (!h.is_empty()).then(|| (h.to_string(), p))
 }
 
@@ -352,7 +354,9 @@ fn sample_loop(weak: std::sync::Weak<Mutex<Shared>>) {
         };
         drop(arc);
 
-        let addr = (host.as_str(), port).to_socket_addrs().ok().and_then(|mut a| a.find(|a| a.is_ipv4()));
+        let addrs: Vec<SocketAddr> = (host.as_str(), port).to_socket_addrs().map(|a| a.collect()).unwrap_or_default();
+        // Prefer IPv4 (the route lookup needs it); an IPv6-only host is still probed for round-trip time.
+        let addr = addrs.iter().find(|a| a.is_ipv4()).or(addrs.first()).copied();
         let mut s = Snapshot { host: host.clone(), valid: true, ..Default::default() };
         let ip4 = match addr.map(|a| a.ip()) {
             Some(IpAddr::V4(v)) => Some(v),

@@ -1059,6 +1059,29 @@ mod tests {
     }
 
     #[test]
+    fn the_local_server_shrugs_off_garbage_requests() {
+        let o = origin(20);
+        let rec = Recorder::start(&format!("http://127.0.0.1:{}/master.m3u8", o.port), Config::default()).unwrap();
+        let port: u16 = rec.url().rsplit_once(':').unwrap().1.split('/').next().unwrap().parse().unwrap();
+        let junk: [&[u8]; 6] = [b"", b"\x00\xff\xfe", b"GET", b"GET /../../etc/passwd HTTP/1.1\r\n\r\n", b"POST /v.m3u8 HTTP/1.1\r\n\r\n", &[b'A'; 6000]];
+        for j in junk {
+            if let Ok(mut c) = TcpStream::connect(("127.0.0.1", port)) {
+                let _ = c.write_all(j);
+                let _ = c.shutdown(std::net::Shutdown::Write);
+                let mut sink = Vec::new();
+                let _ = c.read_to_end(&mut sink);
+            }
+        }
+        let t0 = Instant::now();
+        while rec.stats().segments < 2 && t0.elapsed() < Duration::from_secs(5) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let (c, v) = get_local(&rec, "/v.m3u8");
+        assert!(c == 200 && String::from_utf8(v).unwrap().starts_with("#EXTM3U"), "still serving after the junk");
+        assert_eq!(get_local(&rec, "/v/../../x.ts").0, 404);
+    }
+
+    #[test]
     fn a_long_outage_leaves_a_marked_gap_not_a_stall() {
         let o = origin(20);
         let rec = Recorder::start(&format!("http://127.0.0.1:{}/master.m3u8", o.port), Config::default()).unwrap();

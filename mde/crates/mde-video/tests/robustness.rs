@@ -1,0 +1,126 @@
+//! Round 2 polish: hostile or garbled input never panics, and state machines stay inside their bounds.
+use nv::{bufscreen, netinfo, pluto, plutocache, timeshift};
+
+/// A tiny deterministic generator so the "fuzz" cases are the same on every run.
+struct Lcg(u64);
+impl Lcg {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        self.0 >> 33
+    }
+    fn text(&mut self, alphabet: &[&str], n: usize) -> String {
+        (0..n).map(|_| alphabet[(self.next() as usize) % alphabet.len()]).collect()
+    }
+}
+
+const HLS_BITS: &[&str] = &["#EXTM3U\n", "#EXTINF:5,\n", "#EXTINF:abc,\n", "#EXT-X-KEY:METHOD=AES-128,URI=\"k\"\n", "#EXT-X-KEY:\n", "#EXT-X-MEDIA-SEQUENCE:99999999999999999999\n", "#EXT-X-MEDIA:TYPE=AUDIO,URI=\"a\"\n", "#EXT-X-STREAM-INF:BANDWIDTH=x\n", "seg.ts\n", "\"", ",", "=", "#EXT-X-DISCONTINUITY\n", "#EXT-X-TARGETDURATION:-4\n", "\u{0}", "é", "\r\n"];
+
+#[test]
+fn hls_parsers_never_panic_on_garbage() {
+    let mut r = Lcg(7);
+    for _ in 0..3000 {
+        let n = (r.next() % 30) as usize;
+        let t = r.text(HLS_BITS, n);
+        let _ = timeshift::parse_master(&t);
+        let _ = timeshift::parse_media(&t);
+        let _ = timeshift::parse_attrs(&t);
+        let _ = timeshift::resolve(&t, &t);
+        let _ = timeshift::resolve("https://h/p?q", &t);
+    }
+}
+
+#[test]
+fn network_parsers_never_panic_on_garbage() {
+    let mut r = Lcg(11);
+    let bits: &[&str] = &["Connected to ", "SSID: ", "signal: ", "-70 dBm", "freq: ", "5745.0", "tx retries:\t", "99", "\n", "\t", "rx bitrate: ", "x", "Iface\t", "00000000", "FFFFFFFF", "0003"];
+    for _ in 0..3000 {
+        let n = (r.next() % 40) as usize;
+        let t = r.text(bits, n);
+        let _ = netinfo::parse_iw_link(&t);
+        let _ = netinfo::parse_station(&t);
+        let _ = netinfo::iface_for_ip(&t, std::net::Ipv4Addr::new(10, 0, 0, 1));
+        let _ = netinfo::host_port(&t);
+    }
+}
+
+#[test]
+fn host_port_handles_odd_urls() {
+    assert_eq!(netinfo::host_port("http://[::1]:8096/x"), Some(("::1".into(), 8096)), "brackets are stripped so the resolver accepts it");
+    assert_eq!(netinfo::host_port("https://[2001:db8::1]/x"), Some(("2001:db8::1".into(), 443)));
+    assert_eq!(netinfo::host_port("http://host:99999999/x"), None, "an impossible port is not a host");
+    assert_eq!(netinfo::host_port("http:///x"), None);
+    assert_eq!(netinfo::host_port("ftp://h/x"), Some(("h".into(), 80)));
+}
+
+#[test]
+fn pluto_parsers_survive_garbled_json() {
+    let mut r = Lcg(3);
+    let bits: &[&str] = &["{", "}", "[", "]", "\"data\"", ":", ",", "\"id\":\"c1\"", "\"name\":\"x\"", "null", "1e999", "\"images\":[{}]", "\"categoryIDs\":5", "\"timelines\":[{\"channelId\":\"c\",\"episodes\":[{}]}]"];
+    for _ in 0..3000 {
+        let n = (r.next() % 25) as usize;
+        let t = r.text(bits, n);
+        let _ = pluto::parse_channels(&t);
+        let _ = pluto::parse_categories(&t);
+        let _ = pluto::parse_timelines(&t);
+        let _ = pluto::parse_boot(&t, 0);
+    }
+}
+
+#[test]
+fn the_buffering_screen_stays_in_bounds_under_any_input_sequence() {
+    let mut r = Lcg(5);
+    let mut b = bufscreen::BufferScreen::default();
+    let mut now = 0u64;
+    for _ in 0..20_000 {
+        now += r.next() % 120;
+        let waiting = r.next() % 3 != 0;
+        let step = [bufscreen::Step::ReachingSource, bufscreen::Step::CapturingBuffer, bufscreen::Step::StartingPlayback, bufscreen::Step::Reconnecting][(r.next() % 4) as usize];
+        match r.next() % 40 {
+            0 => b.cancel(),
+            1 => b.retry(now),
+            _ => b.update(now, waiting, step),
+        }
+        let (o, g) = (b.opacity(), b.audio_gain());
+        assert!((0.0..=1.0).contains(&o) && (0.0..=1.0).contains(&g), "opacity {o} gain {g}");
+        assert!((o + g - 1.0).abs() < 1e-9);
+        if let Some(c) = b.countdown_secs(now) {
+            assert!(c <= 12, "countdown {c}");
+        }
+        let _ = b.take_timeout(now);
+    }
+}
+
+#[test]
+fn health_tolerates_odd_readings() {
+    let mut h = plutocache::Health::new(0);
+    for (i, pos) in [f64::NAN, f64::INFINITY, -5.0, 0.0, 1e12].into_iter().enumerate() {
+        h.sample(pos, true, Some(f64::NAN), Some(-1.0), u64::MAX, i as u64 * 1000);
+        let _ = (h.level(), h.badge(), h.lines(0));
+    }
+    h.sample(1.0, true, None, None, 0, 5); // time going backwards
+    let (t, _) = plutocache::bar_text("x", &h, Some(f64::NAN), &netinfo::Snapshot::default());
+    assert!(!t.is_empty());
+}
+
+#[test]
+fn the_disk_cache_is_safe_against_two_writers() {
+    let dir = std::env::temp_dir().join(format!("nv-robust-{}", std::process::id()));
+    let c = plutocache::DiskCache::at(dir.clone());
+    let hs: Vec<_> = (0..8)
+        .map(|i| {
+            let c = c.clone();
+            std::thread::spawn(move || {
+                for n in 0..40 {
+                    let _ = c.store(plutocache::Kind::Guide, &format!("body-{i}-{n}"), 100 + n);
+                    let _ = c.load(plutocache::Kind::Guide, 200);
+                }
+            })
+        })
+        .collect();
+    for h in hs {
+        h.join().unwrap();
+    }
+    let got = c.load(plutocache::Kind::Guide, 200);
+    assert!(got.is_some_and(|g| g.body.starts_with("body-")), "whatever won, the file is whole");
+    let _ = std::fs::remove_dir_all(dir);
+}
