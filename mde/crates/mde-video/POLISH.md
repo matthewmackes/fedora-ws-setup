@@ -107,3 +107,9 @@ Round 5 (10 passes) complete.
 | 6.10 | Reminders survive restart | Reminders are saved to `~/.local/share/neighbourhood-video/reminders.json` when they change and loaded when the guide opens; a missing or corrupt file is an empty list. Tested |
 
 Round 6 (10 passes) complete.
+
+## Round 7: shared code and the Music leftovers
+
+| Pass | Focus | Result |
+|---|---|---|
+| 7.1 | W880 shared launcher | `leanback::launch` (App, effect keys, `launch`, 2 tests) replaces the private copies in Video and Music; Video refuses to launch itself; the frozen `Effect` enum is untouched (the `launch:<app>` string convention is the contract) |

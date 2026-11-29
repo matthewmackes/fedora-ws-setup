@@ -1,32 +1,15 @@
-//! W880 (Video side): start the sibling app in Lean Back from the shared Home. A second launch of an app that is
-//! already running reaches that instance (both apps forward `--leanback` through their GApplication command line).
+//! W880 (Video side): the Music tile on the shared Home starts Neighbourhood Music in Lean Back. The code is the
+//! toolkit's (`leanback::launch`); Video only refuses to launch itself.
 
-use std::process::{Command, Stdio};
+use leanback::launch::{launch as start, App};
 
-/// `Effect::Custom` key -> (program, args).
-pub fn command_for(effect: &str) -> Option<(&'static str, [&'static str; 1])> {
-    match effect.strip_prefix("launch:")? {
-        "music" => Some(("neighbourhood-music", ["--leanback"])),
-        _ => None,
-    }
-}
-
-/// Start it detached. Returns a message for a toast when it could not be started.
+/// `Effect::Custom` key -> start that app. The error is a sentence for a toast.
 pub fn launch(effect: &str) -> Result<(), String> {
-    let (prog, args) = command_for(effect).ok_or_else(|| "Unknown app".to_string())?;
-    Command::new(prog)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map(|mut child| {
-            // Reap it in the background so it never lingers as a zombie.
-            std::thread::spawn(move || {
-                let _ = child.wait();
-            });
-        })
-        .map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { format!("{prog} is not installed") } else { format!("Could not start {prog}: {e}") })
+    match App::from_effect_key(effect) {
+        Some(App::Video) => Err("Neighbourhood Video is already open".into()),
+        Some(app) => start(app),
+        None => Err("Unknown app".into()),
+    }
 }
 
 #[cfg(test)]
@@ -34,16 +17,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn only_known_apps_launch_and_always_in_lean_back() {
-        assert_eq!(command_for("launch:music"), Some(("neighbourhood-music", ["--leanback"])));
-        assert_eq!(command_for("launch:video"), None, "Video does not launch itself");
-        assert_eq!(command_for("launch:rm -rf"), None);
-        assert_eq!(command_for("tune:1"), None);
-    }
-
-    #[test]
-    fn an_unknown_app_is_an_error_not_a_panic() {
+    fn video_does_not_launch_itself_and_unknown_keys_are_errors() {
+        assert!(launch("launch:video").unwrap_err().contains("already open"));
         assert!(launch("launch:zzz").is_err());
         assert!(launch("").is_err());
+        assert!(launch("tune:1").is_err());
     }
 }

@@ -25,6 +25,7 @@ pub mod guide_model;
 pub mod idle;
 pub mod input;
 pub mod keyboard;
+pub mod launch;
 pub mod meta;
 pub mod metrics;
 pub mod osd;
