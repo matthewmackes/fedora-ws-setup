@@ -564,6 +564,11 @@ pub fn demo_cameras() -> glib::ExitCode {
             win.set_content(Some(&tab.widget));
             win.present();
             tab.ensure_loaded();
+            // `--panel`: open the Scanner panel by itself (for screenshots; a person presses Green / F2).
+            if std::env::args().any(|a| a == "--panel") {
+                let t = tab.clone();
+                glib::timeout_add_local_once(std::time::Duration::from_secs(6), move || t.open_panel());
+            }
             // `--dashboard`: enter Dashboard mode by itself (for screenshots; a person presses Yellow / F3).
             if std::env::args().any(|a| a == "--dashboard") {
                 let t = tab.clone();
@@ -576,8 +581,8 @@ pub fn demo_cameras() -> glib::ExitCode {
         let extras = vec![
             (Extra::Border { port: "090101".into(), name: "Peace Bridge".into(), label: "12 min".into() }, ll(42.9066, -78.9055)),
             (Extra::Border { port: "090102".into(), name: "Rainbow Bridge".into(), label: "6 min".into() }, ll(43.0905, -79.0680)),
-            (Extra::Feed { id: "bcfy:1775".into(), name: "Buffalo Fire Dispatch".into(), police: false }, ll(42.8700, -78.8500)),
-            (Extra::Feed { id: "bcfy:erie-police".into(), name: "Erie County Sheriff".into(), police: true }, ll(42.8300, -78.7300)),
+            (Extra::Feed { id: "bcfy:47977".into(), name: "Buffalo Fire Dept".into(), service: nv::cameras::model::Service::Fire }, ll(42.8700, -78.8500)),
+            (Extra::Feed { id: "bcfy:42583".into(), name: "Buffalo PD Ch 2".into(), service: nv::cameras::model::Service::Police }, ll(42.8300, -78.7300)),
         ];
         let screen = std::rc::Rc::new(std::cell::RefCell::new(nv::cameras::map_screen::MapScreen::new(cams.clone(), 900.0).with_extras(extras)));
         let view = std::rc::Rc::new(cameras::MapView::new(screen.clone()));
@@ -600,7 +605,7 @@ pub fn demo_cameras() -> glib::ExitCode {
                         (Some(c), _) => format!("{}  ·  {}", c.name, nv::cameras::map_screen::miles_label(c.pos().unwrap())),
                         (None, Some(e)) => match &e.extra {
                             nv::cameras::map_screen::Extra::Border { name, label, .. } => format!("{name} border crossing  ·  wait {label}"),
-                            nv::cameras::map_screen::Extra::Feed { name, police, .. } => format!("{name}  ·  {} scanner feed", if *police { "police" } else { "fire" }),
+                            nv::cameras::map_screen::Extra::Feed { name, service, .. } => format!("{name}  ·  {} scanner feed", service_word(*service)),
                         },
                         _ => String::new(),
                     },
@@ -629,4 +634,12 @@ pub fn demo_cameras() -> glib::ExitCode {
         win.present();
     });
     app.run_with_args::<&str>(&[])
+}
+
+fn service_word(s: nv::cameras::model::Service) -> &'static str {
+    match s {
+        nv::cameras::model::Service::Police => "police",
+        nv::cameras::model::Service::Fire => "fire",
+        nv::cameras::model::Service::Combined => "police and fire",
+    }
 }

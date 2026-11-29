@@ -90,6 +90,8 @@ impl Camera {
 pub enum Service {
     Police,
     Fire,
+    /// One feed that carries both (e.g. a combined dispatch): it covers police and fire.
+    Combined,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

@@ -71,8 +71,17 @@ impl ScannerPanel {
     pub fn for_camera(feeds: &[AudioFeed], cam: &Camera, access: Access, playing: Option<String>) -> Self {
         let (police, fire) = for_camera(feeds, cam);
         let mk = |c: &super::feeds::Cover| Row { feed_id: c.feed.id.clone(), name: c.feed.name.clone(), service: c.feed.service, source: c.feed.source, miles: c.miles, clips_only: !is_continuous(c.feed) && c.feed.source == FeedSource::OpenMhz, action: action_for(c.feed, access) };
-        let rows: Vec<Row> = police.iter().chain(fire.iter()).map(mk).collect();
+        // A combined feed covers both services and appears once.
+        let mut seen = std::collections::HashSet::new();
+        let rows: Vec<Row> = police.iter().chain(fire.iter()).filter(|c| seen.insert(c.feed.id.clone())).map(mk).collect();
         Self { cursor: 0, playing, empty_police: police.is_empty(), empty_fire: fire.is_empty(), rows }
+    }
+
+    /// The panel for a point on the map (a border crossing or another feed's pin): the feeds that cover it.
+    pub fn for_point(feeds: &[AudioFeed], at: super::geo::LatLon, access: Access, playing: Option<String>) -> Self {
+        use super::model::{CameraKind, Media, SourceClass};
+        let stand_in = Camera { id: "point".into(), name: "point".into(), kind: CameraKind::City, source: String::new(), class: SourceClass::Official, lat: at.lat, lon: at.lon, state: "NY".into(), county: None, media: Media::Still { url: String::new(), every_secs: 60 } };
+        Self::for_camera(feeds, &stand_in, access, playing)
     }
 
     pub fn rows(&self) -> &[Row] {
@@ -213,6 +222,14 @@ mod tests {
         let mut h = Harness::new(Box::new(ScannerPanel::for_camera(&f, &cam(), Access::default(), None)));
         h.run("Ok");
         assert!(h.effects.iter().any(|e| matches!(e, Effect::Toast(_))));
+    }
+
+    #[test]
+    fn a_combined_feed_is_listed_once() {
+        let f = vec![feed("bcfy:26933", Service::Combined, FeedSource::Broadcastify, 42.89, -78.88, None)];
+        let p = ScannerPanel::for_camera(&f, &cam(), Access::default(), None);
+        assert_eq!(p.rows().len(), 1);
+        assert!(p.empty_notes().is_empty(), "it covers both, so neither is empty");
     }
 
     #[test]

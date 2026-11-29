@@ -1,0 +1,265 @@
+{
+ "_note": "Feed ids from Broadcastify's public Erie County and Buffalo-Niagara Falls listings (read 2026-11-28 by a research pass, not individually opened). Positions are the jurisdiction's centre and coverage radii are estimates. Broadcastify is linked out only (its own player); no stream is fetched.",
+ "feeds": [
+  {
+   "id": "bcfy:41622",
+   "name": "Amherst and Tonawanda Police and Fire",
+   "service": "Combined",
+   "source": "Broadcastify",
+   "lat": 42.995,
+   "lon": -78.84,
+   "coverage_miles": 7.0,
+   "stream_url": null
+  },
+  {
+   "id": "bcfy:1775",
+   "name": "Amherst Fire Control",
+   "service": "Fire",
+   "source": "Broadcastify",
+   "lat": 42.978,
+   "lon": -78.8,
+   "coverage_miles": 6.0,
+   "stream_url": null
+  },
+  {
+   "id": "bcfy:40857",
+   "name": "Amherst Police Dispatch",
+   "service": "Police",
+   "source": "Broadcastify",
+   "lat": 42.978,
+   "lon": -78.8,
+   "coverage_miles": 6.0,
+   "stream_url": null
+  },
+  {
+   "id": "bcfy:47977",
+   "name": "Buffalo Fire Dept",
+   "service": "Fire",
+   "source": "Broadcastify",
+   "lat": 42.8864,
+   "lon": -78.8784,
+   "coverage_miles": 8.0,
+   "stream_url": null
+  },
+  {
+   "id": "bcfy:42583",
+   "name": "Buffalo PD Ch 2 Districts B/D",
+   "service": "Police",
+   "source": "Broadcastify",
+   "lat": 42.8864,
+   "lon": -78.8784,
+   "coverage_miles": 8.0,
+   "stream_url": null
+  },
+  {
+   "id": "bcfy:42586",
+   "name": "Buffalo PD Ch 3 Districts C/E",
+   "service": "Police",
+   "source": "Broadcastify",
+   "lat": 42.8864,
+   "lon": -78.8784,
+   "coverage_miles": 8.0,
+   "stream_url": null
+  },
+  {
+   "id": "bcfy:42579",
+   "name": "Buffalo PD Ch 4 District A",
+   "service": "Police",
+   "source": "Broadcastify",
+   "lat": 42.8864,
+   "lon": -78.8784,
+   "coverage_miles": 8.0,
+   "stream_url": null
+  },
+  {
+   "id": "bcfy:26933",
+   "name": "Buffalo Police, Fire and EMS",
+   "service": "Combined",
+   "source": "Broadcastify",
+   "lat": 42.8864,
+   "lon": -78.8784,
+   "coverage_miles": 8.0,
+   "stream_url": null
+  },
+  {
+   "id": "bcfy:11237",
+   "name": "Cheektowaga Depew Lackawanna Fire",
+   "service": "Fire",
+   "source": "Broadcastify",
+   "lat": 42.88,
+   "lon": -78.76,
+   "coverage_miles": 7.0,
+   "stream_url": null
+  },
+  {
+   "id": "bcfy:40479",
+   "name": "Cheektowaga Police & Fire Dispatch",
+   "service": "Combined",
+   "source": "Broadcastify",
+   "lat": 42.903,
+   "lon": -78.755,
+   "coverage_miles": 6.0,
+   "stream_url": null
+  },
+  {
+   "id": "bcfy:44269",
+   "name": "Cheektowaga Police Ch 1",
+   "service": "Police",
+   "source": "Broadcastify",
+   "lat": 42.903,
+   "lon": -78.755,
+   "coverage_miles": 6.0,
+   "stream_url": null
+  },
+  {
+   "id": "bcfy:35224",
+   "name": "East Aurora Fire Control",
+   "service": "Fire",
+   "source": "Broadcastify",
+   "lat": 42.768,
+   "lon": -78.617,
+   "coverage_miles": 6.0,
+   "stream_url": null
+  },
+  {
+   "id": "bcfy:40013",
+   "name": "Grand Island Fire Company",
+   "service": "Fire",
+   "source": "Broadcastify",
+   "lat": 43.02,
+   "lon": -78.962,
+   "coverage_miles": 6.0,
+   "stream_url": null
+  },
+  {
+   "id": "bcfy:25996",
+   "name": "Hamburg Fire Control",
+   "service": "Fire",
+   "source": "Broadcastify",
+   "lat": 42.716,
+   "lon": -78.83,
+   "coverage_miles": 7.0,
+   "stream_url": null
+  },
+  {
+   "id": "bcfy:44631",
+   "name": "Lancaster / Depew Fire",
+   "service": "Fire",
+   "source": "Broadcastify",
+   "lat": 42.9,
+   "lon": -78.68,
+   "coverage_miles": 8.0,
+   "stream_url": null
+  },
+  {
+   "id": "bcfy:32693",
+   "name": "New York State Thruway Authority - Buffalo Division",
+   "service": "Combined",
+   "source": "Broadcastify",
+   "lat": 42.95,
+   "lon": -78.85,
+   "coverage_miles": 30.0,
+   "stream_url": null
+  },
+  {
+   "id": "bcfy:44743",
+   "name": "Southern Erie County Fire Dispatch",
+   "service": "Fire",
+   "source": "Broadcastify",
+   "lat": 42.76,
+   "lon": -78.74,
+   "coverage_miles": 18.0,
+   "stream_url": null
+  },
+  {
+   "id": "bcfy:45529",
+   "name": "Tonawanda City Fire",
+   "service": "Fire",
+   "source": "Broadcastify",
+   "lat": 43.02,
+   "lon": -78.88,
+   "coverage_miles": 4.0,
+   "stream_url": null
+  },
+  {
+   "id": "bcfy:47630",
+   "name": "Town of Evans Police and Fire",
+   "service": "Combined",
+   "source": "Broadcastify",
+   "lat": 42.64,
+   "lon": -79.03,
+   "coverage_miles": 8.0,
+   "stream_url": null
+  },
+  {
+   "id": "bcfy:39637",
+   "name": "West Seneca Fire Dispatch",
+   "service": "Fire",
+   "source": "Broadcastify",
+   "lat": 42.85,
+   "lon": -78.753,
+   "coverage_miles": 6.0,
+   "stream_url": null
+  },
+  {
+   "id": "bcfy:42546",
+   "name": "West Seneca Police CH 1",
+   "service": "Police",
+   "source": "Broadcastify",
+   "lat": 42.85,
+   "lon": -78.753,
+   "coverage_miles": 6.0,
+   "stream_url": null
+  },
+  {
+   "id": "bcfy:39320",
+   "name": "Niagara County Fire & EMS",
+   "service": "Fire",
+   "source": "Broadcastify",
+   "lat": 43.17,
+   "lon": -78.69,
+   "coverage_miles": 25.0,
+   "stream_url": null
+  },
+  {
+   "id": "bcfy:13383",
+   "name": "Niagara County Fire Dispatch - Analog",
+   "service": "Fire",
+   "source": "Broadcastify",
+   "lat": 43.17,
+   "lon": -78.69,
+   "coverage_miles": 25.0,
+   "stream_url": null
+  },
+  {
+   "id": "bcfy:47862",
+   "name": "Niagara County Public Safety (Fire/EMS and Law Enforcement)",
+   "service": "Combined",
+   "source": "Broadcastify",
+   "lat": 43.17,
+   "lon": -78.69,
+   "coverage_miles": 25.0,
+   "stream_url": null
+  },
+  {
+   "id": "bcfy:37257",
+   "name": "Niagara County Public Safety (county, Lockport, N. Tonawanda, Niagara Falls)",
+   "service": "Combined",
+   "source": "Broadcastify",
+   "lat": 43.1,
+   "lon": -78.8,
+   "coverage_miles": 25.0,
+   "stream_url": null
+  },
+  {
+   "id": "bcfy:39688",
+   "name": "Niagara Falls Fire Department",
+   "service": "Fire",
+   "source": "Broadcastify",
+   "lat": 43.0962,
+   "lon": -79.0377,
+   "coverage_miles": 7.0,
+   "stream_url": null
+  }
+ ]
+}

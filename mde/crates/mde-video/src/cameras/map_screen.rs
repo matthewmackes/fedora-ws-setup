@@ -56,12 +56,13 @@ pub fn cluster(cams: &[Camera], size: f64) -> Vec<Node> {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Extra {
     Border { port: String, name: String, label: String },
-    Feed { id: String, name: String, police: bool },
+    Feed { id: String, name: String, service: super::model::Service },
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExtraPin {
     pub extra: Extra,
+    pub pos: LatLon,
     pub x: f64,
     pub y: f64,
 }
@@ -102,7 +103,7 @@ impl MapScreen {
             let Some((x, y)) = pin(ll, self.size) else { continue };
             let id = EXTRA_BASE + self.extras.len() as u32;
             self.graph.add(id, Rect::new(x as i32 - HIT / 2, y as i32 - HIT / 2, HIT, HIT));
-            self.extras.push(ExtraPin { extra, x, y });
+            self.extras.push(ExtraPin { extra, pos: ll, x, y });
         }
         self
     }
@@ -122,6 +123,11 @@ impl MapScreen {
 
     pub fn extras(&self) -> &[ExtraPin] {
         &self.extras
+    }
+
+    /// Where the focus is on the map: the focused camera, or the focused border/feed pin.
+    pub fn focused_point(&self) -> Option<LatLon> {
+        self.focused_camera().and_then(|c| c.pos()).or_else(|| self.focused_extra().map(|e| e.pos))
     }
 
     /// The extra pin that has focus, if any.
@@ -366,8 +372,8 @@ mod tests {
     fn extras() -> Vec<(Extra, LatLon)> {
         vec![
             (Extra::Border { port: "090101".into(), name: "Peace Bridge".into(), label: "12 min".into() }, LatLon::new(42.9066, -78.9055).unwrap()),
-            (Extra::Feed { id: "bcfy:1775".into(), name: "Buffalo Fire".into(), police: false }, LatLon::new(42.80, -78.70).unwrap()),
-            (Extra::Feed { id: "far".into(), name: "Out of range".into(), police: true }, LatLon::new(45.0, -78.0).unwrap()),
+            (Extra::Feed { id: "bcfy:1775".into(), name: "Buffalo Fire".into(), service: super::model::Service::Fire }, LatLon::new(42.80, -78.70).unwrap()),
+            (Extra::Feed { id: "far".into(), name: "Out of range".into(), service: super::model::Service::Police }, LatLon::new(45.0, -78.0).unwrap()),
         ]
     }
 
@@ -393,6 +399,15 @@ mod tests {
         }
         assert!(found, "an extra pin can be reached by the D-pad");
         assert!(h.effects.iter().any(|e| matches!(e, Effect::Custom(c) if c.starts_with("border:") || c.starts_with("feed:"))), "{:?}", h.effects);
+    }
+
+    #[test]
+    fn the_focused_point_is_the_camera_or_the_pin() {
+        let mut s = screen().with_extras(extras());
+        assert!(s.focused_point().is_some(), "starts on the downtown cameras");
+        s.graph.set_focus(EXTRA_BASE);
+        let p = s.focused_point().unwrap();
+        assert!((p.lat - 42.9066).abs() < 1e-9, "the Peace Bridge pin's position");
     }
 
     #[test]

@@ -52,6 +52,8 @@ window.lb-window, .lb-root {{ background: {BG}; color: {TEXT}; font-family: {FON
 .lb-key-cap.lb-focused {{ background: alpha({ACCENT}, 0.5); outline: {ring}px solid {ACCENT}; }}
 .lb-suggestion {{ padding: 0 {gap}px; }}
 .lb-tech, .lb-tech * {{ font-family: {TECH}; font-feature-settings: "tnum" 1, "zero" 1; letter-spacing: 0.01em; }}
+.lb-scanner-panel {{ background: alpha(black, 0.88); color: {TEXT}; padding: {pad2}px {gap}px; border-radius: {rad}px; font-size: {small}px; }}
+.lb-alert-banner {{ background: #c4121a; color: white; padding: {pad}px {gap2}px; border-radius: {rad}px; font-size: {title2}px; font-weight: 700; }}
 .lb-badge {{ background: alpha(white, 0.16); border-radius: {rad_s}px; padding: 0 {pad}px; font-size: {small}px; }}
 .lb-badge-live {{ background: {ACCENT}; color: white; font-weight: 700; }}
 /* --- guide block (W850-W856): Timeline, Shelf, focus panel, mini guide --- */
@@ -77,6 +79,8 @@ window.lb-window, .lb-root {{ background: {BG}; color: {TEXT}; font-family: {FON
 "#,
         TECH = TECH_FONT_FAMILY,
         title = m.title_px,
+        title2 = (m.title_px * 0.5).round() as i32,
+        pad2 = (14.0 * m.scale).round() as i32,
         small = m.small_px,
         mx = m.margin_x,
         my = m.margin_y,

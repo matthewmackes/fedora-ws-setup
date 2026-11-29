@@ -40,6 +40,7 @@ pub struct MapView {
     screen: Rc<RefCell<MapScreen>>,
     weather: gtk::Label,
     banner: gtk::Label,
+    panel: gtk::Label,
 }
 
 /// The square the map is drawn in, centred in the widget: (left, top, side).
@@ -252,8 +253,12 @@ impl MapView {
                             cr.set_source_rgb(1.0, 1.0, 1.0);
                             let _ = cr.fill();
                         }
-                        Extra::Feed { police, .. } => {
-                            if *police { cr.set_source_rgb(0.35, 0.60, 0.98) } else { cr.set_source_rgb(0.93, 0.33, 0.30) }
+                        Extra::Feed { service, .. } => {
+                            match service {
+                                nv::cameras::model::Service::Police => cr.set_source_rgb(0.35, 0.60, 0.98),
+                                nv::cameras::model::Service::Fire => cr.set_source_rgb(0.93, 0.33, 0.30),
+                                nv::cameras::model::Service::Combined => cr.set_source_rgb(0.72, 0.50, 0.95),
+                            }
                             cr.move_to(x, y - r);
                             cr.line_to(x + r, y + r * 0.8);
                             cr.line_to(x - r, y + r * 0.8);
@@ -294,6 +299,19 @@ impl MapView {
         banner.set_visible(false);
         banner.set_css_classes(&["lb-title", "lb-tech", "lb-alert-banner"]);
         root.add_overlay(&banner);
+        // The Scanner panel (Green): a list over the right side of the map.
+        let panel = gtk::Label::new(None);
+        panel.add_css_class("lb-tech");
+        panel.set_halign(gtk::Align::End);
+        panel.set_valign(gtk::Align::Center);
+        panel.set_margin_end(16);
+        panel.set_xalign(0.0);
+        panel.set_wrap(true);
+        panel.set_max_width_chars(46);
+        panel.set_css_classes(&["lb-tech", "lb-scanner-panel"]);
+        panel.set_can_target(false);
+        panel.set_visible(false);
+        root.add_overlay(&panel);
         // Title with the Font-GIS earth icon, bottom-left, with the icon credit (CC BY 4.0).
         let title = gtk::Label::new(None);
         title.set_use_markup(true);
@@ -319,7 +337,7 @@ impl MapView {
         root.add_css_class("lb-root");
         // The technical face for the whole Cameras interface (user request).
         root.add_css_class("lb-tech");
-        Self { root, radar, fixed, base, air, planes, pins, screen, weather, banner }
+        Self { root, radar, fixed, base, air, planes, pins, screen, weather, banner, panel }
     }
 
     pub fn widget(&self) -> &gtk::Overlay {
@@ -335,6 +353,17 @@ impl MapView {
     pub fn set_planes(&self, list: Vec<(Aircraft, LatLon)>) {
         *self.planes.borrow_mut() = list;
         self.air.queue_draw();
+    }
+
+    /// Show the Scanner panel text (markup), or hide it.
+    pub fn set_panel(&self, markup: Option<&str>) {
+        match markup {
+            Some(m) => {
+                self.panel.set_markup(m);
+                self.panel.set_visible(true);
+            }
+            None => self.panel.set_visible(false),
+        }
     }
 
     /// Show or clear the red alert banner.
@@ -493,12 +522,18 @@ pub struct CamerasTab {
     notice: gtk::Label,
     dash: RefCell<Option<nv::cameras::dashboard::Dashboard>>,
     alerts: Rc<RefCell<Vec<nv::cameras::weather::Alert>>>,
+    feeds: Vec<nv::cameras::model::AudioFeed>,
+    panel: RefCell<Option<nv::cameras::scanner::ScannerPanel>>,
+    /// The feed the user started (it keeps playing across cameras, Q20).
+    playing: RefCell<Option<String>>,
 }
 
 pub fn build_tab() -> Rc<CamerasTab> {
     use nv::cameras::border::CROSSINGS;
     use nv::cameras::geo::LatLon;
-    let extras: Vec<(Extra, LatLon)> = CROSSINGS.iter().filter_map(|(port, name, lat, lon)| LatLon::new(*lat, *lon).map(|ll| (Extra::Border { port: port.to_string(), name: name.to_string(), label: "—".into() }, ll))).collect();
+    let feeds = nv::cameras::feeds::catalogue();
+    let mut extras: Vec<(Extra, LatLon)> = CROSSINGS.iter().filter_map(|(port, name, lat, lon)| LatLon::new(*lat, *lon).map(|ll| (Extra::Border { port: port.to_string(), name: name.to_string(), label: "—".into() }, ll))).collect();
+    extras.extend(feeds.iter().filter_map(|f| f.pos().map(|ll| (Extra::Feed { id: f.id.clone(), name: f.name.clone(), service: f.service }, ll))));
     let screen = Rc::new(RefCell::new(MapScreen::new(vec![], 900.0).with_extras(extras)));
     let view = Rc::new(MapView::new(screen.clone()));
     let notice = gtk::Label::new(Some("No camera sources are connected yet. Radar, aircraft, weather and border waits are live. Add your 511NY key in Settings to see traffic cameras."));
@@ -521,7 +556,7 @@ pub fn build_tab() -> Rc<CamerasTab> {
     col.append(&notice);
     // Keys: the same actions as Lean Back; the map takes focus when the tab opens.
     view.widget().set_focusable(true);
-    let tab = Rc::new(CamerasTab { widget: col.upcast(), started: std::cell::Cell::new(false), view: view.clone(), screen, caption, chyron, notice, dash: RefCell::new(None), alerts: Rc::default() });
+    let tab = Rc::new(CamerasTab { widget: col.upcast(), started: std::cell::Cell::new(false), view: view.clone(), screen, caption, chyron, notice, dash: RefCell::new(None), alerts: Rc::default(), feeds, panel: RefCell::new(None), playing: RefCell::new(None) });
     let keys = gtk::EventControllerKey::new();
     {
         let tab = Rc::downgrade(&tab);
@@ -540,7 +575,7 @@ fn refresh_caption(screen: &Rc<RefCell<MapScreen>>, caption: &gtk::Label) {
         (Some(c), _) => format!("{}  ·  {}", c.name, nv::cameras::map_screen::miles_label(c.pos().unwrap())),
         (None, Some(e)) => match &e.extra {
             Extra::Border { name, label, .. } => format!("{name} border crossing  ·  wait {label}"),
-            Extra::Feed { name, police, .. } => format!("{name}  ·  {} scanner feed", if *police { "police" } else { "fire" }),
+            Extra::Feed { name, service, .. } => format!("{name}  ·  {} scanner feed", match service { nv::cameras::model::Service::Police => "police", nv::cameras::model::Service::Fire => "fire", nv::cameras::model::Service::Combined => "police and fire" }),
         },
         _ => String::new(),
     };
@@ -560,12 +595,17 @@ impl CamerasTab {
             return gtk::glib::Propagation::Stop;
         }
         let Some(a) = leanback::view::key_to_action(key, false, true) else { return gtk::glib::Propagation::Proceed };
+        // The Scanner panel takes the keys while it is open; Back and Green close it.
+        if self.panel.borrow().is_some() {
+            self.panel_key(a);
+            return gtk::glib::Propagation::Stop;
+        }
         let effects = self.screen.borrow_mut().handle(a, 0);
         for e in effects {
             if let leanback::screen::Effect::Custom(c) = e {
                 match c.as_str() {
                     "dashboard" => self.enter_dashboard(),
-                    "scanner" => self.caption.set_text("Scanner: select a camera first. Feeds follow the camera's area."),
+                    "scanner" => self.open_panel(),
                     "weather" => self.caption.set_text("Weather layers (radar, conditions, alerts) are on."),
                     _ => {}
                 }
@@ -605,6 +645,69 @@ impl CamerasTab {
             t.view.set_banner(d.banner(now));
             gtk::glib::ControlFlow::Continue
         });
+    }
+
+    /// Green: the police and fire feeds that cover the focused spot (a camera or a pin), nearest first.
+    pub(crate) fn open_panel(&self) {
+        let Some(at) = self.screen.borrow().focused_point() else {
+            self.caption.set_text("Move to a pin first: scanner feeds follow its area.");
+            return;
+        };
+        let panel = nv::cameras::scanner::ScannerPanel::for_point(&self.feeds, at, nv::cameras::scanner::Access::default(), self.playing.borrow().clone());
+        *self.panel.borrow_mut() = Some(panel);
+        self.render_panel();
+    }
+
+    fn render_panel(&self) {
+        let guard = self.panel.borrow();
+        let Some(p) = guard.as_ref() else {
+            self.view.set_panel(None);
+            return;
+        };
+        let esc = |t: &str| t.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+        let mut m = String::from("<b>SCANNER</b>  <small>OK opens Broadcastify · Back closes</small>\n");
+        if p.rows().is_empty() {
+            m.push_str("\n");
+        }
+        for (i, r) in p.rows().iter().enumerate() {
+            let svc = match r.service { nv::cameras::model::Service::Police => "police", nv::cameras::model::Service::Fire => "fire", nv::cameras::model::Service::Combined => "police+fire" };
+            let clip = if r.clips_only { " · recent calls" } else { "" };
+            let mark = if i == p.cursor() { "▶ " } else { "   " };
+            let line = format!("{mark}{}  <small>({svc}{clip}, {:.0} mi)</small>", esc(&r.name), r.miles);
+            m.push_str(&if i == p.cursor() { format!("<b>{line}</b>\n") } else { format!("{line}\n") });
+        }
+        for note in p.empty_notes() {
+            m.push_str(&format!("\n<i>{note}</i>"));
+        }
+        self.view.set_panel(Some(&m));
+    }
+
+    fn panel_key(self: &Rc<Self>, a: leanback::Action) {
+        use leanback::screen::{Effect, Screen};
+        if matches!(a, leanback::Action::Back | leanback::Action::Green) {
+            *self.panel.borrow_mut() = None;
+            self.render_panel();
+            return;
+        }
+        let effects = self.panel.borrow_mut().as_mut().map(|p| p.handle(a, 0)).unwrap_or_default();
+        for e in effects {
+            match e {
+                Effect::Custom(c) => {
+                    if let Some(url) = c.strip_prefix("scanner:open:") {
+                        // Only Broadcastify's own listen pages are ever opened.
+                        let ok = url.strip_prefix("https://www.broadcastify.com/listen/feed/").is_some_and(|id| !id.is_empty() && id.chars().all(|ch| ch.is_ascii_digit()));
+                        if ok {
+                            let _ = gtk::gio::AppInfo::launch_default_for_uri(url, None::<&gtk::gio::AppLaunchContext>);
+                        }
+                    } else if c == "scanner:stop" {
+                        *self.playing.borrow_mut() = None;
+                    }
+                }
+                Effect::Toast(t) => self.caption.set_text(&t),
+                _ => {}
+            }
+        }
+        self.render_panel();
     }
 
     fn leave_dashboard(&self) {

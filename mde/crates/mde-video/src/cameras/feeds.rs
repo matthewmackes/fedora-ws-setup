@@ -16,7 +16,7 @@ pub struct Cover<'a> {
 pub fn covering<'a>(feeds: &'a [AudioFeed], at: LatLon, service: Service) -> Vec<Cover<'a>> {
     let mut v: Vec<Cover<'a>> = feeds
         .iter()
-        .filter(|f| f.service == service)
+        .filter(|f| f.service == service || f.service == Service::Combined)
         .filter_map(|f| {
             let d = miles_between(f.pos()?, at);
             (d <= f.coverage_miles).then_some(Cover { feed: f, miles: d })
@@ -40,6 +40,19 @@ pub fn for_camera<'a>(feeds: &'a [AudioFeed], cam: &Camera) -> (Vec<Cover<'a>>, 
         Some(p) => (covering(feeds, p, Service::Police), covering(feeds, p, Service::Fire)),
         None => (vec![], vec![]),
     }
+}
+
+const CATALOGUE: &str = include_str!("../../data/cameras/feeds.json");
+
+/// The bundled catalogue of scanner feeds (Broadcastify, linked out only). Entries with a bad
+/// position or a non-numeric id are dropped at load time.
+pub fn catalogue() -> Vec<AudioFeed> {
+    #[derive(serde::Deserialize)]
+    struct File {
+        feeds: Vec<AudioFeed>,
+    }
+    let f: File = serde_json::from_str(CATALOGUE).expect("bundled feeds.json is valid");
+    f.feeds.into_iter().filter(|a| a.pos().is_some() && a.id.strip_prefix("bcfy:").is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))).collect()
 }
 
 /// A feed that is only clips (OpenMHz) has no continuous stream: the UI says "recent calls".
@@ -68,6 +81,29 @@ mod tests {
             feed("buffalo-fire", Service::Fire, FeedSource::Broadcastify, 42.8864, -78.8784, 8.0),
             feed("lockport-fire", Service::Fire, FeedSource::Broadcastify, 43.1706, -78.6903, 6.0),
         ]
+    }
+
+    #[test]
+    fn a_combined_feed_covers_both_police_and_fire() {
+        let f = vec![feed("both", Service::Combined, FeedSource::Broadcastify, 42.89, -78.88, 5.0)];
+        let (police, fire) = for_camera(&f, &cam(42.89, -78.88));
+        assert_eq!((police.len(), fire.len()), (1, 1));
+    }
+
+    #[test]
+    fn the_bundled_catalogue_is_valid_and_covers_downtown_buffalo() {
+        let c = catalogue();
+        assert!(c.len() >= 20, "{}", c.len());
+        let mut ids: Vec<&str> = c.iter().map(|f| f.id.as_str()).collect();
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), c.len(), "no duplicate feed ids");
+        assert!(c.iter().all(|f| f.source == FeedSource::Broadcastify && f.stream_url.is_none()), "link-out only: no stream URLs are bundled");
+        assert!(c.iter().all(|f| f.coverage_miles > 0.0 && f.coverage_miles <= 30.0));
+        let downtown = cam(42.8864, -78.8784);
+        let (police, fire) = for_camera(&c, &downtown);
+        assert!(police.iter().any(|p| p.feed.name.contains("Buffalo")), "a Buffalo police feed covers downtown");
+        assert!(fire.iter().any(|p| p.feed.name.contains("Buffalo")), "and a Buffalo fire feed");
     }
 
     #[test]
