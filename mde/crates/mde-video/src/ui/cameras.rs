@@ -1388,6 +1388,12 @@ impl CamerasTab {
         }));
         self.update_hints();
         self.view.sync_geometry();
+        // The Home pin, from the private config (looked up once through the Census geocoder, with consent).
+        if let Some(h) = nv::cameras::config::default_path().map(|p| nv::cameras::config::CameraConfig::load(&p)).and_then(|c| c.home) {
+            if let Some(ll) = nv::cameras::geo::LatLon::new(h.lat, h.lon) {
+                self.set_home(Some((h.label, ll)));
+            }
+        }
         // Lake, airport, river, earthquake readings every 10 minutes (the sun and moon are computed on the spot).
         {
             let (tx, rx) = std::sync::mpsc::channel::<nv::cameras::layers::Panel>();

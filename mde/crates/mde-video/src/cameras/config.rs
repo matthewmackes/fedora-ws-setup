@@ -10,6 +10,16 @@ pub struct CameraConfig {
     pub ny511_key: Option<String>,
     pub broadcastify_user: Option<String>,
     pub broadcastify_password: Option<String>,
+    /// The user's own place for the Home pin: label, latitude, longitude. Private, never sent anywhere.
+    #[serde(default)]
+    pub home: Option<HomePlace>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct HomePlace {
+    pub label: String,
+    pub lat: f64,
+    pub lon: f64,
 }
 
 pub fn default_path() -> Option<PathBuf> {
