@@ -81,9 +81,16 @@ def main():
     for dy in range(-3, 4):
         for dx in range(-3, 4):
             grown |= np.roll(np.roll(flat, dy, 0), dx, 1)
+    # Smooth the elevations a little before shading: the source has pixel-scale speckle that reads as
+    # grain at the closest zoom. A Gaussian of about 1.4 px keeps ridges and the escarpment.
+    k = np.exp(-0.5 * (np.arange(-4, 5) / 1.4) ** 2)
+    k /= k.sum()
+    es = e
+    for axis in (0, 1):
+        es = np.apply_along_axis(lambda v: np.convolve(np.pad(v, 4, mode="edge"), k, mode="valid"), axis, es)
     # Hillshade (Horn's method via numpy gradients). Grid spacing in metres.
     cell = 2 * HALF / SIZE * 1609.344
-    dzdy, dzdx = np.gradient(e * EXAGGERATION, cell)  # dzdy: rows run south
+    dzdy, dzdx = np.gradient(es * EXAGGERATION, cell)  # dzdy: rows run south
     slope = np.arctan(np.hypot(dzdx, dzdy))
     aspect = np.arctan2(dzdy, -dzdx)  # downslope direction, radians from east, counter-clockwise (rows run south)
     zen = math.radians(90.0 - LIGHT_ALT)

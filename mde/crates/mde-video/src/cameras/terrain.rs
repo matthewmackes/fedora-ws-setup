@@ -11,6 +11,7 @@ use std::sync::OnceLock;
 const COUNTIES_JSON: &str = include_str!("../../data/cameras/counties.json");
 const MARINE_JSON: &str = include_str!("../../data/cameras/marine_zones.json");
 const BORDER_JSON: &str = include_str!("../../data/cameras/border.json");
+const LAKES_JSON: &str = include_str!("../../data/cameras/lakes.json");
 /// The shading image: greyscale + alpha PNG, flat ground transparent.
 pub const HILLSHADE_PNG: &[u8] = include_bytes!("../../data/cameras/hillshade.png");
 /// The image covers this many miles either side of Buffalo, in the scope's own projection.
@@ -35,6 +36,35 @@ struct Marine {
     zones: Vec<Zone>,
 }
 
+/// A lake outline: the first ring is the shore, any others are islands (fill even-odd).
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct Lake {
+    pub name: String,
+    pub rings: Vec<Vec<[f64; 2]>>,
+}
+
+/// A river centreline (draw it as a wide stroke: see [`River::width_miles`]).
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct River {
+    pub name: String,
+    pub line: Vec<[f64; 2]>,
+}
+
+impl River {
+    /// How wide to draw the Niagara River at a latitude: the upper river above the Falls is about half a
+    /// mile across; below them it runs in a gorge about a sixth of that.
+    pub fn width_miles(lat: f64) -> f64 {
+        if lat > 43.085 { 0.15 } else { 0.5 }
+    }
+}
+
+#[derive(Deserialize)]
+struct Lakes {
+    lakes: Vec<Lake>,
+    #[serde(default)]
+    rivers: Vec<River>,
+}
+
 #[derive(Debug, Clone, Deserialize, PartialEq)]
 pub struct Border {
     pub us: Vec<Vec<[f64; 2]>>,
@@ -46,15 +76,24 @@ pub struct Terrain {
     pub counties: Vec<Zone>,
     pub marine: Vec<Zone>,
     pub border: Border,
+    /// Lake Erie and Lake Ontario to about 20 m (OpenStreetMap).
+    pub lakes: Vec<Lake>,
+    /// The Niagara River centreline pieces (OpenStreetMap).
+    pub rivers: Vec<River>,
 }
 
 /// The bundled data, parsed once.
 pub fn get() -> &'static Terrain {
     static T: OnceLock<Terrain> = OnceLock::new();
-    T.get_or_init(|| Terrain {
+    T.get_or_init(|| {
+        let lakes = serde_json::from_str::<Lakes>(LAKES_JSON).expect("lakes.json");
+        Terrain {
         counties: serde_json::from_str::<Counties>(COUNTIES_JSON).expect("counties.json").counties,
         marine: serde_json::from_str::<Marine>(MARINE_JSON).expect("marine_zones.json").zones,
         border: serde_json::from_str(BORDER_JSON).expect("border.json"),
+        lakes: lakes.lakes,
+        rivers: lakes.rivers,
+        }
     })
 }
 
@@ -67,7 +106,20 @@ impl Terrain {
     /// Is the point on US land (inside the US polygon)? Water inside the polygon counts; the lakes
     /// are drawn over it. Used to keep land fill and terrain off the Canadian side.
     pub fn is_us(&self, p: LatLon) -> bool {
-        self.border.us.iter().any(|r| ring_contains(r, p))
+        // The county outlines follow the shore and the Niagara River closely; the Natural Earth
+        // polygons only have to cover the rest.
+        self.counties.iter().any(|c| c.rings.iter().any(|r| ring_contains(r, p))) || self.border.us.iter().any(|r| ring_contains(r, p)) && !self.is_canada_strict(p)
+    }
+
+    /// Inside the Canadian polygon and in no US county.
+    fn is_canada_strict(&self, p: LatLon) -> bool {
+        self.border.canada.iter().any(|r| ring_contains(r, p)) && !self.counties.iter().any(|c| c.rings.iter().any(|r| ring_contains(r, p)))
+    }
+
+    /// Is the point on open water of Lake Erie or Lake Ontario? Even-odd over the shore and island rings,
+    /// so an island is land.
+    pub fn is_lake(&self, p: LatLon) -> bool {
+        self.lakes.iter().any(|l| l.rings.iter().filter(|r| ring_contains(r, p)).count() % 2 == 1)
     }
 
     pub fn is_canada(&self, p: LatLon) -> bool {
@@ -138,15 +190,45 @@ mod tests {
     }
 
     #[test]
+    fn the_lake_outlines_are_detailed_and_tell_water_from_land() {
+        let t = get();
+        assert_eq!(t.lakes.len(), 2);
+        let points: usize = t.lakes.iter().map(|l| l.rings[0].len()).sum();
+        assert!(points > 4000, "{points} shore points: the old outlines had a few hundred");
+        assert!(t.is_lake(p(42.50, -79.40)), "open Lake Erie");
+        assert!(t.is_lake(p(43.60, -78.50)), "open Lake Ontario");
+        assert!(t.is_lake(p(42.83, -78.95)), "just off Buffalo's shore");
+        assert!(!t.is_lake(BUFFALO), "Niagara Square is land");
+        assert!(!t.is_lake(p(43.0962, -79.0377)), "Niagara Falls is land");
+        assert!(!t.is_lake(p(42.4795, -79.3339)), "downtown Dunkirk is land");
+        assert!(t.is_lake(p(42.5200, -79.4500)), "and the water off Dunkirk is lake");
+        // Grand Island's neighbour, the Ontario peninsula, is land.
+        assert!(!t.is_lake(p(43.0, -79.2)), "Ontario peninsula inland");
+    }
+
+    #[test]
+    fn the_niagara_river_is_bundled_and_narrows_into_the_gorge_below_the_falls() {
+        let t = get();
+        assert!(!t.rivers.is_empty());
+        assert!(t.rivers.iter().all(|r| r.name == "Niagara River" && r.line.len() >= 2));
+        // The river runs from Buffalo's end of it to Lake Ontario: pieces reach both latitudes.
+        let lats: Vec<f64> = t.rivers.iter().flat_map(|r| r.line.iter().map(|p| p[1])).collect();
+        assert!(lats.iter().any(|l| *l < 42.95), "the Buffalo end");
+        assert!(lats.iter().any(|l| *l > 43.24), "the Lake Ontario end");
+        assert_eq!(River::width_miles(42.95), 0.5, "wide above the Falls");
+        assert_eq!(River::width_miles(43.2), 0.15, "a gorge below them");
+    }
+
+    #[test]
     fn every_bundled_point_is_inside_the_clip_box_and_finite() {
         let t = get();
-        let all = t.counties.iter().chain(t.marine.iter()).flat_map(|z| z.rings.iter()).chain(t.border.us.iter()).chain(t.border.canada.iter());
+        let all = t.counties.iter().chain(t.marine.iter()).flat_map(|z| z.rings.iter()).chain(t.border.us.iter()).chain(t.border.canada.iter()).chain(t.lakes.iter().flat_map(|l| l.rings.iter()));
         for ring in all {
             assert!(ring.len() >= 4, "closed ring");
             assert_eq!(ring.first(), ring.last(), "rings are closed");
             for [lon, lat] in ring {
                 assert!(lon.is_finite() && lat.is_finite());
-                assert!((-80.2..=-77.5).contains(lon) && (41.9..=43.8).contains(lat), "{lon},{lat}");
+                assert!((-80.3..=-77.3).contains(lon) && (41.9..=43.8).contains(lat), "{lon},{lat}");
             }
         }
     }
