@@ -25,6 +25,12 @@ pub fn run() -> i32 {
         Ok(format!("headless player built ({} elements)", p.element_names().len()))
     })(), &mut failed);
 
+    check("remote input", (|| {
+        let text = std::fs::read_to_string("/proc/bus/input/devices").unwrap_or_default();
+        let devs = crate::ir::remote_devices(&text);
+        Ok(if devs.is_empty() { "no remote or gamepad attached (the app works with keyboard and mouse)".to_string() } else { format!("{} device(s): {} (try --remote-test)", devs.len(), devs.join(", ")) })
+    })(), &mut failed);
+
     check("capability probe", (|| {
         let caps = profile::Capabilities::probe();
         let json = profile::device_profile(&caps, 0);
@@ -65,4 +71,38 @@ pub fn run() -> i32 {
 
     println!("{}", if failed == 0 { "selftest: all checks passed" } else { "selftest: FAILED" });
     failed.min(1) as i32
+}
+
+/// `neighbourhood-video --remote-test [seconds]`: show what each remote or gamepad press does, as the app sees it.
+/// Prints the device list, then one line per press: the key code and the Lean Back action it becomes (or "unmapped").
+/// Returns the process exit code.
+pub fn remote_test(secs: u64) -> i32 {
+    use crate::lb::input::{load_keymap, remap_path, InputHub, EV_KEY};
+    let text = std::fs::read_to_string("/proc/bus/input/devices").unwrap_or_default();
+    let devs = crate::ir::remote_devices(&text);
+    println!("remote-like devices: {}", if devs.is_empty() { "none found".to_string() } else { devs.join(", ") });
+    let (tx, rx) = std::sync::mpsc::channel();
+    let n = crate::ir::start_raw(tx);
+    if n == 0 {
+        println!("no device could be opened (is a remote attached, and are you in the `input` group?)");
+        return 1;
+    }
+    println!("listening for {secs} s on {n} device(s): press buttons on the remote");
+    let (keymap, _) = load_keymap(&remap_path()); // the same remap file the app reads
+    let mut hub = InputHub::new(keymap);
+    let t0 = std::time::Instant::now();
+    let mut presses = 0;
+    while t0.elapsed().as_secs() < secs {
+        let Ok(r) = rx.recv_timeout(std::time::Duration::from_millis(200)) else { continue };
+        let now = t0.elapsed().as_millis() as u64;
+        if r.ev.ty == EV_KEY && r.ev.value == 1 {
+            presses += 1;
+            let acts = hub.raw(r, now);
+            println!("press code {:>3} -> {}", r.ev.code, if acts.is_empty() { "(modifier, combo part or unmapped)".to_string() } else { acts.iter().map(|a| a.name()).collect::<Vec<_>>().join(", ") });
+        } else {
+            let _ = hub.raw(r, now); // releases and modifiers keep the hub's state right
+        }
+    }
+    println!("{presses} press(es) seen");
+    0
 }

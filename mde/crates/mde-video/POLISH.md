@@ -118,3 +118,9 @@ Round 6 (10 passes) complete.
 | 7.4 | Remote hot-plug | Remotes and gamepads are rescanned every 3 s; one plugged in later, or unplugged and plugged back in, is opened without restarting the app (before, the list was read once at start and a replug was dead). The key-event channel is now always drained. Test: only new devices are opened |
 | 7.5 | Windows Media Center remote, Linux key codes | Green Windows button, My Videos (Home), Live TV (Guide), Record (Red), DVD menu and Recorded TV (Menu) added to the toolkit map; table test for 31 buttons |
 | 7.6 | Windows Media Center remote, HID keyboard mode | Ctrl / Shift are tracked on the remote's own device so Guide, Details, Record, Live TV, Play, Pause, Stop, Fast forward, Rewind, Skip and the F8-F10 volume keys work; the Windows key is Home; modifiers never stick. Test. The README has the button table |
+| 7.7 | Real receiver check | Ignored test `a_real_remote_receiver_is_found_and_opened`: on this machine the MCE receiver (`/dev/input/event13`) is found and opened by `start_raw` |
+| 7.8 | `--remote-test` | `neighbourhood-video --remote-test [seconds]` prints the devices and each press as key code and Lean Back action, through the same remap file the app reads. Checked running against the real receiver (no presses arrived in the 5 s test) |
+| 7.9 | `--selftest` | Reports whether a remote or gamepad is attached |
+| 7.10 | Docs | README: how to test a remote and map unmapped keys |
+
+Round 7 (10 passes) complete.

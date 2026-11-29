@@ -5,6 +5,10 @@ fn main() -> gtk4::glib::ExitCode {
         mde_media_core::ytdlp::set_local_dir(nv::ytupkeep::local_dir());
         std::process::exit(nv::selftest::run());
     }
+    if let Some(i) = std::env::args().position(|a| a == "--remote-test") {
+        let secs = std::env::args().nth(i + 1).and_then(|s| s.parse().ok()).unwrap_or(60);
+        std::process::exit(nv::selftest::remote_test(secs));
+    }
     if std::env::args().any(|a| a == "--demo-guide") {
         return ui::demo_guide();
     }

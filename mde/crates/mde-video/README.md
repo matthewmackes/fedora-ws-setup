@@ -105,3 +105,9 @@ the screen cuts instead of fading. `neighbourhood-video --demo-buffering` plays 
 **Live recording buffer** (Settings → Live): Pluto channels are recorded a little ahead and played 10, 20 or 25
 seconds behind live, so short network drops do not freeze the picture. Off plays the channel directly. A log of
 stalls is kept in `~/.cache/neighbourhood-video/pluto/health.log`.
+
+## Testing a remote
+
+`neighbourhood-video --remote-test [seconds]` lists the remote-like devices, then prints each press as the key code
+and the Lean Back action it becomes ("press code 103 -> Up"). `--selftest` also reports whether a remote is attached.
+Keys it shows as "unmapped" can be given an action in `~/.config/neighbourhood-leanback/keymap.json`.

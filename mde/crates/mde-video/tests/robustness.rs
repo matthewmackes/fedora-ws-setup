@@ -209,3 +209,16 @@ fn the_desktop_and_lean_back_remote_maps_agree() {
     }
     assert!(disagreements.is_empty(), "{}", disagreements.join("\n"));
 }
+
+/// Machine specific: run with `-- --ignored` on a machine with a remote attached.
+#[test]
+#[ignore]
+fn a_real_remote_receiver_is_found_and_opened() {
+    let text = std::fs::read_to_string("/proc/bus/input/devices").unwrap();
+    let devs = nv::ir::remote_devices(&text);
+    eprintln!("remote devices found: {devs:?}");
+    assert!(!devs.is_empty(), "no remote-like device in /proc/bus/input/devices");
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let n = nv::ir::start_raw(tx);
+    assert!(n >= 1, "start_raw opened {n} devices (permissions on /dev/input?)");
+}
