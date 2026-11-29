@@ -3714,6 +3714,7 @@ Opened **2026-11-28** from the user's request: "Add public news feeds and weathe
 | Logo | **The logo of the source now showing sits at the left of the chyron** (user request): the publisher's own RSS channel logo where its feed offers one (WIVB, Buffalo Rising and NPR do; WKBW and WGRZ do not), else a clean text badge with the outlet's name in a stable tint; government sources get "NWS" / "NWS MARINE" / "IPAWS" badges. The headlines scroll in a lane beside the bug and slide out beneath it. |
 | Q3 | **Calm broadcast pace:** about 70 px/s at 18 px text; the ticker pauses while the user moves around the map and resumes after 4 s without input. |
 | Q7 | **The Dashboard stays on one steady view** (no rotation). |
+| Q10 | **Calm when no alerts: the bar scrolls slower (60%) and the headline text is dimmer** — built, tested; not seen on screen. |
 | Q9 | **Alerts first, then headlines** (as built; alerts worst first, red). |
 | Q8 | **A newer story from the same source replaces the current one at the next gap in the scroll.** |
 | Q2 | **X posts: skipped.** The same outlets' RSS and the NWS/IPAWS alerts carry the same stories; no X API token, no scraping; an "Open on X" link per source may be added with the source list. |

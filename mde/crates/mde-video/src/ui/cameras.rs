@@ -1582,6 +1582,9 @@ impl ChyronBar {
                         cr.rectangle(p.x - 8.0, 5.0, width + 16.0, h as f64 - 10.0);
                         let _ = cr.fill();
                         cr.set_source_rgb(1.0, 1.0, 1.0);
+                    } else if ticker.borrow().is_calm() {
+                        // Nothing urgent: headlines are dimmer.
+                        cr.set_source_rgba(0.90, 0.93, 0.96, 0.68);
                     } else {
                         cr.set_source_rgb(0.90, 0.93, 0.96);
                     }

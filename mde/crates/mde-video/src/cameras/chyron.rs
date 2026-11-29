@@ -8,6 +8,9 @@ use super::weather::{Alert, Severity};
 pub const NEWS_MAX_AGE_SECS: i64 = 12 * 3600;
 /// How many headlines to keep per source, so one chatty feed cannot fill the ticker.
 pub const PER_SOURCE: usize = 6;
+/// Share of the normal scroll speed when only headlines are showing.
+pub const CALM_FACTOR: f64 = 0.6;
+
 pub const SEPARATOR: &str = "   ◆   ";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -340,13 +343,23 @@ impl Ticker {
         self.lines().iter().map(|l| l.chars().count() as f64 * self.char_px + n).sum()
     }
 
+    /// Calm: headlines only, no alert showing (Q10 B): the bar scrolls more slowly and is drawn dimmer.
+    pub fn is_calm(&self) -> bool {
+        !self.items.is_empty() && !self.items.iter().any(|i| matches!(i.kind, Kind::Alert(_)))
+    }
+
+    /// The scroll speed now: `speed`, or `CALM_FACTOR` of it when calm.
+    pub fn effective_speed(&self) -> f64 {
+        if self.is_calm() { self.speed * CALM_FACTOR } else { self.speed }
+    }
+
     pub fn advance(&mut self, dt_secs: f64) {
         if self.paused || self.items.is_empty() {
             return;
         }
         let total = self.run_width();
         if total > 0.0 {
-            let next = self.offset + self.speed * dt_secs.max(0.0);
+            let next = self.offset + self.effective_speed() * dt_secs.max(0.0);
             if next >= total {
                 // The run came round: the waiting list replaces this one at the gap.
                 if let Some(p) = self.pending.take() {
@@ -531,6 +544,19 @@ mod tests {
     }
 
     #[test]
+    fn with_no_alerts_the_bar_is_calm_slower_and_dimmer() {
+        let mut calm = Ticker::new(100.0, 10.0);
+        calm.set_items(vec![n("WIVB", "a story", 0)]);
+        assert!(calm.is_calm());
+        assert!((calm.effective_speed() - 100.0 * CALM_FACTOR).abs() < 1e-9);
+        let mut alerting = Ticker::new(100.0, 10.0);
+        alerting.set_items(vec![a(Severity::Severe, "WARNING", None), n("WIVB", "a story", 0)]);
+        assert!(!alerting.is_calm());
+        assert_eq!(alerting.effective_speed(), 100.0);
+        assert!(!Ticker::new(100.0, 10.0).is_calm(), "an empty bar is not 'calm', it is loading");
+    }
+
+    #[test]
     fn pausing_stops_the_scroll() {
         let mut t = ticker();
         t.set_paused(true);
@@ -569,7 +595,8 @@ mod tests {
         t.set_items(vec![first, n("WKBW", "second story", 0)]);
         let cur = t.current(600.0).unwrap();
         assert_eq!((cur.source.as_str(), cur.url.as_deref()), ("WIVB", Some("https://www.wivb.com/a")));
-        // Scroll until the first headline has left the bar: the second becomes current.
+        // (This list has no alert, so the bar is calm and scrolls at CALM_FACTOR of the speed.)
+        t.advance((("WIVB: first story".chars().count() as f64) * 10.0 + 5.0) / (100.0 * CALM_FACTOR));
         t.advance((("WIVB: first story".chars().count() as f64) * 10.0 + 5.0) / 100.0);
         assert_eq!(t.current(600.0).unwrap().source, "WKBW");
         assert!(Ticker::new(100.0, 10.0).current(600.0).is_none());
