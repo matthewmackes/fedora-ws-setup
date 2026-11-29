@@ -89,7 +89,7 @@ impl MapView {
         let zoom: Rc<std::cell::Cell<f64>> = Rc::new(std::cell::Cell::new(nv::cameras::mapdata::ZOOM_LEVELS[0]));
         let roads = Rc::new(nv::cameras::mapdata::roads());
         {
-            let (water, roads, zoom) = (water.clone(), roads.clone(), zoom.clone());
+            let (water, roads, zoom, screen_b) = (water.clone(), roads.clone(), zoom.clone(), screen.clone());
             base.set_draw_func(move |_, cr, w, h| {
                 let (left, top, side) = geo(w, h, zoom.get());
                 cr.set_source_rgb(BG.0, BG.1, BG.2);
@@ -143,19 +143,31 @@ impl MapView {
                 }
                 cr.select_font_face("IBM Plex Mono", cairo::FontSlant::Normal, cairo::FontWeight::Bold);
                 cr.set_font_size(12.0);
-                for road in roads.iter() {
-                    if let Some((x, y)) = nv::cameras::mapdata::nearest_point(road, nv::cameras::geo::BUFFALO).and_then(|ll| pin(ll, side)) {
-                        // Only name a road that is actually on screen.
-                        let (wx, wy) = (x + left, y + top);
-                        if wx > 40.0 && wy > 90.0 && wx < w as f64 - 160.0 && wy < h as f64 - 40.0 {
-                            cr.move_to(x + 6.0, y - 8.0);
-                            cr.text_path(&nv::cameras::mapdata::road_label(&road.name));
-                            cr.set_source_rgba(0.0, 0.0, 0.0, 0.85);
-                            cr.set_line_width(3.5);
-                            let _ = cr.stroke_preserve();
-                            cr.set_source_rgba(0.92, 0.94, 0.98, 0.95);
-                            let _ = cr.fill();
-                        }
+                {
+                    use nv::cameras::labels::{mono_width, Rect, Want};
+                    // Name each road once, near the middle, inside the window, never on a pin or another label.
+                    let k = side / screen_b.borrow().size();
+                    let reserved: Vec<Rect> = {
+                        let sc = screen_b.borrow();
+                        sc.nodes().iter().map(|n| (n.x, n.y)).chain(sc.extras().iter().map(|e| (e.x, e.y))).map(|(x, y)| Rect { x: x * k - 14.0, y: y * k - 14.0, w: 28.0, h: 28.0 }).collect()
+                    };
+                    let spots: Vec<(String, (f64, f64))> = roads
+                        .iter()
+                        .filter_map(|road| nv::cameras::mapdata::nearest_point(road, nv::cameras::geo::BUFFALO).and_then(|ll| pin(ll, side)).map(|p| (nv::cameras::mapdata::road_label(&road.name), p)))
+                        .collect();
+                    let wants: Vec<Want> = spots.iter().map(|(t, (x, y))| Want { x: *x, y: *y, w: mono_width(t, 12.0) + 4.0, h: 16.0, priority: 0 }).collect();
+                    // Keep clear of the status text at the top of the window.
+                    let bounds = (-left, 90.0 - top, w as f64, h as f64 - 90.0);
+                    let placed = nv::cameras::labels::place_in(&wants, bounds, &reserved);
+                    for ((text, _), r) in spots.iter().zip(placed) {
+                        let Some(r) = r else { continue };
+                        cr.move_to(r.x, r.y + r.h - 3.0);
+                        cr.text_path(text);
+                        cr.set_source_rgba(0.0, 0.0, 0.0, 0.85);
+                        cr.set_line_width(3.5);
+                        let _ = cr.stroke_preserve();
+                        cr.set_source_rgba(0.92, 0.94, 0.98, 0.95);
+                        let _ = cr.fill();
                     }
                 }
                 // Distance rings, faint and dashed, centred on Buffalo.

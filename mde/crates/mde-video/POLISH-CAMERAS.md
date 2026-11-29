@@ -101,4 +101,4 @@ Also done: the zoom is remembered between runs (config, never closer than keeps 
 ## Round 9 (map legibility) — in progress
 
 Done so far: the Home label flips to the left of its pin when it would run off the window's right edge (build checked; not screenshot-checked).
-Open: label collisions between road names and pins, the 50-mile view's ring labels, empty-state wording.
+Also done: road names are placed with the label placer (clear of pins, other labels and the status text; builds and tests pass, not screenshot-checked). Open: the 50-mile view ring labels, empty-state wording.
