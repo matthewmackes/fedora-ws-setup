@@ -13,6 +13,7 @@ use nv::cameras::mapdata::{pin, radar_rect, ring_radii, to_screen, water};
 use nv::cameras::model::CameraKind;
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::sync::Arc;
 
 const BG: (f64, f64, f64) = (0.043, 0.051, 0.063);
 const WATER: (f64, f64, f64) = (0.07, 0.17, 0.27);
@@ -41,6 +42,9 @@ pub struct MapView {
     weather: gtk::Label,
     banner: gtk::Label,
     panel: gtk::Label,
+    viewer: gtk::Box,
+    viewer_pic: gtk::Picture,
+    viewer_info: gtk::Label,
 }
 
 /// The square the map is drawn in, centred in the widget: (left, top, side).
@@ -312,6 +316,24 @@ impl MapView {
         panel.set_can_target(false);
         panel.set_visible(false);
         root.add_overlay(&panel);
+        // The camera viewer (W913): the picture and one line about it, over the left of the map.
+        let viewer = gtk::Box::new(gtk::Orientation::Vertical, 6);
+        viewer.set_halign(gtk::Align::Start);
+        viewer.set_valign(gtk::Align::Center);
+        viewer.set_margin_start(16);
+        viewer.set_css_classes(&["lb-tech", "lb-scanner-panel"]);
+        let viewer_pic = gtk::Picture::new();
+        viewer_pic.set_size_request(480, 270);
+        viewer_pic.set_content_fit(gtk::ContentFit::Contain);
+        let viewer_info = gtk::Label::new(None);
+        viewer_info.set_xalign(0.0);
+        viewer_info.set_wrap(true);
+        viewer_info.set_max_width_chars(48);
+        viewer.append(&viewer_pic);
+        viewer.append(&viewer_info);
+        viewer.set_can_target(false);
+        viewer.set_visible(false);
+        root.add_overlay(&viewer);
         // Title with the Font-GIS earth icon, bottom-left, with the icon credit (CC BY 4.0).
         let title = gtk::Label::new(None);
         title.set_use_markup(true);
@@ -337,7 +359,7 @@ impl MapView {
         root.add_css_class("lb-root");
         // The technical face for the whole Cameras interface (user request).
         root.add_css_class("lb-tech");
-        Self { root, radar, fixed, base, air, planes, pins, screen, weather, banner, panel }
+        Self { root, radar, fixed, base, air, planes, pins, screen, weather, banner, panel, viewer, viewer_pic, viewer_info }
     }
 
     pub fn widget(&self) -> &gtk::Overlay {
@@ -364,6 +386,16 @@ impl MapView {
             }
             None => self.panel.set_visible(false),
         }
+    }
+
+    /// Show or hide the camera viewer; `info` is the line under the picture.
+    pub fn set_viewer(&self, visible: bool, info: &str) {
+        self.viewer.set_visible(visible);
+        self.viewer_info.set_text(info);
+    }
+
+    pub fn set_viewer_picture(&self, tex: Option<&gtk::gdk::Texture>) {
+        self.viewer_pic.set_paintable(tex);
     }
 
     /// Show or clear the red alert banner.
@@ -526,15 +558,22 @@ pub struct CamerasTab {
     panel: RefCell<Option<nv::cameras::scanner::ScannerPanel>>,
     /// The feed the user started (it keeps playing across cameras, Q20).
     playing: RefCell<Option<String>>,
+    /// The camera being viewed (one at a time, R-C5) and the flag that stops its refresh worker.
+    viewing: RefCell<Option<(String, std::sync::Arc<std::sync::atomic::AtomicBool>)>>,
 }
 
 pub fn build_tab() -> Rc<CamerasTab> {
+    build_tab_with(Vec::new())
+}
+
+/// The tab with a given camera list (the real app passes the connected sources' cameras; the demo passes samples).
+pub fn build_tab_with(cameras: Vec<nv::cameras::model::Camera>) -> Rc<CamerasTab> {
     use nv::cameras::border::CROSSINGS;
     use nv::cameras::geo::LatLon;
     let feeds = nv::cameras::feeds::catalogue();
     let mut extras: Vec<(Extra, LatLon)> = CROSSINGS.iter().filter_map(|(port, name, lat, lon)| LatLon::new(*lat, *lon).map(|ll| (Extra::Border { port: port.to_string(), name: name.to_string(), label: "—".into() }, ll))).collect();
     extras.extend(feeds.iter().filter_map(|f| f.pos().map(|ll| (Extra::Feed { id: f.id.clone(), name: f.name.clone(), service: f.service }, ll))));
-    let screen = Rc::new(RefCell::new(MapScreen::new(vec![], 900.0).with_extras(extras)));
+    let screen = Rc::new(RefCell::new(MapScreen::new(cameras, 900.0).with_extras(extras)));
     let view = Rc::new(MapView::new(screen.clone()));
     let notice = gtk::Label::new(Some("No camera sources are connected yet. Radar, aircraft, weather and border waits are live. Add your 511NY key in Settings to see traffic cameras."));
     notice.add_css_class("lb-small");
@@ -544,6 +583,8 @@ pub fn build_tab() -> Rc<CamerasTab> {
     notice.set_xalign(0.0);
     notice.set_margin_start(12);
     notice.set_margin_end(12);
+    // The "no sources yet" note is only true while there are no cameras.
+    notice.set_visible(screen.borrow().cameras().is_empty());
     let caption = gtk::Label::new(None);
     caption.add_css_class("lb-heading");
     caption.add_css_class("lb-tech");
@@ -556,7 +597,7 @@ pub fn build_tab() -> Rc<CamerasTab> {
     col.append(&notice);
     // Keys: the same actions as Lean Back; the map takes focus when the tab opens.
     view.widget().set_focusable(true);
-    let tab = Rc::new(CamerasTab { widget: col.upcast(), started: std::cell::Cell::new(false), view: view.clone(), screen, caption, chyron, notice, dash: RefCell::new(None), alerts: Rc::default(), feeds, panel: RefCell::new(None), playing: RefCell::new(None) });
+    let tab = Rc::new(CamerasTab { widget: col.upcast(), started: std::cell::Cell::new(false), view: view.clone(), screen, caption, chyron, notice, dash: RefCell::new(None), alerts: Rc::default(), feeds, panel: RefCell::new(None), playing: RefCell::new(None), viewing: RefCell::new(None) });
     let keys = gtk::EventControllerKey::new();
     {
         let tab = Rc::downgrade(&tab);
@@ -595,6 +636,11 @@ impl CamerasTab {
             return gtk::glib::Propagation::Stop;
         }
         let Some(a) = leanback::view::key_to_action(key, false, true) else { return gtk::glib::Propagation::Proceed };
+        // Back closes the camera viewer first.
+        if matches!(a, leanback::Action::Back) && self.viewing.borrow().is_some() {
+            self.stop_viewing();
+            return gtk::glib::Propagation::Stop;
+        }
         // The Scanner panel takes the keys while it is open; Back and Green close it.
         if self.panel.borrow().is_some() {
             self.panel_key(a);
@@ -605,6 +651,7 @@ impl CamerasTab {
             if let leanback::screen::Effect::Custom(c) = e {
                 match c.as_str() {
                     "dashboard" => self.enter_dashboard(),
+                    c if c.starts_with("camera:") => self.view_camera(&c["camera:".len()..]),
                     "scanner" => self.open_panel(),
                     "weather" => self.caption.set_text("Weather layers (radar, conditions, alerts) are on."),
                     _ => {}
@@ -708,6 +755,91 @@ impl CamerasTab {
             }
         }
         self.render_panel();
+    }
+
+    fn stop_viewing(&self) {
+        if let Some((_, stop)) = self.viewing.borrow_mut().take() {
+            stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        }
+        self.view.set_viewer(false, "");
+        self.view.set_viewer_picture(None);
+    }
+
+    /// Open a camera (one at a time): a still refreshes at its own interval and never faster than the
+    /// source's minimum; failures are reported in plain words after three in a row.
+    pub(crate) fn view_camera(self: &Rc<Self>, id: &str) {
+        use nv::cameras::model::Media;
+        use nv::cameras::still::{self, Fetched};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let Some(cam) = self.screen.borrow().cameras().iter().find(|c| c.id == id).cloned() else { return };
+        self.stop_viewing();
+        let stop = Arc::new(AtomicBool::new(false));
+        *self.viewing.borrow_mut() = Some((cam.id.clone(), stop.clone()));
+        let head = format!("{}  ·  {}  ·  {}", cam.name, cam.source, nv::cameras::map_screen::miles_label(cam.pos().unwrap_or(nv::cameras::geo::BUFFALO)));
+        let (url, every) = match &cam.media {
+            Media::Still { url, every_secs } => (url.clone(), (*every_secs).max(2)),
+            Media::Stream(_) => {
+                self.view.set_viewer(true, &format!("{head}\nLive video cameras are not connected yet."));
+                return;
+            }
+        };
+        self.view.set_viewer(true, &format!("{head}\nLoading…"));
+        enum Msg {
+            Picture(Vec<u8>),
+            Failed(String),
+        }
+        let (tx, rx) = std::sync::mpsc::channel::<Msg>();
+        std::thread::spawn(move || {
+            let (mut etag, mut fails) = (None::<String>, 0u32);
+            while !stop.load(Ordering::Relaxed) {
+                match still::fetch(&url, etag.as_deref()) {
+                    Ok(Fetched::Image { bytes, etag: e }) => {
+                        etag = e;
+                        fails = 0;
+                        if tx.send(Msg::Picture(bytes)).is_err() {
+                            return;
+                        }
+                    }
+                    Ok(Fetched::Unchanged) => fails = 0,
+                    Err(e) => {
+                        fails += 1;
+                        if fails >= 3 && tx.send(Msg::Failed(e.to_string())).is_err() {
+                            return;
+                        }
+                    }
+                }
+                for _ in 0..(every * 4) {
+                    if stop.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    std::thread::sleep(std::time::Duration::from_millis(250));
+                }
+            }
+        });
+        let this = Rc::downgrade(self);
+        let id = cam.id.clone();
+        gtk::glib::timeout_add_local(std::time::Duration::from_millis(300), move || {
+            let Some(t) = this.upgrade() else { return gtk::glib::ControlFlow::Break };
+            if t.viewing.borrow().as_ref().map(|(v, _)| v != &id).unwrap_or(true) {
+                return gtk::glib::ControlFlow::Break;
+            }
+            while let Ok(m) = rx.try_recv() {
+                match m {
+                    Msg::Picture(b) => {
+                        match gtk::gdk::Texture::from_bytes(&gtk::glib::Bytes::from_owned(b)) {
+                            Ok(tex) => {
+                                t.view.set_viewer_picture(Some(&tex));
+                                t.view.set_viewer(true, &format!("{head}\nupdated {}", chrono::Local::now().format("%-I:%M:%S %p")));
+                            }
+                            // A picture that arrives but cannot be decoded must say so, not sit on "Loading…".
+                            Err(e) => t.view.set_viewer(true, &format!("{head}\nThe picture arrived but could not be shown: {e}")),
+                        }
+                    }
+                    Msg::Failed(e) => t.view.set_viewer(true, &format!("{head}\nNot responding: {e}. Still trying.")),
+                }
+            }
+            gtk::glib::ControlFlow::Continue
+        });
     }
 
     fn leave_dashboard(&self) {

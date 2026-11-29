@@ -372,8 +372,8 @@ mod tests {
     fn extras() -> Vec<(Extra, LatLon)> {
         vec![
             (Extra::Border { port: "090101".into(), name: "Peace Bridge".into(), label: "12 min".into() }, LatLon::new(42.9066, -78.9055).unwrap()),
-            (Extra::Feed { id: "bcfy:1775".into(), name: "Buffalo Fire".into(), service: super::model::Service::Fire }, LatLon::new(42.80, -78.70).unwrap()),
-            (Extra::Feed { id: "far".into(), name: "Out of range".into(), service: super::model::Service::Police }, LatLon::new(45.0, -78.0).unwrap()),
+            (Extra::Feed { id: "bcfy:1775".into(), name: "Buffalo Fire".into(), service: crate::cameras::model::Service::Fire }, LatLon::new(42.80, -78.70).unwrap()),
+            (Extra::Feed { id: "far".into(), name: "Out of range".into(), service: crate::cameras::model::Service::Police }, LatLon::new(45.0, -78.0).unwrap()),
         ]
     }
 

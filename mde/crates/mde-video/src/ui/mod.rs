@@ -560,10 +560,25 @@ pub fn demo_cameras() -> glib::ExitCode {
         let win = adw::ApplicationWindow::builder().application(app).default_width(1100).default_height(1000).title("Cameras").build();
         // `--tab`: the real Cameras tab widget (no sample cameras), as it appears in the app.
         if std::env::args().any(|a| a == "--tab") {
-            let tab = cameras::build_tab();
+            let tab = if std::env::args().any(|a| a == "--viewer") {
+                // Sample cameras whose pictures come from a local test server (NV_DEMO_CAM_URL).
+                let url = std::env::var("NV_DEMO_CAM_URL").unwrap_or_else(|_| "http://127.0.0.1:8099/cam.jpg".into());
+                use nv::cameras::model::{Camera, CameraKind, Media, SourceClass};
+                let mk = |id: &str, name: &str, lat: f64, lon: f64| Camera { id: id.into(), name: name.into(), kind: CameraKind::Traffic, source: "demo".into(), class: SourceClass::Official, lat, lon, state: "NY".into(), county: None, media: Media::Still { url: url.clone(), every_secs: 3 } };
+                cameras::build_tab_with(vec![mk("c1", "I-190 at Church St", 42.8864, -78.8784), mk("c2", "Peace Bridge plaza", 42.9066, -78.9055), mk("c3", "Niagara Falls Blvd", 43.0962, -79.0377)])
+            } else {
+                cameras::build_tab()
+            };
             win.set_content(Some(&tab.widget));
             win.present();
+            // In the app the Home page owns the tab; here nothing does, so keep it alive for the run.
+            std::mem::forget(tab.clone());
             tab.ensure_loaded();
+            // `--viewer`: open the first sample camera by itself.
+            if std::env::args().any(|a| a == "--viewer") {
+                let t = tab.clone();
+                glib::timeout_add_local_once(std::time::Duration::from_secs(6), move || t.view_camera("c1"));
+            }
             // `--panel`: open the Scanner panel by itself (for screenshots; a person presses Green / F2).
             if std::env::args().any(|a| a == "--panel") {
                 let t = tab.clone();
