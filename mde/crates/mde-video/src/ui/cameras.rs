@@ -867,7 +867,7 @@ pub fn build_tab_with(cameras: Vec<nv::cameras::model::Camera>) -> Rc<CamerasTab
     extras.extend(feeds.iter().filter_map(|f| f.pos().map(|ll| (Extra::Feed { id: f.id.clone(), name: f.name.clone(), service: f.service }, ll))));
     let screen = Rc::new(RefCell::new(MapScreen::new(cameras, 900.0).with_extras(extras)));
     let view = Rc::new(MapView::new(screen.clone()));
-    let notice = gtk::Label::new(Some("No camera sources are connected yet. Radar, aircraft, weather and border waits are live. Add your 511NY key with the button below to see traffic cameras."));
+    let notice = gtk::Label::new(Some("Live now: radar, aircraft, weather, border waits. Traffic cameras need a 511NY key (button below)."));
     notice.add_css_class("lb-small");
     notice.add_css_class("lb-dim");
     notice.add_css_class("lb-tech");
