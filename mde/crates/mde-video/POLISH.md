@@ -70,3 +70,13 @@ Round 3 (10 passes) complete.
 | 4.10 | Demo | `NV_DEMO_REDUCE=1` shows the reduced-motion look |
 
 Round 4 (10 passes) complete.
+
+## Round 5: finish the wiring Lean Back was missing
+
+| Pass | Focus | Result |
+|---|---|---|
+| 5.1 | W844 "Still watching?" | New `lb/still.rs` (6 tests): after 3 h with no key during playback it asks, counts 60 s, then pauses a video or stops a live channel; a key or a pause withdraws it. Wired into Video's Lean Back with the toolkit's prompt |
+| 5.2 | W843 screensaver | After 10 min in menus (never over a playing video) a black screen with the clock appears; the first key only wakes it and does not also act. Fanart is not fed yet |
+| 5.3 | Leaving Lean Back | The prompt and screensaver are cleared when the mode switches to the desktop UI |
+
+Round 5 is in progress (3 of 10).
