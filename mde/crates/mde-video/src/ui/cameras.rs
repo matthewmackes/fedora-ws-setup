@@ -1025,6 +1025,17 @@ impl CamerasTab {
                         self.caption.set_text(if found { "Home" } else { "No Home pin on screen" });
                         self.view.update();
                     }
+                    "chyron" => {
+                        // Q12: on by default; the choice is saved in the private config.
+                        let show = !self.chyron.widget().is_visible();
+                        self.chyron.widget().set_visible(show);
+                        if let Some(path) = nv::cameras::config::default_path() {
+                            let mut c = nv::cameras::config::CameraConfig::load(&path);
+                            c.chyron_off = !show;
+                            let _ = c.save(&path);
+                        }
+                        self.caption.set_text(if show { "Chyron on" } else { "Chyron off" });
+                    }
                     "zoom" => {
                         let z = self.view.zoom();
                         let n = if z >= 50.0 { 10.0 } else { nv::cameras::mapdata::zoom_step(z, false) };
@@ -1453,6 +1464,9 @@ impl CamerasTab {
         self.view.sync_geometry();
         // The Home pin, from the private config (looked up once through the Census geocoder, with consent).
         let cfg = nv::cameras::config::default_path().map(|p| nv::cameras::config::CameraConfig::load(&p));
+        if cfg.as_ref().is_some_and(|c| c.chyron_off) {
+            self.chyron.widget().set_visible(false);
+        }
         if let Some(z) = cfg.as_ref().and_then(|c| c.zoom).filter(|z| nv::cameras::mapdata::ZOOM_LEVELS.contains(z)) {
             self.view.set_zoom(z);
         }

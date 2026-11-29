@@ -3714,6 +3714,10 @@ Opened **2026-11-28** from the user's request: "Add public news feeds and weathe
 | Logo | **The logo of the source now showing sits at the left of the chyron** (user request): the publisher's own RSS channel logo where its feed offers one (WIVB, Buffalo Rising and NPR do; WKBW and WGRZ do not), else a clean text badge with the outlet's name in a stable tint; government sources get "NWS" / "NWS MARINE" / "IPAWS" badges. The headlines scroll in a lane beside the bug and slide out beneath it. |
 | Q3 | **Calm broadcast pace:** about 70 px/s at 18 px text; the ticker pauses while the user moves around the map and resumes after 4 s without input. |
 | Q7 | **The Dashboard stays on one steady view** (no rotation). |
+| Q12 | **Best practice (user: "answer all remaining questions with best practice"): the chyron is on by default; a Menu entry "Chyron on/off" toggles it, saved in the private config.** Built. |
+| Q13 | **Best practice: keep 18 px bold monospace, high-contrast colours; calm mode (Q10) slows the scroll; the ticker pauses while the map is used.** No further work. |
+| Q14 | **Best practice: OK / Info opens the current story (already Q4).** Built. |
+| Q15 | **Best practice: the source list stays fixed for now (six sources); user-editable sources belong in a later Settings screen.** |
 | Q11 | **A source whose feed is down shows "SOURCE: unavailable, retrying" at the end of the scroll until it recovers** — built (also for sources backing off), tested on ordering; not seen on screen. Gap: when every source fails in one round, no notes show (the round counts as a failure for the status line instead). |
 | Q10 | **Calm when no alerts: the bar scrolls slower (60%) and the headline text is dimmer** — built, tested; not seen on screen. |
 | Q9 | **Alerts first, then headlines** (as built; alerts worst first, red). |

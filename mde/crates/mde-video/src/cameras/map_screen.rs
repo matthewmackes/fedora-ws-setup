@@ -256,7 +256,7 @@ impl MapScreen {
     }
 
     /// The Menu list: (label, effect name). Mirrors the colour keys.
-    pub const OPTIONS: [(&'static str, &'static str); 6] = [("Weather layers", "weather"), ("Scanner feeds", "scanner"), ("Dashboard", "dashboard"), ("Distance list", "bands"), ("Go to Home", "home"), ("Zoom (next view)", "zoom")];
+    pub const OPTIONS: [(&'static str, &'static str); 7] = [("Weather layers", "weather"), ("Scanner feeds", "scanner"), ("Dashboard", "dashboard"), ("Distance list", "bands"), ("Go to Home", "home"), ("Zoom (next view)", "zoom"), ("Chyron on/off", "chyron")];
 
     pub fn options_open(&self) -> Option<usize> {
         self.options_open.then_some(self.options_cursor)
