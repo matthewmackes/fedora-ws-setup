@@ -102,3 +102,8 @@ Also done: the zoom is remembered between runs (config, never closer than keeps 
 
 Done so far: the Home label flips to the left of its pin when it would run off the window's right edge (build checked; not screenshot-checked).
 Also done: road names are placed with the label placer (clear of pins, other labels and the status text; builds and tests pass, not screenshot-checked). Ring labels now sit on the ring's upper-right and are skipped when off the window. Empty-state notice shortened to fit one line. Round 9 complete (screenshot check pending a clear display).
+
+## Round 10 (final pass)
+
+Ran: `cargo test` for mde-video, mde-leanback and mde-music (559, 206, 136 and smaller suites, all pass; the whole-workspace run fails only in an example of the vendored `smithay-drm-extras`, unrelated to this work). Fixed the one lint in the Cameras UI (a `drop` of references). No new features.
+Not verified on screen: the round 8–9 map changes (Home flip, road-name placement, ring labels, zoom memory, Menu Home/Zoom); the scanner-panel flow check needs a clear display.

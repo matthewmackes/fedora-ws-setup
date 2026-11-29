@@ -1182,7 +1182,7 @@ impl CamerasTab {
             let mono = gtk::glib::monotonic_time() as f64 / 1_000_000.0;
             let (panel, at) = &*self.conditions.borrow();
             self.view.set_panel(Some(&nv::cameras::layers::conditions_markup(panel, &nv::cameras::layers::sun_line(now), at.map(|t| mono - t))));
-            drop((panel, at));
+            let _ = (panel, at);
             self.update_hints();
             return;
         }
