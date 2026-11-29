@@ -280,15 +280,39 @@ pub struct Ticker {
     /// Width of one character in pixels (monospace face, so layout needs no font metrics).
     pub char_px: f64,
     paused: bool,
+    /// A fresh list waiting for the scroll to come round to the start of the run (Q8: a newer story
+    /// replaces the old one at the next gap, never under the reader's eyes).
+    pending: Option<Vec<Item>>,
 }
 
 impl Ticker {
     pub fn new(speed: f64, char_px: f64) -> Self {
-        Self { items: vec![], offset: 0.0, speed, char_px, paused: false }
+        Self { items: vec![], offset: 0.0, speed, char_px, paused: false, pending: None }
     }
 
     /// Replace the items. The scroll position is kept so a refresh does not jump the text back.
     pub fn set_items(&mut self, items: Vec<Item>) {
+        // Nothing on show yet (or an identical list): take it now. Otherwise wait for the next wrap.
+        if self.items.is_empty() || self.paused_at_start() {
+            self.pending = None;
+            self.install(items);
+        } else if items != self.items {
+            self.pending = Some(items);
+        } else {
+            self.pending = None;
+        }
+    }
+
+    fn paused_at_start(&self) -> bool {
+        self.offset == 0.0
+    }
+
+    /// Whether a fresh list is waiting for the next wrap.
+    pub fn has_pending(&self) -> bool {
+        self.pending.is_some()
+    }
+
+    fn install(&mut self, items: Vec<Item>) {
         self.items = items;
         let total = self.run_width();
         if total > 0.0 {
@@ -322,7 +346,16 @@ impl Ticker {
         }
         let total = self.run_width();
         if total > 0.0 {
-            self.offset = (self.offset + self.speed * dt_secs.max(0.0)) % total;
+            let next = self.offset + self.speed * dt_secs.max(0.0);
+            if next >= total {
+                // The run came round: the waiting list replaces this one at the gap.
+                if let Some(p) = self.pending.take() {
+                    self.items = p;
+                    self.offset = 0.0;
+                    return;
+                }
+            }
+            self.offset = next % total;
         }
     }
 
@@ -478,6 +511,23 @@ mod tests {
         e.advance(5.0);
         assert!(e.layout(300.0).is_empty());
         assert_eq!(e.run_width(), 0.0);
+    }
+
+    #[test]
+    fn a_newer_list_waits_for_the_next_gap_then_replaces_the_old_one() {
+        let mut t = ticker();
+        t.advance(0.5);
+        let before = t.items().len();
+        t.set_items(vec![n("NEW", "fresh story", 0)]);
+        assert!(t.has_pending());
+        assert_eq!(t.items().len(), before, "the old list stays on screen mid-scroll");
+        t.advance(0.1);
+        assert_eq!(t.items().len(), before, "still the old list before the run comes round");
+        let total = t.run_width();
+        t.advance(total / t.speed + 1.0);
+        assert!(!t.has_pending());
+        assert_eq!(t.items().len(), 1, "swapped in at the wrap");
+        assert_eq!(t.items()[0].source, "NEW");
     }
 
     #[test]
