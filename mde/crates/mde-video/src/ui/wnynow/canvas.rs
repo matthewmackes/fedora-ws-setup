@@ -12,7 +12,9 @@ use gtk4 as gtk;
 use gtk::subclass::prelude::*;
 use gtk::{gdk, glib, graphene, gsk, prelude::*};
 use nv::cameras::perf::FrameMeter;
+use nv::cameras::geo::LatLon;
 use nv::cameras::scope::{Scope, StaticCache};
+use nv::cameras::terrain;
 use nv::cameras::text;
 use nv::cameras::theme::{self, c, Tint, Type};
 use nv::cameras::zoom::Zoom;
@@ -322,22 +324,110 @@ impl Canvas {
 
 // ---- static layers ---------------------------------------------------------------------------
 
+/// Bundled map data, parsed and decoded once (the static layers are rebuilt on every zoom frame).
+struct MapData {
+    water: nv::cameras::mapdata::Water,
+    hillshade: Option<gdk::Texture>,
+}
+
+thread_local! {
+    static MAP_DATA: MapData = MapData {
+        water: nv::cameras::mapdata::water(),
+        hillshade: gdk::Texture::from_bytes(&glib::Bytes::from_static(terrain::HILLSHADE_PNG)).ok(),
+    };
+}
+
 fn circle_path(cx: f64, cy: f64, r: f64) -> gsk::Path {
     let b = gsk::PathBuilder::new();
     b.add_circle(&graphene::Point::new(cx as f32, cy as f32), r as f32);
     b.to_path()
 }
 
-/// The layers that only change with window size, zoom or tint: the page, the 50-mile scope disc,
-/// its range rings and the four corner brackets.
+/// A closed path through every ring of (lon, lat) points, in window pixels.
+fn rings_path<'a>(scope: &Scope, rings: impl IntoIterator<Item = &'a Vec<[f64; 2]>>) -> gsk::Path {
+    let b = gsk::PathBuilder::new();
+    for ring in rings {
+        let mut first = true;
+        for p in ring {
+            let (x, y) = scope.to_px(LatLon { lat: p[1], lon: p[0] });
+            if first {
+                b.move_to(x as f32, y as f32);
+                first = false;
+            } else {
+                b.line_to(x as f32, y as f32);
+            }
+        }
+        if !first {
+            b.close();
+        }
+    }
+    b.to_path()
+}
+
+fn line_path(scope: &Scope, line: &[[f64; 2]]) -> gsk::Path {
+    let b = gsk::PathBuilder::new();
+    for (i, p) in line.iter().enumerate() {
+        let (x, y) = scope.to_px(LatLon { lat: p[1], lon: p[0] });
+        if i == 0 {
+            b.move_to(x as f32, y as f32);
+        } else {
+            b.line_to(x as f32, y as f32);
+        }
+    }
+    b.to_path()
+}
+
+/// The layers that only change with window size, zoom or tint (spec 6.2, bottom up): the page, US land
+/// with its terrain shading (Canada is left blank), the lakes and river, county lines, the dimming
+/// outside the 50-mile scope, the range rings and the four corner brackets.
 fn build_static(scope: &Scope, ty: Type, tint: Tint) -> gsk::RenderNode {
     let snap = gtk::Snapshot::new();
     let (w, h) = (scope.w as f32, scope.h as f32);
-    // Page. Everything outside the scope is the base colour; the land disc sits on it.
-    snap.append_color(&rgba(tint.apply(c(theme::BG_BASE)), 1.0), &graphene::Rect::new(0.0, 0.0, w, h));
+    let page = rgba(tint.apply(c(theme::BG_BASE)), 1.0);
+    snap.append_color(&page, &graphene::Rect::new(0.0, 0.0, w, h));
     let (cx, cy) = scope.centre();
-    let scope_r = scope.scope_radius_px();
-    snap.append_fill(&circle_path(cx, cy, scope_r), gsk::FillRule::Winding, &rgba(tint.apply(c(theme::BG_LAND)), 1.0));
+    let t = terrain::get();
+    MAP_DATA.with(|data| {
+        // Land: the US polygon only. Canada stays the page colour (spec Q79).
+        let us = rings_path(scope, &t.border.us);
+        snap.append_fill(&us, gsk::FillRule::Winding, &rgba(tint.apply(c(theme::BG_LAND)), 1.0));
+        // Terrain shading, clipped to US land and laid over it.
+        if let Some(tex) = &data.hillshade {
+            let (x, y, side, _) = terrain::hillshade_rect(scope);
+            snap.push_fill(&us, gsk::FillRule::Winding);
+            snap.push_opacity(0.65);
+            snap.append_texture(tex, &graphene::Rect::new(x as f32, y as f32, side as f32, side as f32));
+            snap.pop();
+            snap.pop();
+        }
+        // Water: the lakes fill over the land (and hide the lake-bottom shading); the Niagara River is a line.
+        let water = rgba(tint.apply(c(theme::BG_WATER)), 1.0);
+        for lake in &data.water.lakes {
+            snap.append_fill(&rings_path(scope, std::iter::once(&lake.ring.iter().map(|p| *p).collect::<Vec<_>>())), gsk::FillRule::Winding, &water);
+        }
+        for river in &data.water.rivers {
+            let stroke = gsk::Stroke::new((3.0 * ty.scale).max(1.5) as f32);
+            snap.append_stroke(&line_path(scope, &river.line), &stroke, &water);
+        }
+    });
+    // County lines (faint, dashed), for orientation and so alerts can be seen to cover them.
+    {
+        let stroke = gsk::Stroke::new(ty.hairline() as f32);
+        stroke.set_dash(&[4.0 * ty.scale as f32, 6.0 * ty.scale as f32]);
+        let col = rgba(tint.apply(c(theme::COUNTY)), theme::COUNTY_ALPHA);
+        for county in &t.counties {
+            for ring in &county.rings {
+                snap.append_stroke(&rings_path(scope, std::iter::once(ring)), &stroke, &col);
+            }
+        }
+    }
+    // Everything outside the 50-mile scope is dimmed to 45 %: a page-coloured veil with the scope cut out.
+    {
+        let b = gsk::PathBuilder::new();
+        b.add_rect(&graphene::Rect::new(-2.0, -2.0, w + 4.0, h + 4.0));
+        b.add_circle(&graphene::Point::new(cx as f32, cy as f32), scope.scope_radius_px() as f32);
+        snap.append_fill(&b.to_path(), gsk::FillRule::EvenOdd, &rgba(tint.apply(c(theme::BG_BASE)), 1.0 - theme::OUTSIDE_SCOPE));
+    }
     // Range rings: the 50-mile edge is solid, the inner rings dashed and fainter.
     let hair = ty.hairline() as f32;
     let accent = tint.apply(c(theme::ACCENT));

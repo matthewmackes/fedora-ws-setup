@@ -5,3 +5,13 @@ Map data bundled for the Cameras screen (offline, nothing is downloaded when the
               (c) OpenStreetMap contributors, licensed under the Open Database Licence (ODbL) 1.0,
               https://www.openstreetmap.org/copyright . Fetched once on 2026-11-29, simplified.
   feeds.json  Scanner feed names and Broadcastify feed ids from Broadcastify's public listings (linked out only).
+
+WNY Now terrain and boundaries (built by tools/build_boundaries.py and tools/build_hillshade.py, 2026-11-29):
+
+  counties.json      NWS county zones for the ten counties around Buffalo (US government, public domain), clipped and simplified.
+  marine_zones.json  NWS Lake Erie and Lake Ontario forecast zones (US government, public domain), clipped and simplified.
+  border.json        United States and Canada land polygons from Natural Earth (public domain), clipped and simplified.
+  hillshade.png      Shaded relief computed from the "Terrarium" elevation tiles of the AWS Open Data terrain set
+                     (Mapzen/Tilezen: SRTM, USGS NED/3DEP and other open sources). The source overwrites some land
+                     (a block of Niagara County, for one) with a flat lake-surface value; those blocks and a margin
+                     around them are left unshaded, and the shading fades out toward them.

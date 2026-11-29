@@ -32,6 +32,7 @@ pub mod scanner;
 pub mod scenario;
 pub mod scope;
 pub mod status;
+pub mod terrain;
 pub mod text;
 pub mod theme;
 pub mod viewer_text;
