@@ -75,12 +75,15 @@ pub struct NewsRound {
     pub items: Vec<Item>,
     pub failures: Vec<(String, FetchError)>,
     pub logos: Vec<(String, String)>,
+    /// Sources whose feed is down right now (failed this round, or backing off after earlier failures).
+    pub down: Vec<String>,
 }
 
 pub fn fetch_news(backoff: &mut Backoff, now: u64) -> NewsRound {
-    let (mut items, mut failures, mut logos) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut items, mut failures, mut logos, mut down) = (Vec::new(), Vec::new(), Vec::new(), Vec::<String>::new());
     for (name, url) in NEWS_FEEDS {
         if !backoff.allowed(name, now) {
+            down.push(name.to_string());
             continue;
         }
         match get(url) {
@@ -93,11 +96,12 @@ pub fn fetch_news(backoff: &mut Backoff, now: u64) -> NewsRound {
             }
             Err(e) => {
                 backoff.failed(name, &e, now);
+                down.push(name.to_string());
                 failures.push((name.to_string(), e));
             }
         }
     }
-    NewsRound { items, failures, logos }
+    NewsRound { items, failures, logos, down }
 }
 
 /// NWS land alerts, NWS Great Lakes marine alerts and the IPAWS archive, as ticker items.

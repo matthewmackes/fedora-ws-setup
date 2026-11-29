@@ -1708,7 +1708,7 @@ impl ChyronBar {
         let (atx, arx) = mpsc::channel::<Vec<chyron::Item>>();
         worker(visible.clone(), atx, Duration::from_secs(chyron_feed::ALERTS_EVERY_SECS), Arc::default(), || Some(chyron_feed::fetch_alerts(chrono::Utc::now().timestamp())));
         let news_fails: Arc<AtomicU32> = Arc::default();
-        let (ntx, nrx) = mpsc::channel::<(Vec<chyron::Item>, Vec<(String, String)>)>();
+        let (ntx, nrx) = mpsc::channel::<(Vec<chyron::Item>, Vec<(String, String)>, Vec<String>)>();
         // Logos are fetched once per source, off the UI thread, and decoded small.
         let (ltx, lrx) = mpsc::channel::<(String, leanback::art_view::Decoded)>();
         let known_logos: std::sync::Arc<std::sync::Mutex<std::collections::HashSet<String>>> = Default::default();
@@ -1717,7 +1717,7 @@ impl ChyronBar {
             let now = chrono::Utc::now().timestamp();
             let round = chyron_feed::fetch_news(&mut backoff.lock().unwrap(), now as u64);
             // Every source failed this round: a failed round. (All backing off is not a failure.)
-            if round.items.is_empty() && !round.failures.is_empty() { None } else { Some((round.items, round.logos)) }
+            if round.items.is_empty() && !round.failures.is_empty() { None } else { Some((round.items, round.logos, round.down)) }
         });
         let this = self.clone();
         let state: RefCell<(Vec<chyron::Item>, Vec<chyron::Item>)> = RefCell::new((vec![], vec![]));
@@ -1733,7 +1733,7 @@ impl ChyronBar {
                 status.borrow_mut().ok(Layer::Alerts, t, Some(format!("{}", state.borrow().0.len())));
                 changed = true;
             }
-            while let Ok((n, logo_urls)) = nrx.try_recv() {
+            while let Ok((n, logo_urls, down)) = nrx.try_recv() {
                 for (source, url) in logo_urls {
                     if known_logos.lock().unwrap().insert(source.clone()) {
                         let ltx = ltx.clone();
@@ -1747,9 +1747,12 @@ impl ChyronBar {
                     }
                 }
                 // A news round where every source was backing off returns nothing: keep what we have.
-                if !n.is_empty() {
+                // A source that is down gets a short note in the scroll until it recovers (Q11 B).
+                if !n.is_empty() || !down.is_empty() {
                     status.borrow_mut().ok(Layer::News, t, Some(format!("{}", n.len())));
-                    state.borrow_mut().1 = n;
+                    let mut all = n;
+                    all.extend(down.iter().map(|d| chyron::down_item(d)));
+                    state.borrow_mut().1 = all;
                 }
                 changed = true;
             }

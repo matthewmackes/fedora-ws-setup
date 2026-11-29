@@ -33,6 +33,12 @@ pub struct Item {
     pub note: Option<String>,
 }
 
+/// The note a source gets in the scroll while its feed is down (Q11 B): "WIVB: unavailable, retrying".
+/// It has no date, so it never ages out and sits after the real headlines.
+pub fn down_item(source: &str) -> Item {
+    Item { kind: Kind::News, source: source.into(), text: "unavailable, retrying".into(), published: None, expires: None, url: None, note: None }
+}
+
 impl Item {
     pub fn is_alert(&self) -> bool {
         matches!(self.kind, Kind::Alert(_))
@@ -541,6 +547,15 @@ mod tests {
         assert!(!t.has_pending());
         assert_eq!(t.items().len(), 1, "swapped in at the wrap");
         assert_eq!(t.items()[0].source, "NEW");
+    }
+
+    #[test]
+    fn a_down_source_shows_a_note_that_sits_after_the_headlines() {
+        let now = 1_000_000;
+        let ordered = order(vec![down_item("WIVB"), n("WKBW", "real story", now - 60), a(Severity::Severe, "WARNING", None)], now);
+        let lines: Vec<String> = ordered.iter().map(|i| i.line()).collect();
+        assert_eq!(lines.last().unwrap(), "WIVB: unavailable, retrying", "{lines:?}");
+        assert!(lines[0].starts_with("WARNING"), "alerts still come first: {lines:?}");
     }
 
     #[test]
