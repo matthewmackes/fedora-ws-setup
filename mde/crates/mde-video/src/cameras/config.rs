@@ -85,6 +85,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_broadcastify_login_needs_both_parts() {
+        assert!(!CameraConfig::default().has_broadcastify());
+        assert!(!CameraConfig { broadcastify_user: Some("me".into()), ..Default::default() }.has_broadcastify());
+        assert!(CameraConfig { broadcastify_user: Some("me".into()), broadcastify_password: Some("pw".into()), ..Default::default() }.has_broadcastify());
+    }
+
+    #[test]
     fn keys_round_trip_through_a_private_file_and_a_missing_or_damaged_file_means_no_keys() {
         // Merged from `keys_round_trip_through_a_private_file` and `a_missing_or_damaged_file_means_no_keys`; each runs in its own closure.
         (|| {

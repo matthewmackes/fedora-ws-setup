@@ -1251,7 +1251,7 @@ impl CamerasTab {
             self.caption.set_text("Move to a pin first: scanner feeds follow its area.");
             return;
         };
-        let panel = nv::cameras::scanner::ScannerPanel::for_point(&self.feeds, at, nv::cameras::scanner::Access::default(), self.playing.borrow().clone());
+        let panel = nv::cameras::scanner::ScannerPanel::for_point(&self.feeds, at, nv::cameras::scanner::Access { broadcastify_account: nv::cameras::config::default_path().is_some_and(|p| nv::cameras::config::CameraConfig::load(&p).has_broadcastify()) }, self.playing.borrow().clone());
         *self.panel.borrow_mut() = Some(panel);
         self.render_panel();
     }
