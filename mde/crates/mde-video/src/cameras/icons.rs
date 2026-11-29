@@ -35,7 +35,7 @@ pub const PLANE: char = '\u{f072}';
 pub const CITY: char = '\u{f64f}';
 pub const POI_HOME: char = '\u{ea20}';
 
-pub const CREDIT: &str = "Icons: Font-GIS (J.-M. Viglino), Font Awesome Free · CC BY 4.0  ·  Roads © OpenStreetMap contributors (ODbL)";
+pub const CREDIT: &str = "© OpenStreetMap contributors (ODbL)  ·  Font-GIS, Font Awesome Free (CC BY 4.0)";
 
 /// Rotation (radians) that turns the east-pointing plane glyph to a compass heading.
 pub fn plane_rotation(track_deg: f64) -> f64 {

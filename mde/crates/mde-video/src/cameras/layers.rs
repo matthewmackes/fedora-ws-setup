@@ -424,6 +424,17 @@ pub fn conditions_markup(p: &Panel, sun: &str, age_secs: Option<f64>) -> String 
     m
 }
 
+/// The map key, grouped: camera colours (only when there are cameras), then crossings and feeds, then aircraft.
+pub fn legend_markup(has_cameras: bool) -> String {
+    let mut groups: Vec<String> = Vec::new();
+    if has_cameras {
+        groups.push("<span foreground='#f2bf33'>●</span> traffic  <span foreground='#66bff2'>●</span> weather  <span foreground='#73d98c'>●</span> scenic  <span foreground='#8c99f2'>●</span> harbour  <span foreground='#d98cd9'>●</span> city".into());
+    }
+    groups.push("◆ border wait   <span foreground='#5999fa'>▲</span> police  <span foreground='#ed544d'>▲</span> fire  <span foreground='#b880f2'>▲</span> both".into());
+    groups.push("✈ aircraft by altitude: low <span foreground='#ff9e33'>●</span><span foreground='#fad94d'>●</span><span foreground='#8ceb73'>●</span><span foreground='#66d9f2'>●</span><span foreground='#b3a6ff'>●</span> high".into());
+    groups.join("   │   ")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -585,5 +596,14 @@ mod tests {
         }
         assert!(p.lines.iter().any(|(k, _)| k == "LAKE ERIE"), "the Buffalo lake station answered");
         assert!(p.lines.iter().any(|(k, _)| k == "AIRPORT"));
+    }
+
+    #[test]
+    fn the_legend_leaves_out_camera_colours_when_there_are_no_cameras() {
+        let none = legend_markup(false);
+        let some = legend_markup(true);
+        assert!(!none.contains("traffic") && none.contains("border wait") && none.contains("aircraft"));
+        assert!(some.contains("traffic") && some.contains("border wait") && some.contains("aircraft"));
+        assert!(some.len() > none.len());
     }
 }

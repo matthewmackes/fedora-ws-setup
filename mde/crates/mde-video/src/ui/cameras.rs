@@ -374,22 +374,25 @@ impl MapView {
                     match &e.extra {
                         Extra::Border { label, .. } => {
                             cr.set_source_rgb(0.98, 0.98, 0.98);
+                            let show_wait = label != "—" && !is_focus;
                             cr.move_to(x, y - r);
                             cr.line_to(x + r, y);
                             cr.line_to(x, y + r);
                             cr.line_to(x - r, y);
                             cr.close_path();
                             let _ = cr.fill();
-                            cr.select_font_face("IBM Plex Mono", cairo::FontSlant::Normal, cairo::FontWeight::Bold);
-                            cr.set_font_size(13.0);
-                            cr.move_to(x + r + 4.0, y + 5.0);
-                            // A dark outline keeps the text readable over radar and water.
-                            cr.text_path(label);
-                            cr.set_source_rgba(0.0, 0.0, 0.0, 0.85);
-                            cr.set_line_width(4.0);
-                            let _ = cr.stroke_preserve();
-                            cr.set_source_rgb(1.0, 1.0, 1.0);
-                            let _ = cr.fill();
+                            if show_wait {
+                                cr.select_font_face("IBM Plex Mono", cairo::FontSlant::Normal, cairo::FontWeight::Bold);
+                                cr.set_font_size(13.0);
+                                cr.move_to(x + r + 4.0, y + 5.0);
+                                // A dark outline keeps the text readable over radar and water.
+                                cr.text_path(label);
+                                cr.set_source_rgba(0.0, 0.0, 0.0, 0.85);
+                                cr.set_line_width(4.0);
+                                let _ = cr.stroke_preserve();
+                                cr.set_source_rgb(1.0, 1.0, 1.0);
+                                let _ = cr.fill();
+                            }
                         }
                         Extra::Home { label } => {
                             // The user's home: Font-GIS's home pin, warm and larger than the other markers.
@@ -470,6 +473,8 @@ impl MapView {
         fixed.set_can_target(false);
         let root = gtk::Overlay::new();
         root.set_child(Some(&base));
+        // Nothing drawn on the map (the radar image is larger than the area) may spill onto the bars below it.
+        root.set_overflow(gtk::Overflow::Hidden);
         root.add_overlay(&fixed);
         root.add_overlay(&air);
         root.add_overlay(&pins);
@@ -499,7 +504,7 @@ impl MapView {
             let t0 = std::time::Instant::now();
             gtk::glib::timeout_add_local(std::time::Duration::from_secs(1), move || {
                 use nv::cameras::status::Layer;
-                label.set_text(&status.borrow().summary(&[Layer::Radar, Layer::Aircraft, Layer::Weather, Layer::Border, Layer::Alerts, Layer::News, Layer::Conditions], t0.elapsed().as_secs_f64()));
+                label.set_text(&status.borrow().attention(&[Layer::Radar, Layer::Aircraft, Layer::Weather, Layer::Border, Layer::Alerts, Layer::News, Layer::Conditions], t0.elapsed().as_secs_f64()));
                 gtk::glib::ControlFlow::Continue
             });
         }
@@ -548,7 +553,7 @@ impl MapView {
         // Title with the Font-GIS earth icon, bottom-left, with the icon credit (CC BY 4.0).
         let title = gtk::Label::new(None);
         title.set_use_markup(true);
-        title.set_markup(&nv::cameras::icons::icon_text(nv::cameras::icons::EARTH, &format!("WESTERN NEW YORK · {:.0} MI VIEW", zoom.get())));
+        title.set_markup(&nv::cameras::icons::icon_text(nv::cameras::icons::EARTH, &format!("{:.0} MI VIEW", zoom.get())));
         title.add_css_class("lb-heading");
         title.set_halign(gtk::Align::Start);
         title.set_valign(gtk::Align::End);
@@ -674,7 +679,7 @@ impl MapView {
     /// Set the view radius (miles) and re-lay the map out.
     pub fn set_zoom(&self, miles: f64) {
         self.zoom.set(miles);
-        self.title.set_markup(&nv::cameras::icons::icon_text(nv::cameras::icons::EARTH, &format!("WESTERN NEW YORK · {miles:.0} MI VIEW")));
+        self.title.set_markup(&nv::cameras::icons::icon_text(nv::cameras::icons::EARTH, &format!("{miles:.0} MI VIEW")));
         self.sync_geometry();
     }
 
@@ -887,7 +892,7 @@ pub fn build_tab_with(cameras: Vec<nv::cameras::model::Camera>) -> Rc<CamerasTab
     // What the symbols mean, one dim line (colours match the map).
     let legend = gtk::Label::new(None);
     legend.set_use_markup(true);
-    legend.set_markup("<span foreground='#f2bf33'>●</span> traffic  <span foreground='#66bff2'>●</span> weather  <span foreground='#73d98c'>●</span> scenic  <span foreground='#8c99f2'>●</span> harbour  <span foreground='#d98cd9'>●</span> city   ◆ border wait   <span foreground='#5999fa'>▲</span> police  <span foreground='#ed544d'>▲</span> fire  <span foreground='#b880f2'>▲</span> both   ✈ aircraft by altitude: low <span foreground='#ff9e33'>●</span><span foreground='#fad94d'>●</span><span foreground='#8ceb73'>●</span><span foreground='#66d9f2'>●</span><span foreground='#b3a6ff'>●</span> high");
+    legend.set_markup(&nv::cameras::layers::legend_markup(!screen.borrow().cameras().is_empty()));
     legend.add_css_class("lb-small");
     legend.add_css_class("lb-dim");
     legend.add_css_class("lb-tech");
@@ -1240,7 +1245,7 @@ impl CamerasTab {
         } else if s.options_open().is_some() || s.bands_open() {
             "Up/Down choose  ·  Enter  ·  Esc closes"
         } else {
-            "Arrows move  ·  Enter opens  ·  +/- zoom  ·  H home  ·  1-9 nearest cameras  ·  M menu  ·  I opens the headline  ·  F1 conditions  ·  F2 scanner  ·  F3 dashboard  ·  F4 distance list"
+            "Arrows move  ·  Enter opens  ·  +/- zoom  ·  M menu for more"
         };
         self.hints.set_text(text);
     }

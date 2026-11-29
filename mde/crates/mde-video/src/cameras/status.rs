@@ -78,6 +78,20 @@ impl LayerStatus {
         }
     }
 
+    /// What is worth saying about the layers: "all layers live" when every one has loaded and none is failing,
+    /// otherwise only the ones still loading, unavailable or stale (one short line instead of a "just now" per layer).
+    pub fn attention(&self, layers: &[Layer], now: f64) -> String {
+        let problems: Vec<String> = layers
+            .iter()
+            .filter(|l| match self.layers.get(l) {
+                None => true,
+                Some(s) => s.last_ok.is_none() || s.fails_since_ok >= UNAVAILABLE_AFTER,
+            })
+            .map(|l| self.line(*l, now))
+            .collect();
+        if problems.is_empty() { "all layers live".into() } else { problems.join("  ·  ") }
+    }
+
     /// All the given layers, joined for a status line.
     pub fn summary(&self, layers: &[Layer], now: f64) -> String {
         layers.iter().map(|l| self.line(*l, now)).collect::<Vec<_>>().join("  ·  ")
@@ -99,6 +113,19 @@ pub fn ago(secs: f64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_status_line_names_only_what_needs_attention() {
+        let mut s = LayerStatus::default();
+        let all = [Layer::Radar, Layer::Aircraft];
+        assert_eq!(s.attention(&all, 0.0), "radar loading…  ·  aircraft loading…");
+        s.ok(Layer::Radar, 0.0, None);
+        s.ok(Layer::Aircraft, 0.0, Some("14".into()));
+        assert_eq!(s.attention(&all, 5.0), "all layers live");
+        s.set_fails(Layer::Aircraft, 3);
+        assert!(s.attention(&all, 5.0).contains("aircraft 14 (stale, retrying)"));
+        assert!(!s.attention(&all, 5.0).contains("radar"), "healthy layers stay quiet");
+    }
 
     #[test]
     fn a_layer_that_never_loaded_says_loading_then_unavailable_and_a_loaded_layer_shows_its_age_or_its_detail() {

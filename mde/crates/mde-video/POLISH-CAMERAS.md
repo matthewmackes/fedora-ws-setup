@@ -107,3 +107,14 @@ Also done: road names are placed with the label placer (clear of pins, other lab
 
 Ran: `cargo test` for mde-video, mde-leanback and mde-music (559, 206, 136 and smaller suites, all pass; the whole-workspace run fails only in an example of the vendored `smithay-drm-extras`, unrelated to this work). Fixed the one lint in the Cameras UI (a `drop` of references). No new features.
 Not verified on screen: the round 8–9 map changes (Home flip, road-name placement, ring labels, zoom memory, Menu Home/Zoom); the scanner-panel flow check needs a clear display.
+
+## Overlay review (user goal: map overlays were ungrouped, repetitive or not useful)
+
+Screenshot-checked 2026-11-29.
+- Status line: was six "… just now" entries; now one dim line that names only layers that are loading, unavailable or stale, or "all layers live" (`LayerStatus::attention`, tested).
+- Legend: grouped into three (camera colours, crossings/feeds, aircraft); camera colours are left out when there are no cameras (`legend_markup`, tested).
+- Border crossings: no "–" label when no wait is reported; the focused crossing's wait is shown once (in the focus label) instead of on the pin, the focus label and the caption.
+- Title: "25 MI VIEW" (was "WESTERN NEW YORK · 25 MI VIEW", which repeated the rings).
+- Credit shortened so it is not cut off; hints reduced to the keys that matter, with "M menu for more" (the menu reaches the rest).
+- Bug: the radar image spilled over the legend, chyron and hint bars; the map area now clips it.
+Left as is: ring labels, compass, city icon, Home pin (each carries information nothing else does).
