@@ -3753,6 +3753,83 @@ Requested **2026-11-28**: "After all work is complete, run 10 rounds of 10 polis
 | 9 | Performance on the T480 (frame time, memory, network use) | todo |
 | 10 | Accessibility, docs, credits and final review | todo |
 
+## Epic: WNY Now — the Cameras screen redesigned as a TV radar console (W960–W999)
+
+Opened **2026-11-29** from a full review of the Cameras interface and a 100-question multiple-choice interview with the user. **The full build spec (tokens, layouts, icon map, motion, architecture, acceptance checks) is `mde-video/EPIC-WNY-NOW.md`; this section is the summary and status.** It is written to be built by Sonnet, phase by phase, each item screenshot-checked through a demo flag.
+
+**Status key:** `todo` · `partial` · `verify` · `done` · `blocked` (needs something outside the app, named in the row)
+
+### Locked decisions (summary; all 100 are in the spec)
+
+| Topic | Decision |
+|---|---|
+| Purpose | An **ambient, always-touring, TV-first radar console** for the 50 miles around Buffalo; renamed **"WNY Now"**. The tour is the default view; any key takes control, 60 s idle resumes it. |
+| Look | **Radar-console** personality: blue-black `#060a12`, cyan `#22d3ee` accent, chamfered opaque cards, hairlines, soft glow, terrain hillshade, dark water with a glowing coast, subtle day/night tint. |
+| Type | **JetBrains Mono** (data, map, ticker), **Rubik** (hero numerals), **Inter** (prose); UPPERCASE tracked labels; scales with output height; Pango on the map. |
+| Icons | **Lucide** (ISC) for everything, 1.5 px stroke, rendered with resvg; Font-GIS, Font Awesome and Unicode glyphs removed. Pins are icons in chamfered tiles; icons replace labels in the HUD. |
+| Colour | Official **NWS hazard colours** for alerts; perceptual altitude ramp for aircraft; icon shape carries kind; WCAG AA tested; colour never the only signal. |
+| Layout | Full-bleed circular scope inside a HUD frame; top HUD (clock, weather, sun/moon, situation summary, alert pill, layer-health icons); ticker at the bottom; **one bottom sheet** with tabs (Menu, Conditions, Scanner, Aircraft, Bridges, Distance, Settings); camera view is full screen with a right data column and a PiP scope. |
+| Motion | Radar sweep, radar loop of the last hour, wind flow field, 3-min aircraft trails, fly-to + card-wipe tour transitions, digit roll, breathing rings, alert takeover with chime (Severe and above). Always full motion; 30 fps floor with adaptive quality on the T480. |
+| Data | Aircraft ATC block (BUF/IAG arrivals and departures **inferred and labelled**), full bridge cards with 6 h sparkline, history (temperature, lake, gauges, aircraft count, bridge waits) in SQLite, rule-based situation summary, lake-effect mode, alert polygons and county/marine-zone shading. |
+| Map | Zoom 5/10/25/50 mi, highway skeleton, towns by zoom, Canada blank, per-view radar. Rendering moves to **GtkSnapshot/GSK**; tokens live in one Rust `theme.rs`. |
+| Cameras | Keyless public sources first (to be probed), 511NY connector behind the saved key (blocked on the user's API docs). |
+| Settings | 511NY key, Broadcastify account, Home, tour, chime, ticker and About/credits move to a Settings tab; **no on-screen attribution** (credits in About). |
+| Keep | Ticker source-logo bug fix; rules R-C1–R-C5. |
+
+### Rules
+
+- **R-C1–R-C5** as in the Cameras epic.
+- **R-W1** Inferred data is labelled "inferred". **R-W2** Every animation has a freezable rest state. **R-W3** Colour is never the only signal. **R-W4** 30 fps floor at 1080p on the T480. **R-W5** No attribution on screen; Settings → About carries every credit. **R-W6** One alert pipeline feeds ticker, takeover, map, pill and tour. **R-W7** Every action is reachable by remote.
+
+### Bugs found in the review and fixed inside the epic
+
+The Menu panics when opened (`ui/cameras.rs:1242`, found by reading the code); the cluster pick-list is never drawn; Dashboard camera rotation is discarded; alerts are fetched twice with different thresholds; Menu "Zoom" does not persist; Lean Back lacks the colour-key actions; labels use guessed widths and can land off-screen; dead code from the removed status line. Details and the item that fixes each are in spec §8.
+
+### Items
+
+| ID | Item | Status |
+|----|------|--------|
+| W960 | **P1** `theme.rs` tokens, verified NWS hazard colours, day/night tint, generated CSS, contrast test | todo |
+| W961 | **P1** Fonts (JetBrains Mono, Rubik, Inter) installed; `text.rs` Pango helpers; label placer uses measured widths | todo |
+| W962 | **P1** Lucide vendored with licence; `lucide.rs`; Font-GIS and Font Awesome removed | todo |
+| W963 | **P1** GSK canvas widget, layer stack, static-layer cache, frame clock and meter; dead code removed | todo |
+| W964 | **P1** Rename to "WNY Now" (desktop tab, Lean Back menu, titles) | todo |
+| W965 | **P1** Demo harness: scenarios (`calm`, `storm`, `lake-effect`, `emergency`, `stale`, `night`), `--freeze`, a state flag per screen | todo |
+| W966 | **P2** Zoom 5/10/25/50, eased, saved from every path | todo |
+| W967 | **P2** Hillshade, US-only land, counties, marine zones | todo |
+| W968 | **P2** Water fill and coast glow | todo |
+| W969 | **P2** Highway skeleton and shields | todo |
+| W970 | **P2** Towns by zoom; one global label placer | todo |
+| W971 | **P2** Scope furniture (rings, bearing ticks, crosshair, outside-scope dim); compass rose removed | todo |
+| W972 | **P2** Radar per-view fetch, last-hour loop, console recolour, crossfade | todo |
+| W973 | **P2** Pins as chamfered tiles with Lucide icons, breathing rings, cluster fan-out, conditions pins when notable | todo |
+| W974 | **P2** Aircraft: rotated plane, altitude ramp, 10 fps, fading trails, emergency blink | todo |
+| W975 | **P2** Radar sweep | todo |
+| W976 | **P2** Wind flow field | todo |
+| W977 | **P2** Alert polygons and county/marine-zone shading | todo |
+| W978 | **P3** Top HUD, counts, layer-health icons (health state fixed) | todo |
+| W979 | **P3** Ticker on snapshot (logo bug kept, calm mode kept) | todo |
+| W980 | **P3** Bottom sheet component | todo |
+| W981 | **P3** Menu command grid (fixes the panic) | todo |
+| W982 | **P3** Settings tab; on-screen 511NY button and credits removed; About | todo |
+| W983 | **P3** Key card and fading hints | todo |
+| W984 | **P4** `motion.rs` (easing, tweens, digit roll, type-on, flash, blink) | todo |
+| W985 | **P4** `tour.rs` engine | todo |
+| W986 | **P4** Spotlight cards with fly and wipe transitions | todo |
+| W987 | **P4** Single alert pipeline, takeover, chime | todo |
+| W988 | **P4** Dashboard merged into the tour; F3 fullscreen console | todo |
+| W989 | **P5** Aircraft ATC block; BUF/IAG inference and board | todo |
+| W990 | **P5** Bridge full cards and sparkline | todo |
+| W991 | **P5** History store, backfill and sparklines | todo |
+| W992 | **P5** Situation summary | todo |
+| W993 | **P5** Lake-effect mode; sun arc and moon; conditions pins when notable | todo |
+| W994 | **P6** Probe and connect keyless camera sources; scheduler drives polling and health | todo |
+| W995 | **P6** 511NY connector | blocked — needs the user's 511NY developer key and the API documentation pasted in |
+| W996 | **P6** Camera view (letterboxed picture, right column, PiP scope, crossfade + drift) | todo |
+| W997 | **P7** Lean Back parity; desktop click, hover and wheel | todo |
+| W998 | **P7** T480 performance benchmark and adaptive quality ladder | todo |
+| W999 | **P7** Docs, screenshot gallery list, credits, final review | todo |
+
 ---
 
 ## Explicitly out of scope for this worklist
