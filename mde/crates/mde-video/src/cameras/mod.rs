@@ -39,6 +39,7 @@ pub mod refresh;
 pub mod scanner;
 pub mod scenario;
 pub mod scope;
+pub mod sheet;
 pub mod status;
 pub mod summary;
 pub mod towns;

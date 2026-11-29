@@ -2,7 +2,7 @@
 //! alert pill and the layer-health icons, plus small counts at the bottom-left. What it says is decided by
 //! `nv::cameras::hud`; this only draws it (spec 6.1). Icons replace labels: the names appear in the key card.
 
-use super::{icons, rgba};
+use super::{icons, rgba, ticker};
 use chrono::NaiveDateTime;
 use gtk4 as gtk;
 use gtk::{graphene, gsk, pango, prelude::*};
@@ -212,7 +212,7 @@ pub fn draw(snap: &gtk::Snapshot, ctx: &pango::Context, w: f64, h: f64, ty: Type
     // Bottom-left counts: icons replace the labels (planes, border crossings, cameras).
     {
         let mut cx = pad;
-        let cy = h - ty.px(56.0);
+        let cy = h - ty.px(ticker::BAR_PX) - ty.px(26.0);
         for (name, n) in [("plane", d.counts.0), ("landmark", d.counts.1), ("cctv", d.counts.2)] {
             let isz = ty.px(20.0);
             icons::draw(snap, &Spec::new(name, isz as u32, ink(theme::TEXT_SECONDARY)), cx + isz / 2.0, cy, 0.0);

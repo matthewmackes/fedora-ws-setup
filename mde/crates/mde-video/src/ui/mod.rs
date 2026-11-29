@@ -595,6 +595,18 @@ pub fn demo_wnynow() -> glib::ExitCode {
         canvas.set_frozen(demo.freeze);
         canvas.set_alerts(&fixture.alerts);
         {
+            use nv::cameras::chyron;
+            // Alerts first, then headlines (the same ordering the app uses); a down news layer says so in the scroll.
+            let items = if fixture.down_layers.contains(&"news") {
+                ["WIVB", "WKBW", "NPR"].iter().map(|s| chyron::down_item(s)).collect()
+            } else {
+                let mut all = chyron::alert_items(&fixture.alerts, fixture.now_unix);
+                all.extend(fixture.news.clone());
+                chyron::order(all, fixture.now_unix)
+            };
+            canvas.set_ticker_items(items);
+        }
+        {
             use nv::cameras::hud as hudm;
             let local = chrono::DateTime::from_timestamp(fixture.now_unix - 5 * 3600, 0).map(|d| d.naive_utc()).unwrap_or_default();
             let health: Vec<hudm::Health> = hudm::LAYERS.iter().map(|(name, ..)| hudm::health_in(name, &fixture.stale_layers, &fixture.down_layers)).collect();

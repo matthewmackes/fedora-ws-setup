@@ -71,6 +71,14 @@ pub fn hatch_offset(now_ms: u64, scale: f64) -> f64 {
     (now_ms as f64 / 1000.0 * HATCH_SPEED * scale).rem_euclid(gap)
 }
 
+/// The slow breath of the alert layer's opacity: a 6 s cycle between 0.75 and 1.0. (The hatch itself is baked;
+/// redrawing hundreds of clipped lines every frame was the most expensive thing on the T480, so the area pulses
+/// instead of its lines drifting.)
+pub fn pulse(now_ms: u64) -> f64 {
+    let phase = (now_ms % 6000) as f64 / 6000.0 * std::f64::consts::TAU;
+    0.875 + 0.125 * phase.sin()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -133,6 +141,20 @@ mod tests {
         assert_eq!(crate::cameras::weather::polygon_rings(&multi).len(), 2);
         assert!(crate::cameras::weather::polygon_rings(&serde_json::json!({"type":"Point","coordinates":[0,0]})).is_empty());
         assert!(crate::cameras::weather::polygon_rings(&serde_json::Value::Null).is_empty());
+    }
+
+    #[test]
+    fn the_alert_layer_breathes_between_three_quarters_and_full_every_six_seconds() {
+        let mut lo: f64 = 1.0;
+        let mut hi: f64 = 0.0;
+        for t in (0..6000).step_by(50) {
+            let p = pulse(t);
+            lo = lo.min(p);
+            hi = hi.max(p);
+        }
+        assert!((lo - 0.75).abs() < 0.01 && (hi - 1.0).abs() < 0.01, "{lo} {hi}");
+        assert!((pulse(0) - pulse(6000)).abs() < 1e-9, "a 6 s cycle");
+        assert!((0.0..=1.0).contains(&pulse(123_456_789)));
     }
 
     #[test]

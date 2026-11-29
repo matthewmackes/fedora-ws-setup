@@ -8,6 +8,7 @@
 //! the owner is told the step to save through `connect_zoom_changed`.
 
 use super::hud::{self, HudData};
+use super::ticker::{self, TickerView};
 use super::{icons, rgba};
 use gtk4 as gtk;
 use gtk::subclass::prelude::*;
@@ -61,9 +62,14 @@ struct State {
     miles: f64,
     zoom: Zoom,
     tint: Tint,
-    cache: StaticCache<StaticKey, (gsk::RenderNode, gsk::RenderNode)>,
+    cache: StaticCache<StaticKey, (Layer, Layer, Layer)>,
     /// The radar loop, drawn between the two static nodes.
     radar: Option<RadarLayer>,
+    /// Layers to leave out, from NV_WNY_SKIP (profiling only): static, labels, radar, flow, hatch, trails, sweep, pins, planes, ticker, hud.
+    skip: Vec<String>,
+    /// The ticker along the bottom.
+    ticker: TickerView,
+    ticker_last_us: i64,
     /// The top HUD's data.
     hud: Option<HudData>,
     /// Where active alerts apply, shaded in their hazard colours.
@@ -112,6 +118,9 @@ impl Default for State {
             tint: Tint { night: 0.0 },
             cache: StaticCache::new(),
             radar: None,
+            skip: std::env::var("NV_WNY_SKIP").map(|v| v.split(',').map(|x| x.trim().to_string()).collect()).unwrap_or_default(),
+            ticker: TickerView::default(),
+            ticker_last_us: 0,
             hud: None,
             shades: Vec::new(),
             wind: Vec::new(),
@@ -181,7 +190,11 @@ mod imp {
             let weak = obj.downgrade();
             keys.connect_key_pressed(move |_, key, _, _| {
                 let Some(canvas) = weak.upgrade() else { return glib::Propagation::Proceed };
+                canvas.imp().state.borrow_mut().ticker.pause(now_ms());
                 match key {
+                    gdk::Key::i | gdk::Key::I => {
+                        canvas.open_story();
+                    }
                     gdk::Key::plus | gdk::Key::equal | gdk::Key::KP_Add => canvas.zoom_step(true),
                     gdk::Key::minus | gdk::Key::underscore | gdk::Key::KP_Subtract => canvas.zoom_step(false),
                     gdk::Key::z | gdk::Key::Z => canvas.zoom_cycle(),
@@ -221,13 +234,32 @@ mod imp {
             let scope = Scope::new(w as f64, h as f64, st.miles);
             let key = StaticKey { w, h, miles_bits: st.miles.to_bits(), night_q: (st.tint.night * 50.0).round() as u32, generation: st.generation, pins_generation: 0, plane_bucket: 0 };
             let tint = st.tint;
+            let skip = st.skip.clone();
+            let sk = |n: &str| skip.iter().any(|x| x == n);
             let ctx = obj.pango_context();
             let shades_ref = std::mem::take(&mut st.shades);
-            let node = st.cache.get_or_build(key, || build_static(&scope, ty, tint, &ctx, &shades_ref)).clone();
+            let renderer = obj.native().and_then(|n| n.renderer());
+            let sf = obj.scale_factor().max(1);
+            let node = st
+                .cache
+                .get_or_build(key, || {
+                    let (base, top) = build_static(&scope, ty, tint, &ctx, &shades_ref);
+                    let alerts = build_alerts(&scope, ty, tint, &shades_ref);
+                    (Layer::bake(renderer.as_ref(), base, w, h, sf), Layer::bake(renderer.as_ref(), top, w, h, sf), Layer::bake(renderer.as_ref(), alerts, w, h, sf))
+                })
+                .clone();
             st.shades = shades_ref;
-            snapshot.append_node(&node.0);
-            draw_hatch(snapshot, &scope, ty, st.tint, &st.shades, if self.frozen.get() { 0 } else { now_ms() });
-            if let Some(radar) = &st.radar {
+            if !sk("static") {
+                node.0.draw(snapshot, w, h);
+            }
+            if !sk("hatch") && !st.shades.is_empty() {
+                // The shaded alert areas breathe very slowly (a baked layer under a changing opacity is nearly free).
+                let pulse = if self.frozen.get() { 1.0 } else { alert_areas::pulse(now_ms()) };
+                snapshot.push_opacity(pulse);
+                node.2.draw(snapshot, w, h);
+                snapshot.pop();
+            }
+            if let Some(radar) = st.radar.as_ref().filter(|_| !sk("radar")) {
                 let now = if self.frozen.get() { u64::MAX / 2 } else { now_ms() };
                 radar.draw(snapshot, &scope, now);
             }
@@ -245,9 +277,13 @@ mod imp {
                     st.flow.step(dt, &wind);
                     st.wind = wind;
                 }
-                draw_flow(snapshot, &scope, ty, st.tint, &st.flow, &st.wind);
+                if !sk("flow") {
+                    draw_flow(snapshot, &scope, ty, st.tint, &st.flow, &st.wind);
+                }
             }
-            snapshot.append_node(&node.1);
+            if !sk("static") {
+                node.1.draw(snapshot, w, h);
+            }
             // Planes advance at 10 fps: the tracker is read once per 100 ms step (or once, frozen).
             let frozen = self.frozen.get();
             let step = if frozen { 0 } else { now_ms() / 100 };
@@ -265,10 +301,14 @@ mod imp {
                 }
             }
             let plane_ms = if frozen { st.plane_fixed_s as u64 * 1000 } else { now_ms() };
-            draw_trails(snapshot, &scope, ty, st.tint, &st.planes, &st.trails, plane_s);
+            if !sk("trails") {
+                draw_trails(snapshot, &scope, ty, st.tint, &st.planes, &st.trails, plane_s);
+            }
             // The sweep: one slow turn every 8 s, at rest (a fixed angle) when frozen.
             let sweep = if frozen { SWEEP_REST_DEG } else { motion::sweep_deg(now_ms(), (theme::SWEEP_SECS * 1000.0) as u64) };
-            draw_sweep(snapshot, &scope, ty, st.tint, sweep);
+            if !sk("sweep") {
+                draw_sweep(snapshot, &scope, ty, st.tint, sweep);
+            }
             // Pins: clustered at this zoom, drawn over the scope furniture and under the labels.
             let pin_key = (w, h, st.miles.to_bits(), st.pins_generation);
             let tile_px = ty.px(nv::cameras::theme::PIN_CAMERA);
@@ -283,22 +323,32 @@ mod imp {
             let pin_ctx = obj.pango_context();
             let pin_measure = st.measure.take().unwrap_or_else(|| CachedMeasure::new(PangoMeasure { ctx: pin_ctx.clone(), face: text::MAP }));
             let anim_now = if self.frozen.get() { 0 } else { now_ms() };
-            draw_pins(snapshot, &pin_ctx, &pin_measure, &scope, ty, st.tint, &st.pins, &clusters, focus_cluster, st.member, anim_now);
+            if !sk("pins") {
+                draw_pins(snapshot, &pin_ctx, &pin_measure, &scope, ty, st.tint, &st.pins, &clusters, focus_cluster, st.member, anim_now);
+            }
             st.measure = Some(pin_measure);
-            draw_planes(snapshot, &scope, ty, st.tint, &st.planes, if frozen { 0 } else { plane_ms }, sweep);
+            if !sk("planes") {
+                draw_planes(snapshot, &scope, ty, st.tint, &st.planes, if frozen { 0 } else { plane_ms }, sweep);
+            }
             // Labels: towns, road shields and ring distances, all placed by the one placer.
             let measure = st.measure.take().unwrap_or_else(|| CachedMeasure::new(PangoMeasure { ctx: ctx.clone(), face: text::MAP }));
             let lkey = StaticKey { w, h, miles_bits: st.miles.to_bits(), night_q: (st.tint.night * 50.0).round() as u32, generation: st.generation, pins_generation: st.pins_generation, plane_bucket: if st.planes.is_empty() { 0 } else { st.plane_bucket } };
             // The pin tiles are reserved, so no town or shield label lands on a pin.
             let reserved: Vec<Rect> = st.clusters_last.iter().map(|c| Rect { x: c.x - tile_px / 2.0, y: c.y - tile_px / 2.0, w: tile_px, h: tile_px }).collect();
             let planes_ref = std::mem::take(&mut st.planes);
-            let labels = st.label_cache.get_or_build(lkey, || build_labels(&scope, ty, tint, &ctx, &measure, &reserved, &planes_ref)).clone();
+            let labels = if sk("labels") { None } else { Some(st.label_cache.get_or_build(lkey, || build_labels(&scope, ty, tint, &ctx, &measure, &reserved, &planes_ref)).clone()) };
             st.planes = planes_ref;
             st.measure = Some(measure);
-            snapshot.append_node(&labels);
+            if let Some(labels) = labels {
+                snapshot.append_node(&labels);
+            }
             // Dynamic layers go here as their items land (radar, trails, sweep, pins, aircraft, labels).
+            // The ticker bar along the bottom.
+            if !sk("ticker") {
+                ticker::draw(snapshot, &obj.pango_context(), &st.ticker, w as f64, h as f64, ty, tint);
+            }
             // The HUD goes on top of the map.
-            if let Some(d) = &st.hud {
+            if let Some(d) = st.hud.as_ref().filter(|_| !sk("hud")) {
                 hud::draw(snapshot, &obj.pango_context(), w as f64, h as f64, ty, tint, d);
             }
             if st.show_perf {
@@ -346,6 +396,13 @@ impl Canvas {
                 let mut st = imp.state.borrow_mut();
                 st.meter.frame(clock.frame_time());
                 st.miles = st.zoom.shown(now);
+                // The ticker scrolls with the frame clock (not while frozen).
+                let dt = if st.ticker_last_us == 0 { 0.0 } else { ((clock.frame_time() - st.ticker_last_us) as f64 / 1_000_000.0).clamp(0.0, 0.1) };
+                st.ticker_last_us = clock.frame_time();
+                if !imp.frozen.get() {
+                    let ty = Type::for_output(w.height());
+                    st.ticker.tick(&w.pango_context(), ty, dt, now);
+                }
                 imp.continuous.get() || st.zoom.animating(now)
             };
             w.queue_draw();
@@ -433,6 +490,35 @@ impl Canvas {
     pub fn zoom_wheel(&self, dy: f64) {
         let saved = self.imp().state.borrow_mut().zoom.wheel(dy, now_ms());
         self.after_zoom_change(saved);
+    }
+
+    // ---- ticker --------------------------------------------------------------------------
+
+    /// The alerts and headlines to scroll (ordered: see `chyron::order`). A fresh list replaces the old at the
+    /// next wrap of the scroll, never under the reader's eyes.
+    pub fn set_ticker_items(&self, items: Vec<nv::cameras::chyron::Item>) {
+        self.imp().state.borrow_mut().ticker.set_items(items);
+        self.queue_draw();
+    }
+
+    /// A publisher's logo, decoded to RGBA, for the ticker's bug.
+    pub fn set_ticker_logo(&self, source: &str, w: u32, h: u32, rgba: Vec<u8>) {
+        self.imp().state.borrow_mut().ticker.set_logo(source, w, h, rgba);
+        self.queue_draw();
+    }
+
+    /// The story at the left of the ticker, if it has a web address.
+    pub fn current_story_url(&self) -> Option<String> {
+        let ty = Type::for_output(self.height());
+        self.imp().state.borrow().ticker.current_story_url(self.width() as f64, ty)
+    }
+
+    /// Open the current story in the browser (only http(s) addresses are ever opened).
+    pub fn open_story(&self) -> bool {
+        match self.current_story_url() {
+            Some(u) => gtk::gio::AppInfo::launch_default_for_uri(&u, None::<&gtk::gio::AppLaunchContext>).is_ok(),
+            None => false,
+        }
     }
 
     // ---- HUD -----------------------------------------------------------------------------
@@ -823,14 +909,6 @@ fn build_static(scope: &Scope, ty: Type, tint: Tint, ctx: &gtk::pango::Context, 
                 snap.append_stroke(&rings_path(scope, std::iter::once(ring)), &stroke, &col);
             }
         }
-    }
-    // Alert areas: each alert's footprint as a faint veil in its official hazard colour, outlined so its edge
-    // reads. Worst last, so the worst shows on top where they overlap. (The hatch drifts over it: draw_hatch.)
-    for shade in shades {
-        let path = rings_path(scope, shade.rings.iter());
-        let col = tint.apply(shade.colour);
-        snap.append_fill(&path, gsk::FillRule::Winding, &rgba(col, alert_areas::fill_alpha(shade.severity)));
-        snap.append_stroke(&path, &gsk::Stroke::new((1.5 * ty.scale).max(1.0) as f32), &rgba(col, 0.55));
     }
     // The highway skeleton: motorways at every zoom, trunk routes only once zoomed in to 25 miles or closer.
     for road in highways::all() {
@@ -1374,18 +1452,21 @@ fn draw_flow(snap: &gtk::Snapshot, scope: &Scope, ty: Type, tint: Tint, flow: &F
     }
 }
 
-// ---- alert hatch ---------------------------------------------------------------------------------
+// ---- alert areas ---------------------------------------------------------------------------------
 
-/// A slow diagonal hatch over each alert area, drifting like a barber pole's slow cousin (at rest when frozen).
-fn draw_hatch(snap: &gtk::Snapshot, scope: &Scope, ty: Type, tint: Tint, shades: &[Shade], now_ms: u64) {
-    if shades.is_empty() {
-        return;
-    }
+/// The shaded alert areas as one layer: each alert's footprint as a faint veil in its official hazard colour,
+/// outlined so its edge reads, with a diagonal hatch over it. Worst last, so the worst shows on top where they
+/// overlap. Baked once; the canvas pulses its opacity slowly rather than redrawing the hatch every frame.
+fn build_alerts(scope: &Scope, ty: Type, tint: Tint, shades: &[Shade]) -> gsk::RenderNode {
+    let snap = gtk::Snapshot::new();
     let gap = alert_areas::HATCH_GAP * ty.scale;
-    let off = alert_areas::hatch_offset(now_ms, ty.scale);
-    let stroke = gsk::Stroke::new(ty.hairline() as f32);
+    let hatch = gsk::Stroke::new(ty.hairline() as f32);
     for shade in shades {
-        // The rings' bounding box in pixels.
+        let path = rings_path(scope, shade.rings.iter());
+        let col = tint.apply(shade.colour);
+        snap.append_fill(&path, gsk::FillRule::Winding, &rgba(col, alert_areas::fill_alpha(shade.severity)));
+        snap.append_stroke(&path, &gsk::Stroke::new((1.5 * ty.scale).max(1.0) as f32), &rgba(col, 0.55));
+        // The hatch, clipped to the area.
         let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
         for p in shade.rings.iter().flatten() {
             let (x, y) = scope.to_px(LatLon { lat: p[1], lon: p[0] });
@@ -1394,22 +1475,54 @@ fn draw_hatch(snap: &gtk::Snapshot, scope: &Scope, ty: Type, tint: Tint, shades:
             x1 = x1.max(x);
             y1 = y1.max(y);
         }
-        // Skip areas wholly off the window.
         if x1 < 0.0 || y1 < 0.0 || x0 > scope.w || y0 > scope.h {
             continue;
         }
         let (x0, y0, x1, y1) = (x0.max(-gap), y0.max(-gap), x1.min(scope.w + gap), y1.min(scope.h + gap));
         let h = y1 - y0;
         let b = gsk::PathBuilder::new();
-        let mut t = x0 - h + off;
+        let mut t = x0 - h;
         while t < x1 {
-            // 45-degree lines rising to the right.
             b.move_to(t as f32, y1 as f32);
             b.line_to((t + h) as f32, y0 as f32);
             t += gap;
         }
-        snap.push_fill(&rings_path(scope, shade.rings.iter()), gsk::FillRule::Winding);
-        snap.append_stroke(&b.to_path(), &stroke, &rgba(tint.apply(shade.colour), 0.28));
+        snap.push_fill(&path, gsk::FillRule::Winding);
+        snap.append_stroke(&b.to_path(), &hatch, &rgba(col, 0.28));
         snap.pop();
+    }
+    snap.to_node().unwrap_or_else(|| gsk::ContainerNode::new(&[]).upcast())
+}
+
+// ---- baked layers --------------------------------------------------------------------------------
+
+/// A static layer, drawn each frame as one textured quad instead of re-tessellating its hundreds of paths.
+/// (`GskFillNode` and `GskStrokeNode` are rasterised on the CPU, so redrawing a map's worth of them 60 times
+/// a second is what made the first version slow on the T480: 9 fps became 27 once these were baked.) Falls
+/// back to the node itself when there is no renderer to bake with.
+#[derive(Clone)]
+enum Layer {
+    Texture(gdk::Texture),
+    Node(gsk::RenderNode),
+}
+
+impl Layer {
+    /// Rasterise `node` (window pixels, `w` by `h`) once, at the output's scale factor.
+    fn bake(renderer: Option<&gsk::Renderer>, node: gsk::RenderNode, w: i32, h: i32, scale: i32) -> Layer {
+        let Some(r) = renderer else { return Layer::Node(node) };
+        let snap = gtk::Snapshot::new();
+        snap.scale(scale as f32, scale as f32);
+        snap.append_node(&node);
+        match snap.to_node() {
+            Some(scaled) => Layer::Texture(r.render_texture(&scaled, Some(&graphene::Rect::new(0.0, 0.0, (w * scale) as f32, (h * scale) as f32)))),
+            None => Layer::Node(node),
+        }
+    }
+
+    fn draw(&self, snapshot: &gtk::Snapshot, w: i32, h: i32) {
+        match self {
+            Layer::Texture(t) => snapshot.append_texture(t, &graphene::Rect::new(0.0, 0.0, w as f32, h as f32)),
+            Layer::Node(n) => snapshot.append_node(n),
+        }
     }
 }
