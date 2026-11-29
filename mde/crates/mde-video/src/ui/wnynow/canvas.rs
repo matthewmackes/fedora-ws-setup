@@ -11,6 +11,7 @@ use super::hud::{self, HudData};
 use super::keycard as keycardview;
 use super::cards as cardview;
 use super::sheet as sheetview;
+use super::takeover as takeoverview;
 use super::ticker::{self, TickerView};
 use super::{icons, rgba};
 use gtk4 as gtk;
@@ -22,6 +23,7 @@ use nv::cameras::pins::{self, Cluster, Dir, Kind, Pin};
 use nv::cameras::radar::{self, LoopClock};
 use nv::cameras::aircraft::{self, Aircraft, Tracker};
 use nv::cameras::alert_areas::{self, Shade};
+use nv::cameras::alerts::{self as alertpipe, Event as AlertEvent, Round, Takeover};
 use nv::cameras::keycard::{self, Fader, HintState};
 use nv::cameras::border::Crossing;
 use nv::cameras::cards::{self, Focus};
@@ -88,6 +90,8 @@ struct State {
     /// The layers as last baked, with the view they were baked for: while the view moves they are drawn
     /// transformed (cheap and smooth) instead of being rebuilt every frame.
     last_baked: Option<(f64, (f64, f64), (Layer, Layer, Layer))>,
+    /// The alert takeover (one per alert, Severe and above) and whether it chimes.
+    takeover: Takeover,
     /// The tour, what it plans from, the planes it may pick, and the card on screen.
     tour: Tour,
     tour_data: TourData,
@@ -157,6 +161,7 @@ impl Default for State {
             pan: (Tween::at_rest(0.0), Tween::at_rest(0.0)),
             pan_now: (0.0, 0.0),
             last_baked: None,
+            takeover: Takeover::new(nv::cameras::weather::Severity::Severe, true),
             tour: Tour::new(),
             tour_data: TourData::default(),
             tour_aircraft: Vec::new(),
@@ -363,7 +368,11 @@ mod imp {
             }
             if !sk("hatch") && !st.shades.is_empty() {
                 // The shaded alert areas breathe very slowly (a baked layer under a changing opacity is nearly free).
-                let pulse = if self.frozen.get() { 1.0 } else { alert_areas::pulse(now_ms()) };
+                let mut pulse = if self.frozen.get() { 1.0 } else { alert_areas::pulse(now_ms()) };
+                // A takeover flashes the shaded area three times.
+                if let Some(v) = if self.frozen.get() { st.takeover.view_frozen() } else { st.takeover.view(now_ms() as f64 / 1000.0) } {
+                    pulse = pulse.max(v.flash);
+                }
                 snapshot.push_opacity(pulse);
                 draw_layer(&node.2);
                 snapshot.pop();
@@ -463,7 +472,10 @@ mod imp {
             // The tour's spotlight card.
             if let Some(cv) = &st.card {
                 let now = if self.frozen.get() { cv.started_ms + 5_000 } else { now_ms() };
-                cardview::draw(snapshot, &obj.pango_context(), cv, w as f64, h as f64, ty, tint, now);
+                // While an alert band is up, the card sits below it.
+                let band = if self.frozen.get() { st.takeover.view_frozen() } else { st.takeover.view(now_ms() as f64 / 1000.0) };
+                let below = band.map_or(0.0, |v| v.band * ty.px(takeoverview::BAND_PX));
+                cardview::draw(snapshot, &obj.pango_context(), cv, w as f64, h as f64, ty, tint, now, below);
             }
             // The key card and hints: on input, naming only the symbols on screen; never over the sheet.
             if !st.sheet.is_open() {
@@ -497,6 +509,10 @@ mod imp {
             // The HUD goes on top of the map.
             if let Some(d) = st.hud.as_ref().filter(|_| !sk("hud")) {
                 hud::draw(snapshot, &obj.pango_context(), w as f64, h as f64, ty, tint, d, !st.sheet.is_open());
+            }
+            // The takeover band, over the HUD's lower edge.
+            if let Some(v) = if self.frozen.get() { st.takeover.view_frozen() } else { st.takeover.view(now_ms() as f64 / 1000.0) } {
+                takeoverview::draw(snapshot, &obj.pango_context(), &v, w as f64, ty, tint);
             }
             if st.show_perf {
                 let line = if st.label.is_empty() { st.meter.summary() } else { format!("{} · {}", st.label, st.meter.summary()) };
@@ -553,8 +569,11 @@ impl Canvas {
                 st.pan_now = (st.pan.0.value(now), st.pan.1.value(now));
                 if !imp.frozen.get() {
                     st.tour_step(now);
+                    for ev in st.takeover.advance(now as f64 / 1000.0) {
+                        let _ = ev; // the tour already carries on from the interrupt
+                    }
                 }
-                imp.continuous.get() || st.zoom.animating(now) || st.sheet.animating(now) || st.fader.animating(now) || !st.pan.0.done(now) || !st.pan.1.done(now)
+                imp.continuous.get() || st.zoom.animating(now) || st.sheet.animating(now) || st.fader.animating(now) || !st.pan.0.done(now) || !st.pan.1.done(now) || st.takeover.is_active()
             };
             w.queue_draw();
             if keep {
@@ -642,6 +661,47 @@ impl Canvas {
     pub fn zoom_wheel(&self, dy: f64) {
         let saved = self.imp().state.borrow_mut().zoom.wheel(dy, now_ms());
         self.after_zoom_change(saved);
+    }
+
+    // ---- alert pipeline -------------------------------------------------------------------
+
+    /// A fetched alert round (see `cameras::alerts`): shades the map, feeds the tour and the cards, and announces each
+    /// new Severe or Extreme alert once (the band, the flashing area, a tour stop on it, and the chime when enabled).
+    /// The first round only records what is already in force. Call it only with a round that was fetched.
+    pub fn set_alert_round(&self, round: &Round) {
+        self.set_alerts(&round.land);
+        let chime = {
+            let mut st = self.imp().state.borrow_mut();
+            st.tour_data.alerts = round.land.clone();
+            let now = now_ms();
+            let mut chime = false;
+            for ev in st.takeover.observe(now as f64 / 1000.0, &round.banners()) {
+                if let AlertEvent::Started { banner, chime: c } = ev {
+                    chime |= c;
+                    // A land alert becomes a tour stop (a lake-effect one gets its own); marine and IPAWS only band.
+                    if let Some(id) = banner.alert_id.as_deref().filter(|_| !st.tour.is_off()) {
+                        let stop = match round.land.iter().find(|a| a.id == id) {
+                            Some(a) if nv::cameras::weather::is_lake_effect(a) => Stop::LakeEffect,
+                            Some(_) => Stop::Alert(id.to_string()),
+                            None => continue,
+                        };
+                        st.tour.interrupt(stop.clone(), 18_000, now);
+                        st.show_stop(&stop, now, theme::DUR_FLY);
+                    }
+                }
+            }
+            chime
+        };
+        if chime {
+            super::chime::play();
+        }
+        self.ensure_tick();
+        self.queue_draw();
+    }
+
+    /// The chime on or off (Settings).
+    pub fn set_chime_enabled(&self, on: bool) {
+        self.imp().state.borrow_mut().takeover.chime_on = on;
     }
 
     // ---- tour ----------------------------------------------------------------------------

@@ -104,17 +104,16 @@ pub fn fetch_news(backoff: &mut Backoff, now: u64) -> NewsRound {
     NewsRound { items, failures, logos, down }
 }
 
-/// NWS land alerts, NWS Great Lakes marine alerts and the IPAWS archive, as ticker items.
-pub fn fetch_alerts(now_unix: i64) -> Vec<Item> {
-    let mut items = chyron::alert_items(&super::live::alerts(), now_unix);
-    if let Ok(b) = get("https://api.weather.gov/alerts/active?region=GL") {
-        items.extend(chyron::parse_marine(&b));
-    }
+/// One round of the alert pipeline (W987, R-W6): NWS land alerts, NWS Great Lakes marine alerts and the IPAWS
+/// archive, each fetched once. The ticker, the takeover, the map shading, the alert pill and the tour all read it.
+pub fn fetch_round(now_unix: i64) -> super::alerts::Round {
     let since = chrono::DateTime::from_timestamp(now_unix - 24 * 3600, 0).map(|d| d.format("%Y-%m-%dT%H:%M:%S.000z").to_string()).unwrap_or_default();
-    if let Ok(b) = get(&chyron::ipaws_url(&since)) {
-        items.extend(chyron::parse_ipaws(&b));
-    }
-    items
+    super::alerts::fetch_round_with(super::live::alerts, || get("https://api.weather.gov/alerts/active?region=GL").ok(), || get(&chyron::ipaws_url(&since)).ok())
+}
+
+/// The same round as ticker items.
+pub fn fetch_alerts(now_unix: i64) -> Vec<Item> {
+    fetch_round(now_unix).items(now_unix)
 }
 
 #[cfg(test)]

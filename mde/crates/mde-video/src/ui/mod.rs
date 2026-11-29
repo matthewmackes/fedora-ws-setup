@@ -778,6 +778,13 @@ pub fn demo_wnynow() -> glib::ExitCode {
                 Some(D::CardLakeEffect) => demo_stop("lake", &fixture),
                 _ => None,
             };
+            if demo.state == Some(D::Takeover) {
+                // The first round is what is "already in force" (silent); the second brings the alerts as new.
+                let canvas = canvas.clone();
+                let round = nv::cameras::alerts::Round { land: fixture.alerts.clone(), marine: vec![], ipaws: vec![] };
+                canvas.set_alert_round(&nv::cameras::alerts::Round::default());
+                glib::timeout_add_local_once(std::time::Duration::from_millis(400), move || canvas.set_alert_round(&round));
+            }
             if let Some(stop) = stop {
                 let canvas = canvas.clone();
                 glib::timeout_add_local_once(std::time::Duration::from_millis(400), move || canvas.show_stop(&stop, true));

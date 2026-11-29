@@ -53,7 +53,7 @@ pub fn size(ctx: &pango::Context, card: &Card, ty: Type) -> (f64, f64) {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub fn draw(snap: &gtk::Snapshot, ctx: &pango::Context, view: &CardView, w: f64, h: f64, ty: Type, tint: Tint, now_ms: u64) {
+pub fn draw(snap: &gtk::Snapshot, ctx: &pango::Context, view: &CardView, w: f64, h: f64, ty: Type, tint: Tint, now_ms: u64, below: f64) {
     let age = now_ms.saturating_sub(view.started_ms);
     let reveal = ease_out_cubic(age as f64 / DUR_WIPE as f64);
     if reveal <= 0.001 {
@@ -65,7 +65,7 @@ pub fn draw(snap: &gtk::Snapshot, ctx: &pango::Context, view: &CardView, w: f64,
     let pad = ty.space(2.0);
     let top_bar = ty.px(64.0);
     let x = w - cw - ty.space(3.0);
-    let y = top_bar + ty.space(3.0);
+    let y = top_bar + below + ty.space(3.0);
 
     // The leader from the card to the middle of the screen, where the map has flown to the subject.
     if view.card.focus.at.is_some() {
