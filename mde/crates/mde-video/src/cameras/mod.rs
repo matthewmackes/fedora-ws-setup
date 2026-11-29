@@ -12,4 +12,5 @@ pub mod geo;
 pub mod map_screen;
 pub mod mapdata;
 pub mod model;
+pub mod refresh;
 pub mod weather;
