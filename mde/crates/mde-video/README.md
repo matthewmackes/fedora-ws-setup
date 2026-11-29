@@ -79,3 +79,29 @@ Licensed under the GNU Affero General Public License v3 or later.
 Press `Ctrl+L`, the remote's Home key or the gamepad Guide button, or start with `--leanback`. Back goes up one
 level; at the top it asks before returning to the desktop view (the app never quits). The remote cheat-sheet,
 gamepad map, key-remap file and Home Assistant notes are in `../mde-leanback/README.md`.
+
+## Network bar and buffering screen
+
+**Network bar** (top of the player, for Jellyfin, YouTube and Pluto; Settings → Live → "Network bar in the player"):
+the source, the buffer, stalls, the stream's download rate, the Wi-Fi network with band, signal, link rate and
+retries (or the wired link speed), and the round-trip time and loss to the server. It turns amber when the signal
+or latency is weak and red when the picture freezes. Hover it for the full text; press `I` for more.
+
+**Buffering screen:** whenever playback waits on the network the picture is covered by a black screen with loading
+bars. It names the step (Reaching Source, Capturing Buffer, Starting Playback, Reconnecting), says why when it can
+("Weak Wi-Fi signal (-72 dBm)…") and counts down 12 seconds. At zero it goes back to the previous channel (or leaves
+the player) with a notice.
+
+| Key / remote | Does |
+|---|---|
+| Esc, Backspace, Back | Cancel and go back now |
+| Enter, OK | Retry now with a fresh connection |
+| Page Up / Down, Ch +/- | Switch away to the neighbouring channel or episode |
+| `I`, Info | Show technical details |
+
+The sound fades with the picture. With "Reduce motion" on (or the desktop's animations off) the bars stand still and
+the screen cuts instead of fading. `neighbourhood-video --demo-buffering` plays through every step without a server.
+
+**Live recording buffer** (Settings → Live): Pluto channels are recorded a little ahead and played 10, 20 or 25
+seconds behind live, so short network drops do not freeze the picture. Off plays the channel directly. A log of
+stalls is kept in `~/.cache/neighbourhood-video/pluto/health.log`.

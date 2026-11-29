@@ -342,6 +342,9 @@ pub fn demo_buffering() -> glib::ExitCode {
         win.present();
         *buf.host.borrow_mut() = "boot.pluto.tv".into();
         *buf.back_to.borrow_mut() = Some("Movies 24/7".into());
+        *buf.net_hint.borrow_mut() = Some("Weak Wi-Fi signal (-72 dBm). Moving closer to the router or using a cable will help".into());
+        // NV_DEMO_REDUCE=1 shows the reduced-motion look (cuts instead of fades, still bars).
+        buf.reduce_setting.set(std::env::var_os("NV_DEMO_REDUCE").is_some());
         buf.goal.set(Some(20));
         let t0 = std::time::Instant::now();
         let b = buf.clone();

@@ -950,9 +950,12 @@ fn tick_live_health(app: &Rc<App>, v: &Rc<PlayerView>, pos: f64) {
         }
         if v.cache_badge.text() != text {
             v.cache_badge.set_text(&text);
+            v.cache_badge.set_tooltip_text(Some(&text.replace("   ·   ", "\n"))); // the bar is cut off on a narrow window
         }
-        if !v.cache_badge.is_visible() {
-            v.cache_badge.set_visible(true);
+        let show = app.settings.borrow().show_net_bar;
+        if v.cache_badge.is_visible() != show {
+            v.cache_badge.set_visible(show);
+            v.topbar.set_margin_top(if show { 34 } else { 0 }); // no gap when the bar is off
         }
         if playing && now.saturating_sub(h.last_summary_ms()) >= 30_000 {
             h.mark_summary(now);
@@ -998,6 +1001,7 @@ fn update_buffer_signals(app: &Rc<App>, v: &Rc<PlayerView>) {
     }
     v.buf.signals.set(nv::bufscreen::Signals { reconnect, prerolled, started, buffered, stalled: started && waiting });
     v.buf_waiting.set(waiting);
+    v.buf.reduce_setting.set(app.settings.borrow().reduced_motion);
     if let Some((h, _)) = match is_pluto { true => Some(("boot.pluto.tv".to_string(), 443u16)), false => v.pb.borrow().as_ref().and_then(|p| nv::netinfo::host_port(&p.plan.url)) } {
         if *v.buf.host.borrow() != h {
             *v.buf.host.borrow_mut() = h;
@@ -2153,7 +2157,8 @@ fn start_live_inner(app: &Rc<App>, ch: &nv::pluto::Channel, force_new_session: b
     let app2 = app.clone();
     super::live::stream_url(app, &ch.id, force_new_session, move |res| match res {
         Ok(url) => {
-            let secs = app2.settings.borrow().pluto_buffer_secs;
+            // A hand-edited settings file must not ask for more than Pluto keeps (about 25 s).
+            let secs = app2.settings.borrow().pluto_buffer_secs.min(25);
             let finish = move |app2: Rc<App>, item: Item, url: String| {
                 let plan = PlaybackPlan {
                     item_id: item.id.clone(), media_source_id: String::new(), method: PlayMethod::DirectPlay, url, audio_url: None,
@@ -2460,6 +2465,7 @@ pub fn settings_dialog(app: &Rc<App>) {
         }
     });
     live_g.add(&bufrow);
+    live_g.add(&sw("Network bar in the player", "Shows the source, buffer, Wi-Fi signal and round-trip time along the top while a video plays", app.settings.borrow().show_net_bar, Box::new(|a, v| a.settings.borrow_mut().show_net_bar = v)));
     if allow_external { page.add(&live_g); }
 
     let disp = adw::PreferencesGroup::new();

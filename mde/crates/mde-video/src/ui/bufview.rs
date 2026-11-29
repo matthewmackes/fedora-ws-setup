@@ -28,6 +28,9 @@ pub struct BufView {
     pub info_text: RefCell<String>,
     pub reconnect: Cell<Option<(u32, u32)>>,
     last_draw: Cell<u64>,
+    /// The app's "Reduce motion" setting, copied in by the player each tick.
+    pub reduce_setting: Cell<bool>,
+    reduce: Cell<bool>,
     waiting: Cell<bool>,
     t0: std::time::Instant,
     /// The user's volume, remembered while the sound is faded down.
@@ -92,13 +95,13 @@ impl BufView {
             root, bars, step, detail, countdown, hint, info,
             model: RefCell::new(BufferScreen::default()), signals: Cell::new(Signals::default()), host: RefCell::new(String::new()),
             back_to: RefCell::new(None), goal: Cell::new(None), net_hint: RefCell::new(None), show_info: Cell::new(false), info_text: RefCell::new(String::new()),
-            reconnect: Cell::new(None), last_draw: Cell::new(0), waiting: Cell::new(false), t0: std::time::Instant::now(), fade_base: Cell::new(None),
+            reconnect: Cell::new(None), last_draw: Cell::new(0), reduce_setting: Cell::new(false), reduce: Cell::new(false), waiting: Cell::new(false), t0: std::time::Instant::now(), fade_base: Cell::new(None),
         });
 
         // The bars: five rounded columns rising and falling in sequence. Still when animations are off.
         let m = me.clone();
         me.bars.set_draw_func(move |_, cr, w, h| {
-            let still = gtk::Settings::default().map(|s| !s.is_gtk_enable_animations()).unwrap_or(false);
+            let still = m.reduce.get();
             let t = m.t0.elapsed().as_secs_f64();
             let (n, bw, gap) = (5, 26.0, 20.0);
             let total = n as f64 * bw + (n as f64 - 1.0) * gap;
@@ -122,6 +125,10 @@ impl BufView {
 
     /// Per frame: advance the model, fade the widgets, keep the texts current. Returns (opacity, give-up due).
     pub fn frame(&self, now_ms: u64, waiting: bool) -> (f64, bool) {
+        // Reduce motion (the app setting or the desktop's animations switch): cuts instead of fades, still bars.
+        let reduce = self.reduce_setting.get() || gtk::Settings::default().map(|s| !s.is_gtk_enable_animations()).unwrap_or(false);
+        self.model.borrow_mut().reduce_motion = reduce;
+        self.reduce.set(reduce);
         let sig = self.signals.get();
         let step = nv::bufscreen::pick_step(&sig);
         let (opacity, active, timeout, countdown) = {
@@ -141,6 +148,10 @@ impl BufView {
         }
         if active {
             // Labels only change when their text does (this runs every frame).
+            // Screen readers: the cover announces the current step.
+            if self.step.text() != step.label() {
+                self.root.update_property(&[gtk::accessible::Property::Label(&format!("Buffering. {}", step.label()))]);
+            }
             let set = |l: &gtk::Label, t: &str| {
                 if l.text() != t {
                     l.set_text(t);

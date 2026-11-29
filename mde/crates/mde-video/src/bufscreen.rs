@@ -85,6 +85,8 @@ pub fn detail(step: Step, host: &str, buffered: Option<f64>, goal: Option<u32>, 
 
 #[derive(Debug, Clone, Default)]
 pub struct BufferScreen {
+    /// Reduce motion: no fades (the cover and the sound change at once).
+    pub reduce_motion: bool,
     /// 0 = invisible, 1 = fully shown.
     level: f64,
     last_ms: Option<u64>,
@@ -103,6 +105,8 @@ impl BufferScreen {
     /// Advance to `now_ms`. `waiting` says whether playback is waiting right now.
     pub fn update(&mut self, now_ms: u64, waiting: bool, step: Step) {
         let dt = self.last_ms.map(|l| now_ms.saturating_sub(l) as f64).unwrap_or(0.0);
+        // With reduced motion a single frame is a whole fade.
+        let dt = if self.reduce_motion { dt.max(1.0).max(FADE_IN_MS.max(FADE_OUT_MS)) } else { dt };
         self.last_ms = Some(now_ms);
         self.step = Some(step);
         let raw_waiting = waiting;
@@ -242,6 +246,18 @@ mod tests {
         run(&mut b, 144, 300, true);
         assert_eq!(b.opacity(), 1.0);
         assert!(b.is_active());
+    }
+
+    #[test]
+    fn reduced_motion_cuts_instead_of_fading_but_keeps_the_hold() {
+        let mut b = BufferScreen { reduce_motion: true, ..Default::default() };
+        b.update(0, true, Step::ReachingSource);
+        b.update(16, true, Step::ReachingSource);
+        assert_eq!(b.opacity(), 1.0, "in at once");
+        b.update(32, false, Step::ReachingSource);
+        assert_eq!(b.opacity(), 1.0, "the minimum hold still applies, so it does not flash");
+        b.update(700, false, Step::ReachingSource);
+        assert_eq!(b.opacity(), 0.0, "out at once after the hold");
     }
 
     #[test]

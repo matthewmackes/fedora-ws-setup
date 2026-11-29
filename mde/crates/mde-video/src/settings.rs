@@ -140,6 +140,8 @@ pub struct Settings {
     pub pluto_enabled: bool,
     /// Live recording buffer for Pluto: seconds behind live that playback runs (0 = off, play the channel directly).
     pub pluto_buffer_secs: u32,
+    /// The network bar at the top of the player (source, buffer, Wi-Fi, round-trip time).
+    pub show_net_bar: bool,
     /// Offer server improvements at the moment they would help (e.g. tone-mapping on first HDR playback).
     pub tuning_nudge: bool,
     /// Show the YouTube tab (it contacts YouTube only when opened or searched).
@@ -178,6 +180,7 @@ impl Default for Settings {
             last_server: None,
             pluto_enabled: true,
             pluto_buffer_secs: 20,
+            show_net_bar: true,
             tuning_nudge: true,
             youtube_enabled: true,
             youtube_cap: 0,
@@ -289,6 +292,21 @@ mod tests {
         assert_eq!(Settings::load_from(&p), s);
         std::fs::write(&p, "{ not json").unwrap();
         assert_eq!(Settings::load_from(&p), Settings::default());
+    }
+
+    #[test]
+    fn the_new_network_settings_round_trip_and_old_files_get_sensible_defaults() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("s.json");
+        std::fs::write(&p, r#"{"quality": 2}"#).unwrap();
+        let old = Settings::load_from(&p);
+        assert_eq!((old.pluto_buffer_secs, old.show_net_bar), (20, true), "an old file gets the recommended buffer and the bar on");
+        let mut s = Settings::default();
+        s.pluto_buffer_secs = 0;
+        s.show_net_bar = false;
+        s.save_to(&p).unwrap();
+        let back = Settings::load_from(&p);
+        assert_eq!((back.pluto_buffer_secs, back.show_net_bar), (0, false));
     }
 
     #[test]

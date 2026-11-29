@@ -53,3 +53,20 @@ Round 2 (10 passes) complete. One real bug found (IPv6 hosts), fixed.
 | 3.10 | Recorder memory | Checked: each track is capped at half of 160 MB and evicts behind the served window; no change needed |
 
 Round 3 (10 passes) complete.
+
+## Round 4: accessibility, settings and docs
+
+| Pass | Focus | Result |
+|---|---|---|
+| 4.1 | Screen readers | The buffering cover announces "Buffering. <step>" |
+| 4.2 | Reduce motion, model | With reduced motion the cover and the sound cut instead of fading; the 600 ms minimum hold stays so it never flashes. Test added |
+| 4.3 | Reduce motion, view | Bars stand still under the app setting or the desktop's animations switch |
+| 4.4 | Narrow windows | The top bar's tooltip carries the full text (one fact per line) |
+| 4.5 | Hide the bar | New setting "Network bar in the player"; the title bar closes the gap when it is off |
+| 4.6 | Settings migration | An old settings file gets the 20 s buffer and the bar on; new fields round-trip. Test added |
+| 4.7 | Hand-edited settings | The recording buffer is clamped to 25 s (more than Pluto keeps is meaningless) |
+| 4.8 | Docs | README section: bar, buffering screen, keys, recording buffer, health log |
+| 4.9 | Demo | `--demo-buffering` shows the Wi-Fi hint |
+| 4.10 | Demo | `NV_DEMO_REDUCE=1` shows the reduced-motion look |
+
+Round 4 (10 passes) complete.
