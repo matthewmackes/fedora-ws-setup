@@ -353,3 +353,180 @@ impl MapView {
         &self.screen
     }
 }
+
+/// Start the live layers on a map view: radar (every 5 min), aircraft (every 5 s, gliding), border
+/// waits and conditions (every 10 min). Everything fetches off the UI thread and pauses while the
+/// map is not on screen (a hidden tab makes no requests). `on_change` redraws captions and pins.
+pub fn start_live(view: &Rc<MapView>, screen: &Rc<RefCell<MapScreen>>, on_change: Rc<dyn Fn()>) {
+    use std::io::Read;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::{mpsc, Arc};
+    use std::time::Duration;
+
+    let visible = Arc::new(AtomicBool::new(true));
+    // Keep the flag in step with the widget (checked on the UI thread, read by the workers).
+    {
+        let (visible, view) = (visible.clone(), view.clone());
+        gtk::glib::timeout_add_local(Duration::from_millis(500), move || {
+            visible.store(view.widget().is_mapped(), Ordering::Relaxed);
+            gtk::glib::ControlFlow::Continue
+        });
+    }
+    // A worker that waits for the map to be visible, runs `job`, then sleeps `every`.
+    fn worker<T: Send + 'static>(visible: Arc<AtomicBool>, tx: mpsc::Sender<T>, every: Duration, job: impl Fn() -> Option<T> + Send + 'static) {
+        std::thread::spawn(move || loop {
+            if visible.load(Ordering::Relaxed) {
+                if let Some(v) = job() {
+                    if tx.send(v).is_err() {
+                        return;
+                    }
+                }
+                std::thread::sleep(every);
+            } else {
+                std::thread::sleep(Duration::from_secs(2));
+            }
+        });
+    }
+
+    // Radar.
+    let (rtx, rrx) = mpsc::channel::<Vec<u8>>();
+    worker(visible.clone(), rtx, Duration::from_secs(300), || {
+        let url = nv::cameras::weather::radar_url(nv::cameras::weather::area_bbox(), 900);
+        let resp = ureq::get(&url).set("User-Agent", nv::cameras::weather::USER_AGENT).timeout(Duration::from_secs(20)).call().ok()?;
+        let mut buf = Vec::new();
+        resp.into_reader().take(8_000_000).read_to_end(&mut buf).ok()?;
+        Some(buf)
+    });
+    {
+        let view = view.clone();
+        gtk::glib::timeout_add_local(Duration::from_millis(250), move || {
+            while let Ok(bytes) = rrx.try_recv() {
+                if let Ok(tex) = gtk::gdk::Texture::from_bytes(&gtk::glib::Bytes::from_owned(bytes)) {
+                    view.set_radar(Some(&tex));
+                }
+            }
+            gtk::glib::ControlFlow::Continue
+        });
+    }
+
+    // Border waits and Buffalo's conditions.
+    type Data = (Vec<(String, String)>, Option<String>);
+    let (dtx, drx) = mpsc::channel::<Data>();
+    worker(visible.clone(), dtx, Duration::from_secs(600), || {
+        let waits: Vec<(String, String)> = nv::cameras::live::border_waits().into_iter().map(|(port, c)| (port, nv::cameras::border::label(&c.passenger))).collect();
+        let stations = nv::cameras::live::stations_near(42.8864, -78.8784);
+        let wx = nv::cameras::weather::nearest_station(&stations, nv::cameras::geo::BUFFALO).and_then(|(st, _)| nv::cameras::live::conditions(&st.id).map(|c| format!("{} {}", st.id, nv::cameras::weather::badge(&c))));
+        Some((waits, wx))
+    });
+    {
+        let (screen, view, on_change) = (screen.clone(), view.clone(), on_change.clone());
+        gtk::glib::timeout_add_local(Duration::from_millis(300), move || {
+            while let Ok((waits, wx)) = drx.try_recv() {
+                for (port, label) in waits {
+                    screen.borrow_mut().set_border_label(&port, &label);
+                }
+                if let Some(w) = wx {
+                    view.set_weather(&w);
+                }
+                on_change();
+            }
+            gtk::glib::ControlFlow::Continue
+        });
+    }
+
+    // Aircraft, glided between polls.
+    let (atx, arx) = mpsc::channel::<Vec<nv::cameras::aircraft::Aircraft>>();
+    worker(visible, atx, Duration::from_secs_f64(nv::cameras::aircraft::POLL_SECS), || Some(nv::cameras::aircraft::fetch()));
+    {
+        let view = view.clone();
+        let tracker = RefCell::new(nv::cameras::aircraft::Tracker::default());
+        let t0 = std::time::Instant::now();
+        gtk::glib::timeout_add_local(Duration::from_millis(500), move || {
+            let now = t0.elapsed().as_secs_f64();
+            while let Ok(list) = arx.try_recv() {
+                tracker.borrow_mut().update(list, now);
+            }
+            view.set_planes(tracker.borrow().now(now));
+            gtk::glib::ControlFlow::Continue
+        });
+    }
+}
+
+/// The Cameras tab (W921): the live map. Until camera sources are connected (W910/W911) it shows
+/// no cameras and says so plainly (R-C3); border waits, radar, aircraft and weather are live.
+pub struct CamerasTab {
+    pub widget: gtk::Widget,
+    started: std::cell::Cell<bool>,
+    view: Rc<MapView>,
+    screen: Rc<RefCell<MapScreen>>,
+    caption: gtk::Label,
+}
+
+pub fn build_tab() -> Rc<CamerasTab> {
+    use nv::cameras::border::CROSSINGS;
+    use nv::cameras::geo::LatLon;
+    let extras: Vec<(Extra, LatLon)> = CROSSINGS.iter().filter_map(|(port, name, lat, lon)| LatLon::new(*lat, *lon).map(|ll| (Extra::Border { port: port.to_string(), name: name.to_string(), label: "—".into() }, ll))).collect();
+    let screen = Rc::new(RefCell::new(MapScreen::new(vec![], 900.0).with_extras(extras)));
+    let view = Rc::new(MapView::new(screen.clone()));
+    let notice = gtk::Label::new(Some("No camera sources are connected yet. Radar, aircraft, weather and border waits are live. Add your 511NY key in Settings to see traffic cameras."));
+    notice.add_css_class("lb-small");
+    notice.add_css_class("lb-dim");
+    notice.add_css_class("lb-tech");
+    notice.set_wrap(true);
+    notice.set_xalign(0.0);
+    notice.set_margin_start(12);
+    notice.set_margin_end(12);
+    let caption = gtk::Label::new(None);
+    caption.add_css_class("lb-heading");
+    caption.add_css_class("lb-tech");
+    let col = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    view.widget().set_vexpand(true);
+    col.append(view.widget());
+    col.append(&caption);
+    col.append(&notice);
+    // Keys: the same actions as Lean Back; the map takes focus when the tab opens.
+    view.widget().set_focusable(true);
+    let keys = gtk::EventControllerKey::new();
+    {
+        let (screen, view, caption) = (screen.clone(), view.clone(), caption.clone());
+        keys.connect_key_pressed(move |_, key, _, _| {
+            if let Some(a) = leanback::view::key_to_action(key, false, true) {
+                let _ = screen.borrow_mut().handle(a, 0);
+                refresh_caption(&screen, &caption);
+                view.update();
+                return gtk::glib::Propagation::Stop;
+            }
+            gtk::glib::Propagation::Proceed
+        });
+    }
+    view.widget().add_controller(keys);
+    Rc::new(CamerasTab { widget: col.upcast(), started: std::cell::Cell::new(false), view, screen, caption })
+}
+
+fn refresh_caption(screen: &Rc<RefCell<MapScreen>>, caption: &gtk::Label) {
+    let s = screen.borrow();
+    let text = match (s.focused_camera(), s.focused_extra()) {
+        (Some(c), _) => format!("{}  ·  {}", c.name, nv::cameras::map_screen::miles_label(c.pos().unwrap())),
+        (None, Some(e)) => match &e.extra {
+            Extra::Border { name, label, .. } => format!("{name} border crossing  ·  wait {label}"),
+            Extra::Feed { name, police, .. } => format!("{name}  ·  {} scanner feed", if *police { "police" } else { "fire" }),
+        },
+        _ => String::new(),
+    };
+    caption.set_text(&text);
+}
+
+impl CamerasTab {
+    /// Called when the tab is first shown: starts the live layers (nothing is fetched before that).
+    pub fn ensure_loaded(self: &Rc<Self>) {
+        if self.started.replace(true) {
+            return;
+        }
+        let (screen, caption, view) = (self.screen.clone(), self.caption.clone(), self.view.clone());
+        start_live(&self.view, &self.screen, Rc::new(move || {
+            refresh_caption(&screen, &caption);
+            view.update();
+        }));
+        self.view.widget().grab_focus();
+    }
+}

@@ -62,14 +62,21 @@ pub fn push_home(app: &Rc<App>) {
     if external && app.settings.borrow().youtube_enabled {
         stack.add_titled_with_icon(&yt.widget, Some("youtube"), "YouTube", "video-x-generic-symbolic");
     }
+    // Cameras: the live map (radar, aircraft, weather, border waits), contacting the weather and aircraft
+    // services only once the tab is opened.
+    let cams = super::cameras::build_tab();
+    if external {
+        stack.add_titled_with_icon(&cams.widget, Some("cameras"), "Cameras", "camera-web-symbolic");
+    }
     // Background pre-load of the subscriptions feed (from the local list; no cookies), so it is fresh when opened.
     if external && app.settings.borrow().youtube_enabled && app.settings.borrow().youtube_preload {
         yt.preload_feed();
     }
-    let (l2, y2) = (live.clone(), yt.clone());
+    let (l2, y2, c2) = (live.clone(), yt.clone(), cams.clone());
     stack.connect_visible_child_name_notify(move |st| match st.visible_child_name().as_deref() {
         Some("live") => l2.ensure_loaded(),
         Some("youtube") => y2.ensure_loaded(),
+        Some("cameras") => c2.ensure_loaded(),
         _ => {}
     });
     // Developer hook (debug builds only): NV_DEV_DLNA=1 opens the DLNA server list.

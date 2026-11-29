@@ -553,10 +553,19 @@ pub fn demo_cameras() -> glib::ExitCode {
     ];
     let app = adw::Application::builder().application_id("org.mde.NeighbourhoodVideoCamerasDemo").build();
     app.connect_activate(move |app| {
+        adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceDark);
         let display = gdk::Display::default().expect("a display");
         let m = leanback::view::metrics_for_display(&display);
         let _theme = leanback::view::install_theme(&display, &m);
         let win = adw::ApplicationWindow::builder().application(app).default_width(1100).default_height(1000).title("Cameras").build();
+        // `--tab`: the real Cameras tab widget (no sample cameras), as it appears in the app.
+        if std::env::args().any(|a| a == "--tab") {
+            let tab = cameras::build_tab();
+            win.set_content(Some(&tab.widget));
+            win.present();
+            tab.ensure_loaded();
+            return;
+        }
         use nv::cameras::map_screen::Extra;
         let ll = |lat: f64, lon: f64| nv::cameras::geo::LatLon::new(lat, lon).unwrap();
         let extras = vec![
@@ -596,52 +605,8 @@ pub fn demo_cameras() -> glib::ExitCode {
             }
         };
         upd();
-        // Live data that needs no key: CBP border waits and Buffalo's current conditions (NWS).
-        let (dtx, drx) = std::sync::mpsc::channel::<(Vec<(String, String)>, Option<String>)>();
-        std::thread::spawn(move || {
-            let waits: Vec<(String, String)> = nv::cameras::live::border_waits().into_iter().map(|(port, c)| (port, nv::cameras::border::label(&c.passenger))).collect();
-            let stations = nv::cameras::live::stations_near(42.8864, -78.8784);
-            let wx = nv::cameras::weather::nearest_station(&stations, nv::cameras::geo::BUFFALO).and_then(|(st, _)| nv::cameras::live::conditions(&st.id).map(|c| format!("{} {}", st.id, nv::cameras::weather::badge(&c))));
-            let _ = dtx.send((waits, wx));
-        });
-        {
-            let (screen, view, caption, upd) = (screen.clone(), view.clone(), caption.clone(), upd.clone());
-            glib::timeout_add_local(std::time::Duration::from_millis(300), move || {
-                if let Ok((waits, wx)) = drx.try_recv() {
-                    for (port, label) in waits {
-                        screen.borrow_mut().set_border_label(&port, &label);
-                    }
-                    if let Some(w) = wx {
-                        caption.set_tooltip_text(Some(&w));
-                        view.set_weather(&w);
-                    }
-                    upd();
-                    return glib::ControlFlow::Break;
-                }
-                glib::ControlFlow::Continue
-            });
-        }
-        // Live aircraft (ADS-B, keyless): poll every 5 s off the UI thread, glide between polls.
-        let (atx, arx) = std::sync::mpsc::channel::<Vec<nv::cameras::aircraft::Aircraft>>();
-        std::thread::spawn(move || loop {
-            if atx.send(nv::cameras::aircraft::fetch()).is_err() {
-                break;
-            }
-            std::thread::sleep(std::time::Duration::from_secs_f64(nv::cameras::aircraft::POLL_SECS));
-        });
-        {
-            let view = view.clone();
-            let tracker = std::cell::RefCell::new(nv::cameras::aircraft::Tracker::default());
-            let t0 = std::time::Instant::now();
-            glib::timeout_add_local(std::time::Duration::from_millis(500), move || {
-                let now = t0.elapsed().as_secs_f64();
-                while let Ok(list) = arx.try_recv() {
-                    tracker.borrow_mut().update(list, now);
-                }
-                view.set_planes(tracker.borrow().now(now));
-                glib::ControlFlow::Continue
-            });
-        }
+        // Live radar, aircraft, border waits and weather: the same layers the real Cameras tab uses.
+        cameras::start_live(&view, &screen, std::rc::Rc::new(upd.clone()));
         let keys = gtk::EventControllerKey::new();
         {
             let (screen, upd) = (screen.clone(), upd.clone());
@@ -657,31 +622,6 @@ pub fn demo_cameras() -> glib::ExitCode {
         }
         win.add_controller(keys);
         win.present();
-        // Live NOAA radar under the pins, fetched off the UI thread (W905/W914).
-        let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
-        std::thread::spawn(move || {
-            let url = nv::cameras::weather::radar_url(nv::cameras::weather::area_bbox(), 900);
-            let r = ureq::get(&url).set("User-Agent", nv::cameras::weather::USER_AGENT).timeout(std::time::Duration::from_secs(20)).call();
-            if let Err(e) = &r { eprintln!("radar fetch failed: {e}"); }
-            if let Ok(resp) = r {
-                let mut buf = Vec::new();
-                use std::io::Read;
-                if resp.into_reader().take(8_000_000).read_to_end(&mut buf).is_ok() {
-                    let _ = tx.send(buf);
-                }
-            }
-        });
-        let view2 = view.clone();
-        glib::timeout_add_local(std::time::Duration::from_millis(250), move || {
-            if let Ok(bytes) = rx.try_recv() {
-                match gdk::Texture::from_bytes(&glib::Bytes::from_owned(bytes)) {
-                    Ok(tex) => view2.set_radar(Some(&tex)),
-                    Err(e) => eprintln!("radar decode failed: {e}"),
-                }
-                return glib::ControlFlow::Break;
-            }
-            glib::ControlFlow::Continue
-        });
     });
     app.run_with_args::<&str>(&[])
 }
