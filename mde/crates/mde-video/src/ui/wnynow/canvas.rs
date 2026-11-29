@@ -1,18 +1,23 @@
 //! The WNY Now canvas (W963): one GTK widget that draws the whole scope with GSK (the GPU scene
 //! graph) instead of cairo. Layers are drawn in a fixed order; the static ones (land, scope circle,
 //! rings, corner brackets) are recorded once into a render node and replayed each frame, rebuilt
-//! only when the window size, zoom or tint changes. A frame clock drives redraws and feeds the
-//! frame-time meter.
+//! only when the window size, zoom or tint changes. A frame clock drives redraws while anything
+//! animates (and only then, so a still screen idles) and feeds the frame-time meter.
+//!
+//! Zoom (W966): `+`/`-`/`Z` and the mouse wheel step through 5/10/25/50 miles with a 600 ms ease;
+//! the owner is told the step to save through `connect_zoom_changed`.
 
 use super::rgba;
 use gtk4 as gtk;
 use gtk::subclass::prelude::*;
-use gtk::{glib, graphene, gsk, prelude::*};
+use gtk::{gdk, glib, graphene, gsk, prelude::*};
 use nv::cameras::perf::FrameMeter;
 use nv::cameras::scope::{Scope, StaticCache};
 use nv::cameras::text;
 use nv::cameras::theme::{self, c, Tint, Type};
-use std::cell::RefCell;
+use nv::cameras::zoom::Zoom;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 
 /// The layers, bottom to top (spec section 6.2). Only the ones with a drawing routine below exist yet;
 /// the rest are added by their items (radar W972, pins W973, aircraft W974, sweep W975, ...).
@@ -32,7 +37,9 @@ struct StaticKey {
 }
 
 struct State {
+    /// The radius being drawn this frame (the eased zoom).
     miles: f64,
+    zoom: Zoom,
     tint: Tint,
     cache: StaticCache<StaticKey, gsk::RenderNode>,
     meter: FrameMeter,
@@ -41,12 +48,28 @@ struct State {
     label: String,
     /// Bumped by callers when static data (terrain, roads) changes.
     generation: u32,
+    on_zoom: Option<Rc<dyn Fn(f64)>>,
 }
 
 impl Default for State {
     fn default() -> Self {
-        State { miles: 25.0, tint: Tint { night: 0.0 }, cache: StaticCache::new(), meter: FrameMeter::new(), show_perf: false, label: String::new(), generation: 0 }
+        State {
+            miles: 10.0,
+            zoom: Zoom::new(None, None),
+            tint: Tint { night: 0.0 },
+            cache: StaticCache::new(),
+            meter: FrameMeter::new(),
+            show_perf: false,
+            label: String::new(),
+            generation: 0,
+            on_zoom: None,
+        }
     }
+}
+
+/// Milliseconds on the frame clock's own (monotonic) timeline.
+fn now_ms() -> u64 {
+    (glib::monotonic_time() / 1000) as u64
 }
 
 mod imp {
@@ -55,9 +78,11 @@ mod imp {
     #[derive(Default)]
     pub struct Canvas {
         pub(super) state: RefCell<State>,
-        /// The frame-clock callback, present only while the canvas animates. A frozen canvas has none,
-        /// so it asks for no frames and the GPU idles.
-        pub(super) tick: RefCell<Option<gtk::TickCallbackId>>,
+        /// Draw every frame (something is always moving: the sweep, planes, ...).
+        pub(super) continuous: Cell<bool>,
+        /// A frame-clock callback is installed. It removes itself when nothing is animating, so a still
+        /// screen asks for no frames and the GPU idles.
+        pub(super) ticking: Cell<bool>,
     }
 
     #[glib::object_subclass]
@@ -73,13 +98,32 @@ mod imp {
             let obj = self.obj();
             obj.set_hexpand(true);
             obj.set_vexpand(true);
+            obj.set_focusable(true);
             obj.add_css_class("wn-canvas");
-        }
-
-        fn dispose(&self) {
-            if let Some(id) = self.tick.take() {
-                id.remove();
-            }
+            // Keys: +/- step the zoom, Z cycles it.
+            let keys = gtk::EventControllerKey::new();
+            let weak = obj.downgrade();
+            keys.connect_key_pressed(move |_, key, _, _| {
+                let Some(canvas) = weak.upgrade() else { return glib::Propagation::Proceed };
+                match key {
+                    gdk::Key::plus | gdk::Key::equal | gdk::Key::KP_Add => canvas.zoom_step(true),
+                    gdk::Key::minus | gdk::Key::underscore | gdk::Key::KP_Subtract => canvas.zoom_step(false),
+                    gdk::Key::z | gdk::Key::Z => canvas.zoom_cycle(),
+                    _ => return glib::Propagation::Proceed,
+                }
+                glib::Propagation::Stop
+            });
+            obj.add_controller(keys);
+            // The wheel: one flick is one step.
+            let wheel = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
+            let weak = obj.downgrade();
+            wheel.connect_scroll(move |_, _, dy| {
+                if let Some(canvas) = weak.upgrade() {
+                    canvas.zoom_wheel(dy);
+                }
+                glib::Propagation::Stop
+            });
+            obj.add_controller(wheel);
         }
     }
 
@@ -101,6 +145,7 @@ mod imp {
             if st.show_perf {
                 let ctx = obj.pango_context();
                 let line = if st.label.is_empty() { st.meter.summary() } else { format!("{} · {}", st.label, st.meter.summary()) };
+                let line = format!("{line} · {:.0} mi", st.miles);
                 let l = text::layout(&ctx, &line, &text::DATA, ty.px(theme::SZ_LABEL));
                 snapshot.save();
                 snapshot.translate(&graphene::Point::new(ty.space(2.0) as f32, ty.space(2.0) as f32));
@@ -126,48 +171,117 @@ impl Canvas {
         glib::Object::new()
     }
 
-    /// Visible radius in miles from the centre to the shorter window edge.
-    pub fn set_zoom(&self, miles: f64) {
-        self.imp().state.borrow_mut().miles = miles;
-        self.queue_draw();
-    }
+    // ---- frame clock ---------------------------------------------------------------------
 
-    pub fn zoom(&self) -> f64 {
-        self.imp().state.borrow().miles
-    }
-
-    pub fn set_tint(&self, tint: Tint) {
-        self.imp().state.borrow_mut().tint = tint;
-        self.queue_draw();
-    }
-
-    /// Redraw every frame (needed while anything animates) and measure the frame rate. Off, the frame
-    /// clock callback is removed and the canvas draws only when something asks (`queue_draw`).
-    pub fn set_continuous(&self, on: bool) {
+    /// Install the frame-clock callback if it is not running. It runs while `continuous` is set or the
+    /// zoom is easing, advances the eased zoom and the meter, and removes itself when idle.
+    fn ensure_tick(&self) {
         let imp = self.imp();
-        let mut tick = imp.tick.borrow_mut();
-        match (on, tick.is_some()) {
-            (true, false) => {
-                *tick = Some(self.add_tick_callback(|w, clock| {
-                    w.imp().state.borrow_mut().meter.frame(clock.frame_time());
-                    w.queue_draw();
-                    glib::ControlFlow::Continue
-                }));
-            }
-            (false, true) => {
-                if let Some(id) = tick.take() {
-                    id.remove();
-                }
-            }
-            _ => {}
+        if imp.ticking.get() {
+            return;
         }
-        drop(tick);
+        imp.ticking.set(true);
+        self.add_tick_callback(|w, clock| {
+            let imp = w.imp();
+            let now = now_ms();
+            let keep = {
+                let mut st = imp.state.borrow_mut();
+                st.meter.frame(clock.frame_time());
+                st.miles = st.zoom.shown(now);
+                imp.continuous.get() || st.zoom.animating(now)
+            };
+            w.queue_draw();
+            if keep {
+                glib::ControlFlow::Continue
+            } else {
+                imp.ticking.set(false);
+                glib::ControlFlow::Break
+            }
+        });
+    }
+
+    /// Redraw every frame (needed while anything animates) and measure the frame rate. Off, the canvas
+    /// draws only when something asks (`queue_draw`, or a zoom easing).
+    pub fn set_continuous(&self, on: bool) {
+        self.imp().continuous.set(on);
+        if on {
+            self.ensure_tick();
+        }
         self.queue_draw();
     }
 
     /// Is the canvas animating (a frame-clock callback is installed)?
-    pub fn is_continuous(&self) -> bool {
-        self.imp().tick.borrow().is_some()
+    pub fn is_ticking(&self) -> bool {
+        self.imp().ticking.get()
+    }
+
+    // ---- zoom ----------------------------------------------------------------------------
+
+    /// Jump to any radius at once (demo flags, tests). The saved step is untouched.
+    pub fn set_zoom(&self, miles: f64) {
+        {
+            let mut st = self.imp().state.borrow_mut();
+            st.zoom.fly_to(miles, now_ms(), 0);
+            st.miles = miles;
+        }
+        self.queue_draw();
+    }
+
+    /// Restore a saved step, keeping `home_miles` (the distance of the user's Home) in view.
+    pub fn restore_zoom(&self, saved: Option<f64>, home_miles: Option<f64>) {
+        {
+            let mut st = self.imp().state.borrow_mut();
+            st.zoom = Zoom::new(saved, home_miles);
+            st.miles = st.zoom.shown(now_ms());
+        }
+        self.queue_draw();
+    }
+
+    /// The radius being drawn right now.
+    pub fn zoom(&self) -> f64 {
+        self.imp().state.borrow().miles
+    }
+
+    /// The step the user chose (what is saved).
+    pub fn zoom_step_miles(&self) -> f64 {
+        self.imp().state.borrow().zoom.step_miles()
+    }
+
+    /// Called with the step to save whenever a key, the Menu or the wheel changes the zoom.
+    pub fn connect_zoom_changed(&self, f: impl Fn(f64) + 'static) {
+        self.imp().state.borrow_mut().on_zoom = Some(Rc::new(f));
+    }
+
+    fn after_zoom_change(&self, saved: Option<f64>) {
+        let Some(step) = saved else { return };
+        let cb = self.imp().state.borrow().on_zoom.clone();
+        if let Some(cb) = cb {
+            cb(step);
+        }
+        self.ensure_tick();
+        self.queue_draw();
+    }
+
+    pub fn zoom_step(&self, closer: bool) {
+        let saved = self.imp().state.borrow_mut().zoom.step(closer, now_ms());
+        self.after_zoom_change(saved);
+    }
+
+    pub fn zoom_cycle(&self) {
+        let saved = self.imp().state.borrow_mut().zoom.cycle(now_ms());
+        self.after_zoom_change(saved);
+    }
+
+    pub fn zoom_wheel(&self, dy: f64) {
+        let saved = self.imp().state.borrow_mut().zoom.wheel(dy, now_ms());
+        self.after_zoom_change(saved);
+    }
+
+    // ---- appearance ----------------------------------------------------------------------
+
+    pub fn set_tint(&self, tint: Tint) {
+        self.imp().state.borrow_mut().tint = tint;
+        self.queue_draw();
     }
 
     pub fn set_label(&self, label: &str) {

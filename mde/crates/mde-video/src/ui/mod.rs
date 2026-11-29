@@ -557,7 +557,25 @@ pub fn demo_wnynow() -> glib::ExitCode {
         let _css = wnynow::install_css(&display, 720, tint);
         let canvas = wnynow::canvas::Canvas::new();
         canvas.set_tint(tint);
-        canvas.set_zoom(demo.zoom.unwrap_or(25.0));
+        match demo.zoom {
+            Some(z) => canvas.set_zoom(z),
+            None => canvas.restore_zoom(None, None),
+        }
+        // The demo never touches the real config; it reports what would be saved.
+        canvas.connect_zoom_changed(|step| println!("zoom saved: {step}"));
+        canvas.set_focusable(true);
+        canvas.grab_focus();
+        for (ms, action) in demo.script.clone() {
+            let canvas = canvas.clone();
+            glib::timeout_add_local_once(std::time::Duration::from_millis(ms as u64), move || match action.as_str() {
+                "in" => canvas.zoom_step(true),
+                "out" => canvas.zoom_step(false),
+                "cycle" => canvas.zoom_cycle(),
+                "wheel-up" => canvas.zoom_wheel(-1.0),
+                "wheel-down" => canvas.zoom_wheel(1.0),
+                other => eprintln!("--script: unknown action {other:?} (this build knows: in, out, cycle, wheel-up, wheel-down)"),
+            });
+        }
         canvas.set_show_perf(demo.perf);
         canvas.set_label(&match demo.state {
             Some(st) => format!("{} / {}{}", demo.scenario.name(), st.name(), if demo.freeze { " / frozen" } else { "" }),

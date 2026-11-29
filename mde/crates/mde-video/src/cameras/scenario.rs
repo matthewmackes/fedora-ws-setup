@@ -143,13 +143,15 @@ pub struct DemoArgs {
     pub perf: bool,
     pub zoom: Option<f64>,
     pub exit_after: Option<u32>,
+    /// Timed actions for driving a screen without a keyboard: `--script 1000:out,2500:cycle`.
+    pub script: Vec<(u32, String)>,
 }
 
 impl DemoArgs {
     /// Parse the flags after `--demo-wnynow`. An unknown scenario, state or a missing value is an
     /// error whose text lists the valid choices.
     pub fn parse(args: &[String]) -> Result<DemoArgs, String> {
-        let mut out = DemoArgs { scenario: Scenario::Calm, state: None, freeze: false, perf: false, zoom: None, exit_after: None };
+        let mut out = DemoArgs { scenario: Scenario::Calm, state: None, freeze: false, perf: false, zoom: None, exit_after: None, script: vec![] };
         let mut it = args.iter().peekable();
         let value = |name: &str, v: Option<&String>| v.cloned().ok_or_else(|| format!("{name} needs a value"));
         while let Some(a) = it.next() {
@@ -168,6 +170,17 @@ impl DemoArgs {
                 "--zoom" => {
                     let v = value("--zoom", it.next())?;
                     out.zoom = Some(v.parse::<f64>().ok().filter(|z| *z > 0.0).ok_or_else(|| format!("--zoom needs a number of miles, got {v:?}"))?);
+                }
+                "--script" => {
+                    let v = value("--script", it.next())?;
+                    for part in v.split(',').filter(|p| !p.is_empty()) {
+                        let (ms, action) = part.split_once(':').ok_or_else(|| format!("--script entries look like 1000:out, got {part:?}"))?;
+                        let ms = ms.parse::<u32>().map_err(|_| format!("--script time must be whole milliseconds, got {ms:?}"))?;
+                        if action.is_empty() {
+                            return Err(format!("--script entry {part:?} has no action"));
+                        }
+                        out.script.push((ms, action.to_string()));
+                    }
                 }
                 "--exit-after" => {
                     let v = value("--exit-after", it.next())?;
@@ -494,7 +507,7 @@ mod tests {
     #[test]
     fn flags_parse_and_bad_ones_say_what_is_valid() {
         let a = DemoArgs::parse(&args(&["nv", "--demo-wnynow", "--scenario", "storm", "--state", "card-alert", "--freeze", "--perf", "--zoom", "10", "--exit-after", "5"])).unwrap();
-        assert_eq!(a, DemoArgs { scenario: Scenario::Storm, state: Some(DemoState::CardAlert), freeze: true, perf: true, zoom: Some(10.0), exit_after: Some(5) });
+        assert_eq!(a, DemoArgs { scenario: Scenario::Storm, state: Some(DemoState::CardAlert), freeze: true, perf: true, zoom: Some(10.0), exit_after: Some(5), script: vec![] });
         let d = DemoArgs::parse(&args(&["nv", "--demo-wnynow"])).unwrap();
         assert_eq!((d.scenario, d.state, d.freeze, d.zoom), (Scenario::Calm, None, false, None));
         assert_eq!(DemoArgs::parse(&args(&["--night"])).unwrap().scenario, Scenario::Night);
@@ -506,5 +519,10 @@ mod tests {
         assert!(DemoArgs::parse(&args(&["--zoom", "-3"])).is_err());
         assert!(DemoArgs::parse(&args(&["--zoom", "far"])).is_err());
         assert!(DemoArgs::parse(&args(&["--exit-after", "x"])).is_err());
+        let s = DemoArgs::parse(&args(&["--script", "1000:out,2500:cycle"])).unwrap();
+        assert_eq!(s.script, vec![(1000, "out".to_string()), (2500, "cycle".to_string())]);
+        assert!(DemoArgs::parse(&args(&["--script", "out"])).is_err(), "needs a time");
+        assert!(DemoArgs::parse(&args(&["--script", "x:out"])).is_err());
+        assert!(DemoArgs::parse(&args(&["--script", "100:"])).is_err());
     }
 }
