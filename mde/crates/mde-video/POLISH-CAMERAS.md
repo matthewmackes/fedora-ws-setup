@@ -72,3 +72,18 @@ Tests: `cameras/viewer_text.rs` (6) and `still.rs`; checked on screen with a loc
 10. **The panel text is a pure, tested function** (`scanner::panel_markup`, escaped for markup, 3 new tests) instead of view code.
 
 Checked on screen with the real 26-feed catalogue.
+
+## Round 6 — weather, aircraft and layer presentation (2026-11-29)
+
+1. **A Conditions panel on the Red key** shows the extra layers that had only existed as code: Lake Erie level, water temperature and wind; airport weather; river gauges; earthquakes; sun and moon.
+2. **Airport flight categories are coloured** (VFR green, MVFR blue, IFR red, LIFR purple).
+3. **Sunrise, sunset and the moon phase are computed offline,** with the US daylight-time rule (second Sunday of March to first of November) tested at the boundaries.
+4. **Aircraft are coloured by altitude** (warm low to cool high; emergencies stay red), with a legend ramp under the map.
+5. **The weather text carries the observation's age** ("KBUF 45°F, wind 13 mph, Cloudy · 42 min ago").
+6. **The panel says how old its readings are** and refreshes every ten minutes.
+7. **"conditions" joins the layer status line** (loading, just now, unavailable, stale).
+8. **Red or Esc closes the panel,** and the hint line says so.
+9. **A red banner on the Cameras map for new severe and extreme alerts** (NWS, Great Lakes marine and IPAWS including Amber Alerts), for 30 seconds, then the chyron tag carries on (Q6).
+10. **One alert never banners twice, and the worst new alert wins** when several arrive together (`BannerWatch`, 3 tests); the Dashboard keeps its own banner.
+
+Checked on screen: the panel with real readings, the banner through the real watch path.

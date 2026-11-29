@@ -585,6 +585,15 @@ pub fn demo_cameras() -> glib::ExitCode {
                     });
                 }
             }
+            // `--conditions` / `--banner`: show the Conditions panel / the red alert banner by themselves.
+            if std::env::args().any(|a| a == "--conditions") {
+                let t = tab.clone();
+                glib::timeout_add_local_once(std::time::Duration::from_secs(20), move || t.demo_conditions());
+            }
+            if std::env::args().any(|a| a == "--banner") {
+                let t = tab.clone();
+                glib::timeout_add_local_once(std::time::Duration::from_secs(6), move || t.demo_banner("LAKE EFFECT SNOW WARNING: Southern Erie; Genesee"));
+            }
             // `--keydialog`: open the 511NY key dialog by itself (for screenshots).
             if std::env::args().any(|a| a == "--keydialog") {
                 let t = tab.clone();

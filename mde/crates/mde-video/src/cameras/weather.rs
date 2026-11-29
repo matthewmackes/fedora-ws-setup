@@ -78,6 +78,12 @@ pub fn parse_conditions(json: &str, station: &str) -> Option<Conditions> {
     })
 }
 
+/// How long ago the observation was taken ("12 min ago"), from its RFC 3339 timestamp.
+pub fn observed_ago(c: &Conditions, now_unix: i64) -> Option<String> {
+    let t = chrono::DateTime::parse_from_rfc3339(&c.timestamp).ok()?.timestamp();
+    Some(super::status::ago((now_unix - t) as f64))
+}
+
 /// "46°F, wind 12 mph, Mostly Cloudy" for a pin badge.
 pub fn badge(c: &Conditions) -> String {
     let mut parts = Vec::new();
@@ -231,6 +237,16 @@ mod tests {
         assert!((c.visibility_miles.unwrap() - 10.0).abs() < 0.01);
         assert_eq!(badge(&c), "46°F, Mostly Cloudy");
         assert!(parse_conditions("{}", "X").is_none());
+    }
+
+    #[test]
+    fn the_observation_age_is_worded() {
+        let c = parse_conditions(OBS, "KBUF").unwrap(); // 2026-11-29T03:20:00+00:00
+        let t = chrono::DateTime::parse_from_rfc3339("2026-11-29T03:20:00+00:00").unwrap().timestamp();
+        assert_eq!(observed_ago(&c, t + 12 * 60).as_deref(), Some("12 min ago"));
+        assert_eq!(observed_ago(&c, t + 5).as_deref(), Some("just now"));
+        let bad = Conditions { timestamp: "nonsense".into(), ..c };
+        assert_eq!(observed_ago(&bad, t), None);
     }
 
     #[test]

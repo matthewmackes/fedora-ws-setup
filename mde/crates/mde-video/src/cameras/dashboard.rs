@@ -76,12 +76,77 @@ impl Dashboard {
     }
 }
 
+/// The map's alert banner (Q6): a red banner for each NEW alert at or above `min` severity, shown for
+/// [`BANNER_SECS`] and then left to the chyron's tag. Works on any alert source (the chyron's NWS, marine
+/// and IPAWS items), identified by their text, so one alert never banners twice.
+#[derive(Debug)]
+pub struct BannerWatch {
+    min: Severity,
+    seen: std::collections::HashSet<String>,
+    text: Option<String>,
+    until: f64,
+}
+
+impl BannerWatch {
+    pub fn new(min: Severity) -> Self {
+        Self { min, seen: Default::default(), text: None, until: 0.0 }
+    }
+
+    /// `alerts` are (severity, banner text). Returns the banner to show now, if any.
+    pub fn tick(&mut self, now: f64, alerts: &[(Severity, String)]) -> Option<&str> {
+        // The worst new alert wins when several arrive together.
+        let mut fresh: Vec<&(Severity, String)> = alerts.iter().filter(|(sev, t)| *sev >= self.min && !self.seen.contains(t)).collect();
+        fresh.sort_by(|a, b| b.0.cmp(&a.0));
+        if let Some((_, t)) = fresh.first() {
+            self.text = Some(t.clone());
+            self.until = now + BANNER_SECS;
+        }
+        for (sev, t) in alerts {
+            if *sev >= self.min {
+                self.seen.insert(t.clone());
+            }
+        }
+        if now >= self.until {
+            self.text = None;
+        }
+        self.text.as_deref()
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn alert(id: &str, sev: Severity) -> Alert {
         Alert { id: id.into(), event: "Lake Effect Snow Warning".into(), severity: sev, headline: String::new(), area: "Erie".into(), ends: None, zones: vec![] }
+    }
+
+    #[test]
+    fn the_map_banner_shows_a_new_severe_alert_for_thirty_seconds_then_leaves_it_to_the_chyron() {
+        let mut w = BannerWatch::new(Severity::Severe);
+        let alerts = vec![(Severity::Severe, "LAKE EFFECT SNOW WARNING: Erie".to_string()), (Severity::Minor, "WIND ADVISORY: Erie".to_string())];
+        assert_eq!(w.tick(1.0, &alerts), Some("LAKE EFFECT SNOW WARNING: Erie"), "the minor alert never banners");
+        assert_eq!(w.tick(20.0, &alerts), Some("LAKE EFFECT SNOW WARNING: Erie"), "still up");
+        assert_eq!(w.tick(32.0, &alerts), None, "gone after 30 s; the same alert does not come back");
+        assert_eq!(w.tick(500.0, &alerts), None);
+    }
+
+    #[test]
+    fn an_amber_alert_always_banners_and_the_worst_new_alert_wins() {
+        let mut w = BannerWatch::new(Severity::Severe);
+        let both = vec![(Severity::Severe, "GALE WARNING: Lake Erie".to_string()), (Severity::Extreme, "CHILD ABDUCTION EMERGENCY: Erie, NY".to_string())];
+        assert_eq!(w.tick(0.0, &both), Some("CHILD ABDUCTION EMERGENCY: Erie, NY"));
+        // A later, different alert replaces it.
+        let mut more = both.clone();
+        more.push((Severity::Extreme, "TORNADO WARNING: Niagara".to_string()));
+        assert_eq!(w.tick(5.0, &more), Some("TORNADO WARNING: Niagara"));
+    }
+
+    #[test]
+    fn nothing_to_show_means_no_banner() {
+        let mut w = BannerWatch::new(Severity::Severe);
+        assert_eq!(w.tick(0.0, &[]), None);
+        assert_eq!(w.tick(1.0, &[(Severity::Moderate, "WINTER STORM WATCH".into())]), None, "below the threshold");
     }
 
     #[test]

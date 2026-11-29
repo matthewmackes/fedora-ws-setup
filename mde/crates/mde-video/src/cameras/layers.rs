@@ -336,6 +336,94 @@ pub fn fetch_all(now_unix: i64) -> Panel {
     Panel { lines }
 }
 
+/// "Sunrise 7:16 am · Sunset 4:37 pm · waning crescent" for the day containing `unix_secs`, in Eastern time
+/// (-5 h in winter, -4 h in summer, by the usual US rule: second Sunday of March to first of November).
+pub fn sun_line(unix_secs: i64) -> String {
+    use chrono::Datelike;
+    let utc = chrono::DateTime::from_timestamp(unix_secs, 0).unwrap_or_default();
+    let offset = if is_eastern_dst(utc) { -4.0 } else { -5.0 };
+    let local = utc + chrono::Duration::minutes((offset * 60.0) as i64);
+    let moon = moon_name(moon_age_fraction(unix_secs));
+    match sun_times(local.year(), local.month(), local.day(), offset) {
+        Some((r, s)) => format!("Sunrise {} · Sunset {} · {moon}", clock(r), clock(s)),
+        None => moon.to_string(),
+    }
+}
+
+/// US daylight time: from 2 am on the second Sunday of March to 2 am on the first Sunday of November.
+pub fn is_eastern_dst(utc: chrono::DateTime<chrono::Utc>) -> bool {
+    use chrono::{Datelike, TimeZone, Weekday};
+    let y = utc.year();
+    let nth_sunday = |month: u32, n: u32| {
+        let first = chrono::NaiveDate::from_ymd_opt(y, month, 1).unwrap();
+        let shift = (7 + Weekday::Sun.num_days_from_monday() as i64 - first.weekday().num_days_from_monday() as i64) % 7;
+        first + chrono::Duration::days(shift + 7 * (n as i64 - 1))
+    };
+    // 2 am EST = 07:00 UTC (spring forward); 2 am EDT = 06:00 UTC (fall back).
+    let start = chrono::Utc.from_utc_datetime(&nth_sunday(3, 2).and_hms_opt(7, 0, 0).unwrap());
+    let end = chrono::Utc.from_utc_datetime(&nth_sunday(11, 1).and_hms_opt(6, 0, 0).unwrap());
+    utc >= start && utc < end
+}
+
+/// Plane colour by altitude (the usual ADS-B ramp): low is warm, high is cool; emergencies are red elsewhere.
+pub fn altitude_rgb(ft: Option<i64>) -> (f64, f64, f64) {
+    match ft {
+        None => (0.85, 0.85, 0.85),
+        Some(f) if f < 2_000 => (1.00, 0.62, 0.20),
+        Some(f) if f < 10_000 => (0.98, 0.85, 0.30),
+        Some(f) if f < 20_000 => (0.55, 0.92, 0.45),
+        Some(f) if f < 30_000 => (0.40, 0.85, 0.95),
+        Some(_) => (0.70, 0.65, 1.00),
+    }
+}
+
+/// A METAR flight category's colour, as a hex string for markup.
+pub fn category_hex(cat: &str) -> &'static str {
+    match cat {
+        "VFR" => "#4cd964",
+        "MVFR" => "#4a9bff",
+        "IFR" => "#ff5a52",
+        "LIFR" => "#d070ff",
+        _ => "#9aa5b1",
+    }
+}
+
+fn mk_esc(t: &str) -> String {
+    t.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+/// The Conditions panel as markup: the layer lines grouped under headings, flight categories coloured, the
+/// sun and moon line, and how old the data is.
+pub fn conditions_markup(p: &Panel, sun: &str, age_secs: Option<f64>) -> String {
+    let mut m = String::from("<b>CONDITIONS</b>  <small>Esc closes</small>\n");
+    if p.lines.is_empty() {
+        m.push_str("\n<i>Loading lake, airport, river and earthquake readings…</i>\n");
+    }
+    let mut last = "";
+    for (k, v) in &p.lines {
+        if k != last && !(k == "AIRPORT" && last == "AIRPORT") {
+            m.push_str(&format!("\n<small><b>{}</b></small>\n", mk_esc(k)));
+            last = k;
+        }
+        // Colour the flight category word at the start of an airport line ("BUF MVFR 46°F ...").
+        let line = if k == "AIRPORT" {
+            let mut parts = v.splitn(3, ' ');
+            match (parts.next(), parts.next(), parts.next()) {
+                (Some(id), Some(cat), Some(rest)) if matches!(cat, "VFR" | "MVFR" | "IFR" | "LIFR") => format!("{id} <span foreground='{}'><b>{cat}</b></span> {}", category_hex(cat), mk_esc(rest)),
+                _ => mk_esc(v),
+            }
+        } else {
+            mk_esc(v)
+        };
+        m.push_str(&format!("   {line}\n"));
+    }
+    m.push_str(&format!("\n<small><b>SUN AND MOON</b></small>\n   {}\n", mk_esc(sun)));
+    if let Some(a) = age_secs {
+        m.push_str(&format!("\n<small>Readings {}</small>", super::status::ago(a)));
+    }
+    m
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -419,6 +507,48 @@ mod tests {
         assert!((s - r - 9.0 * 60.0).abs() < 12.0, "December day is about 9 h, got {} min", s - r);
         // Sunrise is in the morning and sunset in the evening (local clock).
         assert!((300.0..500.0).contains(&r) && (900.0..1100.0).contains(&s));
+    }
+
+    #[test]
+    fn eastern_daylight_time_follows_the_us_rule() {
+        let t = |y, mo, d, h| chrono::Utc.with_ymd_and_hms(y, mo, d, h, 0, 0).unwrap();
+        use chrono::TimeZone;
+        assert!(!is_eastern_dst(t(2026, 1, 15, 12)));
+        assert!(!is_eastern_dst(t(2026, 3, 8, 6)), "just before 2 am on the second Sunday of March 2026");
+        assert!(is_eastern_dst(t(2026, 3, 8, 8)), "just after");
+        assert!(is_eastern_dst(t(2026, 7, 1, 12)));
+        assert!(is_eastern_dst(t(2026, 11, 1, 5)), "still daylight time before 2 am on the first Sunday of November");
+        assert!(!is_eastern_dst(t(2026, 11, 1, 7)));
+        assert!(!is_eastern_dst(t(2026, 11, 29, 12)));
+    }
+
+    #[test]
+    fn the_sun_line_has_both_times_and_the_moon() {
+        // 2026-11-29 12:00 UTC: a winter day at Buffalo.
+        let l = sun_line(1_795_953_600);
+        assert!(l.starts_with("Sunrise 7:") && l.contains(" am · Sunset 4:") && l.contains(" pm · "), "{l}");
+        let moon_ok = ["new moon", "waxing crescent", "first quarter", "waxing gibbous", "full moon", "waning gibbous", "last quarter", "waning crescent"].iter().any(|n| l.ends_with(n));
+        assert!(moon_ok, "{l}");
+    }
+
+    #[test]
+    fn altitude_colours_run_from_warm_low_to_cool_high() {
+        assert_eq!(altitude_rgb(Some(500)).0, 1.0, "low is orange");
+        assert!(altitude_rgb(Some(35_000)).2 > altitude_rgb(Some(500)).2, "high is bluer than low");
+        assert_eq!(altitude_rgb(None), (0.85, 0.85, 0.85));
+        let steps = [500, 5_000, 15_000, 25_000, 35_000].map(|f| altitude_rgb(Some(f)));
+        assert!(steps.windows(2).all(|w| w[0] != w[1]), "five distinct bands");
+    }
+
+    #[test]
+    fn the_conditions_panel_groups_colours_and_dates_the_readings() {
+        let p = Panel { lines: vec![("LAKE ERIE".into(), "571.82 ft · water 47°F".into()), ("AIRPORT".into(), "BUF MVFR 46°F 230°/15G25 vis 10+ mi".into()), ("AIRPORT".into(), "DKK VFR 42°F".into()), ("QUAKE".into(), "no earthquakes nearby".into())] };
+        let m = conditions_markup(&p, "Sunrise 7:16 am · Sunset 4:37 pm · full moon", Some(130.0));
+        assert!(m.contains("<b>LAKE ERIE</b>") && m.contains("571.82 ft"));
+        assert_eq!(m.matches("<b>AIRPORT</b>").count(), 1, "one heading for the airport group: {m}");
+        assert!(m.contains(&format!("<span foreground='{}'><b>MVFR</b>", category_hex("MVFR"))) && m.contains(&format!("<span foreground='{}'><b>VFR</b>", category_hex("VFR"))));
+        assert!(m.contains("SUN AND MOON") && m.contains("full moon") && m.contains("2 min ago"));
+        assert!(conditions_markup(&Panel::default(), "x", None).contains("Loading"), "an empty panel says loading");
     }
 
     #[test]

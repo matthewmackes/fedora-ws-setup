@@ -12,6 +12,7 @@ pub enum Layer {
     Border,
     Alerts,
     News,
+    Conditions,
 }
 
 impl Layer {
@@ -23,6 +24,7 @@ impl Layer {
             Layer::Border => "border",
             Layer::Alerts => "alerts",
             Layer::News => "news",
+            Layer::Conditions => "conditions",
         }
     }
 }

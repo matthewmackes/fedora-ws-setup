@@ -180,7 +180,8 @@ impl MapView {
                 order.sort_by_key(|&i| airborne[i].0.emergency);
                 for i in order {
                     let (a, (x, y)) = airborne[i];
-                    let (r, g, b) = if a.emergency { (1.0, 0.25, 0.25) } else { (0.92, 0.95, 1.0) };
+                    // Colour by altitude (warm low, cool high); an emergency is always red.
+                    let (r, g, b) = if a.emergency { (1.0, 0.25, 0.25) } else { nv::cameras::layers::altitude_rgb(a.altitude_ft) };
                     // Font Awesome's plane (it points east), turned to the heading and centred on the fix.
                     cr.save().ok();
                     cr.translate(x, y);
@@ -366,7 +367,7 @@ impl MapView {
             let t0 = std::time::Instant::now();
             gtk::glib::timeout_add_local(std::time::Duration::from_secs(1), move || {
                 use nv::cameras::status::Layer;
-                label.set_text(&status.borrow().summary(&[Layer::Radar, Layer::Aircraft, Layer::Weather, Layer::Border, Layer::Alerts, Layer::News], t0.elapsed().as_secs_f64()));
+                label.set_text(&status.borrow().summary(&[Layer::Radar, Layer::Aircraft, Layer::Weather, Layer::Border, Layer::Alerts, Layer::News, Layer::Conditions], t0.elapsed().as_secs_f64()));
                 gtk::glib::ControlFlow::Continue
             });
         }
@@ -623,7 +624,10 @@ pub fn start_live(view: &Rc<MapView>, screen: &Rc<RefCell<MapScreen>>, on_change
     worker(visible.clone(), dtx, Duration::from_secs(600), counter(Layer::Weather), || {
         let waits: Vec<(String, String)> = nv::cameras::live::border_waits().into_iter().map(|(port, c)| (port, nv::cameras::border::label(&c.passenger))).collect();
         let stations = nv::cameras::live::stations_near(42.8864, -78.8784);
-        let wx = nv::cameras::weather::nearest_station(&stations, nv::cameras::geo::BUFFALO).and_then(|(st, _)| nv::cameras::live::conditions(&st.id).map(|c| format!("{} {}", st.id, nv::cameras::weather::badge(&c))));
+        let wx = nv::cameras::weather::nearest_station(&stations, nv::cameras::geo::BUFFALO).and_then(|(st, _)| nv::cameras::live::conditions(&st.id).map(|c| {
+            let age = nv::cameras::weather::observed_ago(&c, chrono::Utc::now().timestamp()).map(|a| format!(" · {a}")).unwrap_or_default();
+            format!("{} {}{age}", st.id, nv::cameras::weather::badge(&c))
+        }));
         if waits.is_empty() && wx.is_none() { None } else { Some((waits, wx)) }
     });
     {
@@ -687,6 +691,10 @@ pub struct CamerasTab {
     playing: RefCell<Option<String>>,
     /// The camera being viewed (one at a time, R-C5) and the flag that stops its refresh worker.
     viewing: RefCell<Option<(String, std::sync::Arc<std::sync::atomic::AtomicBool>)>>,
+    /// The Conditions panel (Red): lake, airports, rivers, earthquakes, sun and moon, and when they were read.
+    conditions: Rc<RefCell<(nv::cameras::layers::Panel, Option<f64>)>>,
+    conditions_open: std::cell::Cell<bool>,
+    watch: RefCell<nv::cameras::dashboard::BannerWatch>,
 }
 
 pub fn build_tab() -> Rc<CamerasTab> {
@@ -722,7 +730,7 @@ pub fn build_tab_with(cameras: Vec<nv::cameras::model::Camera>) -> Rc<CamerasTab
     // What the symbols mean, one dim line (colours match the map).
     let legend = gtk::Label::new(None);
     legend.set_use_markup(true);
-    legend.set_markup("<span foreground='#f2bf33'>●</span> traffic  <span foreground='#66bff2'>●</span> weather  <span foreground='#73d98c'>●</span> scenic  <span foreground='#8c99f2'>●</span> harbour  <span foreground='#d98cd9'>●</span> city   ◆ border wait   <span foreground='#5999fa'>▲</span> police  <span foreground='#ed544d'>▲</span> fire  <span foreground='#b880f2'>▲</span> both   ✈ aircraft");
+    legend.set_markup("<span foreground='#f2bf33'>●</span> traffic  <span foreground='#66bff2'>●</span> weather  <span foreground='#73d98c'>●</span> scenic  <span foreground='#8c99f2'>●</span> harbour  <span foreground='#d98cd9'>●</span> city   ◆ border wait   <span foreground='#5999fa'>▲</span> police  <span foreground='#ed544d'>▲</span> fire  <span foreground='#b880f2'>▲</span> both   ✈ aircraft by altitude: low <span foreground='#ff9e33'>●</span><span foreground='#fad94d'>●</span><span foreground='#8ceb73'>●</span><span foreground='#66d9f2'>●</span><span foreground='#b3a6ff'>●</span> high");
     legend.add_css_class("lb-small");
     legend.add_css_class("lb-dim");
     legend.add_css_class("lb-tech");
@@ -750,7 +758,7 @@ pub fn build_tab_with(cameras: Vec<nv::cameras::model::Camera>) -> Rc<CamerasTab
     col.append(&keys_btn);
     // Keys: the same actions as Lean Back; the map takes focus when the tab opens.
     view.widget().set_focusable(true);
-    let tab = Rc::new(CamerasTab { widget: col.upcast(), started: std::cell::Cell::new(false), view: view.clone(), screen, caption, chyron, notice, keys_btn: keys_btn.clone(), hints: hints.clone(), dash: RefCell::new(None), alerts: Rc::default(), feeds, panel: RefCell::new(None), playing: RefCell::new(None), viewing: RefCell::new(None) });
+    let tab = Rc::new(CamerasTab { widget: col.upcast(), started: std::cell::Cell::new(false), view: view.clone(), screen, caption, chyron, notice, keys_btn: keys_btn.clone(), hints: hints.clone(), dash: RefCell::new(None), alerts: Rc::default(), feeds, panel: RefCell::new(None), playing: RefCell::new(None), viewing: RefCell::new(None), conditions: Rc::default(), conditions_open: std::cell::Cell::new(false), watch: RefCell::new(nv::cameras::dashboard::BannerWatch::new(nv::cameras::weather::Severity::Severe)) });
     let keys = gtk::EventControllerKey::new();
     {
         let tab = Rc::downgrade(&tab);
@@ -797,6 +805,12 @@ impl CamerasTab {
             return gtk::glib::Propagation::Stop;
         }
         let Some(a) = leanback::view::key_to_action(key, false, true) else { return gtk::glib::Propagation::Proceed };
+        // Back or Red closes the Conditions panel first.
+        if self.conditions_open.get() && matches!(a, leanback::Action::Back | leanback::Action::Red) {
+            self.conditions_open.set(false);
+            self.render_overlay();
+            return gtk::glib::Propagation::Stop;
+        }
         // Back closes the camera viewer first.
         if matches!(a, leanback::Action::Back) && self.viewing.borrow().is_some() {
             self.stop_viewing();
@@ -821,7 +835,9 @@ impl CamerasTab {
                     "dashboard" => self.enter_dashboard(),
                     c if c.starts_with("camera:") => self.view_camera(&c["camera:".len()..]),
                     "scanner" => self.open_panel(),
-                    "weather" => self.caption.set_text("Weather layers (radar, conditions, alerts) are on."),
+                    "weather" => {
+                        self.conditions_open.set(!self.conditions_open.get());
+                    }
                     _ => {}
                 }
             }
@@ -922,12 +938,34 @@ impl CamerasTab {
     }
 
     /// The Menu list and the distance list share the overlay with the Scanner panel (only one is up at a time).
+    /// Demo helpers for screenshots.
+    pub(crate) fn demo_conditions(&self) {
+        self.conditions_open.set(true);
+        self.render_overlay();
+    }
+
+    /// Push a made-up severe alert through the real banner watch (so the demo shows the real path and timing).
+    pub(crate) fn demo_banner(&self, text: &str) {
+        let now = gtk::glib::monotonic_time() as f64 / 1_000_000.0;
+        let shown = self.watch.borrow_mut().tick(now, &[(nv::cameras::weather::Severity::Extreme, text.to_string())]).map(String::from);
+        self.view.set_banner(shown.as_deref());
+    }
+
     pub(crate) fn render_overlay(&self) {
         if self.panel.borrow().is_some() {
             self.render_panel();
             return;
         }
         let esc = |t: &str| t.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
+        if self.conditions_open.get() {
+            let now = chrono::Utc::now().timestamp();
+            let mono = gtk::glib::monotonic_time() as f64 / 1_000_000.0;
+            let (panel, at) = &*self.conditions.borrow();
+            self.view.set_panel(Some(&nv::cameras::layers::conditions_markup(panel, &nv::cameras::layers::sun_line(now), at.map(|t| mono - t))));
+            drop((panel, at));
+            self.update_hints();
+            return;
+        }
         let s = self.screen.borrow();
         if let Some(cur) = s.options_open() {
             let mut m = String::from("<b>MENU</b>  <small>Up/Down choose · Enter · Esc closes</small>\n");
@@ -966,6 +1004,8 @@ impl CamerasTab {
             "Page Up/Down other camera  ·  Esc closes the picture"
         } else if self.panel.borrow().is_some() {
             "Up/Down choose  ·  1-9 pick  ·  Enter opens Broadcastify  ·  Esc closes"
+        } else if self.conditions_open.get() {
+            "Conditions  ·  Esc or F1 closes"
         } else if s.options_open().is_some() || s.bands_open() {
             "Up/Down choose  ·  Enter  ·  Esc closes"
         } else {
@@ -1180,7 +1220,44 @@ impl CamerasTab {
             view.update();
         }));
         self.update_hints();
+        // Lake, airport, river, earthquake readings every 10 minutes (the sun and moon are computed on the spot).
+        {
+            let (tx, rx) = std::sync::mpsc::channel::<nv::cameras::layers::Panel>();
+            let fails: Arc<std::sync::atomic::AtomicU32> = Arc::default();
+            worker(visibility_flag(self.widget.upcast_ref()), tx, std::time::Duration::from_secs(600), fails.clone(), || {
+                let p = nv::cameras::layers::fetch_all(chrono::Utc::now().timestamp());
+                if p.lines.is_empty() { None } else { Some(p) }
+            });
+            let (store, status) = (self.conditions.clone(), self.view.status());
+            gtk::glib::timeout_add_local(std::time::Duration::from_secs(1), move || {
+                use nv::cameras::status::Layer;
+                let t = gtk::glib::monotonic_time() as f64 / 1_000_000.0;
+                status.borrow_mut().set_fails(Layer::Conditions, fails.load(std::sync::atomic::Ordering::Relaxed));
+                while let Ok(p) = rx.try_recv() {
+                    status.borrow_mut().ok(Layer::Conditions, t, None);
+                    *store.borrow_mut() = (p, Some(t));
+                }
+                gtk::glib::ControlFlow::Continue
+            });
+        }
         self.chyron.start(self.view.status());
+        // The map's red banner for new severe and extreme alerts (NWS, marine and IPAWS, incl. Amber Alerts):
+        // 30 seconds, then the chyron's tag carries on. In Dashboard mode the Dashboard's own banner takes over.
+        {
+            let this = Rc::downgrade(self);
+            gtk::glib::timeout_add_local(std::time::Duration::from_secs(1), move || {
+                let Some(t) = this.upgrade() else { return gtk::glib::ControlFlow::Break };
+                if t.dash.borrow().as_ref().is_some_and(|d| d.is_active()) {
+                    return gtk::glib::ControlFlow::Continue;
+                }
+                let now = gtk::glib::monotonic_time() as f64 / 1_000_000.0;
+                let alerts = t.chyron.alerts();
+                let mut w = t.watch.borrow_mut();
+                let banner = w.tick(now, &alerts).map(String::from);
+                t.view.set_banner(banner.as_deref());
+                gtk::glib::ControlFlow::Continue
+            });
+        }
         // Alerts for the Dashboard's banner (the chyron has its own copy for the ticker).
         let (tx, rx) = std::sync::mpsc::channel::<Vec<nv::cameras::weather::Alert>>();
         worker(visibility_flag(self.widget.upcast_ref()), tx, std::time::Duration::from_secs(120), Arc::default(), || Some(nv::cameras::live::alerts()));
@@ -1351,6 +1428,11 @@ impl ChyronBar {
                 }
             }
         });
+    }
+
+    /// The alerts now in the ticker as (severity, text), for the map's banner.
+    pub fn alerts(&self) -> Vec<(nv::cameras::weather::Severity, String)> {
+        self.ticker.borrow().items().iter().filter_map(|i| if let nv::cameras::chyron::Kind::Alert(s) = i.kind { Some((s, i.line())) } else { None }).collect()
     }
 
     pub fn set_items(&self, items: Vec<nv::cameras::chyron::Item>) {
