@@ -998,6 +998,17 @@ impl CamerasTab {
             if let leanback::screen::Effect::Custom(c) = e {
                 match c.as_str() {
                     "dashboard" => self.enter_dashboard(),
+                    "home" => {
+                        let found = self.screen.borrow_mut().focus_home();
+                        self.caption.set_text(if found { "Home" } else { "No Home pin on screen" });
+                        self.view.update();
+                    }
+                    "zoom" => {
+                        let z = self.view.zoom();
+                        let n = if z >= 50.0 { 10.0 } else { nv::cameras::mapdata::zoom_step(z, false) };
+                        self.view.set_zoom(n);
+                        self.caption.set_text(&format!("View: {n:.0} miles"));
+                    }
                     c if c.starts_with("camera:") => self.view_camera(&c["camera:".len()..]),
                     "scanner" => self.open_panel(),
                     "weather" => {
