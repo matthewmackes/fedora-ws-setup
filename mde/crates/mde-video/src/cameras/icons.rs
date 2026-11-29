@@ -31,7 +31,11 @@ fn glib_escape(s: &str) -> String {
 pub const FA_FAMILY: &str = "Font Awesome 6 Free";
 pub const PLANE: char = '\u{f072}';
 
-pub const CREDIT: &str = "Icons: Font-GIS (J.-M. Viglino), Font Awesome Free · CC BY 4.0";
+/// Font Awesome Free "city" (the centre of the map) and Font-GIS "poi-home" (the user's home pin).
+pub const CITY: char = '\u{f64f}';
+pub const POI_HOME: char = '\u{ea20}';
+
+pub const CREDIT: &str = "Icons: Font-GIS (J.-M. Viglino), Font Awesome Free · CC BY 4.0  ·  Roads © OpenStreetMap contributors (ODbL)";
 
 /// Rotation (radians) that turns the east-pointing plane glyph to a compass heading.
 pub fn plane_rotation(track_deg: f64) -> f64 {

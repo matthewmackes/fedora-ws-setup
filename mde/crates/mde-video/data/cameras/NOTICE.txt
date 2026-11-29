@@ -1,0 +1,7 @@
+Map data bundled for the Cameras screen (offline, nothing is downloaded when the app runs):
+
+  water.json  Lake Erie, Lake Ontario and the Niagara River outlines: Natural Earth (public domain), clipped and simplified.
+  roads.json  Transit Road, Maple Road, Sheridan Drive and Niagara Falls Boulevard centrelines:
+              (c) OpenStreetMap contributors, licensed under the Open Database Licence (ODbL) 1.0,
+              https://www.openstreetmap.org/copyright . Fetched once on 2026-11-29, simplified.
+  feeds.json  Scanner feed names and Broadcastify feed ids from Broadcastify's public listings (linked out only).

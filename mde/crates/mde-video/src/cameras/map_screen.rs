@@ -57,6 +57,8 @@ pub fn cluster(cams: &[Camera], size: f64) -> Vec<Node> {
 pub enum Extra {
     Border { port: String, name: String, label: String },
     Feed { id: String, name: String, service: super::model::Service },
+    /// The user's own place (a Home pin), e.g. their address.
+    Home { label: String },
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -73,6 +75,10 @@ pub const EXTRA_BASE: u32 = 10_000;
 pub struct MapScreen {
     cams: Vec<Camera>,
     extras: Vec<ExtraPin>,
+    /// The extras as given (position by lat/lon), so a re-layout can recompute their pixels.
+    extras_src: Vec<(Extra, LatLon)>,
+    /// The visible window in the same pixel space as `size`: pins outside it are not D-pad stops.
+    view: (f64, f64),
     nodes: Vec<Node>,
     graph: FocusGraph,
     /// Cameras in distance order, for Channel Up/Down.
@@ -86,29 +92,95 @@ pub struct MapScreen {
     options_cursor: usize,
 }
 
+/// What had focus, so a re-layout can put it back.
+#[derive(Debug, Clone, PartialEq)]
+enum FocusKey {
+    Camera(String),
+    Extra(Extra),
+}
+
 impl MapScreen {
     pub fn new(cams: Vec<Camera>, size: f64) -> Self {
-        let nodes = cluster(&cams, size);
-        let mut graph = FocusGraph::new();
-        for (i, n) in nodes.iter().enumerate() {
-            graph.add(i as u32, Rect::new(n.x as i32 - HIT / 2, n.y as i32 - HIT / 2, HIT, HIT));
-        }
-        let mut by_distance: Vec<usize> = nodes.iter().flat_map(|n| n.members.iter().copied()).collect();
+        let mut by_distance: Vec<usize> = (0..cams.len()).filter(|&i| keep(&cams[i])).collect();
         by_distance.sort_by(|&a, &b| cams[a].miles().partial_cmp(&cams[b].miles()).unwrap_or(std::cmp::Ordering::Equal).then_with(|| cams[a].id.cmp(&cams[b].id)));
-        // Start on the pin nearest Buffalo (the first node).
-        Self { cams, extras: Vec::new(), nodes, graph, by_distance, size, list_open: None, popup_cursor: 0, bands_open: false, options_open: false, options_cursor: 0 }
+        let mut s = Self { cams, extras: Vec::new(), extras_src: Vec::new(), view: (size, size), nodes: Vec::new(), graph: FocusGraph::new(), by_distance, size, list_open: None, popup_cursor: 0, bands_open: false, options_open: false, options_cursor: 0 };
+        s.relayout();
+        s
     }
 
-    /// Add border-crossing and feed pins. Positions outside the map are left out. Each pin is a
+    /// Recompute every pin's pixel position for `self.size` and rebuild the D-pad graph from the ones inside
+    /// the visible window (start on the pin nearest Buffalo, the first node, when nothing is remembered).
+    fn relayout(&mut self) {
+        self.nodes = cluster(&self.cams, self.size);
+        self.extras = self.extras_src.iter().filter_map(|(e, ll)| pin(*ll, self.size).map(|(x, y)| ExtraPin { extra: e.clone(), pos: *ll, x, y })).collect();
+        let (cx, cy) = (self.size / 2.0, self.size / 2.0);
+        let (hw, hh) = (self.view.0 / 2.0 + HIT as f64, self.view.1 / 2.0 + HIT as f64);
+        let visible = |x: f64, y: f64| (x - cx).abs() <= hw && (y - cy).abs() <= hh;
+        let mut g = FocusGraph::new();
+        for (i, n) in self.nodes.iter().enumerate() {
+            if visible(n.x, n.y) {
+                g.add(i as u32, Rect::new(n.x as i32 - HIT / 2, n.y as i32 - HIT / 2, HIT, HIT));
+            }
+        }
+        for (i, e) in self.extras.iter().enumerate() {
+            if visible(e.x, e.y) {
+                g.add(EXTRA_BASE + i as u32, Rect::new(e.x as i32 - HIT / 2, e.y as i32 - HIT / 2, HIT, HIT));
+            }
+        }
+        self.graph = g;
+    }
+
+    fn focus_key(&self) -> Option<FocusKey> {
+        let f = self.graph.focused()?;
+        if f >= EXTRA_BASE {
+            self.extras.get((f - EXTRA_BASE) as usize).map(|e| FocusKey::Extra(e.extra.clone()))
+        } else {
+            self.nodes.get(f as usize).and_then(|n| n.members.first()).map(|&i| FocusKey::Camera(self.cams[i].id.clone()))
+        }
+    }
+
+    fn restore_focus(&mut self, key: Option<FocusKey>) {
+        let target = match key {
+            Some(FocusKey::Camera(id)) => self.nodes.iter().position(|n| n.members.iter().any(|&i| self.cams[i].id == id)).map(|i| i as u32),
+            Some(FocusKey::Extra(e)) => self.extras.iter().position(|x| x.extra == e).map(|i| EXTRA_BASE + i as u32),
+            None => None,
+        };
+        if let Some(t) = target {
+            self.graph.set_focus(t);
+        }
+    }
+
+    /// The map was zoomed or the window resized: `size` is the side of the 50-mile square in pixels and
+    /// `view` the window's size. Pins are re-clustered and re-placed; what had focus keeps it when it is
+    /// still on screen.
+    pub fn resize(&mut self, size: f64, view_w: f64, view_h: f64) {
+        if (size - self.size).abs() < 0.5 && (view_w - self.view.0).abs() < 1.0 && (view_h - self.view.1).abs() < 1.0 {
+            return;
+        }
+        let key = self.focus_key();
+        self.size = size;
+        self.view = (view_w, view_h);
+        self.relayout();
+        self.restore_focus(key);
+    }
+
+    /// Add border-crossing, feed and home pins. Positions outside the map are left out. Each visible pin is a
     /// stop for the D-pad like any camera.
     pub fn with_extras(mut self, extras: Vec<(Extra, LatLon)>) -> Self {
-        for (extra, ll) in extras {
-            let Some((x, y)) = pin(ll, self.size) else { continue };
-            let id = EXTRA_BASE + self.extras.len() as u32;
-            self.graph.add(id, Rect::new(x as i32 - HIT / 2, y as i32 - HIT / 2, HIT, HIT));
-            self.extras.push(ExtraPin { extra, pos: ll, x, y });
-        }
+        self.extras_src = extras;
+        self.relayout();
         self
+    }
+
+    /// Put the user's Home pin on the map (or take it off with `None`), replacing any earlier one.
+    pub fn set_home(&mut self, home: Option<(String, LatLon)>) {
+        let key = self.focus_key();
+        self.extras_src.retain(|(e, _)| !matches!(e, Extra::Home { .. }));
+        if let Some((label, ll)) = home {
+            self.extras_src.push((Extra::Home { label }, ll));
+        }
+        self.relayout();
+        self.restore_focus(key);
     }
 
     /// Update a border pin's wait text (live CBP data arrives after the screen is built).
@@ -142,6 +214,7 @@ impl MapScreen {
             }
             (None, Some(e)) => Some(match &e.extra {
                 Extra::Border { name, .. } | Extra::Feed { name, .. } => name.clone(),
+                Extra::Home { label } => label.clone(),
             }),
             _ => None,
         }
@@ -290,6 +363,7 @@ impl Screen for MapScreen {
             Action::Ok if self.focused_extra().is_some() => match &self.focused_extra().unwrap().extra {
                 Extra::Border { port, .. } => vec![Effect::Custom(format!("border:{port}"))],
                 Extra::Feed { id, .. } => vec![Effect::Custom(format!("feed:{id}"))],
+                Extra::Home { label } => vec![Effect::Custom(format!("home:{label}"))],
             },
             Action::Ok => match self.focused_node() {
                 Some(i) if self.nodes[i].is_cluster() => {

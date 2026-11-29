@@ -10,6 +10,7 @@ use nv::cameras::aircraft::{altitude_label, trend, Aircraft};
 use nv::cameras::geo::{LatLon, RADIUS_MILES};
 use leanback::screen::Screen;
 use nv::cameras::map_screen::{Extra, MapScreen, EXTRA_BASE};
+use nv::cameras::labels::place_in;
 use nv::cameras::mapdata::{pin, radar_rect, ring_radii, to_screen, water};
 use nv::cameras::model::CameraKind;
 use std::cell::RefCell;
@@ -47,12 +48,31 @@ pub struct MapView {
     viewer_pic: gtk::Picture,
     viewer_info: gtk::Label,
     status: Rc<RefCell<nv::cameras::status::LayerStatus>>,
+    /// The view radius in miles (10, 25 or 50): the first ring by default.
+    zoom: Rc<std::cell::Cell<f64>>,
+    title: gtk::Label,
 }
 
-/// The square the map is drawn in, centred in the widget: (left, top, side).
-fn square(w: i32, h: i32) -> (f64, f64, f64) {
-    let side = w.min(h) as f64;
-    ((w as f64 - side) / 2.0, (h as f64 - side) / 2.0, side)
+/// The map's frame for a window `w`×`h` showing `zoom` miles each way from the centre on its short side:
+/// the 50-mile square's top-left corner and its side in pixels. At 50 miles that is the old fitted square;
+/// at 10 miles (the first ring) it is five times larger and the window shows its middle. The map fills the
+/// whole window either way, and Buffalo is at the window's centre.
+fn geo(w: i32, h: i32, zoom: f64) -> (f64, f64, f64) {
+    let short = w.min(h) as f64;
+    let side = nv::cameras::mapdata::side_for(short, zoom);
+    (w as f64 / 2.0 - side / 2.0, h as f64 / 2.0 - side / 2.0, side)
+}
+
+/// Match the map screen's pin layout and the radar image to the window and zoom.
+fn sync_free(screen: &Rc<RefCell<MapScreen>>, zoom: f64, w: i32, h: i32, radar: &gtk::Picture, fixed: &gtk::Fixed) {
+    if w <= 0 || h <= 0 {
+        return;
+    }
+    let (left, top, side) = geo(w, h, zoom);
+    screen.borrow_mut().resize(side, w as f64, h as f64);
+    let (x, y, rw, rh) = radar_rect(side);
+    fixed.move_(radar, left + x, top + y);
+    radar.set_size_request(rw as i32, rh as i32);
 }
 
 impl MapView {
@@ -61,17 +81,16 @@ impl MapView {
         let base = gtk::DrawingArea::new();
         base.set_hexpand(true);
         base.set_vexpand(true);
+        let zoom: Rc<std::cell::Cell<f64>> = Rc::new(std::cell::Cell::new(nv::cameras::mapdata::ZOOM_LEVELS[0]));
+        let roads = Rc::new(nv::cameras::mapdata::roads());
         {
-            let water = water.clone();
+            let (water, roads, zoom) = (water.clone(), roads.clone(), zoom.clone());
             base.set_draw_func(move |_, cr, w, h| {
-                let (left, top, side) = square(w, h);
+                let (left, top, side) = geo(w, h, zoom.get());
                 cr.set_source_rgb(BG.0, BG.1, BG.2);
                 let _ = cr.paint();
                 cr.save().ok();
                 cr.translate(left, top);
-                // Only the 50-mile square is drawn: water outside it is clipped away.
-                cr.rectangle(0.0, 0.0, side, side);
-                cr.clip();
                 for lake in &water.lakes {
                     let pts = to_screen(&lake.ring, side);
                     if pts.len() < 3 {
@@ -100,6 +119,40 @@ impl MapView {
                         let _ = cr.stroke();
                     }
                 }
+                // The four named roads (OpenStreetMap), under the pins: pale lines, each named once near the middle.
+                cr.set_line_cap(cairo::LineCap::Round);
+                cr.set_line_join(cairo::LineJoin::Round);
+                for road in roads.iter() {
+                    cr.set_source_rgba(0.76, 0.79, 0.86, 0.55);
+                    cr.set_line_width(2.4);
+                    for line in &road.lines {
+                        let pts = to_screen(line, side);
+                        if let Some(first) = pts.first() {
+                            cr.move_to(first.0, first.1);
+                            for p in &pts[1..] {
+                                cr.line_to(p.0, p.1);
+                            }
+                        }
+                    }
+                    let _ = cr.stroke();
+                }
+                cr.select_font_face("IBM Plex Mono", cairo::FontSlant::Normal, cairo::FontWeight::Bold);
+                cr.set_font_size(12.0);
+                for road in roads.iter() {
+                    if let Some((x, y)) = nv::cameras::mapdata::nearest_point(road, nv::cameras::geo::BUFFALO).and_then(|ll| pin(ll, side)) {
+                        // Only name a road that is actually on screen.
+                        let (wx, wy) = (x + left, y + top);
+                        if wx > 40.0 && wy > 40.0 && wx < w as f64 - 160.0 && wy < h as f64 - 40.0 {
+                            cr.move_to(x + 6.0, y - 8.0);
+                            cr.text_path(&nv::cameras::mapdata::road_label(&road.name));
+                            cr.set_source_rgba(0.0, 0.0, 0.0, 0.85);
+                            cr.set_line_width(3.5);
+                            let _ = cr.stroke_preserve();
+                            cr.set_source_rgba(0.92, 0.94, 0.98, 0.95);
+                            let _ = cr.fill();
+                        }
+                    }
+                }
                 // Distance rings, faint and dashed, centred on Buffalo.
                 cr.set_dash(&[6.0, 6.0], 0.0);
                 cr.set_line_width(1.0);
@@ -119,13 +172,13 @@ impl MapView {
                     cr.set_source_rgba(1.0, 1.0, 1.0, 0.62);
                     let _ = cr.fill();
                 }
-                // A compass in the corner (Font-GIS), north is up.
+                cr.restore().ok();
+                // A compass in the window's corner (Font-GIS), north is up.
                 cr.select_font_face(nv::cameras::icons::FAMILY, cairo::FontSlant::Normal, cairo::FontWeight::Normal);
                 cr.set_font_size(34.0);
                 cr.set_source_rgba(1.0, 1.0, 1.0, 0.55);
-                cr.move_to(side - 48.0, 44.0);
+                cr.move_to(w as f64 - 52.0, 48.0);
                 let _ = cr.show_text(&nv::cameras::icons::COMPASS_ROSE_N.to_string());
-                cr.restore().ok();
             });
         }
 
@@ -146,14 +199,16 @@ impl MapView {
         {
             let planes = planes.clone();
             let screen2 = screen.clone();
+            let zoom = zoom.clone();
             air.set_draw_func(move |_, cr, w, h| {
-                let (left, top, side) = square(w, h);
+                let (left, top, side) = geo(w, h, zoom.get());
                 cr.save().ok();
                 cr.translate(left, top);
-                cr.rectangle(0.0, 0.0, side, side);
+                // Labels are placed inside the window, not the 50-mile square.
+                cr.rectangle(-left, -top, w as f64, h as f64);
                 cr.clip();
                 cr.select_font_face("IBM Plex Mono", cairo::FontSlant::Normal, cairo::FontWeight::Normal);
-                use nv::cameras::labels::{mono_width, place, Rect, Want};
+                use nv::cameras::labels::{mono_width, Rect, Want};
                 let list = planes.borrow();
                 // Marker positions, then label placement: emergencies first, flipping at the edge, no overlaps,
                 // and never on top of a camera or border pin.
@@ -165,7 +220,7 @@ impl MapView {
                     let s = screen2.borrow();
                     s.nodes().iter().map(|n| (n.x, n.y)).chain(s.extras().iter().map(|e| (e.x, e.y))).map(|(x, y)| Rect { x: x * k - 14.0, y: y * k - 14.0, w: 28.0, h: 28.0 }).collect()
                 };
-                let placed = place(&wants, side, &reserved);
+                let placed = place_in(&wants, (-left, -top, w as f64, h as f64), &reserved);
                 // Ground traffic: a faint dot, no label.
                 for (a, ll) in list.iter().filter(|(a, _)| a.on_ground) {
                     if let Some((x, y)) = pin(*ll, side) {
@@ -221,15 +276,40 @@ impl MapView {
         pins.set_vexpand(true);
         {
             let screen = screen.clone();
+            let zoom = zoom.clone();
             pins.set_draw_func(move |_, cr, w, h| {
-                let (left, top, _) = square(w, h);
+                let (left, top, side_px) = geo(w, h, zoom.get());
                 let s = screen.borrow();
                 let side = s.size();
-                // The model is built for `side` px; scale to the widget's square.
-                let k = square(w, h).2 / side;
+                // The model is laid out for `side` px (kept equal to the frame by `sync_geometry`); scale if it lags.
+                let k = side_px / side;
                 cr.save().ok();
                 cr.translate(left, top);
                 cr.scale(k, k);
+                // The centre of the map: the city (Font Awesome "city"), Buffalo's Niagara Square, not a stop.
+                {
+                    let (cx, cy) = (side / 2.0, side / 2.0);
+                    cr.select_font_face(nv::cameras::icons::FA_FAMILY, cairo::FontSlant::Normal, cairo::FontWeight::Bold);
+                    cr.set_font_size(30.0);
+                    let glyph = nv::cameras::icons::CITY.to_string();
+                    let ext = cr.text_extents(&glyph).unwrap_or(cairo::TextExtents::new(0.0, 0.0, 0.0, 0.0, 0.0, 0.0));
+                    cr.move_to(cx - ext.width() / 2.0 - ext.x_bearing(), cy - ext.height() / 2.0 - ext.y_bearing());
+                    cr.text_path(&glyph);
+                    cr.set_source_rgba(0.0, 0.0, 0.0, 0.8);
+                    cr.set_line_width(4.0);
+                    let _ = cr.stroke_preserve();
+                    cr.set_source_rgba(0.96, 0.85, 0.55, 0.95);
+                    let _ = cr.fill();
+                    cr.select_font_face("IBM Plex Mono", cairo::FontSlant::Normal, cairo::FontWeight::Bold);
+                    cr.set_font_size(12.0);
+                    cr.move_to(cx - 22.0, cy + 30.0);
+                    cr.text_path("BUFFALO");
+                    cr.set_source_rgba(0.0, 0.0, 0.0, 0.85);
+                    cr.set_line_width(3.0);
+                    let _ = cr.stroke_preserve();
+                    cr.set_source_rgba(0.96, 0.85, 0.55, 0.95);
+                    let _ = cr.fill();
+                }
                 let focused = s.focused().map(|f| f as usize);
                 for (i, n) in s.nodes().iter().enumerate() {
                     let first = &s.cameras()[n.members[0]];
@@ -288,6 +368,30 @@ impl MapView {
                             cr.set_source_rgb(1.0, 1.0, 1.0);
                             let _ = cr.fill();
                         }
+                        Extra::Home { label } => {
+                            // The user's home: Font-GIS's home pin, warm and larger than the other markers.
+                            cr.select_font_face(nv::cameras::icons::FAMILY, cairo::FontSlant::Normal, cairo::FontWeight::Normal);
+                            cr.set_font_size(34.0);
+                            let glyph = nv::cameras::icons::POI_HOME.to_string();
+                            let ext = cr.text_extents(&glyph).unwrap_or(cairo::TextExtents::new(0.0, 0.0, 0.0, 0.0, 0.0, 0.0));
+                            // The pin's point is at the place: draw it so its bottom centre sits on (x, y).
+                            cr.move_to(x - ext.width() / 2.0 - ext.x_bearing(), y - ext.height() - ext.y_bearing());
+                            cr.text_path(&glyph);
+                            cr.set_source_rgba(0.0, 0.0, 0.0, 0.85);
+                            cr.set_line_width(4.0);
+                            let _ = cr.stroke_preserve();
+                            cr.set_source_rgb(1.0, 0.70, 0.28);
+                            let _ = cr.fill();
+                            cr.select_font_face("IBM Plex Mono", cairo::FontSlant::Normal, cairo::FontWeight::Bold);
+                            cr.set_font_size(13.0);
+                            cr.move_to(x + 16.0, y - 14.0);
+                            cr.text_path(label);
+                            cr.set_source_rgba(0.0, 0.0, 0.0, 0.9);
+                            cr.set_line_width(4.0);
+                            let _ = cr.stroke_preserve();
+                            cr.set_source_rgb(1.0, 0.86, 0.60);
+                            let _ = cr.fill();
+                        }
                         Extra::Feed { service, .. } => {
                             // Scanner feeds are many and sit together downtown: smaller and a little dim so cameras and
                             // crossings stay the stars.
@@ -311,6 +415,7 @@ impl MapView {
                     (None, Some(e)) => Some((e.x, e.y, match &e.extra {
                         Extra::Border { name, label, .. } => if label == "—" { name.clone() } else { format!("{name} {label}") },
                         Extra::Feed { name, .. } => name.clone(),
+                        Extra::Home { label } => label.clone(),
                     })),
                     _ => None,
                 };
@@ -416,7 +521,7 @@ impl MapView {
         // Title with the Font-GIS earth icon, bottom-left, with the icon credit (CC BY 4.0).
         let title = gtk::Label::new(None);
         title.set_use_markup(true);
-        title.set_markup(&nv::cameras::icons::icon_text(nv::cameras::icons::EARTH, "WESTERN NEW YORK · 50 MI"));
+        title.set_markup(&nv::cameras::icons::icon_text(nv::cameras::icons::EARTH, &format!("WESTERN NEW YORK · {:.0} MI VIEW", zoom.get())));
         title.add_css_class("lb-heading");
         title.set_halign(gtk::Align::Start);
         title.set_valign(gtk::Align::End);
@@ -438,7 +543,16 @@ impl MapView {
         root.add_css_class("lb-root");
         // The technical face for the whole Cameras interface (user request).
         root.add_css_class("lb-tech");
-        Self { root, radar, fixed, base, air, planes, pins, screen, weather, banner, panel, viewer, viewer_pic, viewer_info, status }
+        // Re-lay the pins and the radar out whenever the window changes size.
+        {
+            let (screen, zoom, radar, fixed, pins, air) = (screen.clone(), zoom.clone(), radar.clone(), fixed.clone(), pins.clone(), air.clone());
+            base.connect_resize(move |_, w, h| {
+                sync_free(&screen, zoom.get(), w, h, &radar, &fixed);
+                pins.queue_draw();
+                air.queue_draw();
+            });
+        }
+        Self { root, radar, fixed, base, air, planes, pins, screen, weather, banner, panel, viewer, viewer_pic, viewer_info, status, zoom, title }
     }
 
     pub fn widget(&self) -> &gtk::Overlay {
@@ -447,6 +561,7 @@ impl MapView {
 
     /// Redraw after the model changed.
     pub fn update(&self) {
+        self.sync_geometry();
         self.pins.queue_draw();
     }
 
@@ -513,15 +628,27 @@ impl MapView {
     }
 
     fn relayout_radar(&self) {
-        let (w, h) = (self.base.width(), self.base.height());
-        if w <= 0 || h <= 0 {
-            return;
-        }
-        let (left, top, side) = square(w, h);
-        let (x, y, rw, rh) = radar_rect(side);
-        // A Fixed child can sit at a negative offset (the image is a little larger than the map).
-        self.fixed.move_(&self.radar, left + x, top + y);
-        self.radar.set_size_request(rw as i32, rh as i32);
+        sync_free(&self.screen, self.zoom.get(), self.base.width(), self.base.height(), &self.radar, &self.fixed);
+    }
+
+    /// Keep the map screen's pin layout matched to the window and zoom (called on every resize and zoom
+    /// change, and cheap when nothing changed).
+    pub fn sync_geometry(&self) {
+        sync_free(&self.screen, self.zoom.get(), self.base.width(), self.base.height(), &self.radar, &self.fixed);
+        self.pins.queue_draw();
+        self.base.queue_draw();
+        self.air.queue_draw();
+    }
+
+    pub fn zoom(&self) -> f64 {
+        self.zoom.get()
+    }
+
+    /// Set the view radius (miles) and re-lay the map out.
+    pub fn set_zoom(&self, miles: f64) {
+        self.zoom.set(miles);
+        self.title.set_markup(&nv::cameras::icons::icon_text(nv::cameras::icons::EARTH, &format!("WESTERN NEW YORK · {miles:.0} MI VIEW")));
+        self.sync_geometry();
     }
 
     pub fn screen(&self) -> &Rc<RefCell<MapScreen>> {
@@ -784,6 +911,7 @@ fn refresh_caption(screen: &Rc<RefCell<MapScreen>>, caption: &gtk::Label) {
     let text = match (s.focused_camera(), s.focused_extra()) {
         (Some(c), _) => format!("{}  ·  {}", c.name, nv::cameras::map_screen::miles_label(c.pos().unwrap())),
         (None, Some(e)) => match &e.extra {
+            Extra::Home { label } => format!("Home  ·  {label}"),
             Extra::Border { name, label, .. } => if label == "—" { format!("{name} border crossing  ·  no wait time reported") } else { format!("{name} border crossing  ·  wait {label}") },
             Extra::Feed { name, service, .. } => format!("{name}  ·  {} scanner feed", match service { nv::cameras::model::Service::Police => "police", nv::cameras::model::Service::Fire => "fire", nv::cameras::model::Service::Combined => "police and fire" }),
         },
@@ -803,6 +931,24 @@ impl CamerasTab {
         if self.dash.borrow_mut().as_mut().is_some_and(|d| d.is_active() && d.key()) {
             self.leave_dashboard();
             return gtk::glib::Propagation::Stop;
+        }
+        // Zoom: + / = closer, - farther, Z cycles (10, 25, 50 miles). The first ring is the default view.
+        {
+            use gtk::gdk::Key as K;
+            let z = self.view.zoom();
+            let next = match key {
+                K::plus | K::equal | K::KP_Add => Some(nv::cameras::mapdata::zoom_step(z, true)),
+                K::minus | K::KP_Subtract | K::underscore => Some(nv::cameras::mapdata::zoom_step(z, false)),
+                K::z | K::Z => Some(if z >= 50.0 { 10.0 } else { nv::cameras::mapdata::zoom_step(z, false) }),
+                _ => None,
+            };
+            if let Some(n) = next {
+                if (n - z).abs() > 1e-9 {
+                    self.view.set_zoom(n);
+                    self.caption.set_text(&format!("View: {n:.0} miles"));
+                }
+                return gtk::glib::Propagation::Stop;
+            }
         }
         let Some(a) = leanback::view::key_to_action(key, false, true) else { return gtk::glib::Propagation::Proceed };
         // Back or Red closes the Conditions panel first.
@@ -938,6 +1084,14 @@ impl CamerasTab {
     }
 
     /// The Menu list and the distance list share the overlay with the Scanner panel (only one is up at a time).
+    /// Put a Home pin on the map (or clear it) and choose a view that holds it (the first ring unless it is farther out).
+    pub fn set_home(&self, home: Option<(String, nv::cameras::geo::LatLon)>) {
+        let dist = home.as_ref().map(|(_, ll)| nv::cameras::geo::miles_from_buffalo(*ll));
+        self.screen.borrow_mut().set_home(home);
+        self.view.set_zoom(nv::cameras::mapdata::zoom_for(dist));
+        self.view.update();
+    }
+
     /// Demo helpers for screenshots.
     pub(crate) fn demo_conditions(&self) {
         self.conditions_open.set(true);
@@ -1009,7 +1163,7 @@ impl CamerasTab {
         } else if s.options_open().is_some() || s.bands_open() {
             "Up/Down choose  ·  Enter  ·  Esc closes"
         } else {
-            "Arrows move  ·  Enter opens  ·  1-9 nearest cameras  ·  M menu  ·  I opens the headline  ·  F1 weather  ·  F2 scanner  ·  F3 dashboard  ·  F4 distance list"
+            "Arrows move  ·  Enter opens  ·  +/- zoom  ·  1-9 nearest cameras  ·  M menu  ·  I opens the headline  ·  F1 conditions  ·  F2 scanner  ·  F3 dashboard  ·  F4 distance list"
         };
         self.hints.set_text(text);
     }
@@ -1220,6 +1374,7 @@ impl CamerasTab {
             view.update();
         }));
         self.update_hints();
+        self.view.sync_geometry();
         // Lake, airport, river, earthquake readings every 10 minutes (the sun and moon are computed on the spot).
         {
             let (tx, rx) = std::sync::mpsc::channel::<nv::cameras::layers::Panel>();

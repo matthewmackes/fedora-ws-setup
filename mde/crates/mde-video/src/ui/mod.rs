@@ -574,6 +574,11 @@ pub fn demo_cameras() -> glib::ExitCode {
             // In the app the Home page owns the tab; here nothing does, so keep it alive for the run.
             std::mem::forget(tab.clone());
             tab.ensure_loaded();
+            // `--home`: a made-up Home pin (clearly labelled as a demo position) to check how it draws.
+            if std::env::args().any(|a| a == "--home") {
+                let t = tab.clone();
+                glib::timeout_add_local_once(std::time::Duration::from_secs(4), move || t.set_home(Some(("Home (demo position)".into(), nv::cameras::geo::LatLon::new(42.9235, -78.7500).unwrap()))));
+            }
             // `--menu` / `--bands`: open the Menu list or the distance list by itself (for screenshots).
             for (flag, action) in [("--menu", leanback::Action::Menu), ("--bands", leanback::Action::Blue)] {
                 if std::env::args().any(|a| a == flag) {
@@ -644,6 +649,7 @@ pub fn demo_cameras() -> glib::ExitCode {
                     None => match (s.focused_camera(), s.focused_extra()) {
                         (Some(c), _) => format!("{}  ·  {}", c.name, nv::cameras::map_screen::miles_label(c.pos().unwrap())),
                         (None, Some(e)) => match &e.extra {
+                            nv::cameras::map_screen::Extra::Home { label } => format!("Home  ·  {label}"),
                             nv::cameras::map_screen::Extra::Border { name, label, .. } => format!("{name} border crossing  ·  wait {label}"),
                             nv::cameras::map_screen::Extra::Feed { name, service, .. } => format!("{name}  ·  {} scanner feed", service_word(*service)),
                         },

@@ -35,6 +35,13 @@ pub const GAP: f64 = 12.0;
 /// label's rectangle, or `None` when it was dropped. `reserved` rectangles (pins that must stay
 /// visible) count as already taken.
 pub fn place(wants: &[Want], side: f64, reserved: &[Rect]) -> Vec<Option<Rect>> {
+    place_in(wants, (0.0, 0.0, side, side), reserved)
+}
+
+/// Like [`place`], inside any bounds `(x, y, width, height)`: a zoomed map is larger than the window, and
+/// labels must stay inside the window.
+pub fn place_in(wants: &[Want], bounds: (f64, f64, f64, f64), reserved: &[Rect]) -> Vec<Option<Rect>> {
+    let (bx, by, bw, bh) = bounds;
     let mut order: Vec<usize> = (0..wants.len()).collect();
     order.sort_by(|&a, &b| wants[b].priority.cmp(&wants[a].priority).then(a.cmp(&b)));
     let mut taken: Vec<Rect> = reserved.to_vec();
@@ -47,7 +54,7 @@ pub fn place(wants: &[Want], side: f64, reserved: &[Rect]) -> Vec<Option<Rect>> 
             Rect { x: w.x - GAP - w.w, y: w.y - w.h / 2.0, w: w.w, h: w.h },
             Rect { x: w.x + GAP, y: w.y - w.h - 2.0, w: w.w, h: w.h },
         ];
-        let inside = |r: &Rect| r.x >= 0.0 && r.y >= 0.0 && r.x + r.w <= side && r.y + r.h <= side;
+        let inside = |r: &Rect| r.x >= bx && r.y >= by && r.x + r.w <= bx + bw && r.y + r.h <= by + bh;
         if let Some(r) = candidates.iter().find(|r| inside(r) && !taken.iter().any(|t| t.overlaps(r))) {
             taken.push(*r);
             out[i] = Some(*r);
@@ -104,6 +111,16 @@ mod tests {
         if let Some(l) = r[0] {
             assert!(!l.overlaps(&pin), "{l:?}");
         }
+    }
+
+    #[test]
+    fn labels_stay_inside_a_window_that_is_part_of_a_larger_map() {
+        // A zoomed map: the window shows x 1000..1800, y 500..1100 of the map.
+        let w = Want { x: 1795.0, y: 800.0, w: 60.0, h: 24.0, priority: 0 };
+        let r = place_in(&[w], (1000.0, 500.0, 800.0, 600.0), &[])[0].unwrap();
+        assert!(r.x + r.w <= 1800.0 && r.x >= 1000.0, "{r:?}: flipped left, not off the window");
+        let off = Want { x: 100.0, y: 100.0, w: 60.0, h: 24.0, priority: 0 };
+        assert_eq!(place_in(&[off], (1000.0, 500.0, 800.0, 600.0), &[]), vec![None], "a marker outside the window gets no label");
     }
 
     #[test]

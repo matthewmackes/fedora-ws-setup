@@ -26,6 +26,8 @@ pub struct Item {
     /// Alerts: when they end.
     pub expires: Option<i64>,
     pub url: Option<String>,
+    /// A short note shown after the text: how old a headline is ("12m"), or when an alert ends ("until 4:00 pm"). Set by [`order`].
+    pub note: Option<String>,
 }
 
 impl Item {
@@ -35,7 +37,11 @@ impl Item {
 
     /// "WIVB: headline" or "LAKE EFFECT SNOW WARNING: Erie".
     pub fn line(&self) -> String {
-        if self.is_alert() { self.text.clone() } else { format!("{}: {}", self.source, self.text) }
+        let base = if self.is_alert() { self.text.clone() } else { format!("{}: {}", self.source, self.text) };
+        match &self.note {
+            Some(n) => format!("{base} · {n}"),
+            None => base,
+        }
     }
 }
 
@@ -68,7 +74,7 @@ pub fn parse_rss(xml: &str, source: &str) -> Vec<Item> {
                 return None;
             }
             let published = child("pubDate").and_then(|d| chrono::DateTime::parse_from_rfc2822(&d).ok()).map(|d| d.timestamp());
-            Some(Item { kind: Kind::News, source: source.to_string(), text: title, published, expires: None, url: child("link") })
+            Some(Item { kind: Kind::News, source: source.to_string(), text: title, published, expires: None, url: child("link"), note: None })
         })
         .collect()
 }
@@ -94,6 +100,7 @@ pub fn alert_items(alerts: &[Alert], now: i64) -> Vec<Item> {
             published: Some(now),
             expires: a.ends.as_deref().and_then(|e| chrono::DateTime::parse_from_rfc3339(e).ok()).map(|d| d.timestamp()),
             url: None,
+            note: None,
         })
         .collect()
 }
@@ -139,7 +146,7 @@ pub fn parse_ipaws(json: &str) -> Vec<Item> {
             let area = info.get("area").and_then(|a| a.as_array()).and_then(|a| a.first()).and_then(|a| a.get("areaDesc")).and_then(|d| d.as_str()).unwrap_or("");
             let sent = r.get("sent").and_then(|s| s.as_str()).and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok()).map(|d| d.timestamp());
             let expires = info.get("expires").and_then(|s| s.as_str()).and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok()).map(|d| d.timestamp());
-            Some(Item { kind: Kind::Alert(sev), source: "IPAWS".into(), text: if area.is_empty() { event.to_uppercase() } else { format!("{}: {}", event.to_uppercase(), area) }, published: sent, expires, url: None })
+            Some(Item { kind: Kind::Alert(sev), source: "IPAWS".into(), text: if area.is_empty() { event.to_uppercase() } else { format!("{}: {}", event.to_uppercase(), area) }, published: sent, expires, url: None, note: None })
         })
         .collect()
 }
@@ -167,7 +174,7 @@ pub fn parse_marine(json: &str) -> Vec<Item> {
                     let expires = p["ends"].as_str().or_else(|| p["expires"].as_str()).and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok()).map(|d| d.timestamp());
                     // Drop the "beyond 5NM off shoreline to US-Canadian border" tail: it is detail, not place.
                     let place = near.iter().map(|s| s.split(" beyond ").next().unwrap_or(s).trim()).collect::<Vec<_>>().join("; ");
-                    Some(Item { kind: Kind::Alert(severity_of(p["severity"].as_str().unwrap_or(""))), source: "NWS Marine".into(), text: format!("{event}: {place}"), published: None, expires, url: None })
+                    Some(Item { kind: Kind::Alert(severity_of(p["severity"].as_str().unwrap_or(""))), source: "NWS Marine".into(), text: format!("{event}: {place}"), published: None, expires, url: None, note: None })
                 })
                 .collect()
         })
@@ -229,7 +236,26 @@ pub fn order(items: Vec<Item>, now: i64) -> Vec<Item> {
             kept.push(n);
         }
     }
-    alerts.into_iter().chain(kept).collect()
+    alerts.into_iter().chain(kept).map(|mut i| {
+        i.note = note_for(&i, now);
+        i
+    }).collect()
+}
+
+/// "12m" / "3h" for a headline's age; "until 4:00 pm" (Eastern, by the stored time) for an alert that has an end.
+pub fn note_for(i: &Item, now: i64) -> Option<String> {
+    match i.kind {
+        Kind::News => {
+            let age = now - i.published?;
+            if age < 90 { Some("now".into()) } else if age < 3600 { Some(format!("{}m", age / 60)) } else { Some(format!("{}h", age / 3600)) }
+        }
+        Kind::Alert(_) => {
+            let end = i.expires?;
+            let left = end - now;
+            if left <= 0 { return None; }
+            Some(if left < 3600 { format!("{} min left", (left + 59) / 60) } else if left < 86_400 { format!("{} h left", (left + 1799) / 3600) } else { format!("{} d left", left / 86_400) })
+        }
+    }
 }
 
 // ---------------------------------------------------------------- ticker ---
@@ -343,11 +369,11 @@ mod tests {
       <item><link>https://www.wivb.com/notitle</link></item></channel></rss>"#;
 
     fn n(source: &str, text: &str, published: i64) -> Item {
-        Item { kind: Kind::News, source: source.into(), text: text.into(), published: Some(published), expires: None, url: None }
+        Item { kind: Kind::News, source: source.into(), text: text.into(), published: Some(published), expires: None, url: None, note: None }
     }
 
     fn a(sev: Severity, text: &str, expires: Option<i64>) -> Item {
-        Item { kind: Kind::Alert(sev), source: "NWS".into(), text: text.into(), published: Some(0), expires, url: None }
+        Item { kind: Kind::Alert(sev), source: "NWS".into(), text: text.into(), published: Some(0), expires, url: None, note: None }
     }
 
     #[test]
@@ -366,8 +392,8 @@ mod tests {
     fn alerts_come_first_worst_first_then_news_newest_first() {
         let now = 1_000_000;
         let out = order(vec![n("WKBW", "old story", now - 7200), a(Severity::Minor, "WIND ADVISORY: Erie", None), n("WIVB", "new story", now - 60), a(Severity::Severe, "LAKE EFFECT SNOW WARNING: Erie", None)], now);
-        let lines: Vec<String> = out.iter().map(|i| i.line()).collect();
-        assert_eq!(lines, vec!["LAKE EFFECT SNOW WARNING: Erie", "WIND ADVISORY: Erie", "WIVB: new story", "WKBW: old story"]);
+        let lines: Vec<String> = out.iter().map(|i| format!("{}: {}", i.source, i.text)).collect();
+        assert_eq!(lines, vec!["NWS: LAKE EFFECT SNOW WARNING: Erie", "NWS: WIND ADVISORY: Erie", "WIVB: new story", "WKBW: old story"], "alerts first (worst first), then news newest first");
     }
 
     #[test]
@@ -403,6 +429,19 @@ mod tests {
         let mut t = Ticker::new(100.0, 10.0);
         t.set_items(vec![a(Severity::Severe, "WARNING", None), n("WIVB", "short", 0)]);
         t
+    }
+
+    #[test]
+    fn headlines_show_their_age_and_alerts_the_time_left() {
+        let now = 1_000_000;
+        let out = order(vec![n("A", "just now story", now - 30), n("B", "recent story", now - 12 * 60), n("C", "older story", now - 3 * 3600 - 10), a(Severity::Severe, "WARNING: Erie", Some(now + 3 * 3600)), a(Severity::Severe, "ALERT B", Some(now + 20 * 60)), a(Severity::Severe, "ALERT C", None)], now);
+        let line = |t: &str| out.iter().find(|i| i.text == t).unwrap().line();
+        assert_eq!(line("just now story"), "A: just now story · now");
+        assert_eq!(line("recent story"), "B: recent story · 12m");
+        assert_eq!(line("older story"), "C: older story · 3h");
+        assert_eq!(line("WARNING: Erie"), "WARNING: Erie · 3 h left");
+        assert_eq!(line("ALERT B"), "ALERT B · 20 min left");
+        assert_eq!(line("ALERT C"), "ALERT C", "no end time, no note");
     }
 
     #[test]

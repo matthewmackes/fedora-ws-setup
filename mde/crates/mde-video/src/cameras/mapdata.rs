@@ -6,6 +6,7 @@ use super::geo::{to_pixels, LatLon, RADIUS_MILES};
 use serde::Deserialize;
 
 const WATER_JSON: &str = include_str!("../../data/cameras/water.json");
+const ROADS_JSON: &str = include_str!("../../data/cameras/roads.json");
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Lake {
@@ -23,6 +24,39 @@ pub struct River {
 pub struct Water {
     pub lakes: Vec<Lake>,
     pub rivers: Vec<River>,
+}
+
+/// One named road: its short display name, its highway reference, and its centreline pieces as
+/// (lon, lat) polylines (an OpenStreetMap way each).
+#[derive(Debug, Clone, Deserialize)]
+pub struct Road {
+    pub name: String,
+    #[serde(default)]
+    pub r#ref: String,
+    pub lines: Vec<Vec<[f64; 2]>>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct RoadFile {
+    roads: Vec<Road>,
+}
+
+pub fn roads() -> Vec<Road> {
+    serde_json::from_str::<RoadFile>(ROADS_JSON).expect("bundled roads.json is valid").roads
+}
+
+/// The label a road gets on the map ("Niagara Falls Boulevard" → "Niagara Falls Blvd").
+pub fn road_label(name: &str) -> String {
+    name.replace("Boulevard", "Blvd").replace("Road", "Rd").replace("Drive", "Dr")
+}
+
+/// The point of a road nearest `at` (in lon, lat), for placing its label where the user is looking.
+pub fn nearest_point(road: &Road, at: LatLon) -> Option<LatLon> {
+    road.lines
+        .iter()
+        .flatten()
+        .filter_map(|p| LatLon::new(p[1], p[0]))
+        .min_by(|a, b| super::geo::miles_between(*a, at).partial_cmp(&super::geo::miles_between(*b, at)).unwrap_or(std::cmp::Ordering::Equal))
 }
 
 pub fn water() -> Water {
@@ -78,6 +112,29 @@ pub fn radar_rect(size: f64) -> (f64, f64, f64, f64) {
     (x0, y0, x1 - x0, y1 - y0)
 }
 
+/// The zoom levels, as the view radius in miles (the short side of the window spans twice this): the first
+/// ring (10 mi), the second (25 mi) and the whole 50-mile area.
+pub const ZOOM_LEVELS: [f64; 3] = [10.0, 25.0, 50.0];
+
+/// The default view: the first ring, unless a place that must stay in view (the user's home) is farther out;
+/// then the smallest level that holds it with a little margin.
+pub fn zoom_for(must_show_miles: Option<f64>) -> f64 {
+    let need = must_show_miles.unwrap_or(0.0) * 1.15;
+    ZOOM_LEVELS.iter().copied().find(|z| *z >= need).unwrap_or(ZOOM_LEVELS[2])
+}
+
+/// The next zoom level in (`closer`) or out, staying at the ends.
+pub fn zoom_step(current: f64, closer: bool) -> f64 {
+    let i = ZOOM_LEVELS.iter().position(|z| (*z - current).abs() < 1e-9).unwrap_or(0);
+    let j = if closer { i.saturating_sub(1) } else { (i + 1).min(ZOOM_LEVELS.len() - 1) };
+    ZOOM_LEVELS[j]
+}
+
+/// The pixel side of the 50-mile square when the window's short side shows `view_radius_miles` either way.
+pub fn side_for(short_px: f64, view_radius_miles: f64) -> f64 {
+    short_px * RADIUS_MILES / view_radius_miles.max(1.0)
+}
+
 /// A camera's position on the map, or `None` when it falls outside.
 pub fn pin(p: LatLon, size: f64) -> Option<(f64, f64)> {
     to_pixels(p, size)
@@ -98,6 +155,65 @@ mod tests {
         assert!(names.contains(&"Lake Erie") && names.contains(&"Lake Ontario"));
         assert!(w.rivers.iter().any(|r| r.name == "Niagara River" && r.line.len() >= 3));
         assert!(WATER_JSON.len() < 20_000, "an offline map should stay tiny: {} bytes", WATER_JSON.len());
+    }
+
+    #[test]
+    fn the_four_requested_roads_are_bundled_and_run_where_they_should() {
+        let r = roads();
+        let names: Vec<&str> = r.iter().map(|x| x.name.as_str()).collect();
+        for want in ["Transit Road", "Maple Road", "Sheridan Drive", "Niagara Falls Boulevard"] {
+            assert!(names.contains(&want), "{want} missing from {names:?}");
+        }
+        let get = |n: &str| r.iter().find(|x| x.name == n).unwrap();
+        let lon_span = |x: &Road| { let v: Vec<f64> = x.lines.iter().flatten().map(|p| p[0]).collect(); v.iter().cloned().fold(f64::MIN, f64::max) - v.iter().cloned().fold(f64::MAX, f64::min) };
+        let lat_span = |x: &Road| { let v: Vec<f64> = x.lines.iter().flatten().map(|p| p[1]).collect(); v.iter().cloned().fold(f64::MIN, f64::max) - v.iter().cloned().fold(f64::MAX, f64::min) };
+        assert!(lat_span(get("Transit Road")) > 0.4 && lon_span(get("Transit Road")) < 0.1, "Transit Road runs north-south");
+        assert!(lon_span(get("Sheridan Drive")) > 0.2 && lat_span(get("Sheridan Drive")) < 0.1, "Sheridan Drive runs east-west");
+        assert!(lon_span(get("Maple Road")) > 0.1 && lat_span(get("Maple Road")) < 0.05, "Maple Road runs east-west through Amherst");
+        assert!(lat_span(get("Niagara Falls Boulevard")) > 0.12, "Niagara Falls Boulevard runs toward the Falls");
+        assert!(r.iter().all(|x| x.lines.iter().flatten().all(|p| LatLon::new(p[1], p[0]).is_some_and(super::super::geo::in_area))), "every point is inside the 50-mile area");
+        assert!(ROADS_JSON.len() < 60_000, "still small: {} bytes", ROADS_JSON.len());
+    }
+
+    #[test]
+    fn the_first_ring_is_the_default_view_and_home_can_widen_it() {
+        assert_eq!(zoom_for(None), 10.0, "zoomed to the first ring");
+        assert_eq!(zoom_for(Some(6.0)), 10.0);
+        assert_eq!(zoom_for(Some(9.0)), 25.0, "9 mi + margin does not fit the 10 mi view");
+        assert_eq!(zoom_for(Some(20.0)), 25.0);
+        assert_eq!(zoom_for(Some(30.0)), 50.0);
+        assert_eq!(zoom_for(Some(80.0)), 50.0, "never wider than the whole area");
+    }
+
+    #[test]
+    fn zooming_steps_through_the_three_levels_and_stops_at_the_ends() {
+        assert_eq!(zoom_step(10.0, true), 10.0);
+        assert_eq!(zoom_step(10.0, false), 25.0);
+        assert_eq!(zoom_step(25.0, false), 50.0);
+        assert_eq!(zoom_step(50.0, false), 50.0);
+        assert_eq!(zoom_step(50.0, true), 25.0);
+    }
+
+    #[test]
+    fn the_map_side_grows_as_the_view_closes_in() {
+        assert_eq!(side_for(700.0, 50.0), 700.0, "the whole area fits the short side");
+        assert_eq!(side_for(700.0, 10.0), 3500.0, "the first ring fills it: five times larger");
+    }
+
+    #[test]
+    fn road_labels_are_short() {
+        assert_eq!(road_label("Niagara Falls Boulevard"), "Niagara Falls Blvd");
+        assert_eq!(road_label("Transit Road"), "Transit Rd");
+        assert_eq!(road_label("Sheridan Drive"), "Sheridan Dr");
+    }
+
+    #[test]
+    fn a_road_label_goes_at_the_point_nearest_the_viewer() {
+        let r = roads();
+        let transit = r.iter().find(|x| x.name == "Transit Road").unwrap();
+        let near_south = nearest_point(transit, p(42.75, -78.70)).unwrap();
+        let near_north = nearest_point(transit, p(43.30, -78.70)).unwrap();
+        assert!(near_south.lat < near_north.lat, "the label follows where you look");
     }
 
     #[test]
