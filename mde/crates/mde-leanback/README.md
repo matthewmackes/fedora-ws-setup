@@ -84,3 +84,25 @@ rest_command:
     method: POST
     headers: { Authorization: "Bearer YOUR_TOKEN" }
 ```
+
+### Windows Media Center remote (Vista era, Microsoft / Zotac)
+
+Both the Linux MCE key codes (rc-core receivers) and the HID keyboard mode of the receiver are understood:
+
+| Button | Does |
+|---|---|
+| Arrows, OK, Back (or Clear) | Move, select, go back |
+| Green Windows button, My Videos | Lean Back Home |
+| Guide, Live TV | Programme guide |
+| More / Details | Info (options) |
+| Ch +/-, Vol +/-, Mute | Channel up/down, system volume, mute |
+| Play, Pause, Stop, Rewind, Fast forward, Skip back/forward | Playback |
+| Record | Red key (Record in the guide) |
+| DVD menu, Recorded TV | Menu |
+| 0 to 9 | Channel number entry |
+
+In HID keyboard mode many buttons arrive as Ctrl (+Shift) + a letter (Guide = Ctrl+G, Details = Ctrl+D, Record = Ctrl+R,
+Live TV = Ctrl+Shift+T, Play = Ctrl+Shift+P, Pause = Ctrl+P, Stop = Ctrl+Shift+S, Fast forward = Ctrl+Shift+F, Rewind =
+Ctrl+Shift+B) and the volume keys are F8 to F10; the Video app tracks Ctrl and Shift on the remote's own device.
+Receivers that call themselves "...IR Receiver... Keyboard" are recognised as remotes. Devices are rescanned every
+few seconds, so a remote plugged in later works without restarting. Anything can be changed in `keymap.json`.

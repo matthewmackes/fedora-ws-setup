@@ -132,10 +132,12 @@ pub fn default_evdev(code: u16) -> Option<Action> {
         106 => Right,
         28 | 352 | 353 => Ok, // KEY_ENTER, KEY_OK, KEY_SELECT
         158 | 174 | 111 => Back, // KEY_BACK, KEY_EXIT, KEY_DELETE
-        172 => Home,           // KEY_HOMEPAGE
+        172 | 226 | 393 => Home, // KEY_HOMEPAGE, KEY_MEDIA (the green Windows button), KEY_VIDEO ("My Videos")
         139 => Menu,           // KEY_MENU
         358 => Info,           // KEY_INFO
-        365 => Guide,          // KEY_EPG
+        365 | 377 => Guide,    // KEY_EPG (Guide), KEY_TV ("Live TV")
+        167 => Red,            // KEY_RECORD (MCE remote's red dot: "Record" in the guide)
+        369 | 389 => Menu,     // KEY_TITLE, KEY_DVD ("DVD menu")
         402 => ChannelUp,      // KEY_CHANNELUP
         403 => ChannelDown,    // KEY_CHANNELDOWN
         115 => VolumeUp,
@@ -231,6 +233,24 @@ impl KeyMap {
 
 #[cfg(test)]
 mod tests {
+    /// The Windows Vista "Media Center" remote (Microsoft multimedia remote, made by Zotac and others) as the Linux
+    /// MCE keymap reports it. Every button a viewer uses must do something sensible.
+    #[test]
+    fn the_vista_media_center_remote_is_fully_mapped() {
+        use super::Action::*;
+        let table: [(u16, super::Action, &str); 31] = [
+            (103, Up, "Up"), (108, Down, "Down"), (105, Left, "Left"), (106, Right, "Right"), (352, Ok, "OK"), (174, Back, "Back"),
+            (358, Info, "More / Info"), (365, Guide, "Guide"), (377, Guide, "Live TV"), (226, Home, "Green Windows button"), (393, Home, "My Videos"),
+            (402, ChannelUp, "Ch +"), (403, ChannelDown, "Ch -"), (115, VolumeUp, "Vol +"), (114, VolumeDown, "Vol -"), (113, Mute, "Mute"),
+            (207, Play, "Play"), (119, Pause, "Pause"), (166, Stop, "Stop"), (168, SeekBack, "Rewind"), (208, SeekForward, "Fast forward"),
+            (165, Previous, "Skip back"), (163, Next, "Skip forward"), (167, Red, "Record"), (369, Menu, "DVD menu"),
+            (2, Digit(1), "1"), (11, Digit(0), "0"), (512, Digit(0), "0 (NUMERIC)"), (521, Digit(9), "9 (NUMERIC)"), (111, Back, "Clear"), (28, Ok, "Enter"),
+        ];
+        for (code, want, name) in table {
+            assert_eq!(super::default_evdev(code), Some(want), "{name} (code {code})");
+        }
+    }
+
     use super::*;
 
     #[test]

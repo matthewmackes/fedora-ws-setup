@@ -249,8 +249,11 @@ fn build(app: &adw::Application, start_lean: bool) -> Rc<App> {
     // IR / CEC remotes and gamepads: one raw reader feeds both the desktop mapping and Lean Back's
     // input hub (R4 dedupe lives there). Only remote-/gamepad-looking devices are opened.
     let (raw_tx, raw_rx) = std::sync::mpsc::channel();
+    // Always drain: devices are rescanned every few seconds, so a remote plugged in later still works.
     if nv::ir::start_raw(raw_tx) > 0 {
         tracing::info!("remote control / gamepad input enabled");
+    }
+    {
         let app_ir = state.clone();
         glib::timeout_add_local(std::time::Duration::from_millis(40), move || {
             while let Ok(r) = raw_rx.try_recv() {

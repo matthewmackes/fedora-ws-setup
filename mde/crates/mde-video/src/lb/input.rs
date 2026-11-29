@@ -90,6 +90,43 @@ pub fn parse_raw(buf: &[u8; 24]) -> RawEvent {
 }
 
 pub const EV_KEY: u16 = 1;
+const KEY_LEFTCTRL: u16 = 29;
+const KEY_RIGHTCTRL: u16 = 97;
+const KEY_LEFTSHIFT: u16 = 42;
+const KEY_RIGHTSHIFT: u16 = 54;
+const KEY_LEFTMETA: u16 = 125;
+const KEY_RIGHTMETA: u16 = 126;
+
+/// Buttons a Windows Media Center remote (the Vista era Microsoft multimedia remote, made by Zotac and others) sends
+/// as Ctrl (+Shift) + a letter when its receiver is in HID keyboard mode. `code` is the letter's evdev key code.
+pub fn mce_hid(shift: bool, code: u16) -> Option<Action> {
+    Some(match (shift, code) {
+        (false, 34) => Action::Guide,         // Ctrl+G  Guide
+        (false, 32) => Action::Info,          // Ctrl+D  Details / More
+        (false, 19) => Action::Red,           // Ctrl+R  Record
+        (true, 20) => Action::Guide,          // Ctrl+Shift+T  Live TV
+        (false, 24) => Action::Menu,          // Ctrl+O  Recorded TV
+        (false, 25) => Action::Pause,         // Ctrl+P  Pause
+        (true, 25) => Action::Play,           // Ctrl+Shift+P  Play
+        (true, 31) => Action::Stop,           // Ctrl+Shift+S  Stop
+        (true, 33) => Action::SeekForward,    // Ctrl+Shift+F  Fast forward
+        (true, 48) => Action::SeekBack,       // Ctrl+Shift+B  Rewind
+        (false, 33) => Action::Next,          // Ctrl+F  Skip forward
+        (false, 48) => Action::Previous,      // Ctrl+B  Replay (skip back)
+        _ => return None,
+    })
+}
+
+/// Plain keys the same remotes send in keyboard mode that the standard evdev map leaves out.
+pub fn mce_plain(code: u16) -> Option<Action> {
+    Some(match code {
+        1 | 14 => Action::Back, // Esc, Backspace (Back / Clear)
+        66 => Action::Mute,     // F8
+        67 => Action::VolumeDown, // F9
+        68 => Action::VolumeUp, // F10
+        _ => return None,
+    })
+}
 pub const EV_ABS: u16 = 3;
 const ABS_HAT0X: u16 = 0x10;
 const ABS_HAT0Y: u16 = 0x11;
@@ -133,11 +170,13 @@ pub struct InputHub {
     dedupe: Dedupe,
     long: LongPress,
     stick: [i32; 2],
+    /// (Ctrl, Shift) held on the remote's own keyboard interface.
+    mods: (bool, bool),
 }
 
 impl InputHub {
     pub fn new(keymap: KeyMap) -> Self {
-        Self { keymap, dedupe: Dedupe::new(DEDUPE_MS), long: LongPress::new(LONG_PRESS_MS), stick: [0, 0] }
+        Self { keymap, dedupe: Dedupe::new(DEDUPE_MS), long: LongPress::new(LONG_PRESS_MS), stick: [0, 0], mods: (false, false) }
     }
 
     /// A key-down (`down` true, including auto-repeat) or key-up of a mapped action.
@@ -159,8 +198,26 @@ impl InputHub {
     }
 
     /// An evdev key event from a remote/CEC/IR device (`value`: 0 up, 1 down, 2 repeat).
+    ///
+    /// Media Center remotes in HID "keyboard" mode send many buttons as Ctrl (+Shift) + a letter, so the Ctrl and
+    /// Shift state of the device is tracked here (see [`mce_hid`]); the Windows key is the green button.
     pub fn evdev(&mut self, code: u16, value: i32, now: u64) -> Vec<Action> {
-        match self.keymap.map(code) {
+        match code {
+            KEY_LEFTCTRL | KEY_RIGHTCTRL => {
+                self.mods.0 = value != 0;
+                return vec![];
+            }
+            KEY_LEFTSHIFT | KEY_RIGHTSHIFT => {
+                self.mods.1 = value != 0;
+                return vec![];
+            }
+            KEY_LEFTMETA | KEY_RIGHTMETA => {
+                return if value == 1 { self.key(Action::Home, Source::Evdev, true, false, now).into_iter().chain(self.key(Action::Home, Source::Evdev, false, false, now)).collect() } else { vec![] };
+            }
+            _ => {}
+        }
+        let action = if self.mods.0 { mce_hid(self.mods.1, code) } else { self.keymap.map(code).or_else(|| mce_plain(code)) };
+        match action {
             Some(a) => self.key(a, Source::Evdev, value != 0, value == 2, now),
             None => vec![],
         }
@@ -228,6 +285,52 @@ mod tests {
 
     fn hub() -> InputHub {
         InputHub::new(KeyMap::default())
+    }
+
+    /// Press `code` with the given modifiers held on the remote's keyboard interface, then release everything.
+    fn chord(h: &mut InputHub, ctrl: bool, shift: bool, code: u16, t: u64) -> Vec<Action> {
+        if ctrl {
+            h.evdev(KEY_LEFTCTRL, 1, t);
+        }
+        if shift {
+            h.evdev(KEY_LEFTSHIFT, 1, t);
+        }
+        let mut out = h.evdev(code, 1, t + 1);
+        out.extend(h.evdev(code, 0, t + 2));
+        if shift {
+            h.evdev(KEY_LEFTSHIFT, 0, t + 3);
+        }
+        if ctrl {
+            h.evdev(KEY_LEFTCTRL, 0, t + 3);
+        }
+        out
+    }
+
+    #[test]
+    fn a_media_center_remote_in_keyboard_mode_does_what_its_buttons_say() {
+        let mut h = InputHub::new(KeyMap::default());
+        let mut t = 1000u64;
+        let mut next = || {
+            t += 2000;
+            t
+        };
+        assert_eq!(chord(&mut h, true, false, 34, next()), vec![Action::Guide], "Ctrl+G is Guide");
+        assert_eq!(chord(&mut h, true, true, 20, next()), vec![Action::Guide], "Ctrl+Shift+T is Live TV");
+        assert_eq!(chord(&mut h, true, false, 32, next()), vec![Action::Info], "Ctrl+D is Details");
+        assert_eq!(chord(&mut h, true, false, 19, next()), vec![Action::Red], "Ctrl+R is Record");
+        assert_eq!(chord(&mut h, true, true, 25, next()), vec![Action::Play]);
+        assert_eq!(chord(&mut h, true, false, 25, next()), vec![Action::Pause]);
+        assert_eq!(chord(&mut h, true, true, 31, next()), vec![Action::Stop]);
+        assert_eq!(chord(&mut h, true, true, 33, next()), vec![Action::SeekForward]);
+        assert_eq!(chord(&mut h, true, true, 48, next()), vec![Action::SeekBack]);
+        assert_eq!(chord(&mut h, false, false, 14, next()), vec![Action::Back], "Backspace is Back");
+        assert_eq!(chord(&mut h, false, false, 68, next()), vec![Action::VolumeUp], "F10");
+        assert_eq!(chord(&mut h, false, false, 67, next()), vec![Action::VolumeDown], "F9");
+        assert_eq!(chord(&mut h, false, false, 66, next()), vec![Action::Mute], "F8");
+        assert_eq!(h.evdev(KEY_LEFTMETA, 1, next()), vec![Action::Home], "the green Windows button is Home");
+        assert!(chord(&mut h, true, false, 30, next()).is_empty(), "Ctrl+A is not a remote button");
+        // modifiers do not stick: a plain arrow right after still works
+        assert_eq!(chord(&mut h, false, false, 103, next()), vec![Action::Up]);
     }
 
     #[test]

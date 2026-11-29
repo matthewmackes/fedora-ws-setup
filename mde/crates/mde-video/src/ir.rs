@@ -111,30 +111,65 @@ pub fn start(tx: Sender<RemoteKey>) -> usize {
     opened
 }
 
-/// Like [`start`], but forwards raw key events (down, repeat AND up) from remotes and gamepads for the
-/// Lean Back input hub (W832). Returns how many devices were opened.
-pub fn start_raw(tx: Sender<crate::lb::input::Raw>) -> usize {
+/// Which of the `found` devices are not being read yet.
+pub fn new_devices<T: Clone>(found: &[(String, T)], tracked: &std::collections::HashSet<String>) -> Vec<(String, T)> {
+    found.iter().filter(|(p, _)| !tracked.contains(p)).cloned().collect()
+}
+
+fn scan() -> Vec<(String, leanback::input::Source)> {
     use leanback::input::Source;
     let text = std::fs::read_to_string("/proc/bus/input/devices").unwrap_or_default();
     let mut list: Vec<(String, Source)> = remote_devices(&text).into_iter().map(|p| (p, Source::Evdev)).collect();
     list.extend(crate::lb::input::gamepad_devices(&text).into_iter().map(|p| (p, Source::Gamepad)));
-    let mut opened = 0;
-    for (path, source) in list {
-        let Ok(mut f) = std::fs::File::open(&path) else { continue };
-        opened += 1;
-        let tx = tx.clone();
-        std::thread::spawn(move || {
-            let mut buf = [0u8; 24];
-            while f.read_exact(&mut buf).is_ok() {
-                let ev = crate::lb::input::parse_raw(&buf);
-                // Only key and absolute-axis events matter; skip sync/misc noise here.
-                if (ev.ty == crate::lb::input::EV_KEY || ev.ty == crate::lb::input::EV_ABS) && tx.send(crate::lb::input::Raw { source, ev }).is_err() {
-                    break;
-                }
+    list
+}
+
+/// Like [`start`], but forwards raw key events (down, repeat AND up) from remotes and gamepads for the
+/// Lean Back input hub (W832). Returns how many devices were opened at once. A supervisor thread rescans every few
+/// seconds, so a remote plugged in later, or unplugged and plugged back in, is picked up without restarting the app.
+pub fn start_raw(tx: Sender<crate::lb::input::Raw>) -> usize {
+    use std::collections::HashSet;
+    use std::sync::{Arc, Mutex};
+    let tracked: Arc<Mutex<HashSet<String>>> = Arc::default();
+
+    let open_new = {
+        let (tracked, tx) = (tracked.clone(), tx.clone());
+        move || -> usize {
+            let mut opened = 0;
+            let todo = new_devices(&scan(), &tracked.lock().unwrap_or_else(|e| e.into_inner()));
+            for (path, source) in todo {
+                let Ok(mut f) = std::fs::File::open(&path) else { continue };
+                opened += 1;
+                tracked.lock().unwrap_or_else(|e| e.into_inner()).insert(path.clone());
+                let (tx, tracked) = (tx.clone(), tracked.clone());
+                std::thread::spawn(move || {
+                    let mut buf = [0u8; 24];
+                    while f.read_exact(&mut buf).is_ok() {
+                        let ev = crate::lb::input::parse_raw(&buf);
+                        // Only key and absolute-axis events matter; skip sync/misc noise here.
+                        if (ev.ty == crate::lb::input::EV_KEY || ev.ty == crate::lb::input::EV_ABS) && tx.send(crate::lb::input::Raw { source, ev }).is_err() {
+                            break;
+                        }
+                    }
+                    // Unplugged (or the app is closing): forget it so a replug is opened again.
+                    tracked.lock().unwrap_or_else(|e| e.into_inner()).remove(&path);
+                });
             }
-        });
-    }
-    opened
+            opened
+        }
+    };
+    let first = open_new();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        if tx.send(crate::lb::input::Raw { source: leanback::input::Source::Evdev, ev: crate::lb::input::parse_raw(&[0u8; 24]) }).is_err() {
+            return; // the UI is gone
+        }
+        let n = open_new();
+        if n > 0 {
+            tracing::info!("remote control / gamepad input: {n} device(s) connected");
+        }
+    });
+    first
 }
 
 #[cfg(test)]
@@ -167,6 +202,19 @@ mod tests {
         for bad in ["AT Translated Set 2 keyboard", "Logitech USB Mouse", "TPPS/2 Elan TrackPoint", "Power Button", "Lid Switch", "Video Bus", "Integrated Camera: Integrated C", "HDA Intel PCH HDMI/DP,pcm=3", "Logitech MX Keys Keyboard"] {
             assert!(!looks_like_remote(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn only_devices_not_already_read_are_opened() {
+        let found = vec![("/dev/input/event7".to_string(), 1u8), ("/dev/input/event13".to_string(), 2u8)];
+        let mut tracked = std::collections::HashSet::new();
+        assert_eq!(new_devices(&found, &tracked).len(), 2);
+        tracked.insert("/dev/input/event13".to_string());
+        assert_eq!(new_devices(&found, &tracked), vec![("/dev/input/event7".to_string(), 1u8)]);
+        tracked.insert("/dev/input/event7".to_string());
+        assert!(new_devices(&found, &tracked).is_empty(), "nothing new: nothing to open");
+        tracked.remove("/dev/input/event13"); // unplugged and plugged back in
+        assert_eq!(new_devices(&found, &tracked).len(), 1);
     }
 
     #[test]
