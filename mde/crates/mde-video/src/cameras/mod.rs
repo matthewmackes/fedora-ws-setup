@@ -1,0 +1,12 @@
+//! Cameras (new tab): outdoor cameras within 50 miles of Buffalo, with weather and the
+//! corresponding police and fire audio, grouped by distance and placed on an offline map.
+//!
+//! Decisions so far (interview, 2026-11-28): Buffalo centre, 50 mi, US side only; traffic, weather,
+//! scenic, harbour and city cameras from official sources, webcam networks and local commercial
+//! webcams; bands 0-10 / 10-25 / 25-50 mi nearest first; live video where a stream exists, else a
+//! refreshing still; offline minimal map; weather overlay; scanner audio from Broadcastify, OpenMHz
+//! and direct streams, linked to each camera's area; one camera and one audio feed at a time.
+
+pub mod geo;
+pub mod mapdata;
+pub mod model;
