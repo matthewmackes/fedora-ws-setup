@@ -816,6 +816,9 @@ pub struct CamerasTab {
     keys_btn: gtk::Button,
     hints: gtk::Label,
     dash: RefCell<Option<nv::cameras::dashboard::Dashboard>>,
+    legend: gtk::Label,
+    /// Cookie of the screen-idle inhibit held while the Dashboard runs (0 = none).
+    inhibit: std::cell::Cell<u32>,
     alerts: Rc<RefCell<Vec<nv::cameras::weather::Alert>>>,
     feeds: Vec<nv::cameras::model::AudioFeed>,
     panel: RefCell<Option<nv::cameras::scanner::ScannerPanel>>,
@@ -890,7 +893,7 @@ pub fn build_tab_with(cameras: Vec<nv::cameras::model::Camera>) -> Rc<CamerasTab
     col.append(&keys_btn);
     // Keys: the same actions as Lean Back; the map takes focus when the tab opens.
     view.widget().set_focusable(true);
-    let tab = Rc::new(CamerasTab { widget: col.upcast(), started: std::cell::Cell::new(false), view: view.clone(), screen, caption, chyron, notice, keys_btn: keys_btn.clone(), hints: hints.clone(), dash: RefCell::new(None), alerts: Rc::default(), feeds, panel: RefCell::new(None), playing: RefCell::new(None), viewing: RefCell::new(None), conditions: Rc::default(), conditions_open: std::cell::Cell::new(false), watch: RefCell::new(nv::cameras::dashboard::BannerWatch::new(nv::cameras::weather::Severity::Severe)) });
+    let tab = Rc::new(CamerasTab { widget: col.upcast(), started: std::cell::Cell::new(false), view: view.clone(), screen, caption, chyron, notice, keys_btn: keys_btn.clone(), hints: hints.clone(), dash: RefCell::new(None), legend: legend.clone(), inhibit: std::cell::Cell::new(0), alerts: Rc::default(), feeds, panel: RefCell::new(None), playing: RefCell::new(None), viewing: RefCell::new(None), conditions: Rc::default(), conditions_open: std::cell::Cell::new(false), watch: RefCell::new(nv::cameras::dashboard::BannerWatch::new(nv::cameras::weather::Severity::Severe)) });
     let keys = gtk::EventControllerKey::new();
     {
         let tab = Rc::downgrade(&tab);
@@ -1012,7 +1015,14 @@ impl CamerasTab {
         self.notice.set_visible(false);
         self.caption.set_text("Dashboard — press any key to leave");
         self.update_hints();
-        // Hands-off screen: no pointer.
+        // Hands-off screen: no legend or hints, no pointer, and the screen is kept awake.
+        self.legend.set_visible(false);
+        self.hints.set_visible(false);
+        if self.inhibit.get() == 0 {
+            if let (Some(app), Some(win)) = (gtk::gio::Application::default().and_then(|a| a.downcast::<gtk::Application>().ok()), self.widget.root().and_then(|r| r.downcast::<gtk::Window>().ok())) {
+                self.inhibit.set(app.inhibit(Some(&win), gtk::ApplicationInhibitFlags::IDLE, Some("Cameras dashboard")));
+            }
+        }
         self.widget.set_cursor_from_name(Some("none"));
         if let Some(win) = self.widget.root().and_then(|r| r.downcast::<gtk::Window>().ok()) {
             win.fullscreen();
@@ -1352,6 +1362,14 @@ impl CamerasTab {
         self.view.set_banner(None);
         self.widget.set_cursor(None);
         self.widget.set_opacity(1.0);
+        self.legend.set_visible(true);
+        self.hints.set_visible(true);
+        let cookie = self.inhibit.replace(0);
+        if cookie != 0 {
+            if let Some(app) = gtk::gio::Application::default().and_then(|a| a.downcast::<gtk::Application>().ok()) {
+                app.uninhibit(cookie);
+            }
+        }
         self.caption.set_visible(true);
         self.notice.set_visible(self.screen.borrow().cameras().is_empty());
         if let Some(win) = self.widget.root().and_then(|r| r.downcast::<gtk::Window>().ok()) {

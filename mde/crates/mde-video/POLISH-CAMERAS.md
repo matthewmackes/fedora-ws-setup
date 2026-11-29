@@ -91,4 +91,4 @@ Checked on screen: the panel with real readings, the banner through the real wat
 ## Round 7 (Dashboard)
 
 Done: clock and date in the caption (updated each second), night dimming 22:00–06:00 (`night_opacity`, tested), hidden pointer while the Dashboard is active (restored on leave). Map: full window, first-ring zoom by default, +/-/Z zoom, four road lines, city icon, Home pin type.
-Open: screen-idle inhibit, hiding the legend and hints in the Dashboard, chyron separators.
+Also done: legend and hints hidden in the Dashboard, screen-idle inhibit held while it runs. Open: chyron separators.

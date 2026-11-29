@@ -3713,6 +3713,8 @@ Opened **2026-11-28** from the user's request: "Add public news feeds and weathe
 | Q4 | **OK / Info (I) opens the story in the browser** (news: the publisher's article; NWS alerts: the NWS Buffalo page; IPAWS: FEMA's alerts page; only http(s) addresses are ever opened). |
 | Logo | **The logo of the source now showing sits at the left of the chyron** (user request): the publisher's own RSS channel logo where its feed offers one (WIVB, Buffalo Rising and NPR do; WKBW and WGRZ do not), else a clean text badge with the outlet's name in a stable tint; government sources get "NWS" / "NWS MARINE" / "IPAWS" badges. The headlines scroll in a lane beside the bug and slide out beneath it. |
 | Q3 | **Calm broadcast pace:** about 70 px/s at 18 px text; the ticker pauses while the user moves around the map and resumes after 4 s without input. |
+| Q7 | **The Dashboard stays on one steady view** (no rotation). |
+| Q8 | **A newer story from the same source replaces the current one at the next gap in the scroll.** |
 | Q2 | **X posts: skipped.** The same outlets' RSS and the NWS/IPAWS alerts carry the same stories; no X API token, no scraping; an "Open on X" link per source may be added with the source list. |
 | Politeness | Feeds are polled every 10–15 min with back-off on 429/403; headline and source only, linked back to the publisher. |
 
