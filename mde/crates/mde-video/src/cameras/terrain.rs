@@ -95,17 +95,17 @@ impl Terrain {
         self.counties.iter().chain(self.marine.iter()).find(|z| z.id.eq_ignore_ascii_case(id))
     }
 
-    /// Is the point on US land (inside the US polygon)? Water inside the polygon counts; the lakes
-    /// are drawn over it. Used to keep land fill and terrain off the Canadian side.
-    pub fn is_us(&self, p: LatLon) -> bool {
-        // The county outlines follow the shore and the Niagara River closely; the Natural Earth
-        // polygons only have to cover the rest.
-        self.counties.iter().any(|c| c.rings.iter().any(|r| ring_contains(r, p))) || self.border.us.iter().any(|r| ring_contains(r, p)) && !self.is_canada_strict(p)
+    /// Is the point in one of the bundled US county outlines? Those follow the real shore and the
+    /// Niagara River closely, so they are the authority for US land (the Natural Earth border is
+    /// generalised and puts parts of Niagara Falls NY on the Canadian side).
+    pub fn in_us_county(&self, p: LatLon) -> bool {
+        self.counties.iter().any(|c| c.rings.iter().any(|r| ring_contains(r, p)))
     }
 
-    /// Inside the Canadian polygon and in no US county.
-    fn is_canada_strict(&self, p: LatLon) -> bool {
-        self.border.canada.iter().any(|r| ring_contains(r, p)) && !self.counties.iter().any(|c| c.rings.iter().any(|r| ring_contains(r, p)))
+    /// Is the point on US land? The counties decide; the Natural Earth US polygon only covers
+    /// whatever lies beyond them, and never where the Canadian polygon is.
+    pub fn is_us(&self, p: LatLon) -> bool {
+        self.in_us_county(p) || (self.border.us.iter().any(|r| ring_contains(r, p)) && !self.is_canada(p))
     }
 
     /// Is the point on open water of Lake Erie or Lake Ontario? Even-odd over the shore and island rings,
@@ -119,8 +119,9 @@ impl Terrain {
         self.river_areas.iter().any(|a| a.rings.iter().filter(|r| ring_contains(r, p)).count() % 2 == 1)
     }
 
+    /// Is the point on Canadian land: inside the Canadian polygon and in no US county.
     pub fn is_canada(&self, p: LatLon) -> bool {
-        self.border.canada.iter().any(|r| ring_contains(r, p))
+        !self.in_us_county(p) && self.border.canada.iter().any(|r| ring_contains(r, p))
     }
 }
 

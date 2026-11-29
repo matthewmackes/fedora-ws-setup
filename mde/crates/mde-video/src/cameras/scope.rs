@@ -78,6 +78,26 @@ impl Scope {
     }
 }
 
+/// The range rings, in miles.
+pub const RINGS: [f64; 4] = [5.0, 10.0, 25.0, 50.0];
+
+impl Scope {
+    /// Where each ring's distance label goes: the ring's upper-right (45 degrees) point, as
+    /// (miles, x, y). A ring whose label point is off the window (with `margin`) is left out.
+    pub fn ring_label_points(&self, margin: f64) -> Vec<(f64, f64, f64)> {
+        let (cx, cy) = self.centre();
+        let d = std::f64::consts::FRAC_1_SQRT_2;
+        RINGS
+            .iter()
+            .filter_map(|&m| {
+                let r = self.radius_px(m);
+                let (x, y) = (cx + r * d, cy - r * d);
+                self.on_window(x, y, -margin).then_some((m, x, y))
+            })
+            .collect()
+    }
+}
+
 /// One built value kept until its key changes. Used for the static layers: the key is (window size,
 /// zoom, data generation), so they are rebuilt only when one of those changes.
 #[derive(Debug)]
@@ -172,6 +192,23 @@ mod tests {
         assert!(Scope::new(1000.0, 800.0, 5.0).px_per_mile() > s.px_per_mile() * 4.9);
         // A degenerate zoom never divides by zero.
         assert!(Scope::new(100.0, 100.0, 0.0).px_per_mile().is_finite());
+    }
+
+    #[test]
+    fn ring_labels_sit_on_the_upper_right_of_each_ring_and_off_window_ones_are_skipped() {
+        let s = Scope::new(1000.0, 800.0, 25.0);
+        let pts = s.ring_label_points(10.0);
+        // At 25 mi the shorter half is 400 px: 5 mi = 80 px, 10 = 160, 25 = 400 px; 50 mi (800 px) is off the window.
+        let miles: Vec<f64> = pts.iter().map(|p| p.0).collect();
+        assert_eq!(miles, vec![5.0, 10.0, 25.0]);
+        for (m, x, y) in &pts {
+            let r = s.radius_px(*m);
+            assert!((x - 500.0 - r * 0.7071).abs() < 0.01 && (400.0 - y - r * 0.7071).abs() < 0.01, "{m}");
+            assert!(*x > 500.0 && *y < 400.0, "upper right");
+        }
+        // Zoomed far in, only the rings whose label point is on the window remain.
+        let near = Scope::new(1000.0, 800.0, 5.0).ring_label_points(10.0);
+        assert_eq!(near.iter().map(|p| p.0).collect::<Vec<_>>(), vec![5.0]);
     }
 
     #[test]

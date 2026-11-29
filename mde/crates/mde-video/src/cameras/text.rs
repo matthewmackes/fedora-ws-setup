@@ -129,6 +129,42 @@ impl Measure for PangoMeasure {
     }
 }
 
+/// A measurer that remembers widths, so re-placing labels on every frame of a zoom ease costs a map
+/// lookup per label instead of a Pango layout.
+pub struct CachedMeasure<M: Measure> {
+    inner: M,
+    widths: std::cell::RefCell<std::collections::HashMap<(String, u32), f64>>,
+    misses: std::cell::Cell<usize>,
+}
+
+impl<M: Measure> CachedMeasure<M> {
+    pub fn new(inner: M) -> Self {
+        CachedMeasure { inner, widths: Default::default(), misses: std::cell::Cell::new(0) }
+    }
+
+    /// How many widths were actually measured (cache misses).
+    pub fn misses(&self) -> usize {
+        self.misses.get()
+    }
+}
+
+impl<M: Measure> Measure for CachedMeasure<M> {
+    fn width(&self, text: &str, size_px: f64) -> f64 {
+        let key = (text.to_string(), (size_px * 10.0).round() as u32);
+        if let Some(w) = self.widths.borrow().get(&key) {
+            return *w;
+        }
+        self.misses.set(self.misses.get() + 1);
+        let w = self.inner.width(text, size_px);
+        self.widths.borrow_mut().insert(key, w);
+        w
+    }
+
+    fn height(&self, size_px: f64) -> f64 {
+        self.inner.height(size_px)
+    }
+}
+
 /// Pango markup for a value with a smaller, dimmer unit: `unit_markup("48", "°F")`.
 /// The unit is 60 % of the value's size at 55 % opacity (spec Q28); both parts are escaped.
 pub fn unit_markup(value: &str, unit: &str) -> String {
@@ -219,6 +255,21 @@ mod tests {
     fn height_is_positive_and_grows_with_the_size() {
         let m = PangoMeasure::headless(MAP);
         assert!(m.height(16.0) > 10.0 && m.height(32.0) > m.height(16.0) * 1.8);
+    }
+
+    #[test]
+    fn the_width_cache_measures_each_string_and_size_once() {
+        let m = CachedMeasure::new(PangoMeasure::headless(MAP));
+        let w1 = m.width("Niagara Falls", 17.0);
+        let w2 = m.width("Niagara Falls", 17.0);
+        assert_eq!(w1, w2);
+        assert_eq!(m.misses(), 1, "the repeat is a hit");
+        m.width("Niagara Falls", 20.0);
+        m.width("Lockport", 17.0);
+        assert_eq!(m.misses(), 3, "another size and another string are new");
+        assert!(m.height(17.0) > 0.0);
+        // The cached number equals the real one.
+        assert_eq!(m.width("Lockport", 17.0), PangoMeasure::headless(MAP).width("Lockport", 17.0));
     }
 
     #[test]

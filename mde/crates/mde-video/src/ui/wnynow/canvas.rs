@@ -14,9 +14,12 @@ use gtk::{gdk, glib, graphene, gsk, prelude::*};
 use nv::cameras::perf::FrameMeter;
 use nv::cameras::geo::LatLon;
 use nv::cameras::highways;
+use nv::cameras::labels::LABEL_PAD;
+use nv::cameras::placer::{self, Class};
+use nv::cameras::towns;
 use nv::cameras::scope::{Scope, StaticCache};
 use nv::cameras::terrain;
-use nv::cameras::text;
+use nv::cameras::text::{self, CachedMeasure, PangoMeasure};
 use nv::cameras::theme::{self, c, Tint, Type};
 use nv::cameras::zoom::Zoom;
 use std::cell::{Cell, RefCell};
@@ -45,6 +48,9 @@ struct State {
     zoom: Zoom,
     tint: Tint,
     cache: StaticCache<StaticKey, gsk::RenderNode>,
+    /// The labels layer (towns, shields, ring distances): placed and drawn once per key.
+    label_cache: StaticCache<StaticKey, gsk::RenderNode>,
+    measure: Option<CachedMeasure<PangoMeasure>>,
     meter: FrameMeter,
     show_perf: bool,
     /// Shown before the frame rate in the perf overlay (the scenario and state being demonstrated).
@@ -61,6 +67,8 @@ impl Default for State {
             zoom: Zoom::new(None, None),
             tint: Tint { night: 0.0 },
             cache: StaticCache::new(),
+            label_cache: StaticCache::new(),
+            measure: None,
             meter: FrameMeter::new(),
             show_perf: false,
             label: String::new(),
@@ -144,9 +152,15 @@ mod imp {
             let tint = st.tint;
             let node = st.cache.get_or_build(key, || build_static(&scope, ty, tint)).clone();
             snapshot.append_node(&node);
+            // Labels: towns, road shields and ring distances, all placed by the one placer.
+            let ctx = obj.pango_context();
+            let measure = st.measure.take().unwrap_or_else(|| CachedMeasure::new(PangoMeasure { ctx: ctx.clone(), face: text::MAP }));
+            let lkey = StaticKey { w, h, miles_bits: st.miles.to_bits(), night_q: (st.tint.night * 50.0).round() as u32, generation: st.generation };
+            let labels = st.label_cache.get_or_build(lkey, || build_labels(&scope, ty, tint, &ctx, &measure)).clone();
+            st.measure = Some(measure);
+            snapshot.append_node(&labels);
             // Dynamic layers go here as their items land (radar, trails, sweep, pins, aircraft, labels).
             if st.show_perf {
-                let ctx = obj.pango_context();
                 let line = if st.label.is_empty() { st.meter.summary() } else { format!("{} · {}", st.label, st.meter.summary()) };
                 let line = format!("{line} · {:.0} mi", st.miles);
                 let l = text::layout(&ctx, &line, &text::DATA, ty.px(theme::SZ_LABEL));
@@ -510,4 +524,99 @@ fn build_static(scope: &Scope, ty: Type, tint: Tint) -> gsk::RenderNode {
     let bracket = gsk::Stroke::new(theme::LUCIDE_STROKE as f32 * ty.scale as f32);
     snap.append_stroke(&b.to_path(), &bracket, &rgba(accent, 0.9));
     snap.to_node().expect("the static layer draws something")
+}
+
+// ---- labels ----------------------------------------------------------------------------------
+
+/// A rectangle with its four corners cut at 45 degrees (the chamfered tile of spec Q19).
+fn chamfer_path(x: f64, y: f64, w: f64, h: f64, c: f64) -> gsk::Path {
+    let c = c.min(w / 2.0).min(h / 2.0);
+    let b = gsk::PathBuilder::new();
+    let (x0, y0, x1, y1) = (x as f32, y as f32, (x + w) as f32, (y + h) as f32);
+    let c = c as f32;
+    b.move_to(x0 + c, y0);
+    b.line_to(x1 - c, y0);
+    b.line_to(x1, y0 + c);
+    b.line_to(x1, y1 - c);
+    b.line_to(x1 - c, y1);
+    b.line_to(x0 + c, y1);
+    b.line_to(x0, y1 - c);
+    b.line_to(x0, y0 + c);
+    b.close();
+    b.to_path()
+}
+
+/// Draw text with a dark halo so it reads over terrain and lines.
+fn draw_text(snap: &gtk::Snapshot, ctx: &gtk::pango::Context, s: &str, size: f64, x: f64, y: f64, ink: gdk::RGBA, halo: gdk::RGBA) {
+    let layout = text::layout(ctx, s, &text::MAP, size);
+    for (dx, dy) in [(-1.0, 0.0), (1.0, 0.0), (0.0, -1.0), (0.0, 1.0)] {
+        snap.save();
+        snap.translate(&graphene::Point::new((x + dx) as f32, (y + dy) as f32));
+        snap.append_layout(&layout, &halo);
+        snap.restore();
+    }
+    snap.save();
+    snap.translate(&graphene::Point::new(x as f32, y as f32));
+    snap.append_layout(&layout, &ink);
+    snap.restore();
+}
+
+/// Place and draw the map labels for this window and zoom: ring distances, road shields and towns.
+/// Pins, aircraft and the focus label join the same placement as their layers land (W973, W974).
+fn build_labels(scope: &Scope, ty: Type, tint: Tint, ctx: &gtk::pango::Context, measure: &CachedMeasure<PangoMeasure>) -> gsk::RenderNode {
+    let snap = gtk::Snapshot::new();
+    let margin = ty.space(1.0);
+    let mut items: Vec<placer::Item> = Vec::new();
+    // What each item is, to draw it the right way after placement.
+    enum Kind {
+        Ring,
+        Shield,
+        Town(u8),
+    }
+    let mut kinds: Vec<Kind> = Vec::new();
+    for (miles, x, y) in scope.ring_label_points(margin) {
+        items.push(placer::Item::centred(Class::Ring, &format!("{miles:.0} MI"), ty.px(theme::SZ_MAP - 3.0), x, y));
+        kinds.push(Kind::Ring);
+    }
+    for road in highways::all() {
+        if !road.is_motorway() && scope.miles > 25.0 {
+            continue;
+        }
+        let spacing = 320.0 * ty.scale;
+        for (x, y) in highways::shield_positions(scope, road, spacing, margin).into_iter().take(6) {
+            items.push(placer::Item::centred(Class::Road, road.shield(), ty.px(theme::SZ_MAP - 2.0), x, y));
+            kinds.push(Kind::Shield);
+        }
+    }
+    for t in towns::visible(scope, margin) {
+        let (x, y) = scope.to_px(t.pos());
+        items.push(placer::Item::beside(Class::Town, &t.name, ty.px(towns::font_px(t.tier)), x, y).ranked(towns::rank(t)));
+        kinds.push(Kind::Town(t.tier));
+    }
+    let placed = placer::place(&items, (0.0, 0.0, scope.w, scope.h), &[], measure);
+    let ink = |hex: u32, a: f64| rgba(tint.apply(c(hex)), a);
+    let halo = rgba(tint.apply(c(theme::BG_BASE)), 0.9);
+    for ((item, rect), kind) in items.iter().zip(&placed).zip(&kinds) {
+        let Some(r) = rect else { continue };
+        let pad = LABEL_PAD / 2.0;
+        match kind {
+            Kind::Ring => draw_text(&snap, ctx, &item.text, item.size_px, r.x + pad, r.y, ink(theme::ACCENT_DIM, 1.0), halo),
+            Kind::Shield => {
+                // A small chamfered tile with the route number in it.
+                snap.append_fill(&chamfer_path(r.x, r.y, r.w, r.h, ty.chamfer_tile() * 0.6), gsk::FillRule::Winding, &ink(theme::BG_PANEL, 0.92));
+                let edge = gsk::Stroke::new(ty.hairline() as f32);
+                snap.append_stroke(&chamfer_path(r.x, r.y, r.w, r.h, ty.chamfer_tile() * 0.6), &edge, &ink(theme::ACCENT, theme::LINE_HAIR_ALPHA + 0.15));
+                draw_text(&snap, ctx, &item.text, item.size_px, r.x + pad, r.y, ink(theme::TEXT_SECONDARY, 1.0), rgba(tint.apply(c(theme::BG_PANEL)), 0.0));
+            }
+            Kind::Town(tier) => {
+                // A small dot at the place, and the name beside it.
+                let dot = if *tier <= 2 { 2.5 } else { 1.8 } * ty.scale;
+                snap.append_fill(&circle_path(item.x, item.y, dot), gsk::FillRule::Winding, &ink(theme::TEXT_PRIMARY, 0.9));
+                let strength = if *tier <= 2 { theme::TEXT_PRIMARY } else { theme::TEXT_SECONDARY };
+                draw_text(&snap, ctx, &item.text, item.size_px, r.x + pad, r.y, ink(strength, if *tier <= 3 { 1.0 } else { 0.85 }), halo);
+            }
+        }
+    }
+    // A window too small for any label has nothing to draw: an empty container, not a panic.
+    snap.to_node().unwrap_or_else(|| gsk::ContainerNode::new(&[]).upcast())
 }
