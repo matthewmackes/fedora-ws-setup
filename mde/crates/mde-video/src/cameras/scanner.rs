@@ -156,6 +156,56 @@ impl Screen for ScannerPanel {
     }
 }
 
+/// Most rows shown at once; the rest scroll with the cursor ("+N more").
+pub const WINDOW: usize = 10;
+
+fn esc(t: &str) -> String {
+    t.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;")
+}
+
+fn service_tag(s: Service) -> (&'static str, &'static str) {
+    // (word, the map's triangle colour)
+    match s {
+        Service::Police => ("police", "#5999fa"),
+        Service::Fire => ("fire", "#ed544d"),
+        Service::Combined => ("police+fire", "#b880f2"),
+    }
+}
+
+/// The panel as Pango markup (polish round 5): a title with the place, rows numbered for the 1-9 keys,
+/// each tagged in its map colour, the playing feed marked, a window of at most [`WINDOW`] rows around the
+/// cursor, a note that feeds can be delayed, and plain words when nothing covers the place.
+pub fn panel_markup(p: &ScannerPanel, place: &str) -> String {
+    let mut m = format!("<b>SCANNER</b>  <small>near {}</small>\n<small>Up/Down choose · Enter opens Broadcastify · Esc closes</small>\n", esc(place));
+    let rows = p.rows();
+    if rows.is_empty() {
+        m.push('\n');
+    }
+    let start = if rows.len() <= WINDOW { 0 } else { p.cursor().saturating_sub(WINDOW / 2).min(rows.len() - WINDOW) };
+    let end = (start + WINDOW).min(rows.len());
+    if start > 0 {
+        m.push_str(&format!("<small>   ↑ {start} more</small>\n"));
+    }
+    for (i, r) in rows.iter().enumerate().take(end).skip(start) {
+        let (word, colour) = service_tag(r.service);
+        let playing = if p.playing() == Some(r.feed_id.as_str()) { "♪ " } else { "" };
+        let num = if i < 9 { format!("{}", i + 1) } else if i == 9 { "0".into() } else { " ".into() };
+        let clip = if r.clips_only { ", recent calls" } else { "" };
+        let line = format!("{}{num} {playing}<span foreground='{colour}'>▲</span> {}  <small>{word}{clip} · {:.0} mi</small>", if i == p.cursor() { "▶ " } else { "   " }, esc(&r.name), r.miles);
+        m.push_str(&if i == p.cursor() { format!("<b>{line}</b>\n") } else { format!("{line}\n") });
+    }
+    if end < rows.len() {
+        m.push_str(&format!("<small>   ↓ {} more</small>\n", rows.len() - end));
+    }
+    for note in p.empty_notes() {
+        m.push_str(&format!("\n<i>{note}. Try a pin nearby.</i>"));
+    }
+    if !rows.is_empty() {
+        m.push_str("\n<small>Some feeds run behind real time; Broadcastify premium is live.</small>");
+    }
+    m
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -238,6 +288,51 @@ mod tests {
         assert_eq!(h.focused(), Some(2));
         h.run("Digit9");
         assert_eq!(h.focused(), Some(2), "a number past the end does nothing");
+    }
+
+    fn many_feeds(n: usize) -> Vec<AudioFeed> {
+        (0..n).map(|i| feed(&format!("bcfy:{}", 100 + i), if i % 2 == 0 { Service::Police } else { Service::Fire }, FeedSource::Broadcastify, 42.89 + i as f64 * 0.001, -78.88, None)).collect()
+    }
+
+    #[test]
+    fn the_panel_text_has_title_numbers_colour_tags_and_the_delay_note() {
+        let p = ScannerPanel::for_camera(&feeds(), &cam(), Access::default(), Some("direct-1".into()));
+        let m = panel_markup(&p, "Peace Bridge & Co");
+        assert!(m.contains("near Peace Bridge &amp; Co"), "{m}");
+        assert!(m.contains("▶ 1 ") && m.contains("   2 "), "rows are numbered for the 1-9 keys: {m}");
+        assert!(m.contains("#5999fa") && m.contains("#ed544d"), "police blue and fire red tags");
+        assert!(m.contains("♪ ") , "the playing feed is marked");
+        assert!(m.contains("behind real time"));
+    }
+
+    #[test]
+    fn long_lists_show_a_window_around_the_cursor_with_counts() {
+        let f = many_feeds(25);
+        let mut p = ScannerPanel::for_camera(&f, &cam(), Access::default(), None);
+        let first = panel_markup(&p, "x");
+        assert_eq!(first.matches("▲").count(), WINDOW, "never more than the window");
+        assert!(first.contains("↓ 15 more") && !first.contains("↑"), "{first}");
+        for _ in 0..14 {
+            p.handle(Action::Down, 0);
+        }
+        let mid = panel_markup(&p, "x");
+        assert!(mid.contains("↑ ") && mid.contains("↓ "), "more on both sides in the middle");
+        assert!(mid.contains("▶ "), "the cursor row is always inside the window");
+        for _ in 0..20 {
+            p.handle(Action::Down, 0);
+        }
+        let end = panel_markup(&p, "x");
+        assert!(end.contains("↑ 15 more") && !end.contains("↓"), "{end}");
+    }
+
+    #[test]
+    fn an_uncovered_place_says_so_and_offers_a_way_forward() {
+        let mut far = cam();
+        far.lat = 42.30;
+        far.lon = -79.0;
+        let m = panel_markup(&ScannerPanel::for_camera(&feeds(), &far, Access::default(), None), "Lake Erie");
+        assert!(m.contains("No police feed covers this area. Try a pin nearby.") && m.contains("No fire feed"), "{m}");
+        assert!(!m.contains("behind real time"), "no delay note when there is nothing to listen to");
     }
 
     #[test]

@@ -991,22 +991,10 @@ impl CamerasTab {
             self.view.set_panel(None);
             return;
         };
-        let esc = |t: &str| t.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
-        let mut m = String::from("<b>SCANNER</b>  <small>OK opens Broadcastify · Back closes</small>\n");
-        if p.rows().is_empty() {
-            m.push_str("\n");
-        }
-        for (i, r) in p.rows().iter().enumerate() {
-            let svc = match r.service { nv::cameras::model::Service::Police => "police", nv::cameras::model::Service::Fire => "fire", nv::cameras::model::Service::Combined => "police+fire" };
-            let clip = if r.clips_only { " · recent calls" } else { "" };
-            let mark = if i == p.cursor() { "▶ " } else { "   " };
-            let line = format!("{mark}{}  <small>({svc}{clip}, {:.0} mi)</small>", esc(&r.name), r.miles);
-            m.push_str(&if i == p.cursor() { format!("<b>{line}</b>\n") } else { format!("{line}\n") });
-        }
-        for note in p.empty_notes() {
-            m.push_str(&format!("\n<i>{note}</i>"));
-        }
-        self.view.set_panel(Some(&m));
+        let place = self.screen.borrow().focused_name().unwrap_or_else(|| "here".into());
+        self.view.set_panel(Some(&nv::cameras::scanner::panel_markup(p, &place)));
+        drop(guard);
+        self.update_hints();
     }
 
     fn panel_key(self: &Rc<Self>, a: leanback::Action) {
@@ -1023,9 +1011,13 @@ impl CamerasTab {
                     if let Some(url) = c.strip_prefix("scanner:open:") {
                         // Only Broadcastify's own listen pages are ever opened.
                         let ok = url.strip_prefix("https://www.broadcastify.com/listen/feed/").is_some_and(|id| !id.is_empty() && id.chars().all(|ch| ch.is_ascii_digit()));
-                        if ok {
-                            let _ = gtk::gio::AppInfo::launch_default_for_uri(url, None::<&gtk::gio::AppLaunchContext>);
-                        }
+                        // Say what happened: opening is a side effect the user should see.
+                        let msg = if ok && gtk::gio::AppInfo::launch_default_for_uri(url, None::<&gtk::gio::AppLaunchContext>).is_ok() {
+                            "Opening Broadcastify's player in your browser…"
+                        } else {
+                            "Could not open your browser. The feed page address was not opened."
+                        };
+                        self.caption.set_text(msg);
                     } else if c == "scanner:stop" {
                         *self.playing.borrow_mut() = None;
                     }

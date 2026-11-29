@@ -57,3 +57,18 @@ screenshot-checked. Epic W950–W959 in `../WORKLIST.md`.
 10. **Age wording never contradicts itself** ("40 s old", "2 min old", never "old (just now)"); found by stopping the test server and looking.
 
 Tests: `cameras/viewer_text.rs` (6) and `still.rs`; checked on screen with a local test server, including the stale state.
+
+## Round 5 — the scanner panel and audio behaviour (2026-11-29)
+
+1. **A title with the place:** "SCANNER · near Peace Bridge" (a camera's name, "N cameras", a crossing or a feed).
+2. **Rows numbered for the number keys** (1–9, then 0), matching what the keys do.
+3. **Each row tagged in its map colour** (▲ blue police, red fire, purple both) so the panel and the map agree.
+4. **The feed being listened to is marked** (♪) and survives camera changes.
+5. **A window of at most ten rows** around the cursor with "↑ N more" / "↓ N more" instead of a list that grows off the screen.
+6. **A note that some feeds run behind real time** (Broadcastify premium is live), shown only when there is something to listen to.
+7. **Plain guidance when nothing covers a place:** "No police feed covers this area. Try a pin nearby."
+8. **Feedback when a feed is opened:** "Opening Broadcastify's player in your browser…", or a plain failure line; only Broadcastify listen-page addresses are ever opened.
+9. **The hint line for the panel** says what works (Up/Down, 1-9, Enter opens Broadcastify, Esc closes).
+10. **The panel text is a pure, tested function** (`scanner::panel_markup`, escaped for markup, 3 new tests) instead of view code.
+
+Checked on screen with the real 26-feed catalogue.

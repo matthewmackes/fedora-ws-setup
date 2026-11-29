@@ -133,6 +133,20 @@ impl MapScreen {
         self.focused_camera().and_then(|c| c.pos()).or_else(|| self.focused_extra().map(|e| e.pos))
     }
 
+    /// What the focus is on, in words (for titles): a camera's name, "N cameras", a crossing or a feed.
+    pub fn focused_name(&self) -> Option<String> {
+        match (self.focused_camera(), self.focused_extra()) {
+            (Some(c), _) => {
+                let n = self.focused_node().and_then(|i| self.nodes.get(i))?;
+                Some(if n.is_cluster() { format!("{} cameras", n.members.len()) } else { c.name.clone() })
+            }
+            (None, Some(e)) => Some(match &e.extra {
+                Extra::Border { name, .. } | Extra::Feed { name, .. } => name.clone(),
+            }),
+            _ => None,
+        }
+    }
+
     /// The extra pin that has focus, if any.
     pub fn focused_extra(&self) -> Option<&ExtraPin> {
         let f = self.graph.focused()?;
