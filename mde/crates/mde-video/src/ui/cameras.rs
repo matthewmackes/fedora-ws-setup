@@ -959,6 +959,11 @@ impl CamerasTab {
             if let Some(n) = next {
                 if (n - z).abs() > 1e-9 {
                     self.view.set_zoom(n);
+                    if let Some(path) = nv::cameras::config::default_path() {
+                        let mut c = nv::cameras::config::CameraConfig::load(&path);
+                        c.zoom = Some(n);
+                        let _ = c.save(&path);
+                    }
                     self.caption.set_text(&format!("View: {n:.0} miles"));
                 }
                 return gtk::glib::Propagation::Stop;
@@ -1115,7 +1120,8 @@ impl CamerasTab {
     pub fn set_home(&self, home: Option<(String, nv::cameras::geo::LatLon)>) {
         let dist = home.as_ref().map(|(_, ll)| nv::cameras::geo::miles_from_buffalo(*ll));
         self.screen.borrow_mut().set_home(home);
-        self.view.set_zoom(nv::cameras::mapdata::zoom_for(dist));
+        // Never closer than the user's own choice, never so close that Home falls off the screen.
+        self.view.set_zoom(nv::cameras::mapdata::zoom_for(dist).max(self.view.zoom()));
         self.view.update();
     }
 
@@ -1413,7 +1419,11 @@ impl CamerasTab {
         self.update_hints();
         self.view.sync_geometry();
         // The Home pin, from the private config (looked up once through the Census geocoder, with consent).
-        if let Some(h) = nv::cameras::config::default_path().map(|p| nv::cameras::config::CameraConfig::load(&p)).and_then(|c| c.home) {
+        let cfg = nv::cameras::config::default_path().map(|p| nv::cameras::config::CameraConfig::load(&p));
+        if let Some(z) = cfg.as_ref().and_then(|c| c.zoom).filter(|z| nv::cameras::mapdata::ZOOM_LEVELS.contains(z)) {
+            self.view.set_zoom(z);
+        }
+        if let Some(h) = cfg.and_then(|c| c.home) {
             if let Some(ll) = nv::cameras::geo::LatLon::new(h.lat, h.lon) {
                 self.set_home(Some((h.label, ll)));
             }

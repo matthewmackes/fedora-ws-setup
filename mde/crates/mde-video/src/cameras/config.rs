@@ -13,6 +13,9 @@ pub struct CameraConfig {
     /// The user's own place for the Home pin: label, latitude, longitude. Private, never sent anywhere.
     #[serde(default)]
     pub home: Option<HomePlace>,
+    /// The map's view radius in miles, remembered between runs (10, 25 or 50).
+    #[serde(default)]
+    pub zoom: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -82,7 +85,7 @@ mod tests {
     fn keys_round_trip_through_a_private_file() {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("sub").join("cameras.json");
-        let c = CameraConfig { ny511_key: Some(" abc123 ".into()), broadcastify_user: Some("me".into()), broadcastify_password: Some("pw".into()), home: Some(HomePlace { label: "Home".into(), lat: 43.0, lon: -78.75 }) };
+        let c = CameraConfig { ny511_key: Some(" abc123 ".into()), broadcastify_user: Some("me".into()), broadcastify_password: Some("pw".into()), home: Some(HomePlace { label: "Home".into(), lat: 43.0, lon: -78.75 }), zoom: Some(25.0) };
         c.save(&p).unwrap();
         assert_eq!(CameraConfig::load(&p), c);
         assert_eq!(c.key_511(), Some("abc123"), "whitespace trimmed");
