@@ -65,7 +65,7 @@ fn value_unit(snap: &gtk::Snapshot, ctx: &pango::Context, value: &str, unit: &st
     vw + 2.0 + uw
 }
 
-pub fn draw(snap: &gtk::Snapshot, ctx: &pango::Context, w: f64, h: f64, ty: Type, tint: Tint, d: &HudData) {
+pub fn draw(snap: &gtk::Snapshot, ctx: &pango::Context, w: f64, h: f64, ty: Type, tint: Tint, d: &HudData, show_counts: bool) {
     let bar = ty.px(64.0);
     let pad = ty.space(3.0);
     let ink = |hex: u32| tint.apply(c(hex));
@@ -209,8 +209,8 @@ pub fn draw(snap: &gtk::Snapshot, ctx: &pango::Context, w: f64, h: f64, ty: Type
         snap.restore();
     }
 
-    // Bottom-left counts: icons replace the labels (planes, border crossings, cameras).
-    {
+    // Bottom-left counts: icons replace the labels (planes, border crossings, cameras). Hidden while the sheet is up.
+    if show_counts {
         let mut cx = pad;
         let cy = h - ty.px(ticker::BAR_PX) - ty.px(26.0);
         for (name, n) in [("plane", d.counts.0), ("landmark", d.counts.1), ("cctv", d.counts.2)] {

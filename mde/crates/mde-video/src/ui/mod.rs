@@ -571,18 +571,52 @@ pub fn demo_wnynow() -> glib::ExitCode {
                 "in" => canvas.zoom_step(true),
                 "out" => canvas.zoom_step(false),
                 "cycle" => canvas.zoom_cycle(),
-                "up" => canvas.pin_move(nv::cameras::pins::Dir::Up),
-                "down" => canvas.pin_move(nv::cameras::pins::Dir::Down),
-                "left" => canvas.pin_move(nv::cameras::pins::Dir::Left),
-                "right" => canvas.pin_move(nv::cameras::pins::Dir::Right),
-                "ok" => canvas.pin_activate(),
+                "menu" => {
+                    canvas.sheet_key(nv::cameras::sheet::Key::Menu);
+                }
+                "f1" | "red" => {
+                    canvas.sheet_key(nv::cameras::sheet::Key::Red);
+                }
+                "f2" | "green" => {
+                    canvas.sheet_key(nv::cameras::sheet::Key::Green);
+                }
+                "f4" | "blue" => {
+                    canvas.sheet_key(nv::cameras::sheet::Key::Blue);
+                }
+                "up" => {
+                    if !canvas.sheet_key(nv::cameras::sheet::Key::Up) {
+                        canvas.pin_move(nv::cameras::pins::Dir::Up);
+                    }
+                }
+                "down" => {
+                    if !canvas.sheet_key(nv::cameras::sheet::Key::Down) {
+                        canvas.pin_move(nv::cameras::pins::Dir::Down);
+                    }
+                }
+                "left" => {
+                    if !canvas.sheet_key(nv::cameras::sheet::Key::Left) {
+                        canvas.pin_move(nv::cameras::pins::Dir::Left);
+                    }
+                }
+                "right" => {
+                    if !canvas.sheet_key(nv::cameras::sheet::Key::Right) {
+                        canvas.pin_move(nv::cameras::pins::Dir::Right);
+                    }
+                }
+                "ok" => {
+                    if !canvas.sheet_key(nv::cameras::sheet::Key::Ok) {
+                        canvas.pin_activate();
+                    }
+                }
                 "back" => {
-                    canvas.pin_back();
+                    if !canvas.sheet_key(nv::cameras::sheet::Key::Back) {
+                        canvas.pin_back();
+                    }
                 }
                 a if a.starts_with("focus:") => canvas.focus_pin(&a["focus:".len()..]),
                 "wheel-up" => canvas.zoom_wheel(-1.0),
                 "wheel-down" => canvas.zoom_wheel(1.0),
-                other => eprintln!("--script: unknown action {other:?} (this build knows: in, out, cycle, wheel-up, wheel-down, up, down, left, right, ok, back, focus:<pin id>)"),
+                other => eprintln!("--script: unknown action {other:?} (this build knows: in, out, cycle, wheel-up, wheel-down, up, down, left, right, ok, back, menu, f1/red, f2/green, f4/blue, focus:<pin id>)"),
             });
         }
         canvas.set_show_perf(demo.perf);
@@ -594,6 +628,47 @@ pub fn demo_wnynow() -> glib::ExitCode {
         canvas.connect_pin_activated(|p| println!("activated: {} ({})", p.name, p.id));
         canvas.set_frozen(demo.freeze);
         canvas.set_alerts(&fixture.alerts);
+        {
+            // What each sheet tab lists, built from the scenario (the demo never reads the real config).
+            use nv::cameras::{config::CameraConfig, feeds, sheet::Tab, sheet_rows};
+            let cfg = CameraConfig::default();
+            let feed_list = feeds::catalogue();
+            let data = sheet_rows::Data {
+                now_unix: fixture.now_unix,
+                lake: &fixture.lake,
+                metars: &fixture.metars,
+                gauges: &fixture.gauges,
+                quakes: &fixture.quakes,
+                aircraft: &fixture.aircraft,
+                crossings: &fixture.crossings,
+                cameras: &fixture.cameras,
+                feeds: &feed_list,
+                config: &cfg,
+                tour_on: true,
+                chime_on: true,
+                ticker_on: true,
+                around: nv::cameras::geo::BUFFALO,
+            };
+            for tab in Tab::ALL {
+                canvas.set_sheet_rows(tab, sheet_rows::rows_for(tab, &data));
+            }
+            canvas.connect_sheet_row(|tab, row| println!("sheet row: {tab:?} #{row}"));
+            // --state sheet-*: open that tab straight away.
+            use nv::cameras::scenario::DemoState as D;
+            let open = match demo.state {
+                Some(D::SheetMenu) => Some(Tab::Menu),
+                Some(D::SheetConditions) => Some(Tab::Conditions),
+                Some(D::SheetScanner) => Some(Tab::Scanner),
+                Some(D::SheetAircraft) => Some(Tab::Aircraft),
+                Some(D::SheetBridges) => Some(Tab::Bridges),
+                Some(D::SheetDistance) => Some(Tab::Distance),
+                Some(D::SheetSettings) => Some(Tab::Settings),
+                _ => None,
+            };
+            if let Some(t) = open {
+                canvas.show_sheet(t);
+            }
+        }
         {
             use nv::cameras::chyron;
             // Alerts first, then headlines (the same ordering the app uses); a down news layer says so in the scroll.

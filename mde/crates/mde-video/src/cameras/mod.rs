@@ -40,6 +40,7 @@ pub mod scanner;
 pub mod scenario;
 pub mod scope;
 pub mod sheet;
+pub mod sheet_rows;
 pub mod status;
 pub mod summary;
 pub mod towns;

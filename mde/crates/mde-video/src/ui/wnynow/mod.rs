@@ -4,6 +4,7 @@
 pub mod canvas;
 pub mod hud;
 pub mod icons;
+pub mod sheet;
 pub mod ticker;
 
 use gtk4 as gtk;

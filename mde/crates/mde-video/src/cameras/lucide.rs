@@ -29,7 +29,7 @@ icons!(
     "cloud-rain", "cloud-snow", "snowflake", "cloud-lightning", "cloud-fog", "wind", "thermometer", "droplets", "sunrise", "sunset",
     "navigation-2", "waves", "sailboat", "tornado", "user-round-search", "siren", "triangle-alert", "activity", "gauge", "newspaper",
     "radar", "menu", "settings", "play", "pause", "maximize", "info", "list-ordered", "zoom-in", "zoom-out", "keyboard", "external-link",
-    "clock", "trending-up", "trending-down", "chevron-up", "chevron-down"
+    "clock", "trending-up", "trending-down", "chevron-up", "chevron-down", "map-pin"
 );
 
 /// The Lucide plane points north-east, so a heading of `track` degrees needs this rotation (radians).
@@ -204,7 +204,7 @@ mod tests {
             "cloud-drizzle", "cloud-rain", "cloud-snow", "snowflake", "cloud-lightning", "cloud-fog", "wind", "thermometer", "droplets",
             "sunrise", "sunset", "navigation-2", "waves", "sailboat", "tornado", "user-round-search", "siren", "triangle-alert",
             "activity", "gauge", "newspaper", "radar", "menu", "settings", "play", "pause", "maximize", "info", "list-ordered",
-            "zoom-in", "zoom-out", "keyboard", "external-link", "clock", "trending-up", "trending-down", "chevron-up", "chevron-down",
+            "zoom-in", "zoom-out", "keyboard", "external-link", "clock", "trending-up", "trending-down", "chevron-up", "chevron-down", "map-pin",
         ];
         for n in spec_names {
             assert!(NAMES.contains(&n), "{n} must be vendored");

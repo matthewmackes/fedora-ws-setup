@@ -8,6 +8,7 @@
 //! the owner is told the step to save through `connect_zoom_changed`.
 
 use super::hud::{self, HudData};
+use super::sheet as sheetview;
 use super::ticker::{self, TickerView};
 use super::{icons, rgba};
 use gtk4 as gtk;
@@ -19,6 +20,8 @@ use nv::cameras::pins::{self, Cluster, Dir, Kind, Pin};
 use nv::cameras::radar::{self, LoopClock};
 use nv::cameras::aircraft::{self, Aircraft, Tracker};
 use nv::cameras::alert_areas::{self, Shade};
+use nv::cameras::sheet::{self, Action, Sheet, Tab};
+use nv::cameras::sheet_rows::{self, Row};
 use nv::cameras::weather::Alert;
 use nv::cameras::flow::{self, Flow};
 use nv::cameras::geo::LatLon;
@@ -67,6 +70,12 @@ struct State {
     radar: Option<RadarLayer>,
     /// Layers to leave out, from NV_WNY_SKIP (profiling only): static, labels, radar, flow, hatch, trails, sweep, pins, planes, ticker, hud.
     skip: Vec<String>,
+    /// The bottom sheet, what each of its tabs lists, and a callback for OK on a list row.
+    sheet: Sheet,
+    sheet_rows: std::collections::HashMap<Tab, Vec<Row>>,
+    on_row: Option<Rc<dyn Fn(Tab, usize)>>,
+    ticker_on: bool,
+    tour_on: bool,
     /// The ticker along the bottom.
     ticker: TickerView,
     ticker_last_us: i64,
@@ -119,6 +128,11 @@ impl Default for State {
             cache: StaticCache::new(),
             radar: None,
             skip: std::env::var("NV_WNY_SKIP").map(|v| v.split(',').map(|x| x.trim().to_string()).collect()).unwrap_or_default(),
+            sheet: Sheet::new(),
+            sheet_rows: std::collections::HashMap::new(),
+            on_row: None,
+            ticker_on: true,
+            tour_on: true,
             ticker: TickerView::default(),
             ticker_last_us: 0,
             hud: None,
@@ -191,6 +205,26 @@ mod imp {
             keys.connect_key_pressed(move |_, key, _, _| {
                 let Some(canvas) = weak.upgrade() else { return glib::Propagation::Proceed };
                 canvas.imp().state.borrow_mut().ticker.pause(now_ms());
+                // The bottom sheet gets its keys first: M, the function keys (the colour keys), and every
+                // navigation key while it is open.
+                let sheet_key = match key {
+                    gdk::Key::m | gdk::Key::M => Some(sheet::Key::Menu),
+                    gdk::Key::F1 => Some(sheet::Key::Red),
+                    gdk::Key::F2 => Some(sheet::Key::Green),
+                    gdk::Key::F4 => Some(sheet::Key::Blue),
+                    gdk::Key::Left => Some(sheet::Key::Left),
+                    gdk::Key::Right => Some(sheet::Key::Right),
+                    gdk::Key::Up => Some(sheet::Key::Up),
+                    gdk::Key::Down => Some(sheet::Key::Down),
+                    gdk::Key::Return | gdk::Key::KP_Enter => Some(sheet::Key::Ok),
+                    gdk::Key::Escape | gdk::Key::BackSpace => Some(sheet::Key::Back),
+                    _ => None,
+                };
+                if let Some(k) = sheet_key {
+                    if canvas.sheet_key(k) {
+                        return glib::Propagation::Stop;
+                    }
+                }
                 match key {
                     gdk::Key::i | gdk::Key::I => {
                         canvas.open_story();
@@ -343,13 +377,20 @@ mod imp {
                 snapshot.append_node(&labels);
             }
             // Dynamic layers go here as their items land (radar, trails, sweep, pins, aircraft, labels).
+            // The bottom sheet slides up over the map, above the ticker.
+            {
+                let now = if self.frozen.get() { u64::MAX / 2 } else { now_ms() };
+                let empty: Vec<Row> = Vec::new();
+                let rows = st.sheet_rows.get(&st.sheet.tab()).unwrap_or(&empty);
+                sheetview::draw(snapshot, &obj.pango_context(), &st.sheet, rows, w as f64, h as f64, ty, tint, now);
+            }
             // The ticker bar along the bottom.
-            if !sk("ticker") {
+            if st.ticker_on && !sk("ticker") {
                 ticker::draw(snapshot, &obj.pango_context(), &st.ticker, w as f64, h as f64, ty, tint);
             }
             // The HUD goes on top of the map.
             if let Some(d) = st.hud.as_ref().filter(|_| !sk("hud")) {
-                hud::draw(snapshot, &obj.pango_context(), w as f64, h as f64, ty, tint, d);
+                hud::draw(snapshot, &obj.pango_context(), w as f64, h as f64, ty, tint, d, !st.sheet.is_open());
             }
             if st.show_perf {
                 let line = if st.label.is_empty() { st.meter.summary() } else { format!("{} · {}", st.label, st.meter.summary()) };
@@ -403,7 +444,7 @@ impl Canvas {
                     let ty = Type::for_output(w.height());
                     st.ticker.tick(&w.pango_context(), ty, dt, now);
                 }
-                imp.continuous.get() || st.zoom.animating(now)
+                imp.continuous.get() || st.zoom.animating(now) || st.sheet.animating(now)
             };
             w.queue_draw();
             if keep {
@@ -490,6 +531,99 @@ impl Canvas {
     pub fn zoom_wheel(&self, dy: f64) {
         let saved = self.imp().state.borrow_mut().zoom.wheel(dy, now_ms());
         self.after_zoom_change(saved);
+    }
+
+    // ---- bottom sheet --------------------------------------------------------------------
+
+    /// What a tab lists (see `cameras::sheet_rows::rows_for`). The sheet's row count follows.
+    pub fn set_sheet_rows(&self, tab: Tab, rows: Vec<Row>) {
+        {
+            let mut st = self.imp().state.borrow_mut();
+            let n = sheet_rows::selectable(&rows).len();
+            st.sheet_rows.insert(tab, rows);
+            if st.sheet.tab() == tab {
+                st.sheet.set_rows(n);
+            }
+        }
+        self.queue_draw();
+    }
+
+    /// Called with the tab and row index when OK is pressed on a list row.
+    pub fn connect_sheet_row(&self, f: impl Fn(Tab, usize) + 'static) {
+        self.imp().state.borrow_mut().on_row = Some(Rc::new(f));
+    }
+
+    pub fn show_sheet(&self, tab: Tab) {
+        {
+            let mut st = self.imp().state.borrow_mut();
+            let now = if self.imp().frozen.get() { 0 } else { now_ms() };
+            st.sheet.show(tab, now);
+            let n = st.sheet_rows.get(&tab).map(|r| sheet_rows::selectable(r).len()).unwrap_or(0);
+            st.sheet.set_rows(n);
+        }
+        self.ensure_tick();
+        self.queue_draw();
+    }
+
+    pub fn hide_sheet(&self) {
+        self.imp().state.borrow_mut().sheet.hide(now_ms());
+        self.ensure_tick();
+        self.queue_draw();
+    }
+
+    pub fn sheet_open(&self) -> bool {
+        self.imp().state.borrow().sheet.is_open()
+    }
+
+    pub fn sheet_tab(&self) -> Tab {
+        self.imp().state.borrow().sheet.tab()
+    }
+
+    pub fn set_ticker_visible(&self, on: bool) {
+        self.imp().state.borrow_mut().ticker_on = on;
+        self.queue_draw();
+    }
+
+    pub fn tour_on(&self) -> bool {
+        self.imp().state.borrow().tour_on
+    }
+
+    /// Feed a key to the sheet. Returns whether the sheet used it (false: it belongs to the map).
+    pub fn sheet_key(&self, k: sheet::Key) -> bool {
+        let (out, tab_rows, action, row) = {
+            let mut st = self.imp().state.borrow_mut();
+            let out = st.sheet.key(k, if self.imp().frozen.get() { 0 } else { now_ms() });
+            let tab = st.sheet.tab();
+            let n = st.sheet_rows.get(&tab).map(|r| sheet_rows::selectable(r).len()).unwrap_or(0);
+            if st.sheet.is_open() && tab != Tab::Menu {
+                st.sheet.set_rows(n);
+            }
+            let action = if let sheet::Out::Action(a) = out { Some(a) } else { None };
+            let row = if let sheet::Out::Row(r) = out { Some((tab, r, st.on_row.clone())) } else { None };
+            (out, n, action, row)
+        };
+        let _ = tab_rows;
+        if let Some(a) = action {
+            match a {
+                Action::ZoomCycle => self.zoom_cycle(),
+                Action::GoHome => self.focus_pin("home"),
+                Action::TickerToggle => {
+                    let on = !self.imp().state.borrow().ticker_on;
+                    self.set_ticker_visible(on);
+                }
+                Action::TourToggle => {
+                    let mut st = self.imp().state.borrow_mut();
+                    st.tour_on = !st.tour_on;
+                }
+                Action::Fullscreen | Action::OpenTab(_) => {}
+            }
+        }
+        if let Some((tab, r, Some(cb))) = row {
+            cb(tab, r);
+        }
+        self.ensure_tick();
+        self.queue_draw();
+        out != sheet::Out::Pass
     }
 
     // ---- ticker --------------------------------------------------------------------------
