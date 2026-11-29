@@ -53,6 +53,11 @@ pub struct MapView {
     title: gtk::Label,
 }
 
+/// How bright the Dashboard is at a local hour: dimmed from 22:00 to 06:00 so a TV in a dark room is not a lamp.
+pub(crate) fn night_opacity(hour: u32) -> f64 {
+    if hour >= 22 || hour < 6 { 0.55 } else { 1.0 }
+}
+
 /// The map's frame for a window `w`×`h` showing `zoom` miles each way from the centre on its short side:
 /// the 50-mile square's top-left corner and its side in pixels. At 50 miles that is the old fitted square;
 /// at 10 miles (the first ring) it is five times larger and the window shows its middle. The map fills the
@@ -1007,6 +1012,8 @@ impl CamerasTab {
         self.notice.set_visible(false);
         self.caption.set_text("Dashboard — press any key to leave");
         self.update_hints();
+        // Hands-off screen: no pointer.
+        self.widget.set_cursor_from_name(Some("none"));
         if let Some(win) = self.widget.root().and_then(|r| r.downcast::<gtk::Window>().ok()) {
             win.fullscreen();
         }
@@ -1022,6 +1029,10 @@ impl CamerasTab {
             let alerts = t.alerts.borrow().clone();
             let _ = d.tick(now, &alerts);
             t.view.set_banner(d.banner(now));
+            // Clock and date in the caption; the whole screen dims at night (22:00-06:00).
+            let local = chrono::Local::now();
+            t.caption.set_text(&format!("{}  ·  {}  ·  any key leaves", local.format("%-I:%M %p"), local.format("%A, %B %-d")));
+            t.widget.set_opacity(night_opacity(chrono::Timelike::hour(&local)));
             gtk::glib::ControlFlow::Continue
         });
     }
@@ -1339,6 +1350,8 @@ impl CamerasTab {
     fn leave_dashboard(&self) {
         *self.dash.borrow_mut() = None;
         self.view.set_banner(None);
+        self.widget.set_cursor(None);
+        self.widget.set_opacity(1.0);
         self.caption.set_visible(true);
         self.notice.set_visible(self.screen.borrow().cameras().is_empty());
         if let Some(win) = self.widget.root().and_then(|r| r.downcast::<gtk::Window>().ok()) {
@@ -1658,5 +1671,18 @@ impl ChyronBar {
             }
             gtk::glib::ControlFlow::Continue
         });
+    }
+}
+
+#[cfg(test)]
+mod night_tests {
+    use super::night_opacity;
+
+    #[test]
+    fn the_dashboard_dims_only_at_night() {
+        assert_eq!(night_opacity(12), 1.0);
+        assert_eq!(night_opacity(6), 1.0);
+        assert_eq!(night_opacity(21), 1.0);
+        assert!(night_opacity(22) < 1.0 && night_opacity(3) < 1.0);
     }
 }
