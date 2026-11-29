@@ -106,3 +106,9 @@ Live TV = Ctrl+Shift+T, Play = Ctrl+Shift+P, Pause = Ctrl+P, Stop = Ctrl+Shift+S
 Ctrl+Shift+B) and the volume keys are F8 to F10; the Video app tracks Ctrl and Shift on the remote's own device.
 Receivers that call themselves "...IR Receiver... Keyboard" are recognised as remotes. Devices are rescanned every
 few seconds, so a remote plugged in later works without restarting. Anything can be changed in `keymap.json`.
+
+**Checked on real hardware (2026-11-28, a Microsoft Media Center remote with a Philips MCE USB receiver in keyboard mode):**
+Up, Down, Left, Right (103, 108, 105, 106), OK (28), Back (158 and Esc 1), Play 207, Pause 119, Stop 166, Rewind 168, Fast forward 208,
+Skip back 165, Skip forward 163, Record 167 (red key), Vol + / - (115 / 114), Ch + / - (402 / 403), digits 1 to 9 (codes 2 to 10),
+Guide 362 (`KEY_PROGRAM`) and More / Details 130 (`KEY_PROPS`). Mute, 0, the green Windows button, Live TV and DVD menu
+have not been pressed yet. `neighbourhood-video --remote-test` shows what any button sends.

@@ -137,4 +137,8 @@ Round 7 (10 passes) complete.
 | 8.6 | **Real remote captured** | Tested on the user's Microsoft Media Center remote through `--remote-test`: Up, Down, Left, Right, Back, Esc (Back/Clear), Play, Pause, Stop, Rewind, Fast forward, Skip back, Skip forward, Record (Red), Vol +/-, Ch +/-, digits 1 to 9 all map correctly. Two codes were unmapped and are now fixed: 362 (KEY_PROGRAM, the Guide button) and 130 (KEY_PROPS, More / Details). Not yet pressed: Mute, 0, the green Windows button, Live TV, DVD menu |
 | 8.7 | `--remote-test` output | OK shows as "Ok (acts when released)" instead of looking unmapped; modifiers and truly unmapped codes are labelled apart |
 
-Round 8 is in progress (7 of 10).
+| 8.8 | Health log | The 30-second "ok" line also carries the recording buffer's numbers (seconds kept, upstream ok/failed, gaps), so a bad session can be read afterwards |
+| 8.9 | README | The hardware-checked remote codes are listed with what is still unpressed |
+| 8.10 | Housekeeping | Removed my own foot-gun from the session notes: never `pkill -f` a pattern that appears in the command line that runs it (it killed the shell once) |
+
+Round 8 (10 passes) complete.

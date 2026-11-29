@@ -959,7 +959,11 @@ fn tick_live_health(app: &Rc<App>, v: &Rc<PlayerView>, pos: f64) {
         }
         if playing && now.saturating_sub(h.last_summary_ms()) >= 30_000 {
             h.mark_summary(now);
-            nv::plutocache::append_health_log(&root, &format!("ok \"{}\" {text}", item.title));
+            let rec = l.recorder.as_ref().map(|r| {
+                let st = r.stats();
+                format!(" | recording {:.0}s kept, {} ok / {} failed, gaps {}", st.recorded_secs, st.upstream_ok, st.upstream_fail, st.gaps)
+            });
+            nv::plutocache::append_health_log(&root, &format!("ok \"{}\" {text}{}", item.title, rec.unwrap_or_default()));
         }
     }
     if give_up_stall {
