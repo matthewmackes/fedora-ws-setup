@@ -7,6 +7,7 @@
 //! refreshing still; offline minimal map; weather overlay; scanner audio from Broadcastify, OpenMHz
 //! and direct streams, linked to each camera's area; one camera and one audio feed at a time.
 
+pub mod border;
 pub mod feeds;
 pub mod geo;
 pub mod map_screen;
