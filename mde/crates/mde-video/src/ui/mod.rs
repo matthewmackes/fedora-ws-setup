@@ -447,7 +447,8 @@ pub fn demo_guide() -> glib::ExitCode {
             if bench {
                 // W886: scripted scrolling for 10 s, one move every ~120 ms, then report the frame times.
                 let step = t / 120;
-                if step != last_step.get() && t > 1000 {
+                // NV_BENCH_STATIC=1: no cursor moves, to measure the machine's own frame jitter.
+                if step != last_step.get() && t > 1000 && std::env::var_os("NV_BENCH_STATIC").is_none() {
                     last_step.set(step);
                     let a = match (step / 30) % 3 { 0 => leanback::Action::Down, 1 => leanback::Action::Right, _ => leanback::Action::Up };
                     g2.borrow_mut().handle(a, t);
@@ -471,6 +472,56 @@ pub fn demo_guide() -> glib::ExitCode {
                 }
             }
             v2.borrow_mut().update(&g2.borrow());
+            glib::ControlFlow::Continue
+        });
+    });
+    app.run_with_args::<&str>(&[])
+}
+
+
+/// `--demo-zoom [steps]`: the Home hero's slow zoom on a cached backdrop, nothing else (for measuring its CPU and
+/// memory). With `steps` the transition is stepped instead of continuous.
+pub fn demo_zoom() -> glib::ExitCode {
+    let stepped = std::env::args().any(|a| a == "steps");
+    let app = adw::Application::builder().application_id("org.mde.NeighbourhoodVideoZoomDemo").build();
+    app.connect_activate(move |app| {
+        let css = gtk::CssProvider::new();
+        css.load_from_string(include_str!("../style.css"));
+        if stepped {
+            css.load_from_string(&format!("{}\n.nv-kb.nv-kb-run {{ transform: scale(1.06); transition: transform 20s steps(40, end); }}", include_str!("../style.css")));
+        }
+        if let Some(d) = gdk::Display::default() {
+            gtk::style_context_add_provider_for_display(&d, &css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+        }
+        let win = adw::ApplicationWindow::builder().application(app).default_width(1280).default_height(720).title("Zoom demo").build();
+        let dir = dirs::cache_dir().unwrap_or_default().join("neighbourhood-video").join("web-art");
+        let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(&dir).map(|d| d.flatten().map(|e| e.path()).filter(|p| std::fs::metadata(p).map(|m| m.len() > 60_000).unwrap_or(false)).collect()).unwrap_or_default();
+        files.sort();
+        let pic = widgets::art_picture(-1, 420);
+        pic.add_css_class("nv-kb");
+        let overlay = gtk::Overlay::new();
+        overlay.set_overflow(gtk::Overflow::Hidden);
+        overlay.set_child(Some(&pic));
+        win.set_content(Some(&overlay));
+        win.present();
+        let idx = std::rc::Rc::new(std::cell::Cell::new(0usize));
+        let show = {
+            let (pic, idx) = (pic.clone(), idx.clone());
+            move || {
+                if files.is_empty() {
+                    return;
+                }
+                let f = &files[idx.get() % files.len()];
+                pic.set_filename(Some(f));
+                idx.set(idx.get() + 1);
+                pic.remove_css_class("nv-kb-run");
+                let p2 = pic.clone();
+                glib::timeout_add_local_once(std::time::Duration::from_millis(60), move || p2.add_css_class("nv-kb-run"));
+            }
+        };
+        show();
+        glib::timeout_add_local(std::time::Duration::from_secs(12), move || {
+            show();
             glib::ControlFlow::Continue
         });
     });

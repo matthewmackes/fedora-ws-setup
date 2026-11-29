@@ -226,9 +226,8 @@ impl PlayerView {
                 }
                 let _ = clock;
                 let (_, give_up) = vv.buf.frame(vv.buf.model_now(), vv.buf_waiting.get());
-                if let Some(vol) = vv.buf.audio(a.player.volume()) {
-                    a.player.set_volume(vol);
-                }
+                // The fade rides on top of the user's volume instead of rewriting it.
+                a.player.set_fade_gain(vv.buf.gain());
                 if give_up {
                     buf_give_up(&a, &vv, "could not be reached");
                 }

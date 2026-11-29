@@ -61,7 +61,21 @@ struct RowWidgets {
     root: gtk::Box,
     chan: gtk::Label,
     cells: gtk::Fixed,
+    /// Cell widgets are pooled and re-used: creating and styling fresh widgets on every scroll step
+    /// cost whole frames on the T480 (W886).
+    pool: std::cell::RefCell<Vec<CellWidgets>>,
+    nowline: gtk::Box,
 }
+
+struct CellWidgets {
+    cell: gtk::Box,
+    title: gtk::Label,
+    badges: gtk::Box,
+    badge_key: std::cell::RefCell<Vec<&'static str>>,
+    progress: gtk::ProgressBar,
+}
+
+const CELL_STATE_CLASSES: [&str; 5] = ["lb-guide-cell-airing", "lb-guide-cell-soon", "lb-guide-cell-reminder", "lb-guide-cell-focused", "lb-focused"];
 
 /// The Timeline grid: chips, time header, a sticky channel column, 30-minute columns and the now line.
 /// A cheap fingerprint of what a view would draw. `update()` is called every frame by some hosts;
@@ -85,6 +99,8 @@ pub struct TimelineView {
     chan_px: i32,
     row_px: i32,
     last_sig: std::cell::Cell<Option<u64>>,
+    /// Per-row fingerprints: a cursor move changes two rows, not all of them.
+    row_sigs: std::cell::RefCell<Vec<Option<u64>>>,
 }
 
 impl TimelineView {
@@ -98,7 +114,7 @@ impl TimelineView {
         root.append(&chips);
         root.append(&header);
         root.append(&body);
-        Self { root, chips, header, body, rows: Vec::new(), col_px: m.tile_w, chan_px: m.menu_w * 7 / 10, row_px: m.row_h, last_sig: Default::default() }
+        Self { root, chips, header, body, rows: Vec::new(), col_px: m.tile_w, chan_px: m.menu_w * 7 / 10, row_px: m.row_h, last_sig: Default::default(), row_sigs: Default::default() }
     }
 
     pub fn widget(&self) -> &gtk::Box {
@@ -110,20 +126,9 @@ impl TimelineView {
         self.rows.len()
     }
 
-    /// Cell widgets currently alive across all rows.
+    /// Cell widgets currently in use (visible) across all rows.
     pub fn cell_widgets(&self) -> usize {
-        self.rows
-            .iter()
-            .map(|r| {
-                let mut n = 0;
-                let mut c = r.cells.first_child();
-                while let Some(w) = c {
-                    n += 1;
-                    c = w.next_sibling();
-                }
-                n
-            })
-            .sum()
+        self.rows.iter().map(|r| r.pool.borrow().iter().filter(|c| c.cell.is_visible()).count()).sum()
     }
 
     fn ensure_rows(&mut self, n: usize, cols: usize) {
@@ -136,7 +141,12 @@ impl TimelineView {
             root.append(&chan);
             root.append(&cells);
             self.body.append(&root);
-            self.rows.push(RowWidgets { root, chan, cells });
+            let nowline = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            nowline.add_css_class("lb-guide-nowline");
+            nowline.set_size_request(3, self.row_px);
+            cells.put(&nowline, 0.0, 0.0);
+            nowline.set_visible(false);
+            self.rows.push(RowWidgets { root, chan, cells, pool: Default::default(), nowline });
         }
         for r in &self.rows {
             r.cells.set_size_request(self.col_px * cols as i32, self.row_px);
@@ -168,13 +178,22 @@ impl TimelineView {
             self.header.put(&l, (self.chan_px + i as i32 * self.col_px) as f64, 0.0);
         }
 
+        let mut sigs = self.row_sigs.borrow_mut();
+        sigs.resize(self.rows.len(), None);
         for (i, rw) in self.rows.iter().enumerate() {
             match vis.get(i) {
                 Some(v) => {
                     rw.root.set_visible(true);
-                    self.fill_row(rw, v, g);
+                    let sig = signature(&[v, &self.col_px]);
+                    if sigs[i] != Some(sig) {
+                        sigs[i] = Some(sig);
+                        self.fill_row(rw, v, g);
+                    }
                 }
-                None => rw.root.set_visible(false),
+                None => {
+                    rw.root.set_visible(false);
+                    sigs[i] = None;
+                }
             }
         }
     }
@@ -188,56 +207,72 @@ impl TimelineView {
         } else {
             rw.chan.remove_css_class("lb-guide-chan-fav");
         }
-        clear_fixed(&rw.cells);
-        for c in &v.cells {
-            let w = ((c.col_span * self.col_px as f32) as i32 - 4).max(8);
+        let mut pool = rw.pool.borrow_mut();
+        while pool.len() < v.cells.len() {
             let cell = gtk::Box::new(gtk::Orientation::Vertical, 0);
-            cell.set_size_request(w, self.row_px);
             cell.add_css_class("lb-guide-cell");
             cell.add_css_class("lb-focusable");
+            let top = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+            let title = label("", &[]);
+            title.set_hexpand(true);
+            let badges = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+            top.append(&title);
+            top.append(&badges);
+            cell.append(&top);
+            let progress = gtk::ProgressBar::new();
+            progress.add_css_class("lb-progress");
+            cell.append(&progress);
+            rw.cells.put(&cell, 0.0, 0.0);
+            pool.push(CellWidgets { cell, title, badges, badge_key: Default::default(), progress });
+        }
+        for (i, cw) in pool.iter().enumerate() {
+            let Some(c) = v.cells.get(i) else {
+                cw.cell.set_visible(false);
+                continue;
+            };
+            cw.cell.set_visible(true);
+            let w = ((c.col_span * self.col_px as f32) as i32 - 4).max(8);
+            cw.cell.set_size_request(w, self.row_px);
+            for k in CELL_STATE_CLASSES {
+                cw.cell.remove_css_class(k);
+            }
             if c.airing {
-                cell.add_css_class("lb-guide-cell-airing");
+                cw.cell.add_css_class("lb-guide-cell-airing");
             }
             if c.soon {
-                cell.add_css_class("lb-guide-cell-soon");
+                cw.cell.add_css_class("lb-guide-cell-soon");
             }
             if c.reminder {
-                cell.add_css_class("lb-guide-cell-reminder");
+                cw.cell.add_css_class("lb-guide-cell-reminder");
             }
             if c.focused {
-                cell.add_css_class("lb-guide-cell-focused");
-                cell.add_css_class("lb-focused");
+                cw.cell.add_css_class("lb-guide-cell-focused");
+                cw.cell.add_css_class("lb-focused");
             }
-            let top = gtk::Box::new(gtk::Orientation::Horizontal, 6);
             let prefix = if c.clipped_left { "\u{25C2} " } else { "" };
-            let t = label(&format!("{prefix}{}", c.title), &[]);
-            t.set_hexpand(true);
-            top.append(&t);
-            for b in badge_text(&c.badges) {
-                top.append(&label(b, &if b == "LIVE" { vec!["lb-badge", "lb-badge-live"] } else { vec!["lb-badge"] }));
+            cw.title.set_text(&format!("{prefix}{}", c.title));
+            let badges = badge_text(&c.badges);
+            if *cw.badge_key.borrow() != badges {
+                clear_box(&cw.badges);
+                for b in &badges {
+                    cw.badges.append(&label(b, &if *b == "LIVE" { vec!["lb-badge", "lb-badge-live"] } else { vec!["lb-badge"] }));
+                }
+                *cw.badge_key.borrow_mut() = badges;
             }
-            cell.append(&top);
+            cw.progress.set_visible(c.airing);
             if c.airing {
-                let pb = gtk::ProgressBar::new();
-                pb.add_css_class("lb-progress");
-                pb.set_fraction(c.progress as f64);
-                cell.append(&pb);
+                cw.progress.set_fraction(c.progress as f64);
             }
-            set_a11y(&cell, &format!("{}, {} {}", c.title, v.channel.name, if c.airing { "on now" } else { "" }));
-            rw.cells.put(&cell, (c.col_start * self.col_px as f32) as f64 + 2.0, 0.0);
+            set_a11y(&cw.cell, &format!("{}, {} {}", c.title, v.channel.name, if c.airing { "on now" } else { "" }));
+            rw.cells.move_(&cw.cell, (c.col_start * self.col_px as f32) as f64 + 2.0, 0.0);
         }
-        if v.focused {
-            if let Some(x) = g.now_line() {
-                let line = gtk::Box::new(gtk::Orientation::Vertical, 0);
-                line.add_css_class("lb-guide-nowline");
-                line.set_size_request(3, self.row_px);
-                rw.cells.put(&line, (x * self.col_px as f32) as f64, 0.0);
+        match g.now_line() {
+            Some(x) => {
+                rw.nowline.set_size_request(3, self.row_px);
+                rw.cells.move_(&rw.nowline, (x * self.col_px as f32) as f64, 0.0);
+                rw.nowline.set_visible(true);
             }
-        } else if let Some(x) = g.now_line() {
-            let line = gtk::Box::new(gtk::Orientation::Vertical, 0);
-            line.add_css_class("lb-guide-nowline");
-            line.set_size_request(3, self.row_px);
-            rw.cells.put(&line, (x * self.col_px as f32) as f64, 0.0);
+            None => rw.nowline.set_visible(false),
         }
     }
 }

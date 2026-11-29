@@ -192,6 +192,11 @@ impl BufView {
 
     /// Fade the sound with the picture. `current` is the player's volume now; returns the volume to set, if it
     /// should change. The user's own volume is restored exactly when the screen is gone.
+    pub fn gain(&self) -> f64 {
+        self.model.borrow().audio_gain()
+    }
+
+    #[allow(dead_code)]
     pub fn audio(&self, current: f64) -> Option<f64> {
         let gain = self.model.borrow().audio_gain();
         match (self.fade_base.get(), gain < 1.0) {

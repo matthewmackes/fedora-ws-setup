@@ -45,6 +45,11 @@ pub struct Player {
     buffering: std::sync::atomic::AtomicBool,
     /// Live stream: never pause to refill the buffer (a live source never reports 100%).
     live: std::sync::atomic::AtomicBool,
+    /// The user's volume and the buffering fade are kept apart: the element volume is always
+    /// `user * fade`, written to BOTH pipelines, so a fade begun on one pipeline can never strand the
+    /// other at silence (a stale 0 was read back as "the user's volume" and restored forever).
+    user_volume: parking_lot::Mutex<f64>,
+    fade_gain: parking_lot::Mutex<f64>,
 }
 
 /// The chosen downmix mode, read by every audio filter bin when a stream's channel count is known.
@@ -191,7 +196,7 @@ impl Player {
         gst::init().context("gstreamer init")?;
         prefer_hw_decoders();
         let (playbin, dynamics) = Self::make_playbin(false, &video_sink, &audio_sink)?;
-        Ok(Self { playbin: playbin.into(), dynamics: dynamics.into(), sinks: (video_sink, audio_sink), split: Default::default(), split_active: Default::default(), buffers: Default::default(), buffering: Default::default(), live: Default::default() })
+        Ok(Self { playbin: playbin.into(), dynamics: dynamics.into(), sinks: (video_sink, audio_sink), split: Default::default(), split_active: Default::default(), buffers: Default::default(), buffering: Default::default(), live: Default::default(), user_volume: parking_lot::Mutex::new(1.0), fade_gain: parking_lot::Mutex::new(1.0) })
     }
 
     /// Build a playbin wired to the sinks and the audio filter. Legacy `playbin` cannot play HLS channels that
@@ -256,6 +261,7 @@ impl Player {
                 *self.playbin.lock() = pb;
                 *self.dynamics.lock() = dyn_;
                 self.set_night_mode(night);
+                self.apply_volume();
             }
             Err(e) => {
                 tracing::warn!("could not switch playback engine: {e:#}");
@@ -417,6 +423,7 @@ impl Player {
         drop(g);
         self.buffers.lock().clear();
         self.split_active.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.apply_volume();
         Ok(())
     }
 
@@ -532,6 +539,7 @@ impl Player {
         let _ = self.pb().set_state(gst::State::Null);
         self.ensure_engine();
         self.pb().set_property("uri", uri);
+        self.apply_volume();
     }
 
     /// Add an external subtitle file/URL (must be called before PLAYING).
@@ -606,12 +614,42 @@ impl Player {
         Ok(())
     }
 
-    pub fn set_volume(&self, v: f64) {
-        self.vol().set_property("volume", v.clamp(0.0, 2.0));
+    /// Write `user * fade` to every volume element (both pipelines).
+    fn apply_volume(&self) {
+        let v = (*self.user_volume.lock() * *self.fade_gain.lock()).clamp(0.0, 2.0);
+        let current = self.pb();
+        if (current.property::<f64>("volume") - v).abs() > 1e-6 {
+            current.set_property("volume", v);
+        }
+        if let Some(sp) = self.split.lock().as_ref() {
+            if (sp.volume.property::<f64>("volume") - v).abs() > 1e-6 {
+                sp.volume.set_property("volume", v);
+            }
+        }
     }
 
+    pub fn set_volume(&self, v: f64) {
+        *self.user_volume.lock() = v.clamp(0.0, 2.0);
+        self.apply_volume();
+    }
+
+    /// The user's volume (never the faded value).
     pub fn volume(&self) -> f64 {
-        self.vol().property::<f64>("volume")
+        *self.user_volume.lock()
+    }
+
+    /// The buffering cover fades the sound with the picture: 1.0 = full. Does not touch the user's volume.
+    pub fn set_fade_gain(&self, gain: f64) {
+        let g = gain.clamp(0.0, 1.0);
+        let changed = {
+            let mut cur = self.fade_gain.lock();
+            let c = (*cur - g).abs() > 1e-6;
+            *cur = g;
+            c
+        };
+        if changed {
+            self.apply_volume();
+        }
     }
 
     pub fn set_mute(&self, m: bool) {
@@ -1040,6 +1078,28 @@ mod tests {
         assert!(p.night_mode());
         p.set_night_mode(false);
         assert!(!p.night_mode());
+    }
+
+    /// Regression: a fade begun on one pipeline must not strand the other at silence, and the fade
+    /// must never be read back as the user's volume.
+    #[test]
+    fn the_buffering_fade_never_overwrites_the_users_volume() {
+        gst::init().unwrap();
+        let p = Player::headless().unwrap();
+        p.enable_split(gst::ElementFactory::make("fakesink").build().unwrap(), Some(gst::ElementFactory::make("fakesink").build().unwrap())).unwrap();
+        p.set_volume(0.5);
+        p.set_fade_gain(0.0);
+        assert_eq!(p.volume(), 0.5, "the user's volume is untouched by the fade");
+        let elem = |p: &Player| (p.pb().property::<f64>("volume"), p.split.lock().as_ref().unwrap().volume.property::<f64>("volume"));
+        assert_eq!(elem(&p), (0.0, 0.0), "both pipelines are faded together");
+        // Switch pipelines mid-fade (YouTube split <-> playbin), then finish the fade.
+        p.split_active.store(true, std::sync::atomic::Ordering::Relaxed);
+        p.set_fade_gain(0.5);
+        assert_eq!(elem(&p), (0.25, 0.25));
+        p.split_active.store(false, std::sync::atomic::Ordering::Relaxed);
+        p.set_fade_gain(1.0);
+        assert_eq!(elem(&p), (0.5, 0.5), "the user's volume comes back on both, never stuck at 0");
+        assert_eq!(p.volume(), 0.5);
     }
 
     #[test]
