@@ -25,5 +25,6 @@ pub mod model;
 pub mod refresh;
 pub mod scanner;
 pub mod status;
+pub mod viewer_text;
 pub mod still;
 pub mod weather;

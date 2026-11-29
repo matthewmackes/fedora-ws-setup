@@ -795,6 +795,7 @@ impl CamerasTab {
             self.panel_key(a);
             return gtk::glib::Propagation::Stop;
         }
+        self.chyron.pause_for_input();
         let effects = self.screen.borrow_mut().handle(a, 0);
         for e in effects {
             if let leanback::screen::Effect::Custom(c) = e {
@@ -1163,6 +1164,8 @@ impl CamerasTab {
 pub struct ChyronBar {
     area: gtk::DrawingArea,
     ticker: Rc<RefCell<nv::cameras::chyron::Ticker>>,
+    /// Each key press pauses the ticker; only the newest pause's timer may resume it.
+    pause_gen: std::cell::Cell<u64>,
 }
 
 const CHYRON_FONT_PX: f64 = 18.0;
@@ -1220,11 +1223,27 @@ impl ChyronBar {
                 gtk::glib::ControlFlow::Continue
             });
         }
-        Rc::new(Self { area, ticker })
+        Rc::new(Self { area, ticker, pause_gen: std::cell::Cell::new(0) })
     }
 
     pub fn widget(&self) -> &gtk::DrawingArea {
         &self.area
+    }
+
+    /// Hold the ticker still while someone is moving around the map (Q3: it pauses, then resumes at its
+    /// calm pace after 4 s without input).
+    pub fn pause_for_input(self: &Rc<Self>) {
+        let gen = self.pause_gen.get() + 1;
+        self.pause_gen.set(gen);
+        self.ticker.borrow_mut().set_paused(true);
+        let this = Rc::downgrade(self);
+        gtk::glib::timeout_add_local_once(std::time::Duration::from_secs(4), move || {
+            if let Some(t) = this.upgrade() {
+                if t.pause_gen.get() == gen {
+                    t.ticker.borrow_mut().set_paused(false);
+                }
+            }
+        });
     }
 
     pub fn set_items(&self, items: Vec<nv::cameras::chyron::Item>) {

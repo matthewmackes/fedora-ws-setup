@@ -3698,7 +3698,7 @@ Opened **2026-11-28** from a 25-question interview. Code lives in `mde-video/src
 
 ## Epic: Chyron — news and alert ticker (W930–W939)
 
-Opened **2026-11-28** from the user's request: "Add public news feeds and weather alerts as a news chyron. This should be current", then "Include any public alerting feeds in the chyron" and "Include the X posts from the same sources". A 15-question interview is under way (Q1 and Q2 answered). Code: `mde-video/src/cameras/chyron.rs`.
+Opened **2026-11-28** from the user's request: "Add public news feeds and weather alerts as a news chyron. This should be current", then "Include any public alerting feeds in the chyron" and "Include the X posts from the same sources". A 15-question interview is under way (Q1–Q3 answered). Code: `mde-video/src/cameras/chyron.rs`.
 
 ### Decisions and facts so far
 
@@ -3708,6 +3708,7 @@ Opened **2026-11-28** from the user's request: "Add public news feeds and weathe
 | Order | Alerts first (worst first, red), then headlines newest first; the same story from two outlets shows once; news older than 12 h and ended alerts drop out; at most 6 headlines per outlet. |
 | X posts | X has no free keyless read access; its official API needs a developer token on a paid plan. Scraping and "Nitter"-style mirrors break X's terms and are not built. Handling is Q2. |
 | Q1 | **Placement: across the bottom of the Cameras map and the Dashboard.** |
+| Q3 | **Calm broadcast pace:** about 70 px/s at 18 px text; the ticker pauses while the user moves around the map and resumes after 4 s without input. |
 | Q2 | **X posts: skipped.** The same outlets' RSS and the NWS/IPAWS alerts carry the same stories; no X API token, no scraping; an "Open on X" link per source may be added with the source list. |
 | Politeness | Feeds are polled every 10–15 min with back-off on 429/403; headline and source only, linked back to the publisher. |
 
