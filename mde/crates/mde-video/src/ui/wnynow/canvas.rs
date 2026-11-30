@@ -102,6 +102,8 @@ struct State {
     tour_data: TourData,
     tour_aircraft: Vec<Aircraft>,
     card: Option<cardview::CardView>,
+    /// The temperature on the HUD: when it last changed and which way (the flash and the arrow).
+    temp_watch: nv::cameras::motion::Watched,
     /// The camera view (W996), when one is open, and what to do when it closes.
     camera: Option<camviewdraw::CameraView>,
     on_camera_closed: Option<Rc<dyn Fn()>>,
@@ -125,6 +127,9 @@ struct State {
     wind: Vec<flow::Sample>,
     flow: Flow,
     flow_quality: f64,
+    /// The adaptive quality ladder and a frame counter for its once-a-second check.
+    ladder: nv::cameras::perf::Ladder,
+    ladder_frames: u32,
     flow_last_ms: u64,
     /// The planes: latest fixes (dead-reckoned between polls), their trails, and the positions at the
     /// current 10 fps step.
@@ -176,6 +181,7 @@ impl Default for State {
             tour_data: TourData::default(),
             tour_aircraft: Vec::new(),
             card: None,
+            temp_watch: nv::cameras::motion::Watched::new(),
             camera: None,
             on_camera_closed: None,
             fader: Fader::default(),
@@ -192,6 +198,8 @@ impl Default for State {
             wind: Vec::new(),
             flow: Flow::new(0, 0x5EED),
             flow_quality: 1.0,
+            ladder: nv::cameras::perf::Ladder::new(),
+            ladder_frames: 0,
             flow_last_ms: 0,
             tracker: Tracker::default(),
             trails: Trails::new(),
@@ -405,12 +413,12 @@ mod imp {
                 }
             }
             let plane_ms = if frozen { st.plane_fixed_s as u64 * 1000 } else { now_ms() };
-            if !sk("trails") {
+            if !sk("trails") && st.ladder.trails() {
                 draw_trails(snapshot, &scope, ty, st.tint, &st.planes, &st.trails, plane_s);
             }
             // The sweep: one slow turn every 8 s, at rest (a fixed angle) when frozen.
             let sweep = if frozen { SWEEP_REST_DEG } else { motion::sweep_deg(now_ms(), (theme::SWEEP_SECS * 1000.0) as u64) };
-            if !sk("sweep") {
+            if !sk("sweep") && st.ladder.sweep_glow() {
                 draw_sweep(snapshot, &scope, ty, st.tint, sweep);
             }
             // Pins: clustered at this zoom, drawn over the scope furniture and under the labels.
@@ -500,7 +508,7 @@ mod imp {
             }
             // The HUD goes on top of the map.
             if let Some(d) = st.hud.as_ref().filter(|_| !sk("hud")) {
-                hud::draw(snapshot, &obj.pango_context(), w as f64, h as f64, ty, tint, d, !st.sheet.is_open());
+                hud::draw(snapshot, &obj.pango_context(), w as f64, h as f64, ty, tint, d, !st.sheet.is_open(), (st.temp_watch.flash_at(now_ms(), theme::DUR_FLASH), st.temp_watch.arrow_at(now_ms(), theme::TREND_ARROW_SECS as u64 * 1000)));
             }
             // The takeover band, over the HUD's lower edge.
             if let Some(v) = if self.frozen.get() { st.takeover.view_frozen() } else { st.takeover.view(now_ms() as f64 / 1000.0) } {
@@ -550,6 +558,15 @@ impl Canvas {
             let keep = {
                 let mut st = imp.state.borrow_mut();
                 st.meter.frame(clock.frame_time());
+                // About once a second the ladder reads the meter and may drop (or restore) glow, trails and particles.
+                st.ladder_frames += 1;
+                if st.ladder_frames >= 60 {
+                    st.ladder_frames = 0;
+                    let meter = st.meter.clone();
+                    if st.ladder.check(&meter).is_some() {
+                        st.flow_quality = st.ladder.flow_quality();
+                    }
+                }
                 st.miles = st.zoom.shown(now);
                 // The ticker scrolls with the frame clock (not while frozen).
                 let dt = if st.ticker_last_us == 0 { 0.0 } else { ((clock.frame_time() - st.ticker_last_us) as f64 / 1_000_000.0).clamp(0.0, 0.1) };
@@ -565,7 +582,7 @@ impl Canvas {
                         let _ = ev; // the tour already carries on from the interrupt
                     }
                 }
-                imp.continuous.get() || st.zoom.animating(now) || st.sheet.animating(now) || st.fader.animating(now) || !st.pan.0.done(now) || !st.pan.1.done(now) || st.takeover.is_active()
+                imp.continuous.get() || st.zoom.animating(now) || st.sheet.animating(now) || st.fader.animating(now) || !st.pan.0.done(now) || !st.pan.1.done(now) || st.takeover.is_active() || st.temp_watch.flash_at(now, theme::DUR_FLASH) > 0.0
             };
             w.queue_draw();
             if keep {
@@ -1112,7 +1129,18 @@ impl Canvas {
 
     /// Set what the top HUD shows.
     pub fn set_hud(&self, data: HudData) {
-        self.imp().state.borrow_mut().hud = Some(data);
+        {
+            let mut st = self.imp().state.borrow_mut();
+            if let Some(f) = data.conditions.as_ref().and_then(|c| c.temp_f) {
+                // Half a degree is sensor noise, not a change.
+                if st.temp_watch.observe(f, now_ms(), 0.5) {
+                    drop(st);
+                    self.ensure_tick();
+                    st = self.imp().state.borrow_mut();
+                }
+            }
+            st.hud = Some(data);
+        }
         self.queue_draw();
     }
 

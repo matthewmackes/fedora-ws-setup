@@ -1887,8 +1887,8 @@ impl WnyScreen {
             Action::PlayPause | Action::Play | Action::Pause => K::space,
             Action::Next => K::AudioNext,
             Action::Info => K::i,
-            Action::PageUp => K::plus,
-            Action::PageDown => K::minus,
+            Action::PageUp | Action::SeekForward => K::plus,
+            Action::PageDown | Action::SeekBack => K::minus,
             _ => return None,
         })
     }

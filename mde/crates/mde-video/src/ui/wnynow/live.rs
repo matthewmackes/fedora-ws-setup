@@ -541,10 +541,11 @@ impl WnyTab {
         }
     }
 
-    /// OK on a Settings row: the 511NY key opens its dialog; the switches flip. (Home is set in the config file; there is no geocoder.)
+    /// OK on a Settings row: the 511NY key opens its dialog; the switches flip. Home asks for an address.
     fn settings_row(self: &Rc<Self>, row: usize) {
         match row {
             0 => self.key_dialog(),
+            2 => self.home_dialog(),
             3 => self.canvas.tour_toggle(),
             4 => {
                 if let Some(path) = default_path() {
@@ -610,6 +611,61 @@ impl WnyTab {
             let _ = cfg.save(&path);
             this.refresh_sheet();
             this.canvas.grab_focus();
+        });
+        d.present(self.window().as_ref());
+    }
+
+    /// Home: an address, looked up once through the Census geocoder after the user presses the button. An empty box clears Home.
+    fn home_dialog(self: &Rc<Self>) {
+        use adw::prelude::*;
+        let d = adw::AlertDialog::new(Some("Home"), Some("Enter a street address in Western New York. It is sent once to the US Census geocoder to find the spot, and is kept only on this computer. Leave the box empty and press the button to remove Home."));
+        let entry = gtk::Entry::new();
+        entry.set_activates_default(true);
+        entry.set_placeholder_text(Some("123 Example St, Buffalo NY"));
+        d.set_extra_child(Some(&entry));
+        d.add_responses(&[("cancel", "Cancel"), ("save", "Look up and save")]);
+        d.set_response_appearance("save", adw::ResponseAppearance::Suggested);
+        d.set_default_response(Some("save"));
+        d.set_close_response("cancel");
+        let this = self.clone();
+        d.connect_response(None, move |_, id| {
+            if id != "save" {
+                return;
+            }
+            let text = entry.text().trim().to_string();
+            let Some(path) = default_path() else { return };
+            if text.is_empty() {
+                let mut c = CameraConfig::load(&path);
+                c.home = None;
+                let _ = c.save(&path);
+                this.world.borrow_mut().home = None;
+                this.canvas.restore_zoom(c.zoom, None);
+                this.refresh_pins();
+                this.refresh_sheet();
+                return;
+            }
+            let (tx, rx) = mpsc::channel::<Option<(f64, f64)>>();
+            let q = text.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(nv::cameras::geocode::lookup(&q));
+            });
+            let this2 = this.clone();
+            glib::timeout_add_local(Duration::from_millis(250), move || match rx.try_recv() {
+                Ok(Some((lat, lon))) => {
+                    if let (Some(ll), Some(path)) = (LatLon::new(lat, lon), default_path()) {
+                        let mut c = CameraConfig::load(&path);
+                        c.home = Some(nv::cameras::config::HomePlace { label: text.clone(), lat, lon });
+                        let _ = c.save(&path);
+                        this2.canvas.restore_zoom(c.zoom, Some(geo::miles_from_buffalo(ll)));
+                        this2.world.borrow_mut().home = Some((text.clone(), ll));
+                        this2.refresh_pins();
+                        this2.refresh_sheet();
+                    }
+                    glib::ControlFlow::Break
+                }
+                Ok(None) | Err(mpsc::TryRecvError::Disconnected) => glib::ControlFlow::Break,
+                Err(mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+            });
         });
         d.present(self.window().as_ref());
     }

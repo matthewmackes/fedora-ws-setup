@@ -20,6 +20,7 @@ pub mod config;
 pub mod dashboard;
 pub mod feeds;
 pub mod flow;
+pub mod geocode;
 pub mod geo;
 pub mod hazard_colours;
 pub mod highways;

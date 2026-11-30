@@ -65,7 +65,9 @@ fn value_unit(snap: &gtk::Snapshot, ctx: &pango::Context, value: &str, unit: &st
     vw + 2.0 + uw
 }
 
-pub fn draw(snap: &gtk::Snapshot, ctx: &pango::Context, w: f64, h: f64, ty: Type, tint: Tint, d: &HudData, show_counts: bool) {
+/// `temp_fx`: the temperature's change flash (1.0 at the change, 0.0 after) and the arrow to show for a minute after it.
+#[allow(clippy::too_many_arguments)]
+pub fn draw(snap: &gtk::Snapshot, ctx: &pango::Context, w: f64, h: f64, ty: Type, tint: Tint, d: &HudData, show_counts: bool, temp_fx: (f64, Option<nv::cameras::motion::Trend>)) {
     let bar = ty.px(64.0);
     let pad = ty.space(3.0);
     let ink = |hex: u32| tint.apply(c(hex));
@@ -115,7 +117,22 @@ pub fn draw(snap: &gtk::Snapshot, ctx: &pango::Context, w: f64, h: f64, ty: Type
         x += icon_px as f64 + ty.space(1.0);
         if let Some((v, u)) = hud::temperature(cond) {
             let tw = value_unit(snap, ctx, &v, u, &text::HUD_BIG, big, x, mid - big * 0.72, primary, tint);
-            x += tw + ty.space(2.0);
+            // A changed reading: an underline that fades over 600 ms, and an arrow for a minute.
+            if temp_fx.0 > 0.0 {
+                let y = mid + big * 0.55;
+                snap.append_color(&rgba(accent, temp_fx.0), &graphene::Rect::new(x as f32, y as f32, tw as f32, (ty.hairline() * 2.0) as f32));
+            }
+            x += tw + ty.space(0.5);
+            if let Some(t) = temp_fx.1 {
+                let a = text::layout(ctx, if t == nv::cameras::motion::Trend::Up { "▲" } else { "▼" }, &text::LABEL, ty.px(theme::SZ_LABEL - 3.0));
+                let (aw, ah) = text::size_px(&a);
+                snap.save();
+                snap.translate(&graphene::Point::new(x as f32, (mid - ah / 2.0) as f32));
+                snap.append_layout(&a, &rgba(accent, 0.9));
+                snap.restore();
+                x += aw;
+            }
+            x += ty.space(1.5);
         }
         if let Some((v, u, from)) = hud::wind(cond) {
             let arrow = ty.px(22.0) as u32;
