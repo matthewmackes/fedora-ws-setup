@@ -40,6 +40,18 @@ pub struct Palette {
     pub accent: Rgb,
 }
 
+/// Tint a weather palette with the colour of the album cover (W1045, art-led): the accent becomes the cover's colour, lifted so
+/// it stays readable on the sky, and the sky leans 35 % toward a dark shade of it. The weather still decides the mood of the
+/// background; the cover decides the colour of the music.
+pub fn with_art(p: Palette, art: Rgb) -> Palette {
+    let lum = 0.2126 * art[0] + 0.7152 * art[1] + 0.0722 * art[2];
+    // Lift dark covers toward white until the accent is bright enough to read (but not so far that a red cover turns pink).
+    let lift = if lum < 0.38 { ((0.38 - lum) / (1.0 - lum).max(0.05)).clamp(0.0, 1.0) } else { 0.0 };
+    let accent = mix(art, [1.0, 1.0, 1.0], lift);
+    let shade = [art[0] * 0.3, art[1] * 0.3, art[2] * 0.3];
+    Palette { top: mix(p.top, shade, 0.35), bottom: mix(p.bottom, shade, 0.35), accent }
+}
+
 fn mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
     let t = t.clamp(0.0, 1.0);
     [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]
@@ -91,5 +103,18 @@ mod tests {
             let p = palette(sky, false, Some(50.0));
             assert!(p.top.iter().chain(p.bottom.iter()).chain(p.accent.iter()).all(|c| (0.0..=1.0).contains(c)), "{sky:?}");
         }
+    }
+
+    #[test]
+    fn the_cover_colours_the_accent_lifted_to_stay_readable_and_leans_the_sky_toward_it() {
+        let base = palette(Sky::Clear, false, Some(60.0));
+        let red = with_art(base, [0.8, 0.1, 0.1]);
+        assert!(red.accent[0] > 0.75 && red.accent[0] > red.accent[1] * 2.0, "{:?}", red.accent);
+        assert!(red.top[0] > base.top[0] * 0.0 && red.top != base.top, "the sky shifts");
+        let lum = |c: [f32; 3]| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+        let dark = with_art(base, [0.05, 0.02, 0.1]);
+        assert!(lum(dark.accent) >= 0.35, "a dark cover is lifted: {:?}", dark.accent);
+        assert!(dark.accent.iter().all(|c| (0.0..=1.0).contains(c)));
+        assert_eq!(with_art(base, [1.0, 1.0, 1.0]).accent, [1.0, 1.0, 1.0]);
     }
 }

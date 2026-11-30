@@ -28,9 +28,20 @@ pub struct Frame {
     pub sky: Sky,
     pub night: bool,
     pub temp_f: Option<f64>,
+    /// The album cover's main colour, when known: scenes take their accent from it.
+    pub art: Option<[f32; 3]>,
 }
 
 impl Frame {
+    /// The palette every scene draws with: the weather's, tinted by the cover when there is one.
+    pub fn palette(&self) -> weather::Palette {
+        let p = weather::palette(self.sky, self.night, self.temp_f);
+        match self.art {
+            Some(a) => weather::with_art(p, a),
+            None => p,
+        }
+    }
+
     pub fn energy(&self) -> f32 {
         if self.bands.is_empty() { 0.0 } else { (self.bands.iter().sum::<f32>() / self.bands.len() as f32).clamp(0.0, 1.0) }
     }
@@ -101,12 +112,12 @@ fn rgba(c: [f32; 3], a: f32) -> Rgba {
 }
 
 fn background(f: &Frame) -> Prim {
-    let p = weather::palette(f.sky, f.night, f.temp_f);
+    let p = f.palette();
     Prim::Fill { top: rgba(p.top, 1.0), bottom: rgba(p.bottom, 1.0) }
 }
 
 fn bars(f: &Frame) -> Vec<Prim> {
-    let p = weather::palette(f.sky, f.night, f.temp_f);
+    let p = f.palette();
     let n = f.bands.len().max(1) as f32;
     let mut out = vec![background(f)];
     for (i, b) in f.bands.iter().enumerate() {
@@ -118,7 +129,7 @@ fn bars(f: &Frame) -> Vec<Prim> {
 }
 
 fn mirror(f: &Frame) -> Vec<Prim> {
-    let p = weather::palette(f.sky, f.night, f.temp_f);
+    let p = f.palette();
     let n = f.bands.len().max(1) as f32;
     let mut out = vec![background(f)];
     for (i, b) in f.bands.iter().enumerate() {
@@ -130,7 +141,7 @@ fn mirror(f: &Frame) -> Vec<Prim> {
 }
 
 fn rings(f: &Frame) -> Vec<Prim> {
-    let p = weather::palette(f.sky, f.night, f.temp_f);
+    let p = f.palette();
     let n = f.bands.len().max(1);
     let mut out = vec![background(f)];
     for (i, b) in f.bands.iter().enumerate() {
@@ -144,7 +155,7 @@ fn rings(f: &Frame) -> Vec<Prim> {
 /// A field of particles whose motion is the weather: rain falls fast, snow drifts down slowly, a storm falls and shakes,
 /// clear and cloudy skies let them rise. The music sets the speed (tempo) and the brightness (energy).
 fn particles(f: &Frame) -> Vec<Prim> {
-    let p = weather::palette(f.sky, f.night, f.temp_f);
+    let p = f.palette();
     let speed = match f.tempo {
         Tempo::Slow => 0.04,
         Tempo::Medium => 0.07,
@@ -175,14 +186,14 @@ fn particles(f: &Frame) -> Vec<Prim> {
 
 /// A slow wash of the weather's colours with a glow that breathes with the beat and the energy.
 fn wash(f: &Frame) -> Vec<Prim> {
-    let p = weather::palette(f.sky, f.night, f.temp_f);
+    let p = f.palette();
     let r = 0.18 + 0.25 * f.energy() + 0.08 * f.beat;
     vec![background(f), Prim::Circle { x: 0.5, y: 0.55, r, c: rgba(p.accent, 0.10 + 0.15 * f.energy()) }, Prim::Circle { x: 0.5, y: 0.55, r: r * 0.55, c: rgba(p.accent, 0.12 + 0.2 * f.beat) }]
 }
 
 /// The spectrum as spokes around the centre; the beat pushes the whole figure out.
 fn radial(f: &Frame) -> Vec<Prim> {
-    let p = weather::palette(f.sky, f.night, f.temp_f);
+    let p = f.palette();
     let n = f.bands.len().max(1);
     let mut out = vec![background(f)];
     for (i, b) in f.bands.iter().enumerate() {
@@ -197,7 +208,7 @@ fn radial(f: &Frame) -> Vec<Prim> {
 
 /// Stars rushing out from the centre; faster with tempo, brighter with energy, a flare on the beat.
 fn starfield(f: &Frame) -> Vec<Prim> {
-    let p = weather::palette(f.sky, f.night, f.temp_f);
+    let p = f.palette();
     let speed = match f.tempo {
         Tempo::Slow => 0.05,
         Tempo::Medium => 0.09,
@@ -215,7 +226,7 @@ fn starfield(f: &Frame) -> Vec<Prim> {
 
 /// Rings rushing toward you down a tunnel; the bass widens them.
 fn tunnel(f: &Frame) -> Vec<Prim> {
-    let p = weather::palette(f.sky, f.night, f.temp_f);
+    let p = f.palette();
     let bass = f.bands.iter().take(4).sum::<f32>() / 4.0;
     let mut out = vec![background(f)];
     for k in 0..14 {
@@ -228,7 +239,7 @@ fn tunnel(f: &Frame) -> Vec<Prim> {
 
 /// Layered sine waves, one per group of bands, rising and falling with the music.
 fn waves(f: &Frame) -> Vec<Prim> {
-    let p = weather::palette(f.sky, f.night, f.temp_f);
+    let p = f.palette();
     let n = f.bands.len().max(1);
     let mut out = vec![background(f)];
     for layer in 0..4usize {
@@ -251,7 +262,7 @@ fn waves(f: &Frame) -> Vec<Prim> {
 
 /// Two level meters (low and high halves of the spectrum) with a peak line each.
 fn vu(f: &Frame) -> Vec<Prim> {
-    let p = weather::palette(f.sky, f.night, f.temp_f);
+    let p = f.palette();
     let n = f.bands.len();
     let avg = |s: &[f32]| if s.is_empty() { 0.0 } else { (s.iter().sum::<f32>() / s.len() as f32 * 1.4).clamp(0.0, 1.0) };
     let (l, r) = (avg(&f.bands[..n / 2]), avg(&f.bands[n / 2..]));
@@ -267,7 +278,7 @@ fn vu(f: &Frame) -> Vec<Prim> {
 
 /// Slow curtains of colour that sway; the energy brightens them.
 fn aurora(f: &Frame) -> Vec<Prim> {
-    let p = weather::palette(f.sky, f.night, f.temp_f);
+    let p = f.palette();
     let mut out = vec![background(f)];
     for i in 0..7 {
         let x = (i as f32 + 0.5) / 7.0;
@@ -280,7 +291,7 @@ fn aurora(f: &Frame) -> Vec<Prim> {
 
 /// A line across the picture shaped by the spectrum, like an oscilloscope trace.
 fn scope(f: &Frame) -> Vec<Prim> {
-    let p = weather::palette(f.sky, f.night, f.temp_f);
+    let p = f.palette();
     let n = f.bands.len().max(1);
     let mut out = vec![background(f)];
     let mut prev: Option<(f32, f32)> = None;
@@ -299,7 +310,7 @@ fn scope(f: &Frame) -> Vec<Prim> {
 /// A fractal tree. The weather is the wind: calm air barely moves it, a storm whips it; snow and rain dim the leaves, and
 /// the music opens the branches (energy) and thickens the trunk on the beat.
 fn tree(f: &Frame) -> Vec<Prim> {
-    let p = weather::palette(f.sky, f.night, f.temp_f);
+    let p = f.palette();
     let wind = match f.sky {
         Sky::Storm => 0.35,
         Sky::Rain => 0.15,
@@ -327,7 +338,7 @@ fn tree(f: &Frame) -> Vec<Prim> {
 
 /// A spiral that unwinds with time; the bands set the radius along it.
 fn spiral(f: &Frame) -> Vec<Prim> {
-    let p = weather::palette(f.sky, f.night, f.temp_f);
+    let p = f.palette();
     let n = f.bands.len().max(1);
     let mut out = vec![background(f)];
     let mut prev: Option<(f32, f32)> = None;
@@ -347,7 +358,7 @@ fn spiral(f: &Frame) -> Vec<Prim> {
 
 /// A Lissajous figure whose ratio follows the tempo and whose size follows the energy.
 fn lissajous(f: &Frame) -> Vec<Prim> {
-    let p = weather::palette(f.sky, f.night, f.temp_f);
+    let p = f.palette();
     let (a, b) = match f.tempo {
         Tempo::Slow => (2.0, 3.0),
         Tempo::Medium => (3.0, 4.0),
@@ -369,7 +380,7 @@ fn lissajous(f: &Frame) -> Vec<Prim> {
 
 /// A grid of dots; each column takes its band's level as its size, and the beat lights the whole grid.
 fn dots(f: &Frame) -> Vec<Prim> {
-    let p = weather::palette(f.sky, f.night, f.temp_f);
+    let p = f.palette();
     let n = f.bands.len().max(1);
     let mut out = vec![background(f)];
     for col in 0..16usize {
@@ -408,7 +419,7 @@ mod tests {
     use super::*;
 
     pub fn frame(bands: &[f32], t: f64, beat: f32, sky: Sky) -> Frame {
-        Frame { bands: bands.to_vec(), t, beat, mood: Mood::Upbeat, tempo: Tempo::Medium, sky, night: false, temp_f: Some(60.0) }
+        Frame { bands: bands.to_vec(), t, beat, mood: Mood::Upbeat, tempo: Tempo::Medium, sky, night: false, temp_f: Some(60.0), art: None }
     }
 
     fn in_range(p: &Prim) -> bool {

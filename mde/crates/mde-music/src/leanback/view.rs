@@ -240,11 +240,13 @@ struct StageState {
     manual: Option<stage::SceneId>,
     sky: stage::Sky,
     temp_f: Option<f64>,
+    /// The cover colour for this track, once its picture is on disk (None until then, or when it has none).
+    art: Option<[f32; 3]>,
 }
 
 impl StageState {
     fn new() -> Self {
-        Self { beat: stage::BeatTracker::new(), started: std::time::Instant::now(), track: String::new(), picked: None, manual: None, sky: stage::Sky::Cloudy, temp_f: None }
+        Self { beat: stage::BeatTracker::new(), started: std::time::Instant::now(), track: String::new(), picked: None, manual: None, sky: stage::Sky::Cloudy, temp_f: None, art: None }
     }
 }
 
@@ -1331,8 +1333,18 @@ impl Inner {
         if st.track != id {
             st.track = id.clone();
             st.picked = None;
+            st.art = None;
             st.beat.reset();
             st.started = std::time::Instant::now();
+        }
+        // The cover's colour, read once per track as soon as its picture is in the cache.
+        if st.art.is_none() {
+            let url = self.state.player.current().and_then(|t| t.cover_url);
+            if let Some(path) = url.as_deref().and_then(crate::artwork::cached_image_path) {
+                if let Some((r, g, b)) = crate::artwork::accent_from_file(std::path::Path::new(&path)) {
+                    st.art = Some([r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0]);
+                }
+            }
         }
         let t = st.started.elapsed().as_secs_f64();
         let n = bands.len().max(1);
@@ -1346,7 +1358,7 @@ impl Inner {
         }
         let scene = st.manual.or(st.picked).unwrap_or(stage::SceneId::Bars);
         let night = chrono::Timelike::hour(&chrono::Local::now()) < 6 || chrono::Timelike::hour(&chrono::Local::now()) >= 20;
-        (stage::Frame { bands, t, beat: st.beat.pulse(), mood, tempo, sky: st.sky, night, temp_f: st.temp_f }, scene)
+        (stage::Frame { bands, t, beat: st.beat.pulse(), mood, tempo, sky: st.sky, night, temp_f: st.temp_f, art: st.art }, scene)
     }
 
     /// An alert that interrupts: a banner, a two-note chime, and the music pulled down 12 dB for a few seconds, then restored
@@ -2115,9 +2127,9 @@ mod stage_gallery {
         let dir = std::path::PathBuf::from(dir);
         std::fs::create_dir_all(&dir).unwrap();
         let bands: Vec<f32> = (0..32).map(|i| { let x = i as f32 / 31.0; (0.85 * (1.0 - x).powf(1.6) + 0.1 * (x * 9.0).sin().abs()).clamp(0.0, 1.0) }).collect();
-        for (sky, name) in [(stage::Sky::Clear, "clear"), (stage::Sky::Rain, "rain"), (stage::Sky::Snow, "snow"), (stage::Sky::Storm, "storm")] {
+        for (sky, name) in [(stage::Sky::Clear, "clear"), (stage::Sky::Rain, "rain"), (stage::Sky::Snow, "snow"), (stage::Sky::Storm, "storm"), (stage::Sky::Clear, "art")] {
             for scene in stage::SceneId::ALL {
-                let f = stage::Frame { bands: bands.clone(), t: 7.3, beat: 0.6, mood: stage::Mood::Upbeat, tempo: stage::Tempo::Medium, sky, night: false, temp_f: Some(48.0) };
+                let f = stage::Frame { bands: bands.clone(), t: 7.3, beat: 0.6, mood: stage::Mood::Upbeat, tempo: stage::Tempo::Medium, sky, night: false, temp_f: Some(48.0), art: if name == "art" { Some([0.8, 0.12, 0.15]) } else { None } };
                 let mut surface = gtk::cairo::ImageSurface::create(gtk::cairo::Format::ARgb32, 640, 360).unwrap();
                 let cr = gtk::cairo::Context::new(&surface).unwrap();
                 draw_prims(&cr, 640.0, 360.0, &stage::render(scene, &f));
