@@ -487,6 +487,7 @@ impl LeanbackUi {
                     let now = chrono::Utc::now().timestamp();
                     let mut all = nv::cameras::chyron_feed::fetch_round(now).items(now);
                     all.extend(nv::cameras::chyron_feed::fetch_news(&mut backoff, now as u64).items);
+                    all.extend(super::local::fetch());
                     let items = nv::cameras::chyron::order(all, now);
                     if !items.is_empty() && tx.send(Msg::News(items)).is_err() {
                         return;

@@ -20,6 +20,7 @@ pub mod list;
 pub mod lyrics;
 pub mod now_playing;
 pub mod options;
+mod local;
 mod news;
 mod outputs;
 mod personal;
