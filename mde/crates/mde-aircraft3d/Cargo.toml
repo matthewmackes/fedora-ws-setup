@@ -1,0 +1,28 @@
+[package]
+name = "mde-aircraft3d"
+version.workspace = true
+edition.workspace = true
+license = "AGPL-3.0-or-later"
+description = "3D aircraft models for WNY Now and the Music Visual Stage: reads the Flightradar24 glTF 1.0 models (GPL-2.0, downloaded on first use, never bundled), works out hologram edges and orientation, and renders them with GTK GL"
+authors.workspace = true
+
+[lib]
+name = "aircraft3d"
+path = "src/lib.rs"
+
+[features]
+default = []
+# The GTK GL renderer and the spike example.
+gtk = ["dep:gtk4", "dep:glow", "dep:libloading"]
+
+[dependencies]
+serde_json = { workspace = true }
+glam = "0.25"
+gtk4 = { version = "0.9", features = ["v4_14"], optional = true }
+glow = { version = "0.13", optional = true }
+libloading = { version = "0.8", optional = true }
+
+[[example]]
+name = "spike"
+path = "examples/spike.rs"
+required-features = ["gtk"]

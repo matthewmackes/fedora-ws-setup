@@ -23,6 +23,7 @@ members = [
     "mde-video",
     "mde-leanback",
     "mde-stage",
+    "mde-aircraft3d",
     "mde-network-neighbourhood",
 ]
 default-members = [

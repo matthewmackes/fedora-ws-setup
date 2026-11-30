@@ -1,0 +1,11 @@
+//! 3D aircraft models (W1080-W1085): see the crate description. `gltf1` reads the models, `edges` finds the lines a hologram is
+//! drawn with, `pose` does the orientation maths; with the `gtk` feature `render` draws it in a GtkGLArea.
+
+pub mod edges;
+pub mod gltf1;
+pub mod pose;
+
+pub use gltf1::Model;
+
+#[cfg(feature = "gtk")]
+pub mod render;
