@@ -3839,7 +3839,7 @@ Spec: `mde-music/EPIC-LEANBACK-AUDIO.md` (decisions Q1–Q100, rules, risks). Op
 | ID | Phase | Item | Status |
 |---|---|---|---|
 | W1000 | M0 | This spec + worklist rows — *File exists; rows mirror the table* | done |
-| W1001 | M1 | Reconnect to the last good server when Lean Back opens with none (retry loop in `leanback/view.rs`, reuse `shell.rs` `reconnect_server`/`activate_server`/`places::startup_server`) — *Cold `--leanback` fills Home with no sign-in step; test for the retry* | todo |
+| W1001 | M1 | Reconnect to the last good server when Lean Back opens with none (retry loop in `leanback/view.rs`, reuse `shell.rs` `reconnect_server`/`activate_server`/`places::startup_server`) — *Cold `--leanback` fills Home with no sign-in step; test for the retry* | verify — 2026-11-29. ServerWait (view.rs, 1 test): Lean Back opened before a server connects says so once and loads the library on the tick as soon as a backend arrives (no key press). Seen on screen: a cold `--leanback` start fills Home with the Artists library |
 | W1002 | M1 | Settings panel in Lean Back: Server choice + Connect, output device later — *Panel opens from Blue/Guide/menu; Connect switches server; Harness test* | todo |
 | W1003 | M1 | Home = Now Playing first with shelves (Continue, For You, New, Radio, Podcasts) — *Home shows what is playing then shelves; D-pad reachability test* | todo |
 | W1004 | M1 | Liked Songs + Recently played lists (`taste`, `History::recent`) — *Both open as track lists and play* | todo |

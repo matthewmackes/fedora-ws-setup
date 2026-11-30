@@ -203,6 +203,29 @@ struct NowWidgets {
     fading: Vec<gtk::Widget>,
 }
 
+/// Lean Back opened with no server connected yet (W1001): load the library when one arrives, tell the user only once.
+#[derive(Default)]
+struct ServerWait {
+    waiting: Cell<bool>,
+}
+
+impl ServerWait {
+    /// No server yet. True the first time (say so), false while already waiting (stay quiet).
+    fn start(&self) -> bool {
+        !self.waiting.replace(true)
+    }
+
+    /// The tick asks each time; true exactly when we were waiting and a server is now there.
+    fn should_load(&self, have_server: bool) -> bool {
+        self.waiting.get() && have_server
+    }
+
+    /// The library load has started.
+    fn done(&self) {
+        self.waiting.set(false);
+    }
+}
+
 struct Inner {
     state: Rc<AppState>,
     core: RefCell<Core>,
@@ -230,6 +253,9 @@ struct Inner {
     /// One press, one action: a remote that is also a keyboard arrives through GTK and evdev (R4).
     dedupe: RefCell<Dedupe>,
     active: Cell<bool>,
+    /// Lean Back came up before a server was connected (the desktop's reconnect is still running): the tick loads the
+    /// library as soon as a backend arrives, instead of leaving Home empty until a key is pressed (W1001).
+    waiting_for_server: ServerWait,
     viz_timer: RefCell<Option<gtk::glib::SourceId>>,
     tick_timer: RefCell<Option<gtk::glib::SourceId>>,
     shown_osd: RefCell<Option<::leanback::osd::OsdModel>>,
@@ -329,6 +355,7 @@ impl LeanbackUi {
             long: RefCell::new(LongPress::new(500)),
             dedupe: RefCell::new(Dedupe::new(80)),
             active: Cell::new(false),
+            waiting_for_server: ServerWait::default(),
             viz_timer: RefCell::default(),
             tick_timer: RefCell::default(),
             shown_osd: RefCell::default(),
@@ -518,9 +545,13 @@ impl Inner {
 
     fn refresh_data(&self) {
         let Some(be) = self.backend() else {
-            let _ = self.tx.send(Msg::Toast("Connect to a music server in the desktop view first".into()));
+            // Say so once, and keep waiting: the reconnect started at launch may simply not be done yet.
+            if self.waiting_for_server.start() {
+                let _ = self.tx.send(Msg::Toast("Connecting to your music server… (or pick one in Settings)".into()));
+            }
             return;
         };
+        self.waiting_for_server.done();
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             let artists = be.artists().unwrap_or_default().into_iter().map(|a| Tile { id: a.id, title: a.name, subtitle: a.album_count.map(|n| format!("{n} albums")).unwrap_or_default(), art_url: a.cover_url, badge: None }).collect();
@@ -682,6 +713,10 @@ impl Inner {
         let now = now_ms();
         if let Some(a) = self.long.borrow_mut().tick(now) {
             self.press(a, leave);
+        }
+        // A server that connected after Lean Back opened: load the library now (W1001).
+        if self.waiting_for_server.should_load(self.backend().is_some()) {
+            self.refresh_data();
         }
         while let Ok(m) = self.rx.try_recv() {
             match m {
@@ -1287,5 +1322,23 @@ mod tests {
             stage_open: Cell::new(false),
             mini_player: Cell::new(false),
         }))
+    }
+}
+
+#[cfg(test)]
+mod server_wait_tests {
+    use super::ServerWait;
+
+    #[test]
+    fn it_says_so_once_loads_when_a_server_arrives_and_never_loads_unprompted() {
+        let w = ServerWait::default();
+        assert!(!w.should_load(true), "not waiting: a connected server needs no reload");
+        assert!(w.start(), "the first missing server is announced");
+        assert!(!w.start() && !w.start(), "and not again while waiting");
+        assert!(!w.should_load(false), "still no server: keep waiting");
+        assert!(w.should_load(true), "the server arrived: load now");
+        w.done();
+        assert!(!w.should_load(true), "loaded once, never again");
+        assert!(w.start(), "a later disconnect is announced afresh");
     }
 }
