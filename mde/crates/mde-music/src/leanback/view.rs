@@ -72,6 +72,8 @@ enum Msg {
     Shows(Vec<crate::podcasts::Show>),
     /// The latest weather for the Visual Stage.
     Weather(stage::Sky, Option<f64>),
+    /// The output rate PipeWire reports after a change was asked for: what was asked, and what it did.
+    Rate(u32, Result<super::rates::State, String>),
     /// Headlines and alerts for Happening Now.
     News(Vec<nv::cameras::chyron::Item>),
     /// The albums behind the YouTube Music tiles (the channels), so Channel Up/Down and OK can use them.
@@ -933,6 +935,13 @@ impl Inner {
             self.core.borrow_mut().set_volume_cap(next);
             let _ = self.state.history.set_setting("lb_volume_cap", &super::vol_cap::to_setting(next));
             self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(super::vol_cap::label(next)), now_ms());
+        } else if c == "cycle-rate" {
+            let current = super::rates::read().map(|s| s.forced).unwrap_or(0);
+            let want = super::rates::next(current);
+            let tx = self.tx.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(Msg::Rate(want, super::rates::set(want)));
+            });
         } else if c == "cycle-crossfeed" {
             let next = self.crossfeed.get().next();
             self.crossfeed.set(next);
@@ -1179,6 +1188,16 @@ impl Inner {
                     let tiles: Vec<Tile> = items.iter().enumerate().map(|(i, it)| super::news::tile(i, it)).collect();
                     *self.news_items.borrow_mut() = items;
                     self.core.borrow().home().borrow_mut().set_news(tiles);
+                }
+                Msg::Rate(want, result) => {
+                    let text = match result {
+                        Ok(got) => {
+                            let _ = self.state.history.set_setting("lb_output_rate", &want.to_string());
+                            super::rates::report(want, &got)
+                        }
+                        Err(e) => format!("Output rate: {e}"),
+                    };
+                    self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(text), now_ms());
                 }
                 Msg::Weather(sky, temp) => {
                     let mut st = self.stage.borrow_mut();

@@ -24,6 +24,7 @@ mod outputs;
 mod personal;
 mod quality;
 mod queue_edit;
+mod rates;
 mod suggest;
 pub mod text_panel;
 mod vol_cap;
