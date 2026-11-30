@@ -270,7 +270,7 @@ fn alert(id: &str, event: &str, severity: Severity, area: &str, zones: &[&str]) 
 }
 
 fn story(source: &str, text: &str, age_min: i64, now: i64) -> Item {
-    Item { kind: Kind::News, source: source.into(), text: text.into(), published: Some(now - age_min * 60), expires: None, url: Some("https://example.invalid/story".into()), note: None }
+    Item { kind: Kind::News, source: source.into(), text: text.into(), published: Some(now - age_min * 60), expires: None, url: Some("https://example.invalid/story".into()), note: None, summary: None }
 }
 
 /// The demo cameras (the same twelve every scenario, so a camera screen is comparable).

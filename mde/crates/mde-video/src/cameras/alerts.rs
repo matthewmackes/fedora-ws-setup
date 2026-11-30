@@ -324,7 +324,7 @@ mod tests {
         let round = Round {
             land: vec![],
             marine: vec![],
-            ipaws: vec![Item { kind: Kind::Alert(Severity::Extreme), source: "IPAWS".into(), text: "CHILD ABDUCTION EMERGENCY: Erie".into(), published: Some(1), expires: None, url: None, note: None }],
+            ipaws: vec![Item { kind: Kind::Alert(Severity::Extreme), source: "IPAWS".into(), text: "CHILD ABDUCTION EMERGENCY: Erie".into(), published: Some(1), expires: None, url: None, note: None, summary: None }],
         };
         let ev = t.observe(60.0, &round.banners());
         match &ev[0] {

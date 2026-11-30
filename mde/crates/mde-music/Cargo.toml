@@ -14,6 +14,8 @@ path = "src/main.rs"
 mde-media-core = { path = "../mde-media-core", features = ["gst", "mpris"] }
 mde-leanback = { path = "../mde-leanback", features = ["gtk"] }
 mde-stage = { path = "../mde-stage" }
+# Shared with Neighbourhood Video and WNY Now: the news feeds, alert pipeline and ticker items (one Happening Now, W1060).
+mde-video = { path = "../mde-video" }
 anyhow = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

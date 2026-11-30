@@ -36,10 +36,12 @@ pub enum Section {
     Podcasts,
     /// YouTube Music's charts and home albums as channels (W1007).
     YouTube,
+    /// Headlines and alerts (shared with Video and WNY Now); OK opens a reading card (W1060).
+    News,
 }
 
 impl Section {
-    pub const ALL: [Section; 9] = [Section::Artists, Section::Albums, Section::Playlists, Section::Genres, Section::Liked, Section::Recent, Section::Radio, Section::Podcasts, Section::YouTube];
+    pub const ALL: [Section; 10] = [Section::Artists, Section::Albums, Section::Playlists, Section::Genres, Section::Liked, Section::Recent, Section::Radio, Section::Podcasts, Section::YouTube, Section::News];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -52,6 +54,7 @@ impl Section {
             Section::Radio => "Radio",
             Section::Podcasts => "Podcasts",
             Section::YouTube => "YouTube Music",
+            Section::News => "Happening Now",
         }
     }
 
@@ -67,6 +70,7 @@ impl Section {
             Section::Radio => "radio",
             Section::Podcasts => "podcast",
             Section::YouTube => "yt",
+            Section::News => "news",
         }
     }
 
@@ -86,6 +90,7 @@ pub struct HomeData {
     pub radio: Vec<Tile>,
     pub podcasts: Vec<Tile>,
     pub youtube: Vec<Tile>,
+    pub news: Vec<Tile>,
 }
 
 impl HomeData {
@@ -100,6 +105,7 @@ impl HomeData {
             Section::Radio => &self.radio,
             Section::Podcasts => &self.podcasts,
             Section::YouTube => &self.youtube,
+            Section::News => &self.news,
         }
     }
 }
@@ -133,6 +139,17 @@ impl MusicHome {
         self.remembered = [0; Section::ALL.len()];
         let f = self.graph.focused().filter(|f| *f >= MENU_BASE);
         self.rebuild(f.or(Some(MENU_BASE + self.section.index() as u32)));
+    }
+
+    /// New headlines arrived (Happening Now): replace that section's tiles without touching the rest.
+    pub fn set_news(&mut self, tiles: Vec<Tile>) {
+        self.data.news = tiles;
+        let f = self.graph.focused();
+        self.rebuild(f);
+    }
+
+    pub fn news_tiles(&self) -> Vec<Tile> {
+        self.data.news.clone()
     }
 
     pub fn set_cols(&mut self, cols: usize) {
@@ -318,7 +335,7 @@ mod tests {
     }
 
     fn data() -> HomeData {
-        HomeData { artists: tiles("ar", 12), albums: tiles("al", 7), playlists: tiles("pl", 3), genres: vec![], liked: vec![], recent: vec![], radio: vec![], podcasts: vec![], youtube: vec![] }
+        HomeData { artists: tiles("ar", 12), albums: tiles("al", 7), playlists: tiles("pl", 3), genres: vec![], liked: vec![], recent: vec![], radio: vec![], podcasts: vec![], youtube: vec![], news: vec![] }
     }
 
     fn home() -> (Harness, Rc<RefCell<MusicHome>>) {
@@ -374,8 +391,8 @@ mod tests {
         for _ in 0..Section::ALL.len() + 2 {
             hn.run("Down");
         }
-        assert_eq!(hn.focused(), Some(MENU_BASE + Section::ALL.len() as u32 - 1), "YouTube Music is the last menu item and Down at the end stays put");
-        assert_eq!(Section::ALL[Section::ALL.len() - 1], Section::YouTube);
+        assert_eq!(hn.focused(), Some(MENU_BASE + Section::ALL.len() as u32 - 1), "Happening Now is the last menu item and Down at the end stays put");
+        assert_eq!(Section::ALL[Section::ALL.len() - 1], Section::News);
         assert!(h.borrow().in_menu());
     })();
     })();

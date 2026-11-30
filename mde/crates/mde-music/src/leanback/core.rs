@@ -6,6 +6,7 @@ use super::list::ListScreen;
 use super::now_playing::{NowPlaying, Snapshot};
 use super::eq_panel::EqPanel;
 use super::options::{OptionItem, OptionsScreen, CLOSE};
+use super::text_panel::TextPanel;
 use super::Shared;
 use ::leanback::idle::{Idle, IdleState};
 use ::leanback::keyboard::{KeyboardScreen, SuggestFn};
@@ -26,6 +27,8 @@ pub enum Entry {
     Keyboard(Rc<RefCell<KeyboardScreen>>),
     /// The EQ panel (W1030).
     Eq(Rc<RefCell<EqPanel>>),
+    /// A reading card (a headline and its summary, a bio).
+    Text(Rc<RefCell<TextPanel>>),
 }
 
 impl Entry {
@@ -37,6 +40,7 @@ impl Entry {
             Entry::Options(s) => Box::new(Shared(s.clone())),
             Entry::Keyboard(s) => Box::new(Shared(s.clone())),
             Entry::Eq(s) => Box::new(Shared(s.clone())),
+            Entry::Text(s) => Box::new(Shared(s.clone())),
         }
     }
 
@@ -45,7 +49,7 @@ impl Entry {
             Entry::Home(s) => s.borrow().options(),
             Entry::List(s) => s.borrow().options(),
             Entry::Now(s) => s.borrow().options(),
-            Entry::Options(_) | Entry::Keyboard(_) | Entry::Eq(_) => vec![],
+            Entry::Options(_) | Entry::Keyboard(_) | Entry::Eq(_) | Entry::Text(_) => vec![],
         }
     }
 
@@ -54,7 +58,7 @@ impl Entry {
             Entry::Home(s) => s.borrow().backdrop(),
             Entry::List(s) => s.borrow().backdrop(),
             Entry::Now(s) => s.borrow().backdrop(),
-            Entry::Options(_) | Entry::Keyboard(_) | Entry::Eq(_) => None,
+            Entry::Options(_) | Entry::Keyboard(_) | Entry::Eq(_) | Entry::Text(_) => None,
         }
     }
 }
@@ -167,6 +171,11 @@ impl Core {
     /// A panel of ready-made options (the server menu): chosen with OK, which closes the panel and runs the entry.
     pub fn push_options(&mut self, items: Vec<OptionItem>) {
         self.push(Entry::Options(Rc::new(RefCell::new(OptionsScreen::new(items)))));
+    }
+
+    /// A reading card on top.
+    pub fn push_text(&mut self, p: TextPanel) {
+        self.push(Entry::Text(Rc::new(RefCell::new(p))));
     }
 
     /// The EQ panel on top.

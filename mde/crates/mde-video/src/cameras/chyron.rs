@@ -31,12 +31,14 @@ pub struct Item {
     pub url: Option<String>,
     /// A short note shown after the text: how old a headline is ("12m"), or when an alert ends ("until 4:00 pm"). Set by [`order`].
     pub note: Option<String>,
+    /// A short description from the feed (a headline's summary), for the reading card; plain text.
+    pub summary: Option<String>,
 }
 
 /// The note a source gets in the scroll while its feed is down (Q11 B): "WIVB: unavailable, retrying".
 /// It has no date, so it never ages out and sits after the real headlines.
 pub fn down_item(source: &str) -> Item {
-    Item { kind: Kind::News, source: source.into(), text: "unavailable, retrying".into(), published: None, expires: None, url: None, note: None }
+    Item { kind: Kind::News, source: source.into(), text: "unavailable, retrying".into(), published: None, expires: None, url: None, note: None, summary: None }
 }
 
 impl Item {
@@ -72,6 +74,19 @@ fn strip_tags(s: &str) -> String {
 
 /// Parse an RSS 2.0 feed into news items for `source`. Items without a title are skipped; the
 /// publication time is read when it is in RFC 2822 form.
+/// A feed description cut to a sentence or two for a card (about 320 characters, at a sentence end when there is one).
+pub fn clip_summary(text: &str) -> String {
+    let t = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    if t.chars().count() <= 320 {
+        return t;
+    }
+    let cut: String = t.chars().take(320).collect();
+    match cut.rfind(|c| c == '.' || c == '!' || c == '?') {
+        Some(i) if i > 120 => cut[..=i].to_string(),
+        _ => format!("{}…", cut.trim_end()),
+    }
+}
+
 pub fn parse_rss(xml: &str, source: &str) -> Vec<Item> {
     let Ok(doc) = roxmltree::Document::parse(xml) else { return vec![] };
     doc.descendants()
@@ -83,7 +98,7 @@ pub fn parse_rss(xml: &str, source: &str) -> Vec<Item> {
                 return None;
             }
             let published = child("pubDate").and_then(|d| chrono::DateTime::parse_from_rfc2822(&d).ok()).map(|d| d.timestamp());
-            Some(Item { kind: Kind::News, source: source.to_string(), text: title, published, expires: None, url: child("link"), note: None })
+            Some(Item { kind: Kind::News, source: source.to_string(), text: title, published, expires: None, url: child("link"), note: None, summary: child("description").map(|d| clip_summary(&strip_tags(&d))).filter(|d| !d.is_empty()) })
         })
         .collect()
 }
@@ -110,6 +125,7 @@ pub fn alert_items(alerts: &[Alert], now: i64) -> Vec<Item> {
             expires: a.ends.as_deref().and_then(|e| chrono::DateTime::parse_from_rfc3339(e).ok()).map(|d| d.timestamp()),
             url: None,
             note: None,
+            summary: None,
         })
         .collect()
 }
@@ -155,7 +171,7 @@ pub fn parse_ipaws(json: &str) -> Vec<Item> {
             let area = info.get("area").and_then(|a| a.as_array()).and_then(|a| a.first()).and_then(|a| a.get("areaDesc")).and_then(|d| d.as_str()).unwrap_or("");
             let sent = r.get("sent").and_then(|s| s.as_str()).and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok()).map(|d| d.timestamp());
             let expires = info.get("expires").and_then(|s| s.as_str()).and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok()).map(|d| d.timestamp());
-            Some(Item { kind: Kind::Alert(sev), source: "IPAWS".into(), text: if area.is_empty() { event.to_uppercase() } else { format!("{}: {}", event.to_uppercase(), area) }, published: sent, expires, url: None, note: None })
+            Some(Item { kind: Kind::Alert(sev), source: "IPAWS".into(), text: if area.is_empty() { event.to_uppercase() } else { format!("{}: {}", event.to_uppercase(), area) }, published: sent, expires, url: None, note: None, summary: None })
         })
         .collect()
 }
@@ -183,7 +199,7 @@ pub fn parse_marine(json: &str) -> Vec<Item> {
                     let expires = p["ends"].as_str().or_else(|| p["expires"].as_str()).and_then(|t| chrono::DateTime::parse_from_rfc3339(t).ok()).map(|d| d.timestamp());
                     // Drop the "beyond 5NM off shoreline to US-Canadian border" tail: it is detail, not place.
                     let place = near.iter().map(|s| s.split(" beyond ").next().unwrap_or(s).trim()).collect::<Vec<_>>().join("; ");
-                    Some(Item { kind: Kind::Alert(severity_of(p["severity"].as_str().unwrap_or(""))), source: "NWS Marine".into(), text: format!("{event}: {place}"), published: None, expires, url: None, note: None })
+                    Some(Item { kind: Kind::Alert(severity_of(p["severity"].as_str().unwrap_or(""))), source: "NWS Marine".into(), text: format!("{event}: {place}"), published: None, expires, url: None, note: None, summary: None })
                 })
                 .collect()
         })
@@ -421,11 +437,11 @@ mod tests {
       <item><link>https://www.wivb.com/notitle</link></item></channel></rss>"#;
 
     fn n(source: &str, text: &str, published: i64) -> Item {
-        Item { kind: Kind::News, source: source.into(), text: text.into(), published: Some(published), expires: None, url: None, note: None }
+        Item { kind: Kind::News, source: source.into(), text: text.into(), published: Some(published), expires: None, url: None, note: None, summary: None }
     }
 
     fn a(sev: Severity, text: &str, expires: Option<i64>) -> Item {
-        Item { kind: Kind::Alert(sev), source: "NWS".into(), text: text.into(), published: Some(0), expires, url: None, note: None }
+        Item { kind: Kind::Alert(sev), source: "NWS".into(), text: text.into(), published: Some(0), expires, url: None, note: None, summary: None }
     }
 
     #[test]
@@ -704,5 +720,19 @@ mod tests {
             println!("  {}", i.line());
         }
         assert!(ordered.len() >= 6, "at least a few feeds answer");
+    }
+
+    #[test]
+    fn a_feed_entrys_description_becomes_a_clean_short_summary_and_a_missing_one_is_none() {
+        let xml = "<rss><channel><item><title>Big storm</title><link>https://x/1</link><description><![CDATA[<p>Snow is <b>coming</b> tonight.   Expect delays.</p>]]></description></item><item><title>No text</title></item></channel></rss>";
+        let items = parse_rss(xml, "WIVB");
+        assert_eq!(items[0].summary.as_deref(), Some("Snow is coming tonight. Expect delays."));
+        assert_eq!(items[1].summary, None);
+        // A long description is cut at a sentence end near the limit.
+        let long = format!("{} End of sentence. {}", "word ".repeat(60), "more ".repeat(40));
+        let c = clip_summary(&long);
+        assert!(c.chars().count() <= 321, "{}", c.chars().count());
+        assert!(c.ends_with('.') || c.ends_with('…'), "{c}");
+        assert_eq!(clip_summary("  short   text "), "short text");
     }
 }

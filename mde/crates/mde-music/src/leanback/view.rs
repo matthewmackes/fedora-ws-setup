@@ -72,6 +72,8 @@ enum Msg {
     Shows(Vec<crate::podcasts::Show>),
     /// The latest weather for the Visual Stage.
     Weather(stage::Sky, Option<f64>),
+    /// Headlines and alerts for Happening Now.
+    News(Vec<nv::cameras::chyron::Item>),
     /// The albums behind the YouTube Music tiles (the channels), so Channel Up/Down and OK can use them.
     YtAlbums(Vec<crate::model::Album>),
     /// A channel's tracks, ready to play from the start (Channel Up/Down).
@@ -303,6 +305,8 @@ struct Inner {
     personal_tracks: RefCell<HashMap<&'static str, Vec<Track>>>,
     shows: RefCell<Vec<crate::podcasts::Show>>,
     stage: Rc<RefCell<StageState>>,
+    /// The headlines and alerts behind the Happening Now tiles (`news:<index>`).
+    news_items: RefCell<Vec<nv::cameras::chyron::Item>>,
     /// YouTube Music channels (albums) and the one playing, if the queue came from one (W1007).
     yt_albums: RefCell<Vec<crate::model::Album>>,
     channel: Cell<Option<usize>>,
@@ -421,6 +425,7 @@ impl LeanbackUi {
             personal_tracks: RefCell::default(),
             shows: RefCell::default(),
             stage: Rc::new(RefCell::new(StageState::new())),
+            news_items: RefCell::default(),
             yt_albums: RefCell::default(),
             channel: Cell::new(None),
             show_path: Cell::new(false),
@@ -443,6 +448,23 @@ impl LeanbackUi {
             let prims = stage::render(frame_and_scene.1, &frame_and_scene.0);
             draw_prims(cr, w as f64, h as f64, &prims);
         });
+        // Happening Now: headlines and alerts now, then every ten minutes, on their own thread (shared code with Video / WNY Now).
+        {
+            let tx = inner.tx.clone();
+            std::thread::spawn(move || {
+                let mut backoff = nv::cameras::chyron_feed::Backoff::default();
+                loop {
+                    let now = chrono::Utc::now().timestamp();
+                    let mut all = nv::cameras::chyron_feed::fetch_round(now).items(now);
+                    all.extend(nv::cameras::chyron_feed::fetch_news(&mut backoff, now as u64).items);
+                    let items = nv::cameras::chyron::order(all, now);
+                    if !items.is_empty() && tx.send(Msg::News(items)).is_err() {
+                        return;
+                    }
+                    std::thread::sleep(std::time::Duration::from_secs(600));
+                }
+            });
+        }
         // The weather for the Visual Stage: now, then every ten minutes, on its own thread.
         {
             let tx = inner.tx.clone();
@@ -695,11 +717,18 @@ impl Inner {
             let yt_albums = super::channels::dedupe(yt_albums);
             let yt_tiles = yt_albums.iter().map(super::channels::tile).collect();
             let _ = tx.send(Msg::YtAlbums(yt_albums));
-            let _ = tx.send(Msg::Home(HomeData { artists, albums, playlists, genres, liked: liked_tiles, recent: recent_tiles, radio: radio_tiles, podcasts: podcast_tiles, youtube: yt_tiles }));
+            let _ = tx.send(Msg::Home(HomeData { artists, albums, playlists, genres, liked: liked_tiles, recent: recent_tiles, radio: radio_tiles, podcasts: podcast_tiles, youtube: yt_tiles, news: Vec::new() }));
         });
     }
 
     fn open_route(&self, key: &str) {
+        // A headline or an alert on Happening Now: the reading card (headline, where it is from, the summary).
+        if let Some(i) = key.strip_prefix("news:").map(|k| k.strip_prefix("news:").unwrap_or(k)).and_then(|n| n.parse::<usize>().ok()) {
+            if let Some(it) = self.news_items.borrow().get(i) {
+                self.core.borrow_mut().push_text(super::news::card(it, chrono::Utc::now().timestamp()));
+            }
+            return;
+        }
         // A YouTube Music channel (an album from the charts or home): its tracks, from the YouTube Music source.
         if let Some(id) = key.strip_prefix("yt:") {
             let Some(yt) = self.state.ytm.read().clone() else { return };
@@ -1079,7 +1108,10 @@ impl Inner {
         }
         while let Ok(m) = self.rx.try_recv() {
             match m {
-                Msg::Home(d) => {
+                Msg::Home(mut d) => {
+                    if d.news.is_empty() {
+                        d.news = self.core.borrow().home().borrow().news_tiles();
+                    }
                     // Names you can search for, for type-ahead: everything on Home except your own track lists.
                     let mut pool: Vec<String> = Vec::new();
                     for s in [Section::Artists, Section::Albums, Section::Playlists, Section::Genres, Section::Radio, Section::Podcasts] {
@@ -1089,6 +1121,11 @@ impl Inner {
                     self.core.borrow_mut().set_home_data(d);
                 }
                 Msg::Shows(list) => *self.shows.borrow_mut() = list,
+                Msg::News(items) => {
+                    let tiles: Vec<Tile> = items.iter().enumerate().map(|(i, it)| super::news::tile(i, it)).collect();
+                    *self.news_items.borrow_mut() = items;
+                    self.core.borrow().home().borrow_mut().set_news(tiles);
+                }
                 Msg::Weather(sky, temp) => {
                     let mut st = self.stage.borrow_mut();
                     st.sky = sky;
@@ -1316,6 +1353,10 @@ impl Inner {
                 self.pages.set_visible_child_name("options");
                 self.render_eq(&e.borrow());
             }
+            Entry::Text(t) => {
+                self.pages.set_visible_child_name("options");
+                self.render_text(&t.borrow());
+            }
             Entry::Keyboard(k) => {
                 self.pages.set_visible_child_name("keyboard");
                 self.keyboard.render(&k.borrow());
@@ -1454,6 +1495,29 @@ impl Inner {
             }
             row.update_property(&[gtk::accessible::Property::Label(&format!("{}. {}, {}", i + 1, t.title, t.subtitle))]);
             self.list_page.append(&row);
+        }
+    }
+
+    fn render_text(&self, t: &super::text_panel::TextPanel) {
+        Self::clear(&self.options_page);
+        let title = label(t.title(), "lb-title");
+        title.set_wrap(true);
+        title.set_ellipsize(gtk::pango::EllipsizeMode::None);
+        title.set_max_width_chars(48);
+        self.options_page.append(&title);
+        if !t.byline().is_empty() {
+            self.options_page.append(&label(t.byline(), "lb-dim"));
+        }
+        if t.is_empty() {
+            self.options_page.append(&label("No more detail was provided for this item.", "lb-dim"));
+        }
+        for para in t.visible() {
+            let l = label(para, "lb-heading");
+            l.set_wrap(true);
+            l.set_ellipsize(gtk::pango::EllipsizeMode::None);
+            l.set_max_width_chars(60);
+            l.set_xalign(0.0);
+            self.options_page.append(&l);
         }
     }
 
