@@ -6,6 +6,7 @@ pub mod catalog;
 pub mod edges;
 pub mod gltf1;
 pub mod pose;
+pub mod specs;
 pub mod tint;
 
 pub use gltf1::Model;
@@ -13,3 +14,6 @@ pub use glam;
 
 #[cfg(feature = "gtk")]
 pub mod render;
+
+#[cfg(all(feature = "gtk", feature = "net"))]
+pub mod panel;

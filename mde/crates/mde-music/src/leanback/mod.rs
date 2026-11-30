@@ -23,6 +23,7 @@ pub mod options;
 mod local;
 mod news;
 mod outputs;
+mod overhead;
 mod personal;
 pub(crate) mod quality;
 mod queue_edit;

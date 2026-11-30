@@ -199,7 +199,7 @@ impl WnyTab {
                     nv::cameras::tour::Stop::Aircraft(hex) => {
                         let ac = t.world.borrow().aircraft.iter().find(|a| &a.hex == hex).cloned();
                         match ac {
-                            Some(ac) => t.panel.show(&ac),
+                            Some(ac) => t.panel.show(&super::model3d::focus_of(&ac)),
                             None => t.panel.hide(),
                         }
                     }

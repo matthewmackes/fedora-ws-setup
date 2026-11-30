@@ -8,7 +8,7 @@ use crate::weather::Sky;
 /// The scenes that suit this music and sky, best first.
 pub fn candidates(mood: Mood, tempo: Tempo, sky: Sky) -> Vec<SceneId> {
     let mut v = match (mood, tempo) {
-        (Mood::Calm, Tempo::Slow) => vec![SceneId::Wash, SceneId::Art, SceneId::Aurora, SceneId::Tree, SceneId::Rings],
+        (Mood::Calm, Tempo::Slow) => vec![SceneId::Wash, SceneId::Art, SceneId::Aircraft, SceneId::Aurora, SceneId::Tree, SceneId::Rings],
         (Mood::Calm, _) => vec![SceneId::Rings, SceneId::Waves, SceneId::Spiral, SceneId::Wash],
         (Mood::Warm, Tempo::Fast) => vec![SceneId::Mirror, SceneId::Radial, SceneId::Lissajous, SceneId::Bars],
         (Mood::Warm, _) => vec![SceneId::Mirror, SceneId::Art, SceneId::Vu, SceneId::Scope, SceneId::Rings],
@@ -63,7 +63,7 @@ mod tests {
         for mood in [Mood::Calm, Mood::Upbeat, Mood::Warm] {
             for tempo in [Tempo::Slow, Tempo::Medium, Tempo::Fast] {
                 for sky in [Sky::Clear, Sky::Rain] {
-                    for s in 0..4u64 {
+                    for s in 0..12u64 {
                         seen.insert(pick(mood, tempo, sky, s));
                     }
                 }

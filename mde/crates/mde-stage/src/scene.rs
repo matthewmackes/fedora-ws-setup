@@ -69,10 +69,12 @@ pub enum SceneId {
     Lissajous,
     Dots,
     Art,
+    /// The nearest aircraft overhead as a hologram, drawn by the app over this backdrop (weather and range rings).
+    Aircraft,
 }
 
 impl SceneId {
-    pub const ALL: [SceneId; 17] = [SceneId::Bars, SceneId::Mirror, SceneId::Rings, SceneId::Particles, SceneId::Wash, SceneId::Radial, SceneId::Starfield, SceneId::Tunnel, SceneId::Waves, SceneId::Vu, SceneId::Aurora, SceneId::Scope, SceneId::Tree, SceneId::Spiral, SceneId::Lissajous, SceneId::Dots, SceneId::Art];
+    pub const ALL: [SceneId; 18] = [SceneId::Bars, SceneId::Mirror, SceneId::Rings, SceneId::Particles, SceneId::Wash, SceneId::Radial, SceneId::Starfield, SceneId::Tunnel, SceneId::Waves, SceneId::Vu, SceneId::Aurora, SceneId::Scope, SceneId::Tree, SceneId::Spiral, SceneId::Lissajous, SceneId::Dots, SceneId::Art, SceneId::Aircraft];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -93,6 +95,7 @@ impl SceneId {
             SceneId::Lissajous => "Lissajous",
             SceneId::Dots => "Dot grid",
             SceneId::Art => "Album wash",
+            SceneId::Aircraft => "Aircraft overhead",
         }
     }
 
@@ -411,6 +414,18 @@ fn art(f: &Frame) -> Vec<Prim> {
     out
 }
 
+/// The backdrop for the aircraft scene: the weather, and a few faint range rings that breathe slowly, so the hologram the app
+/// draws over it sits in a radar-like space.
+fn aircraft(f: &Frame) -> Vec<Prim> {
+    let p = f.palette();
+    let mut out = vec![background(f)];
+    for k in 1..=3 {
+        let r = 0.12 * k as f32 + 0.01 * ((f.t * 0.4 + k as f64).sin() as f32);
+        out.push(Prim::Ring { x: 0.5, y: 0.5, r, w: 0.002, c: rgba(p.accent, 0.12 + 0.03 * f.beat) });
+    }
+    out
+}
+
 pub fn render(scene: SceneId, f: &Frame) -> Vec<Prim> {
     match scene {
         SceneId::Bars => bars(f),
@@ -430,6 +445,7 @@ pub fn render(scene: SceneId, f: &Frame) -> Vec<Prim> {
         SceneId::Lissajous => lissajous(f),
         SceneId::Dots => dots(f),
         SceneId::Art => art(f),
+        SceneId::Aircraft => aircraft(f),
     }
 }
 

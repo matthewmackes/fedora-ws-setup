@@ -16,6 +16,8 @@ mde-leanback = { path = "../mde-leanback", features = ["gtk"] }
 mde-stage = { path = "../mde-stage" }
 # Shared with Neighbourhood Video and WNY Now: the news feeds, alert pipeline and ticker items (one Happening Now, W1060).
 mde-video = { path = "../mde-video" }
+# The aircraft hologram panel (shared with WNY Now) for the Visual Stage's "Aircraft overhead" scene.
+mde-aircraft3d = { path = "../mde-aircraft3d", features = ["gtk", "net"] }
 anyhow = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

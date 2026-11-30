@@ -227,6 +227,8 @@ struct NowWidgets {
     progress: gtk::ProgressBar,
     time: gtk::Label,
     viz: gtk::DrawingArea,
+    /// The aircraft hologram laid over the stage when the Aircraft overhead scene is showing.
+    aircraft: Rc<aircraft3d::panel::ModelPanel>,
     /// Everything that fades after 5 s of quiet (R10 / Q33).
     fading: Vec<gtk::Widget>,
 }
@@ -249,11 +251,17 @@ struct StageState {
     manual_plugin: Option<usize>,
     /// The cover as a tiny picture; drawn scaled up with smoothing it is a blur (Album wash).
     cover: Option<gtk::gdk_pixbuf::Pixbuf>,
+    /// The live aircraft near Buffalo (filled by a worker while the visualiser runs), and the one the scene shows.
+    aircraft: std::sync::Arc<parking_lot::Mutex<Vec<nv::cameras::aircraft::Aircraft>>>,
+    aircraft_on: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    nearest: Option<aircraft3d::panel::Focus>,
+    /// The scene actually being drawn right now (after fallbacks).
+    current_scene: Option<stage::SceneId>,
 }
 
 impl StageState {
     fn new() -> Self {
-        Self { beat: stage::BeatTracker::new(), started: std::time::Instant::now(), track: String::new(), picked: None, manual: None, sky: stage::Sky::Cloudy, temp_f: None, art: None, plugins: Vec::new(), manual_plugin: None, cover: None }
+        Self { beat: stage::BeatTracker::new(), started: std::time::Instant::now(), track: String::new(), picked: None, manual: None, sky: stage::Sky::Cloudy, temp_f: None, art: None, plugins: Vec::new(), manual_plugin: None, cover: None, aircraft: Default::default(), aircraft_on: Default::default(), nearest: None, current_scene: None }
     }
 }
 
@@ -540,6 +548,22 @@ impl LeanbackUi {
                 std::thread::sleep(std::time::Duration::from_secs(600));
             });
         }
+        // Aircraft near Buffalo for the Visual Stage's aircraft scene (the same feed WNY Now uses): fetched every 30 s, and only while
+        // the visualiser is running, so it costs nothing otherwise.
+        {
+            let (list, on) = {
+                let st = inner.stage.borrow();
+                (st.aircraft.clone(), st.aircraft_on.clone())
+            };
+            std::thread::spawn(move || loop {
+                if on.load(std::sync::atomic::Ordering::Relaxed) {
+                    if let Some(l) = nv::cameras::aircraft::fetch() {
+                        *list.lock() = l;
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_secs(30));
+            });
+        }
         // Learn the default output once at start, so the EQ you chose for it comes back (W1030).
         {
             let tx = inner.tx.clone();
@@ -647,7 +671,16 @@ impl LeanbackUi {
         right.append(&formats);
         right.append(&path);
         right.append(&lyrics);
-        right.append(&viz);
+        // The stage picture with the aircraft hologram panel floating over it (hidden unless that scene is showing).
+        let aircraft = aircraft3d::panel::ModelPanel::new_compact();
+        aircraft.widget.set_halign(gtk::Align::Center);
+        aircraft.widget.set_valign(gtk::Align::Center);
+        aircraft.widget.set_margin_end(0);
+        aircraft.widget.set_margin_bottom(0);
+        let stage_box = gtk::Overlay::new();
+        stage_box.set_child(Some(&viz));
+        stage_box.add_overlay(&aircraft.widget);
+        right.append(&stage_box);
         right.append(&progress);
         right.append(&time);
         right.append(&next);
@@ -655,7 +688,7 @@ impl LeanbackUi {
         root.append(&art);
         root.append(&right);
         let fading = vec![next.clone().upcast(), queue.clone().upcast(), progress.clone().upcast(), time.clone().upcast(), state.clone().upcast()];
-        NowWidgets { root, art, title, artist, state, formats, path, lyrics, queue, next, progress, time, viz, fading }
+        NowWidgets { root, art, title, artist, state, formats, path, lyrics, queue, next, progress, time, viz, aircraft, fading }
     }
 
     pub fn widget(&self) -> &gtk::Overlay {
@@ -1324,6 +1357,19 @@ impl Inner {
         if let Some(a) = self.long.borrow_mut().tick(now) {
             self.press(a, leave);
         }
+        // The aircraft scene: pick the aircraft overhead and show or hide its hologram (only while that scene is the one drawn).
+        {
+            let nearest = super::overhead::nearest_focus(&self.stage.borrow().aircraft.lock());
+            let (show, focus) = {
+                let mut st = self.stage.borrow_mut();
+                st.nearest = nearest;
+                (st.current_scene == Some(stage::SceneId::Aircraft) && self.now.viz.is_visible() && self.now.root.is_visible(), st.nearest.clone())
+            };
+            match (show, focus) {
+                (true, Some(f)) => self.now.aircraft.show(&f),
+                _ => self.now.aircraft.hide(),
+            }
+        }
         // A server that connected after Lean Back opened: load the library now (W1001).
         if self.waiting_for_server.should_load(self.backend().is_some()) {
             self.refresh_data();
@@ -1523,6 +1569,15 @@ impl Inner {
         if scene == stage::SceneId::Art && st.cover.is_none() {
             scene = stage::SceneId::Wash;
         }
+        // Now and then (one track in five) the automatic choice is the aircraft overhead, when there is one to show; with none, the
+        // aircraft scene gives way to the weather wash.
+        if st.manual.is_none() && st.nearest.is_some() && stage::chooser::seed_of(&id) % 5 == 0 && st.picked.is_some() {
+            scene = stage::SceneId::Aircraft;
+        }
+        if scene == stage::SceneId::Aircraft && st.nearest.is_none() {
+            scene = stage::SceneId::Wash;
+        }
+        st.current_scene = Some(scene);
         let night = chrono::Timelike::hour(&chrono::Local::now()) < 6 || chrono::Timelike::hour(&chrono::Local::now()) >= 20;
         (stage::Frame { bands, t, beat: if self.flash_cap.get() { st.beat.pulse().min(0.5) } else { st.beat.pulse() }, mood, tempo, sky: st.sky, night, temp_f: st.temp_f, art: st.art }, scene)
     }
@@ -1676,6 +1731,8 @@ impl Inner {
         }
         let playing_now = route == Route::NowPlaying && core.now().borrow().snapshot().playing;
         drop(core);
+        // The aircraft feed runs whenever Now Playing is on screen (the stage picture shows even when paused).
+        self.stage.borrow().aircraft_on.store(route == Route::NowPlaying && idle != IdleState::Screensaver, std::sync::atomic::Ordering::Relaxed);
         self.set_visualiser(route == Route::NowPlaying && playing_now && idle != IdleState::Screensaver);
         let core = self.core.borrow();
         let faded = idle == IdleState::Faded;
