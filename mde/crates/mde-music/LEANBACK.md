@@ -64,7 +64,7 @@ output rate is **not** re-applied at start (PipeWire forgets it when it restarts
 ## What is not built yet
 
 See `EPIC-LEANBACK-AUDIO.md` and `../WORKLIST.md` (W1000–W1074) for every item and its honest status: gapless/crossfade,
-DSD/DoP, offline albums, classical views (the track model has no composer), the AP feed (licence unverified), cover-picture and
+DSD/DoP, offline albums, the AP feed (licence unverified), cover-picture and
 data scenes, the scene plug-in folder, high-contrast and large-type options.
 
 ## Your own scenes

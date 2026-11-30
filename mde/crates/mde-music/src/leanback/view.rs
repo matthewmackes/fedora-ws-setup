@@ -573,6 +573,7 @@ impl LeanbackUi {
             }
         }
         inner.ticker.set(inner.state.history.get_setting("lb_ticker").as_deref() == Some("on"));
+        inner.state.player.set_fade_secs(inner.state.history.get_setting("lb_fade").and_then(|v| v.parse().ok()).filter(|n| [3, 6, 10].contains(n)).unwrap_or(0));
         // Gapless playback is on unless you switched it off (W1024).
         inner.state.player.set_gapless(inner.state.history.get_setting("lb_gapless").as_deref() != Some("off"));
         // The remembered look (large text / high contrast).
@@ -1072,6 +1073,12 @@ impl Inner {
             let _ = self.state.history.set_setting("lb_ticker", if on { "on" } else { "off" });
             self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(if on { "Headline ticker on" } else { "Headline ticker off" }.into()), now_ms());
             self.now.viz.queue_draw();
+        } else if c == "cycle-fade" {
+            let next = match self.state.player.fade_secs() { 0 => 3, 3 => 6, 6 => 10, _ => 0 };
+            self.state.player.set_fade_secs(next);
+            let _ = self.state.history.set_setting("lb_fade", &next.to_string());
+            let text = if next == 0 { "Fade between albums: off".to_string() } else { format!("Fade between albums: {next} s dip when the next track is from another album (never within an album)") };
+            self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(text), now_ms());
         } else if c == "toggle-gapless" {
             let on = !self.state.player.gapless();
             self.state.player.set_gapless(on);

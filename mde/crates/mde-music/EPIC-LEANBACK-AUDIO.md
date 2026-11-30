@@ -27,7 +27,7 @@ flag; **install and push happen once, at the end (M5)**. Build order is **breadt
 | Services | Jellyfin + Subsonic/Navidrome, Radio, Podcasts, YouTube Music (Q45); Home = **Now Playing first** (Q46); taste-based For You + Instant Mix (Q47); full queue screen (Q48) |
 | Radio / YTM | **Channel Up/Down changes station** (Q45); YTM channels = favourite mixes and charts (Q49); full-screen visual-first tuner (Q50); digits tune a channel number (Q51); ICY now-playing, logos, codec/bitrate (Q52) |
 | Podcasts, lyrics | Resume, skip -15/+30, speed + sleep timer, chapters (Q53); synced large-type lyrics on the Stage (Q54); credits/personnel/label/catalogue (Q55) |
-| Browsing | A-Z jump rail + accelerating scroll (Q41); composer/work/performer for classical (Q42); on-screen keyboard + type-ahead (Q43); immersive art-first album page (Q44); artist page: bio, top tracks, discography, similar, radio (Q56) |
+| Browsing | A-Z jump rail + accelerating scroll (Q41); ~~composer/work/performer for classical (Q42)~~ (removed by the owner, 2026-11-30); on-screen keyboard + type-ahead (Q43); immersive art-first album page (Q44); artist page: bio, top tracks, discography, similar, radio (Q56) |
 | Visual Stage | Auto scene choice with manual override (Q25); mood from tags first then in-app audio analysis (Q26); beat-synchronous (Q70); moods Calm/Ambient/Classical, Upbeat/Dance/Pop, Jazz/Acoustic/Vocal (Q71); **20+ scenes, plug-in folder of GLSL + JSON** (Q31, Q72); families: classic, generative, art-led, data scenes, **Happening Now** (Q69) |
 | Weather in visuals | Radar loop backdrop, weather overlay, aircraft trails, whole WNY map scene (Q27); condition gradients, precipitation particles, day/night tint, temperature as colour temperature, **weather-representing fractals** (Q29); **music leads, weather tints** (Q30) |
 | Happening Now | **One shared page across Music, Video, WNY Now** (Q74): headlines (WIVB, WKBW, NPR, **AP**), local items (border waits, flights, quakes), music news (Q73); in-app headline + summary (Q76); optional ticker over any scene (Q75) |
@@ -63,7 +63,7 @@ M0 spec · M1 services (breadth first) · M2 audio chain · M3 `mde-stage` + Vis
 | W1007 | M1 | YouTube Music channels (favourite mixes + charts/moods) on Channel Up/Down, merged search | Channel keys step mixes; search merges (`unify`) | partial |
 | W1008 | M1 | Podcasts: shows, episodes, resume, skip -15/+30, speed, sleep timer, chapters | Resume position restored; speed/sleep from remote; tests | partial |
 | W1009 | M1 | Artist page: bio, top tracks, discography, similar, radio | Opens from an artist tile; actions work | partial |
-| W1010 | M1 | Classical views: composer / work / performer grouping | Composer filter groups works and movements | todo |
+| W1010 | M1 | ~~Classical views: composer / work / performer grouping~~ | Removed by the owner on 2026-11-30 | removed |
 | W1011 | M1 | Full queue screen: reorder, remove, save as playlist | Edits apply to the real queue; Harness tests | partial |
 | W1012 | M1 | Library navigation at 5k-50k: A-Z jump rail, filters, accelerating scroll, cached lists | Jump to a letter in two presses on 50k fixtures | todo |
 | W1013 | M1 | Search: type-ahead suggestions, recent searches, albums/artists/tracks merged | Suggestions appear as you type | partial |

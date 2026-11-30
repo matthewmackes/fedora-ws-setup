@@ -127,6 +127,22 @@ struct PlayerInner {
     /// The track already handed to the pipeline for a gapless switch, until its stream starts (a queue edit meanwhile cannot
     /// make the app disagree with what is playing).
     gapless_pending: Option<Track>,
+    /// Fade between tracks: half the total fade in ms (0 = off), when the fade-in of the current track began, and whether the
+    /// pipeline volume is currently scaled by a fade (so it is put back when the fade ends).
+    fade_half_ms: u64,
+    fade_in_since: Option<std::time::Instant>,
+    fade_applied: bool,
+}
+
+/// The gain of a fade between tracks (W1025): the volume dips to silence over the last `half_ms` of a track that is followed by a
+/// track from another album, and rises again over the first `half_ms` of that next track. Straight lines; 1.0 means untouched.
+pub fn fade_gain(remaining_ms: u64, since_start_ms: u64, half_ms: u64, out_allowed: bool, in_allowed: bool) -> f64 {
+    if half_ms == 0 {
+        return 1.0;
+    }
+    let out = if out_allowed && remaining_ms < half_ms { remaining_ms as f64 / half_ms as f64 } else { 1.0 };
+    let inn = if in_allowed && since_start_ms < half_ms { since_start_ms as f64 / half_ms as f64 } else { 1.0 };
+    out.min(inn).clamp(0.0, 1.0)
 }
 
 /// Tracks that may follow each other with no gap: anything but radio, podcasts and YouTube Music, which have their own handling.
@@ -204,6 +220,9 @@ impl Player {
                 prepared: None,
                 gapless: true,
                 gapless_pending: None,
+                fade_half_ms: 0,
+                fade_in_since: None,
+                fade_applied: false,
             })),
             android_ua,
             spectrum,
@@ -260,6 +279,50 @@ impl Player {
         }
     }
 
+    /// Fade between tracks: `total_secs` of dip (half out, half in) around a change to another album; 0 = off.
+    pub fn set_fade_secs(&self, total_secs: u32) {
+        let mut g = self.inner.lock();
+        g.fade_half_ms = total_secs as u64 * 500;
+        if total_secs == 0 {
+            g.fade_in_since = None;
+        }
+    }
+
+    pub fn fade_secs(&self) -> u32 {
+        (self.inner.lock().fade_half_ms / 500) as u32
+    }
+
+    /// Call about ten times a second: scale the volume for a fade out at the end of a track that is followed by another album, and
+    /// a fade in at the start of the track that followed. Albums never fade into their own next track.
+    pub fn fade_tick(&self) {
+        let (pos, dur) = {
+            let g = self.inner.lock();
+            let q = |f: Option<gst::ClockTime>| f.map(|t| t.mseconds()).unwrap_or(0);
+            (q(g.pipeline.query_position::<gst::ClockTime>()), q(g.pipeline.query_duration::<gst::ClockTime>()))
+        };
+        let mut g = self.inner.lock();
+        if g.fade_half_ms == 0 {
+            if g.fade_applied {
+                g.fade_applied = false;
+                let v = g.volume;
+                g.pipeline.set_property("volume", v);
+            }
+            return;
+        }
+        let cur_album = g.queue.get(g.index).map(|t| (t.album_id.clone(), t.album.clone()));
+        let out_allowed = dur > 0 && g.planned.as_ref().is_some_and(|n| Some((n.album_id.clone(), n.album.clone())) != cur_album);
+        let since = g.fade_in_since.map(|t| t.elapsed().as_millis() as u64);
+        if since.is_some_and(|s| s >= g.fade_half_ms) {
+            g.fade_in_since = None;
+        }
+        let gain = fade_gain(dur.saturating_sub(pos), since.unwrap_or(u64::MAX), g.fade_half_ms, out_allowed, since.is_some());
+        if gain < 1.0 || g.fade_applied {
+            let v = g.volume * gain;
+            g.pipeline.set_property("volume", v);
+            g.fade_applied = gain < 1.0;
+        }
+    }
+
     pub fn gapless(&self) -> bool {
         self.inner.lock().gapless
     }
@@ -301,6 +364,8 @@ impl Player {
     pub fn commit_gapless(&self) -> Option<Track> {
         let mut g = self.inner.lock();
         let t = g.gapless_pending.take()?;
+        let was = g.queue.get(g.index).map(|c| (c.album_id.clone(), c.album.clone()));
+        g.fade_in_since = (g.fade_half_ms > 0 && was != Some((t.album_id.clone(), t.album.clone()))).then(std::time::Instant::now);
         g.planned = None;
         g.prepared = None;
         if let Some(pos) = g.queue.iter().position(|q| q.id == t.id) {
@@ -909,5 +974,35 @@ mod tests {
         eprintln!("gapless: {covered:.2} s of audio across {} buffers, largest gap between buffers {:.3} ms", buffers.len(), worst * 1000.0);
         let _ = std::fs::remove_file(f1);
         let _ = std::fs::remove_file(f2);
+    }
+
+    #[test]
+    fn the_fade_dips_out_over_the_end_and_in_over_the_start_and_never_without_permission() {
+        let half = 3000;
+        // Out: full until the last half, then a straight line to silence.
+        assert_eq!(fade_gain(10_000, u64::MAX, half, true, false), 1.0);
+        assert_eq!(fade_gain(3_000, u64::MAX, half, true, false), 1.0);
+        assert!((fade_gain(1_500, u64::MAX, half, true, false) - 0.5).abs() < 1e-9);
+        assert_eq!(fade_gain(0, u64::MAX, half, true, false), 0.0);
+        // In: silence at the start, rising to full.
+        assert_eq!(fade_gain(60_000, 0, half, false, true), 0.0);
+        assert!((fade_gain(60_000, 1_500, half, false, true) - 0.5).abs() < 1e-9);
+        assert_eq!(fade_gain(60_000, 3_000, half, false, true), 1.0);
+        // Within an album (not allowed) nothing changes, and a fade of zero length is off.
+        assert_eq!(fade_gain(0, 0, half, false, false), 1.0);
+        assert_eq!(fade_gain(0, 0, 0, true, true), 1.0);
+        // A very short track that is both ends of a fade takes the lower gain.
+        assert!((fade_gain(500, 1_500, half, true, true) - 1.0 / 6.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn the_fade_setting_is_stored_in_whole_seconds_and_off_clears_it() {
+        let Ok(p) = Player::new() else { return };
+        assert_eq!(p.fade_secs(), 0, "off by default");
+        p.set_fade_secs(6);
+        assert_eq!(p.fade_secs(), 6);
+        p.set_fade_secs(0);
+        assert_eq!(p.fade_secs(), 0);
+        p.fade_tick();
     }
 }

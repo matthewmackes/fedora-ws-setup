@@ -252,6 +252,14 @@ fn build(app: &Application) -> Result<()> {
     let radio_skip_at = Rc::new(Cell::new(
         std::time::Instant::now() - std::time::Duration::from_secs(10),
     ));
+    // Fade between albums (W1025): scales the volume ten times a second around a change of album (off unless chosen).
+    {
+        let st = state.clone();
+        glib::timeout_add_local(std::time::Duration::from_millis(100), move || {
+            st.player.fade_tick();
+            glib::ControlFlow::Continue
+        });
+    }
     glib::timeout_add_local(std::time::Duration::from_millis(400), move || {
         let mut ended = false;
         let mut failed = false;
