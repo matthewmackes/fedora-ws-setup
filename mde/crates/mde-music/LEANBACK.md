@@ -22,7 +22,8 @@ itself; **Options → Server…** switches servers. Everything below works from 
 ## Home
 
 Artists · Albums · Playlists · Genres · Liked Songs · Recently played · Radio · Podcasts · YouTube Music · Happening Now
-(headlines and alerts; OK opens a reading card). Home options add **Jump to the next/previous letter** on long sections.
+(headlines, alerts, nearby earthquakes and the border waits at the Peace, Rainbow, Lewiston and Whirlpool bridges; OK opens a
+reading card — the waits are for cars *entering the US*, as US Customs and Border Protection measures them). Home options add **Jump to the next/previous letter** on long sections.
 
 ## Now Playing options (Menu)
 

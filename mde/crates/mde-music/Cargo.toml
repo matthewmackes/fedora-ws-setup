@@ -28,6 +28,7 @@ gstreamer = "0.23"
 gstreamer-base = "0.23"
 gstreamer-audio = "0.23"
 cairo-rs = { version = "0.20", features = ["use_glib"] }
+roxmltree = "0.20"
 ureq = { version = "2", features = ["json"] }
 url = "2"
 urlencoding = "2"
