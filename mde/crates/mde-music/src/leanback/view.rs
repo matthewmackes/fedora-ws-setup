@@ -689,6 +689,14 @@ impl Inner {
                 Err(e) => e,
             };
             self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(msg), now_ms());
+        } else if c == "open-queue" {
+            let q = self.state.player.queue();
+            let focus = self.state.player.index();
+            self.list_tracks.borrow_mut().insert("queue".into(), q.clone());
+            self.core.borrow_mut().push_list(ListScreen::new("queue", "Queue", ListKind::Tracks, q.iter().map(tile_of_track).collect()));
+            self.refresh_queue_view(focus);
+        } else if let Some(op) = c.strip_prefix("queue:") {
+            self.edit_queue(op);
         } else if c == "settings:servers" {
             let tx = self.tx.clone();
             std::thread::spawn(move || {
@@ -775,6 +783,60 @@ impl Inner {
             let msg = be.search(&q).map(|r| Msg::List { key: format!("search:{q}"), title: format!("Results for {q}"), kind: ListKind::Tracks, tiles: r.tracks.iter().map(tile_of_track).collect(), tracks: r.tracks });
             let _ = tx.send(msg.unwrap_or_else(|e| Msg::Toast(format!("Search failed: {e}"))));
         });
+    }
+
+    /// Show the player's queue on the open Queue screen (after an edit) with the focus on row `focus`.
+    fn refresh_queue_view(&self, focus: usize) {
+        let q = self.state.player.queue();
+        self.list_tracks.borrow_mut().insert("queue".into(), q.clone());
+        if let Entry::List(l) = self.core.borrow().top() {
+            if l.borrow().key() == "queue" {
+                l.borrow_mut().set_items(q.iter().map(tile_of_track).collect(), focus);
+            }
+        }
+    }
+
+    /// Queue edits from the options panel: move the focused row, remove it, clear the rest, or save the queue as a playlist.
+    fn edit_queue(&self, op: &str) {
+        let p = &self.state.player;
+        let focused = match self.core.borrow().top() {
+            Entry::List(l) if l.borrow().key() == "queue" => l.borrow().focused_index(),
+            _ => None,
+        };
+        let Some(row) = focused else { return };
+        let (queue, index) = (p.queue(), p.index());
+        let toast = |m: &str| self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(m.into()), now_ms());
+        let edited = match op {
+            "up" => super::queue_edit::move_item(&queue, index, row, row.wrapping_sub(1)).map(|(q, i)| (q, i, row - 1)),
+            "down" => super::queue_edit::move_item(&queue, index, row, row + 1).map(|(q, i)| (q, i, row + 1)),
+            "remove" => match super::queue_edit::remove_item(&queue, index, row) {
+                Some((q, i)) => Some((q, i, row.min(queue.len().saturating_sub(2)))),
+                None => {
+                    toast("The track that is playing stays in the queue");
+                    return;
+                }
+            },
+            "clear" => {
+                let (q, i) = super::queue_edit::clear_others(&queue, index);
+                Some((q, i, 0))
+            }
+            "save" => {
+                let Some(be) = self.backend() else { return };
+                let ids: Vec<String> = queue.iter().map(|t| t.id.clone()).collect();
+                let name = super::queue_edit::playlist_name(chrono::Local::now());
+                let tx = self.tx.clone();
+                std::thread::spawn(move || {
+                    let msg = be.create_playlist(&name).and_then(|pl| be.update_playlist(&pl.id, &name, &ids)).map(|_| Msg::Toast(format!("Saved as \"{name}\" ({} tracks)", ids.len())));
+                    let _ = tx.send(msg.unwrap_or_else(|e| Msg::Toast(format!("Could not save the playlist: {e:#}"))));
+                });
+                return;
+            }
+            _ => None,
+        };
+        if let Some((q, i, focus)) = edited {
+            p.set_queue(q, i);
+            self.refresh_queue_view(focus);
+        }
     }
 
     fn tick(self: &Rc<Self>, leave: &Rc<dyn Fn()>) {

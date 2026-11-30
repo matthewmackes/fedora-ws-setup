@@ -49,6 +49,15 @@ impl ListScreen {
         &self.key
     }
 
+    /// Replace the rows (the queue after an edit) and put the focus on row `focus` (clamped).
+    pub fn set_items(&mut self, items: Vec<Tile>, focus: usize) {
+        self.graph = grid(&vec![1; items.len()], 1000, 110, 10);
+        if !items.is_empty() {
+            self.graph.set_focus(focus.min(items.len() - 1) as u32);
+        }
+        self.items = items;
+    }
+
     pub fn title(&self) -> &str {
         &self.title
     }
@@ -83,6 +92,14 @@ impl ListScreen {
             if self.kind == ListKind::Tracks {
                 v.insert(0, OptionItem::new("Play from here", Effect::Custom(format!("play-track:{i}"))));
             }
+        }
+        // The queue is editable: move, remove, clear, save (W1011).
+        if self.key == "queue" && self.focused_index().is_some() {
+            v.insert(1, OptionItem::new("Move up", Effect::Custom("queue:up".into())));
+            v.insert(2, OptionItem::new("Move down", Effect::Custom("queue:down".into())));
+            v.insert(3, OptionItem::new("Remove from queue", Effect::Custom("queue:remove".into())));
+            v.push(OptionItem::new("Clear the rest of the queue", Effect::Custom("queue:clear".into())));
+            v.push(OptionItem::new("Save queue as a playlist", Effect::Custom("queue:save".into())));
         }
         v
     }

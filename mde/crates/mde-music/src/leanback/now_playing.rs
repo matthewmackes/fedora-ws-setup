@@ -180,6 +180,7 @@ impl NowPlaying {
 
     pub fn options(&self) -> Vec<OptionItem> {
         let mut v = self.keys().all();
+        v.push(OptionItem::new("Queue", Effect::Custom("open-queue".into())));
         v.push(OptionItem::new("Browse music", Effect::Pop));
         v
     }
