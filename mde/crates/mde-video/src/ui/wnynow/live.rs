@@ -59,6 +59,8 @@ struct World {
     cameras: Vec<nv::cameras::model::Camera>,
     /// The two sources of `cameras`: 511NY (fetched) and the user's own list (read from the config).
     cams_511: Vec<nv::cameras::model::Camera>,
+    /// The Peace Bridge Authority's cameras (read from its page every 15 minutes).
+    cams_pb: Vec<nv::cameras::model::Camera>,
     cams_custom: Vec<nv::cameras::model::Camera>,
     /// Why entries of the user's own list were dropped (shown nowhere yet but logged once).
     custom_dropped: Vec<String>,
@@ -157,7 +159,7 @@ impl WnyTab {
             cams.extend(nv::cameras::web::cameras());
             w.cams_custom = cams;
             w.custom_dropped = dropped;
-            w.cameras = w.cams_custom.iter().chain(w.cams_511.iter()).cloned().collect();
+            w.cameras = w.cams_custom.iter().chain(w.cams_511.iter()).chain(w.cams_pb.iter()).cloned().collect();
         }
         canvas.connect_zoom_changed(|step| {
             if let Some(path) = default_path() {
@@ -285,6 +287,10 @@ impl WnyTab {
             });
         }
 
+        // The Peace Bridge Authority's cameras: no key; the page is read every 15 minutes because the stream ids rotate.
+        let (pbtx, pbrx) = mpsc::channel::<Option<Vec<nv::cameras::model::Camera>>>();
+        worker(visible.clone(), pbtx, Duration::from_secs(900), Arc::default(), || Some(nv::cameras::peacebridge::fetch()));
+
         // The one alert round.
         let (ltx, lrx) = mpsc::channel::<Round>();
         worker(visible.clone(), ltx, Duration::from_secs(120), Arc::default(), || Some(chyron_feed::fetch_round(chrono::Utc::now().timestamp())));
@@ -368,7 +374,16 @@ impl WnyTab {
                     let mut w = t.world.borrow_mut();
                     w.seen.at.insert("cameras", mono());
                     w.cams_511 = list;
-                    w.cameras = w.cams_custom.iter().chain(w.cams_511.iter()).cloned().collect();
+                    w.cameras = w.cams_custom.iter().chain(w.cams_511.iter()).chain(w.cams_pb.iter()).cloned().collect();
+                    drop(w);
+                    changed = true;
+                }
+            }
+            while let Ok(list) = pbrx.try_recv() {
+                if let Some(list) = list {
+                    let mut w = t.world.borrow_mut();
+                    w.cams_pb = list;
+                    w.cameras = w.cams_custom.iter().chain(w.cams_511.iter()).chain(w.cams_pb.iter()).cloned().collect();
                     drop(w);
                     changed = true;
                 }
@@ -446,7 +461,17 @@ impl WnyTab {
     /// OK or a click on a pin: a border crossing opens its card, a camera opens its view; the rest have nothing to open.
     fn pin_opened(&self, pin: &pins::Pin) {
         match pin.kind {
-            pins::Kind::Border => self.canvas.show_stop(&nv::cameras::tour::Stop::Bridge(pin.name.clone()), false),
+            pins::Kind::Border => {
+                self.canvas.show_stop(&nv::cameras::tour::Stop::Bridge(pin.name.clone()), false);
+                // The crossing's wait times come with its camera: the Peace Bridge's live view opens beside them.
+                let cam = if pin.name.to_lowercase().contains("peace") { self.world.borrow().cameras.iter().find(|c| c.id.starts_with("pb-")).cloned() } else { None };
+                if let Some(cam) = cam {
+                    let stop = open_camera_view(&self.canvas, &cam);
+                    if let Some(old) = self.world.borrow_mut().camera_stop.replace(stop) {
+                        old.store(true, Ordering::Relaxed);
+                    }
+                }
+            }
             pins::Kind::Camera(_) => {
                 let cam = pin.id.strip_prefix("cam:").and_then(|id| self.world.borrow().cameras.iter().find(|c| c.id == id).cloned());
                 if let Some(cam) = cam {

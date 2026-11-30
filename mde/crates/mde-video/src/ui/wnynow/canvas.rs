@@ -2268,6 +2268,17 @@ pub struct TourData {
 }
 
 impl State {
+    /// The camera that goes with a tour stop: a camera stop's own camera, or, for the crossings' wait times (all crossings, or the
+    /// Peace Bridge alone), the Peace Bridge Authority's camera, so the live view opens beside the waits.
+    fn camera_for_stop(&self, stop: &Stop) -> Option<String> {
+        match stop {
+            Stop::Camera(id) => Some(id.clone()),
+            Stop::Bridges => self.pins.iter().find(|p| matches!(p.kind, Kind::Camera(_)) && p.id.starts_with("cam:pb-")).map(|p| p.id.clone()),
+            Stop::Bridge(name) if name.to_lowercase().contains("peace") => self.pins.iter().find(|p| matches!(p.kind, Kind::Camera(_)) && p.id.starts_with("cam:pb-")).map(|p| p.id.clone()),
+            _ => None,
+        }
+    }
+
     /// Advance the tour's clock; when its stop changes, show the new one.
     fn tour_step(&mut self, now: u64) {
         let data = std::mem::take(&mut self.tour_data);
@@ -2281,7 +2292,7 @@ impl State {
             if let Some((p, _)) = self.tour.current(now) {
                 let stop = p.stop.clone();
                 self.show_stop(&stop, now, theme::DUR_FLY);
-                self.tour_camera_event = Some(match &stop { Stop::Camera(id) => Some(id.clone()), _ => None });
+                self.tour_camera_event = Some(self.camera_for_stop(&stop));
             }
         }
     }
@@ -2298,7 +2309,7 @@ impl State {
         if let Some((p, _)) = self.tour.current(now) {
             let stop = p.stop.clone();
             self.show_stop(&stop, now, theme::DUR_FLY);
-            self.tour_camera_event = Some(match &stop { Stop::Camera(id) => Some(id.clone()), _ => None });
+            self.tour_camera_event = Some(self.camera_for_stop(&stop));
         }
     }
 

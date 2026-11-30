@@ -42,6 +42,7 @@ pub mod ny511;
 pub mod model;
 pub mod motion;
 pub mod perf;
+pub mod peacebridge;
 pub mod pins;
 pub mod placer;
 pub mod radar;
