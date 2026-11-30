@@ -48,6 +48,7 @@ pub mod refresh;
 pub mod scanner;
 pub mod scenario;
 pub mod scope;
+pub mod stages;
 pub mod sheet;
 pub mod sheet_rows;
 pub mod status;

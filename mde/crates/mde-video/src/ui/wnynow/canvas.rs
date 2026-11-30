@@ -1880,6 +1880,7 @@ fn draw_pin(snap: &gtk::Snapshot, pin: &Pin, cx: f64, cy: f64, ty: Type, tint: T
     let accent = match &pin.kind {
         Kind::Airport(cat) => tint.apply(theme::flight_category(cat).unwrap_or_else(|| c(theme::ACCENT))),
         Kind::Quake => col(theme::STATE_STALE),
+        Kind::Gauge(_) => col(theme::STATE_STALE),
         _ => col(theme::ACCENT),
     };
     let body = if dim { 0.7 } else if stale { 0.6 } else { 0.92 };

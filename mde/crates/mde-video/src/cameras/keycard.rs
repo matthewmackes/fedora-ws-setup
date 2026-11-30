@@ -64,6 +64,7 @@ pub fn entries(v: &Visible) -> Vec<Entry> {
         match &p.kind {
             Kind::Airport(cat) => push_once(&mut out, Entry { icon: "tower-control", label: format!("Airport, {cat} (not VFR)"), tint: theme::flight_category(cat) }),
             Kind::Quake => push_once(&mut out, Entry { icon: "activity", label: "Earthquake, M2.5 or more".into(), tint: Some(theme::c(theme::STATE_STALE)) }),
+            Kind::Gauge(stage) => push_once(&mut out, Entry { icon: "gauge", label: format!("River gauge at {stage} stage or above"), tint: Some(theme::c(theme::STATE_STALE)) }),
             _ => {}
         }
     }

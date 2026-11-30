@@ -22,6 +22,8 @@ pub enum Kind {
     /// An airport reporting worse than VFR; the string is the flight category (MVFR, IFR, LIFR).
     Airport(String),
     Quake,
+    /// A river gauge at or above its action stage; the string is the stage reached (action, minor, moderate, major).
+    Gauge(String),
 }
 
 impl Kind {
@@ -36,6 +38,7 @@ impl Kind {
             Kind::Home => "house",
             Kind::Airport(_) => "tower-control",
             Kind::Quake => "activity",
+            Kind::Gauge(_) => "gauge",
         }
     }
 
@@ -75,6 +78,7 @@ impl Kind {
             Kind::Border => 4,
             Kind::Airport(_) => 3,
             Kind::Quake => 3,
+            Kind::Gauge(_) => 4,
             Kind::Feed(_) => 1,
         }
     }
@@ -88,6 +92,7 @@ impl Kind {
             Kind::Home => "home",
             Kind::Airport(_) => "airport",
             Kind::Quake => "quake",
+            Kind::Gauge(_) => "river gauge",
         }
     }
 }
@@ -138,11 +143,11 @@ fn wait_text(w: &border::Wait) -> String {
 /// [`home`].) Gauges have no pin: their stage data is not bundled, so they stay in the Conditions sheet.
 pub fn from_fixture(f: &Fixture) -> Vec<Pin> {
     let down = |l: &str| f.down_layers.contains(&l) || f.stale_layers.contains(&l);
-    build(&f.cameras, &f.crossings, &f.metars, &f.quakes, f.now_unix, &down)
+    build(&f.cameras, &f.crossings, &f.metars, &f.quakes, &f.gauges, f.now_unix, &down)
 }
 
 /// Every pin from plain data (the live canvas and the scenarios both use this). `down(layer)` says a layer is stale or down.
-pub fn build(cameras: &[Camera], crossings: &[border::Crossing], metars: &[Metar], quakes: &[Quake], now_unix: i64, down: &dyn Fn(&str) -> bool) -> Vec<Pin> {
+pub fn build(cameras: &[Camera], crossings: &[border::Crossing], metars: &[Metar], quakes: &[Quake], gauges: &[super::layers::Gauge], now_unix: i64, down: &dyn Fn(&str) -> bool) -> Vec<Pin> {
     let mut out = Vec::new();
     for c in cameras {
         if let Some(pos) = c.pos() {
@@ -169,6 +174,9 @@ pub fn build(cameras: &[Camera], crossings: &[border::Crossing], metars: &[Metar
         if let Some(pos) = q.pos {
             out.push(Pin { id: format!("quake:{}", q.time_ms), kind: Kind::Quake, name: format!("M{:.1} {}", q.magnitude, q.place), pos, live: false, detail: String::new() });
         }
+    }
+    for (st, stage, ft) in super::stages::notable(gauges) {
+        out.push(Pin { id: format!("gauge:{}", st.lid), kind: Kind::Gauge(stage.to_string()), name: st.name.to_string(), pos: st.pos, live: !down("weather"), detail: format!("{ft:.1} ft, {stage} stage") });
     }
     out
 }
@@ -327,7 +335,7 @@ mod tests {
         assert_eq!((Kind::Border.icon(), Kind::Home.icon()), ("landmark", "house"));
         assert_eq!(Kind::Border.badge(), None);
         // Every icon named here is vendored.
-        for k in [Kind::Camera(CameraKind::City), Kind::Feed(Service::Fire), Kind::Border, Kind::Home, Kind::Airport("IFR".into()), Kind::Quake] {
+        for k in [Kind::Camera(CameraKind::City), Kind::Feed(Service::Fire), Kind::Border, Kind::Home, Kind::Airport("IFR".into()), Kind::Quake, Kind::Gauge("minor".into())] {
             assert!(crate::cameras::lucide::NAMES.contains(&k.icon()), "{}", k.icon());
             if let Some(b) = k.badge() {
                 assert!(crate::cameras::lucide::NAMES.contains(&b), "{b}");

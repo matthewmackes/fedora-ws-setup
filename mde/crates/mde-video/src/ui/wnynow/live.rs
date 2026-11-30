@@ -446,7 +446,7 @@ impl WnyTab {
         let gone = |l: &str| stale.contains(&l) || down.contains(&l);
         // The real app has no camera sources connected yet (511NY needs the user's key, W995): only the crossings,
         // feeds, airports and quakes are pins until then.
-        let mut all = pins::build(&[], &w.crossings, &w.readings.metars, &w.readings.quakes, chrono::Utc::now().timestamp(), &gone);
+        let mut all = pins::build(&[], &w.crossings, &w.readings.metars, &w.readings.quakes, &w.readings.gauges, chrono::Utc::now().timestamp(), &gone);
         if let Some((label, pos)) = &w.home {
             all.push(pins::home(label, *pos));
         }
