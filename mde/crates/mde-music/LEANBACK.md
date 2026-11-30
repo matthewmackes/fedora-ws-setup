@@ -64,3 +64,18 @@ output rate is **not** re-applied at start (PipeWire forgets it when it restarts
 See `EPIC-LEANBACK-AUDIO.md` and `../WORKLIST.md` (W1000–W1074) for every item and its honest status: gapless/crossfade,
 DSD/DoP, offline albums, classical views (the track model has no composer), the AP feed (licence unverified), cover-picture and
 data scenes, the scene plug-in folder, high-contrast and large-type options.
+
+## Your own scenes
+
+Drop `*.json` files in `~/.config/neighbourhood-music/scenes/` and restart; they join the **Visual scene** cycle after the
+built-in scenes. A scene is a list of layers (`circle`, `ring`, `bars`, `dots`); a value is a number or
+`{ "base": 0.1, "energy": 0.3, "beat": 0.05, "bass": 0.2 }`, and `color` is `"accent"` or `[r, g, b]` (0–1).
+
+```json
+{ "name": "Pulse", "layers": [
+  { "shape": "ring",   "size": { "base": 0.15, "energy": 0.2 }, "alpha": 0.9, "color": [1, 0.6, 0.1] },
+  { "shape": "circle", "size": { "base": 0.06, "beat": 0.03 }, "alpha": 0.7, "color": "accent" },
+  { "shape": "dots",   "size": 0.3, "alpha": 0.6, "color": [1, 1, 1] } ] }
+```
+
+A file with a mistake is reported by name and skipped.
