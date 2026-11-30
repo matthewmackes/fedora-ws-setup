@@ -10,6 +10,7 @@
 use super::hud::{self, HudData};
 use super::keycard as keycardview;
 use super::cards as cardview;
+use super::camview as camviewdraw;
 use super::sheet as sheetview;
 use super::takeover as takeoverview;
 use super::ticker::{self, TickerView};
@@ -101,6 +102,9 @@ struct State {
     tour_data: TourData,
     tour_aircraft: Vec<Aircraft>,
     card: Option<cardview::CardView>,
+    /// The camera view (W996), when one is open, and what to do when it closes.
+    camera: Option<camviewdraw::CameraView>,
+    on_camera_closed: Option<Rc<dyn Fn()>>,
     /// The key card and hints fade in on input and out after quiet; `keycard_forced` shows them regardless (demo).
     fader: Fader,
     keycard_forced: bool,
@@ -172,6 +176,8 @@ impl Default for State {
             tour_data: TourData::default(),
             tour_aircraft: Vec::new(),
             card: None,
+            camera: None,
+            on_camera_closed: None,
             fader: Fader::default(),
             keycard_forced: false,
             sheet: Sheet::new(),
@@ -448,13 +454,20 @@ mod imp {
                 let rows = st.sheet_rows.get(&st.sheet.tab()).unwrap_or(&empty);
                 sheetview::draw(snapshot, &obj.pango_context(), &st.sheet, rows, w as f64, h as f64, ty, tint, now);
             }
+            // The camera view covers the map between the HUD and the ticker.
+            if let Some(cam) = &st.camera {
+                let now = if self.frozen.get() { cam.opened_ms + 5_000 } else { now_ms() };
+                camviewdraw::draw(snapshot, &obj.pango_context(), cam, w as f64, h as f64, ty, tint, now, chrono::Utc::now().timestamp());
+            }
             // The tour's spotlight card.
+            if st.camera.is_none() {
             if let Some(cv) = &st.card {
                 let now = if self.frozen.get() { cv.started_ms + 5_000 } else { now_ms() };
                 // While an alert band is up, the card sits below it.
                 let band = if self.frozen.get() { st.takeover.view_frozen() } else { st.takeover.view(now_ms() as f64 / 1000.0) };
                 let below = band.map_or(0.0, |v| v.band * ty.px(takeoverview::BAND_PX));
                 cardview::draw(snapshot, &obj.pango_context(), cv, w as f64, h as f64, ty, tint, now, below);
+            }
             }
             // The key card and hints: on input, naming only the symbols on screen; never over the sheet.
             if !st.sheet.is_open() {
@@ -655,6 +668,13 @@ impl Canvas {
         if canvas.console_key(ckey) {
             return glib::Propagation::Stop;
         }
+        if canvas.camera_view_open() {
+            // The camera view: Back, OK or Menu close it; nothing else reaches the map underneath.
+            if matches!(key, gdk::Key::Escape | gdk::Key::BackSpace | gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::m | gdk::Key::M) {
+                canvas.hide_camera_view();
+            }
+            return glib::Propagation::Stop;
+        }
         if key == gdk::Key::F3 {
             canvas.console_toggle();
             return glib::Propagation::Stop;
@@ -707,6 +727,59 @@ impl Canvas {
             _ => return glib::Propagation::Proceed,
         }
         glib::Propagation::Stop
+    }
+
+    // ---- camera view ------------------------------------------------------------------------
+
+    /// Open the camera view for a camera: its facts, where it is, and how often its picture refreshes.
+    pub fn show_camera_view(&self, title: &str, lines: Vec<(String, String)>, pos: nv::cameras::geo::LatLon, every_secs: f64) {
+        {
+            let mut st = self.imp().state.borrow_mut();
+            st.camera = Some(camviewdraw::CameraView { title: title.to_string(), lines, pos, every_secs, opened_ms: now_ms(), tex: None, prev: None, tex_ms: 0, tex_unix: None, failures: 0 });
+        }
+        self.ensure_tick();
+        self.set_continuous(true);
+        self.queue_draw();
+    }
+
+    /// A new picture for the open camera (the old one fades out under it). `None` counts a failed fetch.
+    pub fn set_camera_picture(&self, tex: Option<gdk::Texture>) {
+        let mut st = self.imp().state.borrow_mut();
+        if let Some(cam) = st.camera.as_mut() {
+            match tex {
+                Some(t) => {
+                    cam.prev = cam.tex.take();
+                    cam.tex = Some(t);
+                    cam.tex_ms = now_ms();
+                    cam.tex_unix = Some(chrono::Utc::now().timestamp());
+                    cam.failures = 0;
+                }
+                None => cam.failures += 1,
+            }
+        }
+        drop(st);
+        self.queue_draw();
+    }
+
+    pub fn camera_view_open(&self) -> bool {
+        self.imp().state.borrow().camera.is_some()
+    }
+
+    pub fn hide_camera_view(&self) {
+        let cb = {
+            let mut st = self.imp().state.borrow_mut();
+            st.camera.take();
+            st.on_camera_closed.clone()
+        };
+        if let Some(cb) = cb {
+            cb();
+        }
+        self.queue_draw();
+    }
+
+    /// Told when the camera view closes (stop fetching its pictures).
+    pub fn connect_camera_closed(&self, f: impl Fn() + 'static) {
+        self.imp().state.borrow_mut().on_camera_closed = Some(Rc::new(f));
     }
 
     // ---- fullscreen console ----------------------------------------------------------------

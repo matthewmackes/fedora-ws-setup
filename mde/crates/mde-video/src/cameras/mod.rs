@@ -12,6 +12,7 @@ pub mod border;
 pub mod alert_areas;
 pub mod alerts;
 pub mod cards;
+pub mod camview;
 pub mod chyron;
 pub mod console;
 pub mod chyron_feed;

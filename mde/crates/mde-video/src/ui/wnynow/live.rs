@@ -56,6 +56,10 @@ struct World {
     home: Option<(String, LatLon)>,
     seen: Seen,
     history: Option<Rc<History>>,
+    /// The cameras the connected sources provide (none until a source is connected: W994/W995).
+    cameras: Vec<nv::cameras::model::Camera>,
+    /// Stops the open camera view's picture fetching.
+    camera_stop: Option<Arc<std::sync::atomic::AtomicBool>>,
     /// The stored series the cards draw (rebuilt from the history whenever a reading is recorded).
     series: HashMap<String, Vec<(i64, f64)>>,
 }
@@ -146,6 +150,16 @@ impl WnyTab {
         canvas.set_tint(self.tint());
         self.world.borrow_mut().history = history::default_path().and_then(|p| History::open(&p)).map(Rc::new);
         self.start_backfill();
+        {
+            let weak = Rc::downgrade(self);
+            canvas.connect_camera_closed(move || {
+                if let Some(t) = weak.upgrade() {
+                    if let Some(stop) = t.world.borrow_mut().camera_stop.take() {
+                        stop.store(true, Ordering::Relaxed);
+                    }
+                }
+            });
+        }
         canvas.connect_pin_activated({
             let weak = Rc::downgrade(self);
             move |pin| {
@@ -353,10 +367,20 @@ impl WnyTab {
         });
     }
 
-    /// OK or a click on a pin: a border crossing opens its card; the rest have nothing to open yet.
+    /// OK or a click on a pin: a border crossing opens its card, a camera opens its view; the rest have nothing to open.
     fn pin_opened(&self, pin: &pins::Pin) {
-        if matches!(pin.kind, pins::Kind::Border) {
-            self.canvas.show_stop(&nv::cameras::tour::Stop::Bridge(pin.name.clone()), false);
+        match pin.kind {
+            pins::Kind::Border => self.canvas.show_stop(&nv::cameras::tour::Stop::Bridge(pin.name.clone()), false),
+            pins::Kind::Camera(_) => {
+                let cam = pin.id.strip_prefix("cam:").and_then(|id| self.world.borrow().cameras.iter().find(|c| c.id == id).cloned());
+                if let Some(cam) = cam {
+                    let stop = open_camera_view(&self.canvas, &cam);
+                    if let Some(old) = self.world.borrow_mut().camera_stop.replace(stop) {
+                        old.store(true, Ordering::Relaxed);
+                    }
+                }
+            }
+            _ => {}
         }
     }
 
@@ -597,4 +621,65 @@ fn today_sun() -> Option<(f64, f64)> {
     let now = chrono::Local::now();
     let off = chrono::Offset::fix(now.offset()).local_minus_utc() as f64 / 3600.0;
     layers::sun_times(now.year(), now.month(), now.day(), off)
+}
+
+/// Open the camera view for `cam` and keep its picture fresh until the returned flag is set (the view closing sets
+/// it). A camera with a stream only shows its facts and says it has no still picture (R-C3: nothing is faked).
+pub fn open_camera_view(canvas: &Canvas, cam: &nv::cameras::model::Camera) -> Arc<std::sync::atomic::AtomicBool> {
+    use nv::cameras::model::Media;
+    let pos = cam.pos().unwrap_or(geo::BUFFALO);
+    let (url, every) = match &cam.media {
+        Media::Still { url, every_secs } => (Some(url.clone()), (*every_secs).max(2) as f64),
+        Media::Stream(_) => (None, 10.0),
+    };
+    let lines = vec![
+        ("Kind".to_string(), cam.kind.label().to_string()),
+        ("Source".to_string(), cam.source.clone()),
+        ("Distance".to_string(), format!("{:.1} mi", geo::miles_from_buffalo(pos))),
+        ("Bearing".to_string(), format!("{} of Buffalo", hudm::cardinal(nv::cameras::motion::bearing_deg(geo::project(pos).0, geo::project(pos).1)))),
+    ];
+    canvas.show_camera_view(&cam.name, lines, pos, every);
+    let stop: Arc<std::sync::atomic::AtomicBool> = Arc::default();
+    let Some(url) = url else { return stop };
+    let (tx, rx) = mpsc::channel::<Option<Vec<u8>>>();
+    {
+        let stop = stop.clone();
+        std::thread::spawn(move || {
+            let mut etag: Option<String> = None;
+            while !stop.load(Ordering::Relaxed) {
+                let msg = match nv::cameras::still::fetch(&url, etag.as_deref()) {
+                    Ok(nv::cameras::still::Fetched::Image { bytes, etag: e }) if nv::cameras::still::looks_like_image(&bytes) => {
+                        etag = e;
+                        Some(Some(bytes))
+                    }
+                    // Nothing changed: the picture on screen is still the latest; it is not a failure.
+                    Ok(nv::cameras::still::Fetched::Unchanged) => None,
+                    _ => Some(None),
+                };
+                if let Some(m) = msg {
+                    if tx.send(m).is_err() {
+                        return;
+                    }
+                }
+                // Sleep in small steps so closing the view stops the thread promptly.
+                let mut slept = 0.0;
+                while slept < every && !stop.load(Ordering::Relaxed) {
+                    std::thread::sleep(Duration::from_millis(250));
+                    slept += 0.25;
+                }
+            }
+        });
+    }
+    let (canvas, stop2) = (canvas.clone(), stop.clone());
+    glib::timeout_add_local(Duration::from_millis(250), move || {
+        if stop2.load(Ordering::Relaxed) {
+            return glib::ControlFlow::Break;
+        }
+        while let Ok(m) = rx.try_recv() {
+            let tex = m.and_then(|b| gtk::gdk::Texture::from_bytes(&glib::Bytes::from_owned(b)).ok());
+            canvas.set_camera_picture(tex);
+        }
+        glib::ControlFlow::Continue
+    });
+    stop
 }

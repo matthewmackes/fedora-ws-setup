@@ -1,6 +1,7 @@
 //! WNY Now view code (the redesigned Cameras screen). Headless models and numbers live in
 //! `nv::cameras::*`; this module only draws them. Spec: `mde-video/EPIC-WNY-NOW.md`.
 
+pub mod camview;
 pub mod canvas;
 pub mod cards;
 pub mod chime;

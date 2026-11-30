@@ -599,6 +599,15 @@ pub fn demo_wnynow() -> glib::ExitCode {
                         canvas.show_stop(&stop, false);
                     }
                 }
+                a if a.starts_with("camera:") => {
+                    // The camera view with a real picture fetched from NV_DEMO_CAM_URL (a local test server), else none.
+                    if let Some(mut cam) = fixture_for_script.cameras.iter().find(|c| c.id == a["camera:".len()..]).cloned() {
+                        if let Ok(url) = std::env::var("NV_DEMO_CAM_URL") {
+                            cam.media = nv::cameras::model::Media::Still { url, every_secs: 3 };
+                        }
+                        std::mem::forget(wnynow::live::open_camera_view(&canvas, &cam));
+                    }
+                }
                 "wheel-up" => canvas.zoom_wheel(-1.0),
                 "wheel-down" => canvas.zoom_wheel(1.0),
                 other => eprintln!("--script: unknown action {other:?} (this build knows: tour, f3/yellow/console, stop:<intro|weather|aircraft|bridges|alert|lake|headline|camera|overview>, in, out, cycle, wheel-up, wheel-down, up, down, left, right, ok, back, menu, f1/red, f2/green, f4/blue, focus:<pin id>)"),
