@@ -43,10 +43,16 @@ pub enum SceneId {
     Rings,
     Particles,
     Wash,
+    Radial,
+    Starfield,
+    Tunnel,
+    Waves,
+    Vu,
+    Aurora,
 }
 
 impl SceneId {
-    pub const ALL: [SceneId; 5] = [SceneId::Bars, SceneId::Mirror, SceneId::Rings, SceneId::Particles, SceneId::Wash];
+    pub const ALL: [SceneId; 11] = [SceneId::Bars, SceneId::Mirror, SceneId::Rings, SceneId::Particles, SceneId::Wash, SceneId::Radial, SceneId::Starfield, SceneId::Tunnel, SceneId::Waves, SceneId::Vu, SceneId::Aurora];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -55,6 +61,12 @@ impl SceneId {
             SceneId::Rings => "Rings",
             SceneId::Particles => "Weather particles",
             SceneId::Wash => "Weather wash",
+            SceneId::Radial => "Radial spectrum",
+            SceneId::Starfield => "Starfield",
+            SceneId::Tunnel => "Tunnel",
+            SceneId::Waves => "Waves",
+            SceneId::Vu => "VU meters",
+            SceneId::Aurora => "Aurora",
         }
     }
 
@@ -158,6 +170,104 @@ fn wash(f: &Frame) -> Vec<Prim> {
     vec![background(f), Prim::Circle { x: 0.5, y: 0.55, r, c: rgba(p.accent, 0.10 + 0.15 * f.energy()) }, Prim::Circle { x: 0.5, y: 0.55, r: r * 0.55, c: rgba(p.accent, 0.12 + 0.2 * f.beat) }]
 }
 
+/// The spectrum as spokes around the centre; the beat pushes the whole figure out.
+fn radial(f: &Frame) -> Vec<Prim> {
+    let p = weather::palette(f.sky, f.night, f.temp_f);
+    let n = f.bands.len().max(1);
+    let mut out = vec![background(f)];
+    for (i, b) in f.bands.iter().enumerate() {
+        let a = std::f64::consts::TAU * i as f64 / n as f64 + f.t * 0.1;
+        let (r0, r1) = (0.12 + 0.03 * f.beat, 0.12 + 0.03 * f.beat + 0.3 * b.clamp(0.0, 1.0));
+        let (c, s) = (a.cos() as f32, a.sin() as f32);
+        // The picture is wider than tall: y is scaled so the figure stays round on a 16:9 screen.
+        out.push(Prim::Line { x0: 0.5 + c * r0 * 0.5625, y0: 0.5 + s * r0, x1: 0.5 + c * r1 * 0.5625, y1: 0.5 + s * r1, w: 0.006, c: rgba(p.accent, 0.5 + 0.5 * b) });
+    }
+    out
+}
+
+/// Stars rushing out from the centre; faster with tempo, brighter with energy, a flare on the beat.
+fn starfield(f: &Frame) -> Vec<Prim> {
+    let p = weather::palette(f.sky, f.night, f.temp_f);
+    let speed = match f.tempo {
+        Tempo::Slow => 0.05,
+        Tempo::Medium => 0.09,
+        Tempo::Fast => 0.16,
+    };
+    let mut out = vec![background(f)];
+    for i in 0..90u64 {
+        let ang = hash(i * 5) as f64 * std::f64::consts::TAU;
+        let z = (hash(i * 5 + 1) as f64 + f.t * speed * (0.5 + hash(i * 5 + 2) as f64)).rem_euclid(1.0);
+        let d = z * z * 0.7;
+        out.push(Prim::Circle { x: 0.5 + (ang.cos() * d * 0.5625) as f32, y: 0.5 + (ang.sin() * d) as f32, r: 0.002 + 0.01 * z as f32 + 0.004 * f.beat, c: rgba(p.accent, (0.2 + 0.7 * z as f32) * (0.6 + 0.4 * f.energy())) });
+    }
+    out
+}
+
+/// Rings rushing toward you down a tunnel; the bass widens them.
+fn tunnel(f: &Frame) -> Vec<Prim> {
+    let p = weather::palette(f.sky, f.night, f.temp_f);
+    let bass = f.bands.iter().take(4).sum::<f32>() / 4.0;
+    let mut out = vec![background(f)];
+    for k in 0..14 {
+        let z = ((k as f64 / 14.0) + f.t * 0.12).rem_euclid(1.0);
+        let r = (z * z) as f32 * (0.55 + 0.25 * bass.clamp(0.0, 1.0));
+        out.push(Prim::Ring { x: 0.5, y: 0.5, r, w: 0.002 + 0.012 * z as f32, c: rgba(p.accent, 0.1 + 0.6 * z as f32 + 0.2 * f.beat) });
+    }
+    out
+}
+
+/// Layered sine waves, one per group of bands, rising and falling with the music.
+fn waves(f: &Frame) -> Vec<Prim> {
+    let p = weather::palette(f.sky, f.night, f.temp_f);
+    let n = f.bands.len().max(1);
+    let mut out = vec![background(f)];
+    for layer in 0..4usize {
+        let lo = layer * n / 4;
+        let hi = ((layer + 1) * n / 4).max(lo + 1).min(n);
+        let amp = if f.bands.is_empty() { 0.0 } else { f.bands[lo.min(n - 1)..hi.min(f.bands.len())].iter().sum::<f32>() / (hi - lo) as f32 }.clamp(0.0, 1.0);
+        let base = 0.35 + 0.15 * layer as f32;
+        let mut prev: Option<(f32, f32)> = None;
+        for step in 0..=48 {
+            let x = step as f32 / 48.0;
+            let y = base + (0.02 + 0.10 * amp) * ((x as f64 * (5.0 + layer as f64 * 2.0) + f.t * (0.6 + layer as f64 * 0.3)).sin() as f32);
+            if let Some((px, py)) = prev {
+                out.push(Prim::Line { x0: px, y0: py, x1: x, y1: y, w: 0.004, c: rgba(p.accent, 0.3 + 0.15 * layer as f32) });
+            }
+            prev = Some((x, y));
+        }
+    }
+    out
+}
+
+/// Two level meters (low and high halves of the spectrum) with a peak line each.
+fn vu(f: &Frame) -> Vec<Prim> {
+    let p = weather::palette(f.sky, f.night, f.temp_f);
+    let n = f.bands.len();
+    let avg = |s: &[f32]| if s.is_empty() { 0.0 } else { (s.iter().sum::<f32>() / s.len() as f32 * 1.4).clamp(0.0, 1.0) };
+    let (l, r) = (avg(&f.bands[..n / 2]), avg(&f.bands[n / 2..]));
+    let mut out = vec![background(f)];
+    for (i, v) in [l, r].into_iter().enumerate() {
+        let x = 0.2 + 0.35 * i as f32;
+        out.push(Prim::Rect { x, y: 0.2, w: 0.25, h: 0.6, c: [1.0, 1.0, 1.0, 0.06] });
+        out.push(Prim::Rect { x, y: 0.8 - 0.6 * v, w: 0.25, h: 0.6 * v, c: rgba(p.accent, 0.75) });
+        out.push(Prim::Line { x0: x, y0: 0.8 - 0.6 * v, x1: x + 0.25, y1: 0.8 - 0.6 * v, w: 0.004, c: [1.0, 1.0, 1.0, 0.8] });
+    }
+    out
+}
+
+/// Slow curtains of colour that sway; the energy brightens them.
+fn aurora(f: &Frame) -> Vec<Prim> {
+    let p = weather::palette(f.sky, f.night, f.temp_f);
+    let mut out = vec![background(f)];
+    for i in 0..7 {
+        let x = (i as f32 + 0.5) / 7.0;
+        let sway = ((f.t * 0.25 + i as f64 * 0.9).sin() * 0.04) as f32;
+        let h = 0.35 + 0.3 * ((f.t * 0.2 + i as f64 * 1.7).sin() * 0.5 + 0.5) as f32 * (0.6 + 0.4 * f.energy());
+        out.push(Prim::Rect { x: x - 0.07 + sway, y: 0.1, w: 0.14, h, c: rgba(p.accent, 0.08 + 0.12 * f.energy() + 0.05 * f.beat) });
+    }
+    out
+}
+
 pub fn render(scene: SceneId, f: &Frame) -> Vec<Prim> {
     match scene {
         SceneId::Bars => bars(f),
@@ -165,6 +275,12 @@ pub fn render(scene: SceneId, f: &Frame) -> Vec<Prim> {
         SceneId::Rings => rings(f),
         SceneId::Particles => particles(f),
         SceneId::Wash => wash(f),
+        SceneId::Radial => radial(f),
+        SceneId::Starfield => starfield(f),
+        SceneId::Tunnel => tunnel(f),
+        SceneId::Waves => waves(f),
+        SceneId::Vu => vu(f),
+        SceneId::Aurora => aurora(f),
     }
 }
 
