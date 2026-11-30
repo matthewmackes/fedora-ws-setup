@@ -548,6 +548,8 @@ impl LeanbackUi {
                 inner.stage.borrow_mut().plugins = ok;
             }
         }
+        // Gapless playback is on unless you switched it off (W1024).
+        inner.state.player.set_gapless(inner.state.history.get_setting("lb_gapless").as_deref() != Some("off"));
         // The remembered look (large text / high contrast).
         inner.look.set(super::access::Look::from_key(&inner.state.history.get_setting("lb_look").unwrap_or_default()));
         // The flash limit is on unless you switched it off (W1070).
@@ -1036,6 +1038,11 @@ impl Inner {
                 m => format!("ReplayGain: {} (from the file's tags, from the next track)", m.label().to_lowercase()),
             };
             self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(text), now_ms());
+        } else if c == "toggle-gapless" {
+            let on = !self.state.player.gapless();
+            self.state.player.set_gapless(on);
+            let _ = self.state.history.set_setting("lb_gapless", if on { "on" } else { "off" });
+            self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(if on { "Gapless playback on" } else { "Gapless playback off: each track starts fresh" }.into()), now_ms());
         } else if c == "cycle-look" {
             let next = self.look.get().next();
             self.look.set(next);

@@ -183,6 +183,7 @@ impl NowPlaying {
         v.push(OptionItem::new("Output sample rate (automatic / 44.1 / 48 / 96 / 192 kHz)", Effect::Custom("cycle-rate".into())));
         v.push(OptionItem::new("Headphone crossfeed (off / light / medium / strong)", Effect::Custom("cycle-crossfeed".into())));
         v.push(OptionItem::new("ReplayGain (off / track / album)", Effect::Custom("cycle-replaygain".into())));
+        v.push(OptionItem::new("Gapless playback (on / off)", Effect::Custom("toggle-gapless".into())));
         v.push(OptionItem::new("Large text / high contrast (cycle)", Effect::Custom("cycle-look".into())));
         v.push(OptionItem::new("Sleep now (fade out and pause)", Effect::Custom("sleep".into())));
         v.push(OptionItem::new("Sleep timer (off / 15 / 30 / 60 minutes)", Effect::Custom("sleep-timer".into())));

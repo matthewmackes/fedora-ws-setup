@@ -256,15 +256,38 @@ fn build(app: &Application) -> Result<()> {
     glib::timeout_add_local(std::time::Duration::from_millis(400), move || {
         let mut ended = false;
         let mut failed = false;
+        let mut started = false;
         while let Some(msg) = bus.pop() {
             use gstreamer::MessageView;
             match msg.view() {
                 MessageView::Eos(_) => ended = true,
+                MessageView::StreamStart(_) => started = true,
                 MessageView::Error(e) => {
                     tracing::warn!("gstreamer: {}", e.error());
                     failed = true;
                 }
                 _ => {}
+            }
+        }
+        // Gapless (W1024): a few seconds before the end, choose the next library track, find its URL (an offline copy first, else
+        // the server's) and hand it to the player, which queues it on the pipeline just before the current track ends.
+        if let Some(next) = st.player.plan_next(12) {
+            let uri = crate::offline::local_uri(&next)
+                .or_else(|| next.stream_url.starts_with("file://").then(|| next.stream_url.clone()))
+                .or_else(|| {
+                    let mode = st.player.transcode();
+                    st.backend.read().as_ref().and_then(|b| {
+                        b.stream_url(&next, mode).ok().filter(|u| u.contains("://")).or_else(|| b.stream_url(&next, TranscodeMode::Direct).ok().filter(|u| u.contains("://")))
+                    }).map(|u| crate::urlfix::normalize_http_url(&u))
+                });
+            if let Some(uri) = uri {
+                st.player.set_prepared(&next, uri);
+            }
+        }
+        // A gapless switch happened: the next track is already playing; bring the screen, scrobbling and cover up to date.
+        if started {
+            if let Some(next) = st.player.commit_gapless() {
+                note_gapless_start(&st, next);
             }
         }
         let current = st.player.current();
@@ -598,6 +621,35 @@ pub(crate) fn play_track(state: &AppState, mut track: Track) {
     });
     let _ = state.player.play_uri(&play_uri);
     show_player_stage(state);
+}
+
+/// The same bookkeeping `play_track` does when a track starts, for a track the player switched to by itself (gapless): the
+/// per-source EQ, the cover, the scrobble, what is shown as playing.
+fn note_gapless_start(state: &AppState, track: Track) {
+    tracing::info!(track = %track.title, "gapless: switched to the next track without stopping");
+    recall_source_eq(state, &track);
+    {
+        let (artist, album, server_cover) = (track.artist.clone(), track.album.clone(), track.cover_url.clone());
+        let (now, track_id) = (state.now.clone(), track.id.clone());
+        std::thread::spawn(move || {
+            if let Some(u) = crate::artwork::prefer_web_cover(&artist, &album, server_cover) {
+                let _ = crate::artwork::fetch_image_file(&u);
+                let mut g = now.write();
+                if let Some(t) = g.as_mut() {
+                    if t.id == track_id {
+                        t.cover_url = Some(u);
+                    }
+                }
+            }
+        });
+    }
+    if let Some(be) = state.backend.read().as_ref() {
+        let _ = be.scrobble(&track.id, false);
+        let _ = be.report_progress(&track.id, 0, false);
+    }
+    *state.now.write() = Some(track.clone());
+    super::ambient::set_playing(super::ambient::Ctx { artist: track.artist.clone(), album: track.album.clone(), cover_url: track.cover_url.clone() });
+    crate::mpris::note_changed();
 }
 
 /// Bring the Stage (full player) forward when a track starts — unless Mini mode is on.

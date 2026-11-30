@@ -118,7 +118,22 @@ struct PlayerInner {
     scrobble_sent: bool,
     play_gen: u64,
     pending_uri: String,
+    /// Gapless (W1024): the track chosen to follow this one, and (once the app has found its URL) the pair the pipeline is handed
+    /// just before the current track ends.
+    planned: Option<Track>,
+    prepared: Option<(Track, String)>,
+    /// On unless switched off.
+    gapless: bool,
+    /// The track already handed to the pipeline for a gapless switch, until its stream starts (a queue edit meanwhile cannot
+    /// make the app disagree with what is playing).
+    gapless_pending: Option<Track>,
 }
+
+/// Tracks that may follow each other with no gap: anything but radio, podcasts and YouTube Music, which have their own handling.
+fn follows_gaplessly(t: &Track) -> bool {
+    !t.id.is_empty() && !t.id.starts_with("rb:") && !t.id.starts_with("srv:") && !crate::podcasts::is_podcast_track(t) && !crate::ytm::is_ytm_track(t)
+}
+
 
 impl Player {
     pub fn new() -> Result<Self> {
@@ -168,7 +183,7 @@ impl Player {
             None
         });
 
-        Ok(Self {
+        let player = Self {
             inner: Arc::new(Mutex::new(PlayerInner {
                 pipeline,
                 equalizer,
@@ -185,10 +200,114 @@ impl Player {
                 scrobble_sent: false,
                 play_gen: 0,
                 pending_uri: String::new(),
+                planned: None,
+                prepared: None,
+                gapless: true,
+                gapless_pending: None,
             })),
             android_ua,
             spectrum,
-        })
+        };
+        player.connect_gapless();
+        Ok(player)
+    }
+
+    /// Gapless: when the current track is within `window_secs` of its end, choose the track that will follow (shuffle and repeat
+    /// respected) and return it once, so the app can find its URL and call [`Player::set_prepared`]. `None` when there is
+    /// nothing to plan: not near the end, already planned, radio/podcast/YouTube Music, or the queue ends here.
+    pub fn plan_next(&self, window_secs: u64) -> Option<Track> {
+        let (dur, pos) = (self.duration_secs(), self.position_secs());
+        let mut g = self.inner.lock();
+        if !g.gapless || g.planned.is_some() || g.repeat == RepeatMode::One {
+            return None;
+        }
+        if dur == 0 || dur.saturating_sub(pos) > window_secs {
+            return None;
+        }
+        let cur = g.queue.get(g.index)?.clone();
+        if !follows_gaplessly(&cur) {
+            return None;
+        }
+        let len = g.queue.len();
+        let ni = if g.shuffle && len > 1 {
+            use std::collections::hash_map::DefaultHasher;
+            use std::hash::{Hash, Hasher};
+            let mut h = DefaultHasher::new();
+            g.index.hash(&mut h);
+            std::time::SystemTime::now().hash(&mut h);
+            let n = (h.finish() as usize) % len;
+            if n == g.index { (n + 1) % len } else { n }
+        } else if g.index + 1 < len {
+            g.index + 1
+        } else if g.repeat == RepeatMode::All && len > 1 {
+            0
+        } else {
+            return None;
+        };
+        let next = g.queue.get(ni)?.clone();
+        if !follows_gaplessly(&next) {
+            return None;
+        }
+        g.planned = Some(next.clone());
+        Some(next)
+    }
+
+    /// The URL for the track returned by [`Player::plan_next`]; the pipeline is handed it just before the current track ends.
+    pub fn set_prepared(&self, track: &Track, uri: String) {
+        let mut g = self.inner.lock();
+        if g.planned.as_ref().map(|p| p.id.as_str()) == Some(track.id.as_str()) && uri.contains("://") {
+            g.prepared = Some((track.clone(), uri));
+        }
+    }
+
+    pub fn gapless(&self) -> bool {
+        self.inner.lock().gapless
+    }
+
+    pub fn set_gapless(&self, on: bool) {
+        let mut g = self.inner.lock();
+        g.gapless = on;
+        if !on {
+            g.gapless_pending = None;
+        }
+    }
+
+    /// Hook playbin's `about-to-finish`: shortly before the current track ends, hand the pipeline the next library track so it
+    /// switches with no stop in between (W1024). Only library tracks follow each other this way; radio, podcasts and YouTube
+    /// Music keep their own handling.
+    fn connect_gapless(&self) {
+        let inner = Arc::downgrade(&self.inner);
+        let pipeline = self.inner.lock().pipeline.clone();
+        pipeline.connect("about-to-finish", false, move |values| {
+            let inner = inner.upgrade()?;
+            let pipeline = values.first()?.get::<gst::Element>().ok()?;
+            let uri = {
+                let mut g = inner.lock();
+                if !g.gapless || g.gapless_pending.is_some() {
+                    return None;
+                }
+                let (track, uri) = g.prepared.take()?;
+                g.planned = None;
+                g.gapless_pending = Some(track);
+                g.pending_uri = uri.clone();
+                uri
+            };
+            pipeline.set_property("uri", uri);
+            None
+        });
+    }
+
+    /// Call when a new stream has started: if it is the gapless track queued earlier, make it the current track and return it.
+    pub fn commit_gapless(&self) -> Option<Track> {
+        let mut g = self.inner.lock();
+        let t = g.gapless_pending.take()?;
+        g.planned = None;
+        g.prepared = None;
+        if let Some(pos) = g.queue.iter().position(|q| q.id == t.id) {
+            g.index = pos;
+        }
+        g.scrobble_sent = false;
+        Some(t)
     }
 
     pub fn spectrum(&self) -> Option<&crate::leanback::spectrum::SpectrumTap> {
@@ -257,6 +376,9 @@ impl Player {
         g.queue = tracks;
         g.index = start.min(g.queue.len().saturating_sub(1));
         g.scrobble_sent = false;
+        // The track chosen to follow may no longer be the right one.
+        g.planned = None;
+        g.prepared = None;
     }
 
     pub fn queue(&self) -> Vec<Track> {
@@ -286,6 +408,9 @@ impl Player {
             let mut g = self.inner.lock();
             g.play_gen = g.play_gen.wrapping_add(1);
             g.pending_uri = uri.to_string();
+            g.gapless_pending = None;
+            g.planned = None;
+            g.prepared = None;
             (g.pipeline.clone(), g.volume, g.play_gen)
         };
         let this = self.clone();
@@ -699,5 +824,90 @@ mod tests {
         assert!(has_rg(&p).is_none(), "taken out again");
         assert!(p.inner.lock().filter_bin.is_some(), "EQ and spectrum are still in the chain");
         assert_eq!((ReplayGain::Off.next(), ReplayGain::Track.next(), ReplayGain::Album.next()), (ReplayGain::Track, ReplayGain::Album, ReplayGain::Off));
+    }
+
+    /// A one-second 48 kHz stereo WAV of a tone at `freq`.
+    fn tone_wav(name: &str, freq: u32) -> std::path::PathBuf {
+        let path = std::env::temp_dir().join(format!("nm-gapless-{name}-{}.wav", std::process::id()));
+        let enc = gst::parse::launch(&format!(
+            "audiotestsrc freq={freq} samplesperbuffer=1024 num-buffers=47 ! audio/x-raw,format=S16LE,rate=48000,channels=2 ! wavenc ! filesink location=\"{}\"",
+            path.display()
+        ))
+        .expect("wav pipeline");
+        enc.set_state(gst::State::Playing).unwrap();
+        let _ = enc.bus().unwrap().timed_pop_filtered(gst::ClockTime::from_seconds(10), &[gst::MessageType::Eos, gst::MessageType::Error]);
+        let _ = enc.set_state(gst::State::Null);
+        path
+    }
+
+    #[test]
+    fn the_next_library_track_follows_with_no_gap_in_the_audio_and_the_app_is_told_when_it_starts() {
+        let Ok(p) = Player::new() else { return };
+        if gst::ElementFactory::find("fakesink").is_none() {
+            return;
+        }
+        let (f1, f2) = (tone_wav("a", 440), tone_wav("b", 660));
+        let mk = |id: &str, f: &std::path::Path| Track { id: id.into(), title: id.into(), format: Some("wav".into()), stream_url: format!("file://{}", f.display()), ..Default::default() };
+        let (t1, t2) = (mk("g1", &f1), mk("g2", &f2));
+        // Play into a fake sink and record when every buffer of audio reaches it, in running time.
+        let pipeline = p.inner.lock().pipeline.clone();
+        let fake = gst::ElementFactory::make("fakesink").property("sync", true).build().unwrap();
+        pipeline.set_property("audio-sink", &fake);
+        let seen: Arc<Mutex<(Option<gst::FormattedSegment<gst::ClockTime>>, Vec<(f64, f64)>)>> = Arc::default();
+        let s2 = seen.clone();
+        fake.static_pad("sink").unwrap().add_probe(gst::PadProbeType::BUFFER | gst::PadProbeType::EVENT_DOWNSTREAM, move |_, info| {
+            let mut g = s2.lock();
+            match &info.data {
+                Some(gst::PadProbeData::Event(e)) => {
+                    if let gst::EventView::Segment(seg) = e.view() {
+                        g.0 = seg.segment().clone().downcast::<gst::ClockTime>().ok();
+                    }
+                }
+                Some(gst::PadProbeData::Buffer(b)) => {
+                    if let (Some(seg), Some(pts)) = (g.0.clone(), b.pts()) {
+                        if let Some(rt) = seg.to_running_time(pts) {
+                            let dur = b.duration().map(|d| d.nseconds()).unwrap_or(0) as f64 / 1e9;
+                            g.1.push((rt.nseconds() as f64 / 1e9, rt.nseconds() as f64 / 1e9 + dur));
+                        }
+                    }
+                }
+                _ => {}
+            }
+            gst::PadProbeReturn::Ok
+        });
+        p.set_queue(vec![t1.clone(), t2.clone()], 0);
+        p.play_uri(&t1.stream_url).unwrap();
+        // Watch the bus like the app does: the second stream starting commits the switch.
+        let bus = p.bus();
+        let (mut starts, mut committed) = (0, None);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+        while std::time::Instant::now() < deadline && committed.is_none() {
+            // What the app's poll does every 400 ms: plan the next track near the end and hand over its URL.
+            if let Some(next) = p.plan_next(12) {
+                let uri = next.stream_url.clone();
+                p.set_prepared(&next, uri);
+            }
+            if let Some(m) = bus.timed_pop(gst::ClockTime::from_mseconds(100)) {
+                if matches!(m.view(), gst::MessageView::StreamStart(_)) {
+                    starts += 1;
+                    if starts >= 2 {
+                        committed = p.commit_gapless();
+                    }
+                }
+            }
+        }
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        let _ = p.pause();
+        let committed = committed.expect("the second track never started by itself");
+        assert_eq!(committed.id, "g2");
+        assert_eq!(p.current().map(|t| t.id), Some("g2".into()), "the queue position moved with the audio");
+        let buffers = seen.lock().1.clone();
+        let covered = buffers.last().map(|b| b.1).unwrap_or(0.0) - buffers.first().map(|b| b.0).unwrap_or(0.0);
+        assert!(covered > 1.8, "audio from both files reached the sink: {covered:.2} s in {} buffers", buffers.len());
+        let worst = buffers.windows(2).map(|w| w[1].0 - w[0].1).fold(f64::MIN, f64::max);
+        assert!(worst < 0.01, "a gap of {:.1} ms between buffers", worst * 1000.0);
+        eprintln!("gapless: {covered:.2} s of audio across {} buffers, largest gap between buffers {:.3} ms", buffers.len(), worst * 1000.0);
+        let _ = std::fs::remove_file(f1);
+        let _ = std::fs::remove_file(f2);
     }
 }
