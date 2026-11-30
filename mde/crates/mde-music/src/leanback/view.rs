@@ -311,6 +311,8 @@ struct Inner {
     stage: Rc<RefCell<StageState>>,
     /// Now Playing shows only the stage, the title and the progress (W1045 full screen).
     stage_full: Cell<bool>,
+    /// Flash limit (W1070): on by default; beats brighten scenes by at most half as much.
+    flash_cap: Cell<bool>,
     /// The headlines and alerts behind the Happening Now tiles (`news:<index>`).
     news_items: RefCell<Vec<nv::cameras::chyron::Item>>,
     alerts: RefCell<super::alerting::Watcher>,
@@ -439,6 +441,7 @@ impl LeanbackUi {
             shows: RefCell::default(),
             stage: Rc::new(RefCell::new(StageState::new())),
             stage_full: Cell::new(false),
+            flash_cap: Cell::new(true),
             news_items: RefCell::default(),
             alerts: RefCell::default(),
             yt_albums: RefCell::default(),
@@ -512,6 +515,8 @@ impl LeanbackUi {
             inner.saved_dsp.set(Some(saved));
             inner.bit_perfect.set(true);
         }
+        // The flash limit is on unless you switched it off (W1070).
+        inner.flash_cap.set(inner.state.history.get_setting("lb_flash_cap").as_deref() != Some("off"));
         // ReplayGain is remembered across runs (W1025).
         inner.replaygain.set(match inner.state.history.get_setting("lb_replaygain").as_deref() {
             Some("Track") => crate::player::ReplayGain::Track,
@@ -978,6 +983,12 @@ impl Inner {
                 m => format!("ReplayGain: {} (from the file's tags, from the next track)", m.label().to_lowercase()),
             };
             self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(text), now_ms());
+        } else if c == "stage:flash" {
+            let on = !self.flash_cap.get();
+            self.flash_cap.set(on);
+            let _ = self.state.history.set_setting("lb_flash_cap", if on { "on" } else { "off" });
+            let text = if on { "Flash limit on: beats brighten scenes gently, at most 3 a second" } else { "Flash limit off: scenes pulse fully with the beat (still at most 3 a second)" };
+            self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(text.into()), now_ms());
         } else if c == "stage:full" {
             let on = !self.stage_full.get();
             self.stage_full.set(on);
@@ -1372,7 +1383,7 @@ impl Inner {
         }
         let scene = st.manual.or(st.picked).unwrap_or(stage::SceneId::Bars);
         let night = chrono::Timelike::hour(&chrono::Local::now()) < 6 || chrono::Timelike::hour(&chrono::Local::now()) >= 20;
-        (stage::Frame { bands, t, beat: st.beat.pulse(), mood, tempo, sky: st.sky, night, temp_f: st.temp_f, art: st.art }, scene)
+        (stage::Frame { bands, t, beat: if self.flash_cap.get() { st.beat.pulse().min(0.5) } else { st.beat.pulse() }, mood, tempo, sky: st.sky, night, temp_f: st.temp_f, art: st.art }, scene)
     }
 
     /// An alert that interrupts: a banner, a two-note chime, and the music pulled down 12 dB for a few seconds, then restored
@@ -1410,6 +1421,11 @@ impl Inner {
         let tap = self.state.player.spectrum();
         if on {
             let Some(tap) = tap else { return };
+            // Once ever: say that the visuals pulse with the music and where the limit is (W1070).
+            if self.state.history.get_setting("lb_stage_warned").is_none() {
+                let _ = self.state.history.set_setting("lb_stage_warned", "1");
+                self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast("Photosensitivity: the visuals pulse with the music. The flash limit is on; change it in Options.".into()), now_ms());
+            }
             tap.set_enabled(true);
             let weak = Rc::downgrade(self);
             let id = gtk::glib::timeout_add_local(std::time::Duration::from_millis(super::spectrum::MIN_FRAME_MS), move || {

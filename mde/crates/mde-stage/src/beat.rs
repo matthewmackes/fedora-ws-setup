@@ -2,7 +2,8 @@
 //! recent average. The `pulse` is 1.0 on an onset and decays back to 0.0; the tempo is the median gap between onsets.
 //! Pure and deterministic: feed it (time, bass energy) samples.
 
-const MIN_GAP: f64 = 0.25; // seconds between onsets (240 bpm ceiling)
+/// Seconds between onsets: no more than three beats a second, the accessibility limit for flashing (W1070).
+const MIN_GAP: f64 = 0.34;
 const WINDOW: usize = 43; // samples in the running average (about a second at 40 Hz)
 const RATIO: f32 = 1.35; // how far above the average counts as a beat
 const KEEP_ONSETS: usize = 12;
@@ -134,5 +135,24 @@ mod tests {
         if let Some(v) = slow.bpm() {
             assert!((60.0..=180.0).contains(&v), "{v}");
         }
+    }
+
+    #[test]
+    fn never_more_than_three_beats_a_second_whatever_the_music_does() {
+        let mut b = BeatTracker::new();
+        let mut beats = 0;
+        let mut was = 0.0;
+        // A bass hit every 100 ms (600 bpm of kicks) for ten seconds.
+        for i in 0..400 {
+            let t = i as f64 / 40.0;
+            let bass = if i % 4 == 0 { 0.95 } else { 0.1 };
+            let p = b.update(t, bass);
+            if p >= 1.0 && was < 1.0 {
+                beats += 1;
+            }
+            was = p;
+        }
+        assert!(beats <= 30, "{beats} beats in ten seconds");
+        assert!(beats >= 10, "it still follows the music: {beats}");
     }
 }

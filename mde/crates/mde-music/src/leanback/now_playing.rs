@@ -183,6 +183,7 @@ impl NowPlaying {
         v.push(OptionItem::new("Output sample rate (automatic / 44.1 / 48 / 96 / 192 kHz)", Effect::Custom("cycle-rate".into())));
         v.push(OptionItem::new("Headphone crossfeed (off / light / medium / strong)", Effect::Custom("cycle-crossfeed".into())));
         v.push(OptionItem::new("ReplayGain (off / track / album)", Effect::Custom("cycle-replaygain".into())));
+        v.push(OptionItem::new("Flash limit (on / off)", Effect::Custom("stage:flash".into())));
         v.push(OptionItem::new("Full-screen stage (on / off)", Effect::Custom("stage:full".into())));
         v.push(OptionItem::new("Visual scene (cycle / automatic)", Effect::Custom("stage:next".into())));
         v.push(OptionItem::new("Bit-perfect mode (on / off)", Effect::Custom("toggle-bitperfect".into())));
