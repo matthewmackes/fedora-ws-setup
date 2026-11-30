@@ -1135,6 +1135,11 @@ impl Canvas {
 
     // ---- HUD -----------------------------------------------------------------------------
 
+    /// The HUD's current data (the demo's `warm` script action nudges the temperature through it).
+    pub fn hud_data(&self) -> Option<HudData> {
+        self.imp().state.borrow().hud.clone()
+    }
+
     /// Set what the top HUD shows.
     pub fn set_hud(&self, data: HudData) {
         {

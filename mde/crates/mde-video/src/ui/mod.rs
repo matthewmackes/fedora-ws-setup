@@ -607,6 +607,15 @@ pub fn demo_wnynow() -> glib::ExitCode {
                         std::mem::forget(wnynow::live::open_camera_view(&canvas, &cam));
                     }
                 }
+                // Raise the HUD temperature one degree: the change flash, arrow and digit roll play (for screenshots).
+                "warm" => {
+                    if let Some(mut d) = canvas.hud_data() {
+                        if let Some(c) = d.conditions.as_mut() {
+                            c.temp_f = c.temp_f.map(|t| t + 1.0);
+                        }
+                        canvas.set_hud(d);
+                    }
+                }
                 "wheel-up" => canvas.zoom_wheel(-1.0),
                 "wheel-down" => canvas.zoom_wheel(1.0),
                 other => eprintln!("--script: unknown action {other:?} (this build knows: tour, f3/yellow/console, stop:<intro|weather|aircraft|bridges|alert|lake|headline|camera|overview>, in, out, cycle, wheel-up, wheel-down, up, down, left, right, ok, back, menu, f1/red, f2/green, f4/blue, focus:<pin id>)"),
