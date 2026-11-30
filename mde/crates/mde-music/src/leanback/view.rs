@@ -242,11 +242,14 @@ struct StageState {
     temp_f: Option<f64>,
     /// The cover colour for this track, once its picture is on disk (None until then, or when it has none).
     art: Option<[f32; 3]>,
+    /// Scenes dropped into the scenes folder (W1044), and the one chosen by hand (None = a built-in or automatic).
+    plugins: Vec<stage::PluginScene>,
+    manual_plugin: Option<usize>,
 }
 
 impl StageState {
     fn new() -> Self {
-        Self { beat: stage::BeatTracker::new(), started: std::time::Instant::now(), track: String::new(), picked: None, manual: None, sky: stage::Sky::Cloudy, temp_f: None, art: None }
+        Self { beat: stage::BeatTracker::new(), started: std::time::Instant::now(), track: String::new(), picked: None, manual: None, sky: stage::Sky::Cloudy, temp_f: None, art: None, plugins: Vec::new(), manual_plugin: None }
     }
 }
 
@@ -475,7 +478,10 @@ impl LeanbackUi {
         inner.now.viz.set_draw_func(move |_, cr, w, h| {
             let Some(i) = weak.upgrade() else { return };
             let frame_and_scene = i.stage_frame();
-            let prims = stage::render(frame_and_scene.1, &frame_and_scene.0);
+            let prims = match i.stage.borrow().manual_plugin.and_then(|n| i.stage.borrow().plugins.get(n).cloned()) {
+                Some(p) => p.render(&frame_and_scene.0),
+                None => stage::render(frame_and_scene.1, &frame_and_scene.0),
+            };
             draw_prims(cr, w as f64, h as f64, &prims);
         });
         // Happening Now: headlines and alerts now, then every ten minutes, on their own thread (shared code with Video / WNY Now).
@@ -525,6 +531,20 @@ impl LeanbackUi {
             inner.state.player.set_eq_bypass(bypass);
             inner.saved_dsp.set(Some(saved));
             inner.bit_perfect.set(true);
+        }
+        // Scenes dropped into ~/.config/neighbourhood-music/scenes (W1044): loaded now; a file that does not parse is reported.
+        {
+            let dir = dirs::config_dir().map(|d| d.join("neighbourhood-music").join("scenes"));
+            if let Some(dir) = dir {
+                let (ok, bad) = stage::plugin::load_dir(&dir);
+                for (file, why) in &bad {
+                    tracing::warn!("scene {file}: {why}");
+                }
+                if let Some((file, why)) = bad.first() {
+                    inner.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(format!("Scene {file}: {why}")), now_ms());
+                }
+                inner.stage.borrow_mut().plugins = ok;
+            }
         }
         // The remembered look (large text / high contrast).
         inner.look.set(super::access::Look::from_key(&inner.state.history.get_setting("lb_look").unwrap_or_default()));
@@ -1033,18 +1053,27 @@ impl Inner {
             self.stage_full.set(on);
             self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(if on { "Full-screen stage on".into() } else { "Full-screen stage off".into() }), now_ms());
         } else if c == "stage:next" {
-            let next = {
+            // Automatic, then each built-in scene, then each scene from the scenes folder, then automatic again.
+            let text = {
                 let mut st = self.stage.borrow_mut();
-                st.manual = match st.manual {
-                    None => Some(stage::SceneId::ALL[0]),
-                    Some(cur) if cur == *stage::SceneId::ALL.last().unwrap() => None,
-                    Some(cur) => Some(cur.next()),
+                let n = stage::SceneId::ALL.len();
+                let pos = match (st.manual_plugin, st.manual) {
+                    (Some(i), _) => 1 + n + i,
+                    (None, Some(s)) => 1 + stage::SceneId::ALL.iter().position(|x| *x == s).unwrap_or(0),
+                    (None, None) => 0,
                 };
-                st.manual
-            };
-            let text = match next {
-                Some(s) => format!("Visual scene: {}", s.name()),
-                None => "Visual scene: automatic (by the music and the weather)".to_string(),
+                let next = (pos + 1) % (1 + n + st.plugins.len());
+                st.manual = None;
+                st.manual_plugin = None;
+                if next == 0 {
+                    "Visual scene: automatic (by the music and the weather)".to_string()
+                } else if next <= n {
+                    st.manual = Some(stage::SceneId::ALL[next - 1]);
+                    format!("Visual scene: {}", stage::SceneId::ALL[next - 1].name())
+                } else {
+                    st.manual_plugin = Some(next - 1 - n);
+                    format!("Visual scene: {} (from your scenes folder)", st.plugins[next - 1 - n].name)
+                }
             };
             self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(text), now_ms());
             self.now.viz.queue_draw();
