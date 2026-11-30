@@ -65,3 +65,4 @@ pub mod viewer_text;
 pub mod zoom;
 pub mod still;
 pub mod weather;
+pub mod web;

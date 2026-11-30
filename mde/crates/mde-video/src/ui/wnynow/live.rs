@@ -152,6 +152,9 @@ impl WnyTab {
                 eprintln!("cameras.json: custom camera skipped: {d}");
             }
             let mut w = self.world.borrow_mut();
+            // Plus the verified public cameras (WGRZ / WetMet): no key, no setup.
+            let mut cams = cams;
+            cams.extend(nv::cameras::web::cameras());
             w.cams_custom = cams;
             w.custom_dropped = dropped;
             w.cameras = w.cams_custom.iter().chain(w.cams_511.iter()).cloned().collect();

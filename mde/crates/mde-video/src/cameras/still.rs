@@ -48,9 +48,33 @@ pub fn looks_like_image(b: &[u8]) -> bool {
     b.starts_with(&[0xFF, 0xD8, 0xFF]) || b.starts_with(&[0x89, b'P', b'N', b'G']) || b.starts_with(b"GIF8")
 }
 
+/// WetMet's embeddable camera frame (the cameras WGRZ shows on its weather-camera pages). The frame is a small page whose
+/// background is a short-lived signed address of the current picture, so the picture is found by reading the frame first.
+pub const WETMET_FRAME: &str = "https://api.wetmet.net/widgets/image/frame.php?uid=";
+
+/// The signed picture address inside a WetMet frame page; only WetMet's own picture store is accepted.
+pub fn wetmet_picture_url(frame_html: &str) -> Option<String> {
+    let start = frame_html.find("https://s3.amazonaws.com/clips.repo.mh.wetmet.net/")?;
+    let rest = &frame_html[start..];
+    let end = rest.find([')', '\'', '"', ' ', '<', '\n']).unwrap_or(rest.len());
+    let url = rest[..end].replace("&amp;", "&");
+    (url.ends_with(".jpg") || url.contains(".jpg?")).then_some(url)
+}
+
 pub fn fetch(url: &str, etag: Option<&str>) -> Result<Fetched, StillError> {
     if !url_ok(url) {
         return Err(StillError::BadUrl);
+    }
+    if url.starts_with(WETMET_FRAME) {
+        // Read the frame for the current signed picture address, then fetch that picture (no ETag: the address changes).
+        let page = ureq::get(url).set("User-Agent", UA).timeout(Duration::from_secs(12)).call().map_err(|e| match e {
+            ureq::Error::Status(c, _) => StillError::Http(c),
+            e => StillError::Network(e.to_string()),
+        })?;
+        let mut html = String::new();
+        page.into_reader().take(64 * 1024).read_to_string(&mut html).map_err(|e| StillError::Network(e.to_string()))?;
+        let picture = wetmet_picture_url(&html).ok_or(StillError::NotAnImage)?;
+        return fetch(&picture, None);
     }
     let mut req = ureq::get(url).set("User-Agent", UA).set("Accept", "image/*,*/*;q=0.5").timeout(Duration::from_secs(12));
     if let Some(t) = etag {
@@ -74,6 +98,39 @@ pub fn fetch(url: &str, etag: Option<&str>) -> Result<Fetched, StillError> {
         Err(ureq::Error::Status(304, _)) => Ok(Fetched::Unchanged),
         Err(ureq::Error::Status(c, _)) => Err(StillError::Http(c)),
         Err(e) => Err(StillError::Network(e.to_string())),
+    }
+}
+
+#[cfg(test)]
+mod wetmet_tests {
+    use super::*;
+
+    /// Network check (run with `--ignored`): the verified WetMet cameras give a current JPEG through the real fetch path.
+    #[test]
+    #[ignore]
+    fn live_wetmet_cameras_give_a_picture() {
+        for w in crate::cameras::web::VERIFIED.iter() {
+            match fetch(&format!("{WETMET_FRAME}{}", w.wetmet_uid), None) {
+                Ok(Fetched::Image { bytes, .. }) => {
+                    assert!(looks_like_image(&bytes) && bytes.len() > 10_000, "{}: {} bytes", w.name, bytes.len());
+                    eprintln!("{}: {} bytes", w.name, bytes.len());
+                }
+                other => panic!("{}: {other:?}", w.name),
+            }
+        }
+    }
+
+    /// The real frame page of a WGRZ camera, saved when this was written (the signature in it has long expired).
+    const FRAME: &str = "<div align=\"center\" style=\"background-image: url(https://s3.amazonaws.com/clips.repo.mh.wetmet.net/185-01-01/current.jpg?AWSAccessKeyId=AKIAEXAMPLE&Expires=1796162313&Signature=abc%3D), url('unavailable.png'); background-size: contain;\"><img src='https://s3.amazonaws.com/wvclientassets/widget/x/overlay/logo.png'></img>";
+
+    #[test]
+    fn the_picture_address_is_read_from_the_frame_and_only_wetmets_own_store_is_accepted() {
+        let u = wetmet_picture_url(FRAME).unwrap();
+        assert!(u.starts_with("https://s3.amazonaws.com/clips.repo.mh.wetmet.net/185-01-01/current.jpg?AWSAccessKeyId="), "{u}");
+        assert!(u.ends_with("Signature=abc%3D") && !u.contains(')'), "{u}");
+        assert_eq!(wetmet_picture_url(&FRAME.replace("clips.repo.mh.wetmet.net", "evil.example")), None, "another host is refused");
+        assert_eq!(wetmet_picture_url("<html>no picture</html>"), None);
+        assert!(url_ok(&format!("{WETMET_FRAME}da28428f758b40ce88d1d0d2cba4914f")));
     }
 }
 
