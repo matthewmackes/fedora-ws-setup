@@ -109,6 +109,12 @@ struct State {
     /// The camera view (W996), when one is open, and what to do when it closes.
     camera: Option<camviewdraw::CameraView>,
     on_camera_closed: Option<Rc<dyn Fn()>>,
+    /// Told when the tour arrives at a camera stop (the pin id), so its picture opens in the camera window by itself.
+    on_tour_camera: Option<Rc<dyn Fn(&str)>>,
+    /// The tour changed stop since the host was last told: `Some(Some(id))` for a camera stop, `Some(None)` for any other.
+    tour_camera_event: Option<Option<String>>,
+    /// The camera window on screen was opened by the tour (so the tour, not you, closes it when it moves on).
+    tour_opened_camera: bool,
     /// The key card and hints fade in on input and out after quiet; `keycard_forced` shows them regardless (demo).
     fader: Fader,
     keycard_forced: bool,
@@ -187,6 +193,9 @@ impl Default for State {
             temp_roll: None,
             camera: None,
             on_camera_closed: None,
+            on_tour_camera: None,
+            tour_camera_event: None,
+            tour_opened_camera: false,
             fader: Fader::default(),
             keycard_forced: false,
             sheet: Sheet::new(),
@@ -587,6 +596,7 @@ impl Canvas {
                 }
                 imp.continuous.get() || st.zoom.animating(now) || st.sheet.animating(now) || st.fader.animating(now) || !st.pan.0.done(now) || !st.pan.1.done(now) || st.takeover.is_active() || st.temp_watch.flash_at(now, theme::DUR_FLASH) > 0.0 || st.temp_roll.as_ref().is_some_and(|r| now.saturating_sub(r.2) < theme::DUR_ROLL as u64)
             };
+            w.deliver_tour_camera();
             w.queue_draw();
             if keep {
                 glib::ControlFlow::Continue
@@ -797,6 +807,33 @@ impl Canvas {
         self.queue_draw();
     }
 
+    /// Told when the tour arrives at a camera stop: open that camera's picture in the camera window.
+    pub fn connect_tour_camera(&self, f: impl Fn(&str) + 'static) {
+        self.imp().state.borrow_mut().on_tour_camera = Some(Rc::new(f));
+    }
+
+    /// Pass a tour stop change on to the host: a camera stop opens the camera window; moving on to any other stop closes a
+    /// window the tour opened (one you opened yourself stays until you close it).
+    fn deliver_tour_camera(&self) {
+        let (event, cb, opened) = {
+            let mut st = self.imp().state.borrow_mut();
+            (st.tour_camera_event.take(), st.on_tour_camera.clone(), st.tour_opened_camera)
+        };
+        match event {
+            Some(Some(id)) => {
+                if let Some(cb) = cb {
+                    cb(&id);
+                    self.imp().state.borrow_mut().tour_opened_camera = true;
+                }
+            }
+            Some(None) if opened => {
+                self.imp().state.borrow_mut().tour_opened_camera = false;
+                self.hide_camera_view();
+            }
+            _ => {}
+        }
+    }
+
     /// Told when the camera view closes (stop fetching its pictures).
     pub fn connect_camera_closed(&self, f: impl Fn() + 'static) {
         self.imp().state.borrow_mut().on_camera_closed = Some(Rc::new(f));
@@ -863,6 +900,7 @@ impl Canvas {
             }
             console::Outcome::TourSkip => {
                 self.imp().state.borrow_mut().tour_skip(now_ms());
+                self.deliver_tour_camera();
                 self.ensure_tick();
                 self.queue_draw();
                 true
@@ -2243,6 +2281,7 @@ impl State {
             if let Some((p, _)) = self.tour.current(now) {
                 let stop = p.stop.clone();
                 self.show_stop(&stop, now, theme::DUR_FLY);
+                self.tour_camera_event = Some(match &stop { Stop::Camera(id) => Some(id.clone()), _ => None });
             }
         }
     }
@@ -2259,6 +2298,7 @@ impl State {
         if let Some((p, _)) = self.tour.current(now) {
             let stop = p.stop.clone();
             self.show_stop(&stop, now, theme::DUR_FLY);
+            self.tour_camera_event = Some(match &stop { Stop::Camera(id) => Some(id.clone()), _ => None });
         }
     }
 

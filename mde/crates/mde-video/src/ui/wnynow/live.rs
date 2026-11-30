@@ -181,6 +181,20 @@ impl WnyTab {
                 }
             });
         }
+        // The tour opens each camera stop's picture in the camera window by itself.
+        canvas.connect_tour_camera({
+            let weak = Rc::downgrade(self);
+            move |pin_id| {
+                let Some(t) = weak.upgrade() else { return };
+                let cam = pin_id.strip_prefix("cam:").and_then(|id| t.world.borrow().cameras.iter().find(|c| c.id == id).cloned());
+                if let Some(cam) = cam {
+                    let stop = open_camera_view(&t.canvas, &cam);
+                    if let Some(old) = t.world.borrow_mut().camera_stop.replace(stop) {
+                        old.store(true, Ordering::Relaxed);
+                    }
+                }
+            }
+        });
         canvas.connect_pin_activated({
             let weak = Rc::downgrade(self);
             move |pin| {
