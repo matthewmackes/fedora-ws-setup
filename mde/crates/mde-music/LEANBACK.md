@@ -1,0 +1,66 @@
+# Neighbourhood Music — Lean Back guide
+
+Start it with `neighbourhood-music --leanback` (or Ctrl+L inside the app). It remembers the last good server and reconnects by
+itself; **Options → Server…** switches servers. Everything below works from a remote; nothing needs a mouse.
+
+## Keys
+
+| Key | Does |
+|---|---|
+| Arrows | Move. Left/Right on a long list (30+) jump to the next/previous starting letter |
+| OK | Open / play. Long-press OK or Menu or Info opens **Options** |
+| Back | Up one screen |
+| Colour keys | Red Shuffle all · Green Search · Yellow Now Playing · Blue Refresh (labels change per screen and are always in Options too) |
+| Channel Up/Down | Next/previous YouTube Music channel; elsewhere they skip like Next/Previous (radio steps station to station) |
+| Next / Previous | Skip track |
+| Left/Right on Now Playing | Seek (it speeds up when held) |
+| Digits | Jump to item N (1–2 digits) |
+| Page Up/Down | A page of rows |
+| Volume / Mute | System volume, with the on-screen bar |
+| Sleep (power key, code 142) | Fade out over 8 s and pause; wake-up (143) resumes |
+
+## Home
+
+Artists · Albums · Playlists · Genres · Liked Songs · Recently played · Radio · Podcasts · YouTube Music · Happening Now
+(headlines and alerts; OK opens a reading card). Home options add **Jump to the next/previous letter** on long sections.
+
+## Now Playing options (Menu)
+
+Shuffle · Repeat · Like · Show/Hide lyrics · **Output sample rate** (system-wide PipeWire pin; the message says what PipeWire
+actually did) · **Headphone crossfeed** (light 700 Hz/4.5 dB, medium 700 Hz/6 dB, strong 650 Hz/9.5 dB) · **ReplayGain**
+(off/track/album, from the file's tags) · **Sleep now / Sleep timer** · **Flash limit** · **Full-screen stage** · **Visual
+scene** (cycle / automatic) · **Bit-perfect mode** · **Signal path** · EQ… · Maximum volume · Output device… · Queue.
+
+## Honest signal path
+
+The Signal path panel lists each stage from the file to the output and marks the ones that change the sound (resampling, EQ,
+crossfeed, ReplayGain, volume). It never says "bit-perfect": the output is the shared PipeWire graph, so it only says whether
+the app itself touched the audio. **Bit-perfect mode** switches off the EQ, crossfeed and ReplayGain (and remembers your
+choices); it cannot stop other applications or the system mixer.
+
+## Visual Stage
+
+The picture under the title is chosen per track from the music (mood, tempo from the beat, energy) and the Buffalo weather
+(National Weather Service, refreshed every ten minutes), and coloured from the album cover. Sixteen scenes: spectrum bars,
+mirror, rings, weather particles, weather wash, radial, starfield, tunnel, waves, VU meters, aurora, oscilloscope, weather
+tree, spiral, Lissajous, dot grid. Rain falls, snow drifts, storms shake the tree, night darkens the sky.
+
+**Safety.** Beats are limited to three a second, and the **Flash limit** (on by default) halves how far a beat brightens a
+scene. A one-time warning is shown the first time the visualiser starts. With the desktop's animations switched off the
+visualiser is hidden entirely.
+
+## Alerts
+
+Severe and Extreme weather alerts, and Moderate lake-effect alerts, show a banner, play a short chime and pull the music down
+12 dB for 12 seconds, then restore it unless you changed the volume meanwhile. Each alert is announced once.
+
+## Settings that are remembered
+
+Server · maximum volume · bit-perfect · crossfeed · ReplayGain · flash limit · per-output-device EQ · recent searches. The
+output rate is **not** re-applied at start (PipeWire forgets it when it restarts).
+
+## What is not built yet
+
+See `EPIC-LEANBACK-AUDIO.md` and `../WORKLIST.md` (W1000–W1074) for every item and its honest status: gapless/crossfade,
+DSD/DoP, offline albums, classical views (the track model has no composer), the AP feed (licence unverified), cover-picture and
+data scenes, the scene plug-in folder, high-contrast and large-type options.
