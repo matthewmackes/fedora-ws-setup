@@ -93,6 +93,11 @@ impl ListScreen {
                 v.insert(0, OptionItem::new("Play from here", Effect::Custom(format!("play-track:{i}"))));
             }
         }
+        // An artist's albums: top tracks and a radio from the artist (W1009).
+        if let Some(id) = self.key.strip_prefix("artist:") {
+            v.insert(0, OptionItem::new("Top tracks", Effect::Custom(format!("artist-top:{id}"))));
+            v.insert(1, OptionItem::new("Radio from this artist", Effect::Custom(format!("artist-mix:{id}"))));
+        }
         // The queue is editable: move, remove, clear, save (W1011).
         if self.key == "queue" && self.focused_index().is_some() {
             v.insert(1, OptionItem::new("Move up", Effect::Custom("queue:up".into())));
@@ -232,5 +237,15 @@ mod tests {
         h.run("Down");
         assert_eq!(h.focused(), Some(1));
     })();
+    }
+
+    #[test]
+    fn an_artists_albums_offer_top_tracks_and_a_radio_and_other_lists_do_not() {
+        let artist = ListScreen::new("artist:42", "Albums", ListKind::Albums, vec![Tile { id: "a1".into(), title: "Album".into(), ..Default::default() }]);
+        let o = artist.options();
+        assert_eq!(o[0], OptionItem::new("Top tracks", Effect::Custom("artist-top:42".into())));
+        assert_eq!(o[1], OptionItem::new("Radio from this artist", Effect::Custom("artist-mix:42".into())));
+        let genre = ListScreen::new("genre:7", "Genre", ListKind::Albums, vec![Tile { id: "a1".into(), title: "Album".into(), ..Default::default() }]);
+        assert!(!genre.options().iter().any(|i| i.label.contains("Top tracks") || i.label.contains("Radio from")));
     }
 }

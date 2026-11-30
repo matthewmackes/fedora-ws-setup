@@ -62,7 +62,7 @@ M0 spec · M1 services (breadth first) · M2 audio chain · M3 `mde-stage` + Vis
 | W1006 | M1 | Radio tuner: stations, Channel Up/Down, digit tuning, favourites, ICY now-playing, logos, codec/bitrate | Channel keys change station; digits tune; metadata shown; Harness tests | partial |
 | W1007 | M1 | YouTube Music channels (favourite mixes + charts/moods) on Channel Up/Down, merged search | Channel keys step mixes; search merges (`unify`) | todo |
 | W1008 | M1 | Podcasts: shows, episodes, resume, skip -15/+30, speed, sleep timer, chapters | Resume position restored; speed/sleep from remote; tests | partial |
-| W1009 | M1 | Artist page: bio, top tracks, discography, similar, radio | Opens from an artist tile; actions work | todo |
+| W1009 | M1 | Artist page: bio, top tracks, discography, similar, radio | Opens from an artist tile; actions work | partial |
 | W1010 | M1 | Classical views: composer / work / performer grouping | Composer filter groups works and movements | todo |
 | W1011 | M1 | Full queue screen: reorder, remove, save as playlist | Edits apply to the real queue; Harness tests | partial |
 | W1012 | M1 | Library navigation at 5k-50k: A-Z jump rail, filters, accelerating scroll, cached lists | Jump to a letter in two presses on 50k fixtures | todo |

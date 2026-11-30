@@ -744,6 +744,14 @@ impl Inner {
                 Err(e) => e,
             };
             self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(msg), now_ms());
+        } else if let Some(id) = c.strip_prefix("artist-top:").or_else(|| c.strip_prefix("artist-mix:")) {
+            let Some(be) = self.backend() else { return };
+            let (id, top, tx) = (id.to_string(), c.starts_with("artist-top:"), self.tx.clone());
+            std::thread::spawn(move || {
+                let (key, title, res) = if top { (format!("artist-top:{id}"), "Top tracks", be.top_tracks(Some(&id))) } else { (format!("artist-mix:{id}"), "Radio from this artist", be.instant_mix(&id)) };
+                let msg = res.map(|t| Msg::List { key, title: title.into(), kind: ListKind::Tracks, tiles: t.iter().map(tile_of_track).collect(), tracks: t });
+                let _ = tx.send(msg.unwrap_or_else(|e| Msg::Toast(format!("Could not load {}: {e:#}", title.to_lowercase()))));
+            });
         } else if c == "settings:outputs" {
             let tx = self.tx.clone();
             std::thread::spawn(move || {
