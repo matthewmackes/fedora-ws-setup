@@ -66,7 +66,7 @@ M0 spec · M1 services (breadth first) · M2 audio chain · M3 `mde-stage` + Vis
 | W1010 | M1 | Classical views: composer / work / performer grouping | Composer filter groups works and movements | todo |
 | W1011 | M1 | Full queue screen: reorder, remove, save as playlist | Edits apply to the real queue; Harness tests | partial |
 | W1012 | M1 | Library navigation at 5k-50k: A-Z jump rail, filters, accelerating scroll, cached lists | Jump to a letter in two presses on 50k fixtures | todo |
-| W1013 | M1 | Search: type-ahead suggestions, recent searches, albums/artists/tracks merged | Suggestions appear as you type | todo |
+| W1013 | M1 | Search: type-ahead suggestions, recent searches, albums/artists/tracks merged | Suggestions appear as you type | partial |
 | W1014 | M1 | Immersive art-first album page; credits view (personnel, label, year, catalogue) | Album opens art-first; Info shows credits | todo |
 | W1015 | M1 | Cast: Play on... with groups (Chromecast/DLNA/AirPlay) | Devices listed; group start; stop | todo |
 | W1020 | M2 | Output device list + per-device settings store | Device chosen from the remote; remembered | partial |

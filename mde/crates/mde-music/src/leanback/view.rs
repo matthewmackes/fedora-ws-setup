@@ -277,6 +277,9 @@ struct Inner {
     shows: RefCell<Vec<crate::podcasts::Show>>,
     /// The signal path panel is on (W1028).
     show_path: Cell<bool>,
+    /// Names for search type-ahead (the loaded library) and your recent searches (W1013).
+    suggest_pool: Rc<RefCell<Vec<String>>>,
+    recent_searches: Rc<RefCell<Vec<String>>>,
     /// The outputs the menu offered (`output:use:<index>` indexes into this) and the default output's name.
     output_choices: RefCell<Vec<super::outputs::Sink>>,
     output_name: RefCell<Option<String>>,
@@ -384,6 +387,8 @@ impl LeanbackUi {
             personal_tracks: RefCell::default(),
             shows: RefCell::default(),
             show_path: Cell::new(false),
+            suggest_pool: Rc::default(),
+            recent_searches: Rc::default(),
             output_choices: RefCell::default(),
             output_name: RefCell::default(),
             viz_timer: RefCell::default(),
@@ -405,6 +410,14 @@ impl LeanbackUi {
             }
             let _ = cr.fill();
         });
+        // Search type-ahead: the loaded names and your recent searches (W1013).
+        if let Some(v) = inner.state.history.get_setting("lb_recent_searches").and_then(|j| serde_json::from_str::<Vec<String>>(&j).ok()) {
+            *inner.recent_searches.borrow_mut() = v;
+        }
+        {
+            let (pool, recent) = (inner.suggest_pool.clone(), inner.recent_searches.clone());
+            inner.core.borrow_mut().set_suggestions(move |q| super::suggest::suggest(q, &pool.borrow(), &recent.borrow()));
+        }
         Self { inner }
     }
 
@@ -802,6 +815,11 @@ impl Inner {
         } else if c == "pause" {
             let _ = p.pause();
         } else if let Some(q) = c.strip_prefix("submit:") {
+            let updated = super::suggest::remember(&self.recent_searches.borrow(), q);
+            if let Ok(json) = serde_json::to_string(&updated) {
+                let _ = self.state.history.set_setting("lb_recent_searches", &json);
+            }
+            *self.recent_searches.borrow_mut() = updated;
             self.search(q);
         }
     }
@@ -894,7 +912,15 @@ impl Inner {
         }
         while let Ok(m) = self.rx.try_recv() {
             match m {
-                Msg::Home(d) => self.core.borrow_mut().set_home_data(d),
+                Msg::Home(d) => {
+                    // Names you can search for, for type-ahead: everything on Home except your own track lists.
+                    let mut pool: Vec<String> = Vec::new();
+                    for s in [Section::Artists, Section::Albums, Section::Playlists, Section::Genres, Section::Radio, Section::Podcasts] {
+                        pool.extend(d.tiles(s).iter().map(|t| t.title.clone()));
+                    }
+                    *self.suggest_pool.borrow_mut() = pool;
+                    self.core.borrow_mut().set_home_data(d);
+                }
                 Msg::Shows(list) => *self.shows.borrow_mut() = list,
                 Msg::Outputs(list) => {
                     let items = list.iter().enumerate().map(|(i, s)| super::options::OptionItem::new(super::outputs::label(s), Effect::Custom(format!("output:use:{i}")))).collect();

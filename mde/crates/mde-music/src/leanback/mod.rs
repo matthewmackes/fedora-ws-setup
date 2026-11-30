@@ -19,6 +19,7 @@ pub mod options;
 mod outputs;
 mod personal;
 mod queue_edit;
+mod suggest;
 pub mod signal_path;
 mod podcasts;
 mod radio;
