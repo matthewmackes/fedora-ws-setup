@@ -194,6 +194,8 @@ pub fn css() -> &'static str {
 .lb-fmt-picture   { background: #1f6fd1; color: #ffffff; }
 .lb-fmt-disc      { background: #1c3a8a; color: #ffffff; box-shadow: 0 0 0 1px #7da2ff inset; }
 .lb-fmt-container { background: #2b2f36; color: #c8d0da; }
+/* A light plate behind a logo, so dark logos read on the dark theme. */
+.lb-logo-plate { background: #eef1f5; border-radius: 6px; padding: 3px 8px; }
 "#
 }
 

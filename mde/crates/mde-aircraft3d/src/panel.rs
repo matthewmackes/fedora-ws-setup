@@ -2,7 +2,7 @@
 //! 3D model as a hologram: the real heading and climb, the carrier's colour, red for an emergency. The models are downloaded on
 //! first use and cached; a type with no model shows nothing (never a wrong aircraft). Only the focused aircraft is shown.
 
-use crate::{cache, catalog, edges, gltf1, guard::LoadGuard, pose, render::Hologram, specs, tint};
+use crate::{cache, catalog, edges, gltf1, guard::LoadGuard, logos, pose, render::Hologram, specs, tint};
 use gtk::prelude::*;
 use gtk4 as gtk;
 use std::cell::RefCell;
@@ -61,6 +61,10 @@ struct St {
     /// Dropped to a still picture because frames were too slow (the guard); the sway stops.
     frozen: bool,
     guard: LoadGuard,
+    /// Logos being downloaded in the background (carrier, maker), each with the owner's name for the credit line.
+    logo_rx: Vec<(String, mpsc::Receiver<Result<logos::Logo, String>>)>,
+    /// The credit lines of the logos on show.
+    logo_credits: Vec<(String, String, bool)>,
     rx: Option<mpsc::Receiver<Result<std::path::PathBuf, String>>>,
 }
 
@@ -70,6 +74,7 @@ pub struct ModelPanel {
     caption: gtk::Label,
     note: gtk::Label,
     facts: gtk::Label,
+    logos: gtk::Box,
     credit: gtk::Label,
     st: Rc<RefCell<St>>,
     t0: std::time::Instant,
@@ -133,6 +138,9 @@ impl ModelPanel {
         facts.add_css_class("lb-small");
         facts.set_wrap(true);
         facts.set_max_width_chars(52);
+        let logos = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        logos.set_halign(gtk::Align::Start);
+        logos.set_visible(false);
         let credit = gtk::Label::new(Some(cache::CREDIT));
         credit.add_css_class("lb-dim");
         credit.set_wrap(true);
@@ -149,13 +157,13 @@ impl ModelPanel {
             caption.set_max_width_chars(40);
             facts.set_max_width_chars(40);
             credit.set_max_width_chars(44);
-            for w in [caption.upcast_ref::<gtk::Widget>(), note.upcast_ref(), facts.upcast_ref(), credit.upcast_ref()] {
+            for w in [logos.upcast_ref::<gtk::Widget>(), caption.upcast_ref(), note.upcast_ref(), facts.upcast_ref(), credit.upcast_ref()] {
                 text.append(w);
             }
             widget.append(&area);
             widget.append(&text);
         } else {
-            for w in [area.upcast_ref::<gtk::Widget>(), caption.upcast_ref(), note.upcast_ref(), facts.upcast_ref(), credit.upcast_ref()] {
+            for w in [area.upcast_ref::<gtk::Widget>(), logos.upcast_ref(), caption.upcast_ref(), note.upcast_ref(), facts.upcast_ref(), credit.upcast_ref()] {
                 widget.append(w);
             }
         }
@@ -168,7 +176,7 @@ impl ModelPanel {
                 st.borrow_mut().holo = None;
             });
         }
-        let this = Rc::new(Self { widget, area, caption, note, facts, credit, st, t0: std::time::Instant::now() });
+        let this = Rc::new(Self { widget, area, caption, note, facts, logos, credit, st, t0: std::time::Instant::now() });
         {
             let me = Rc::downgrade(&this);
             this.area.connect_render(move |a, _| {
@@ -278,6 +286,9 @@ impl ModelPanel {
             st.hex = Some(ac.id.clone());
             st.family_note = choice.note.clone();
         }
+        if !same {
+            self.start_logos(ac, choice.model);
+        }
         if same && self.st.borrow().mesh.is_some() {
             return;
         }
@@ -298,7 +309,83 @@ impl ModelPanel {
         }
     }
 
+    /// Show the carrier's and the maker's logos (open-licensed only, from Wikimedia Commons): from the cache at once, else downloaded in
+    /// the background. Anything without an acceptable logo simply shows no logo.
+    fn start_logos(&self, ac: &Focus, model: &str) {
+        while let Some(c) = self.logos.first_child() {
+            self.logos.remove(&c);
+        }
+        self.logos.set_visible(false);
+        {
+            let mut st = self.st.borrow_mut();
+            st.logo_rx.clear();
+            st.logo_credits.clear();
+        }
+        self.credit.set_text(cache::CREDIT);
+        let mut wanted: Vec<(String, &'static str)> = vec![];
+        let prefix = ac.callsign.trim().to_ascii_uppercase();
+        if let (Some((name, _)), Some(title)) = (tint::carrier(&ac.callsign), prefix.get(..3).and_then(logos::carrier_logo_title)) {
+            wanted.push((name.to_string(), title));
+        }
+        if let Some(maker) = logos::maker_of(model) {
+            if let (Some(title), Some((_, name, _))) = (logos::maker_logo_title(maker), logos::MAKER_LOGOS.iter().find(|(k, _, _)| *k == maker)) {
+                wanted.push((name.to_string(), title));
+            }
+        }
+        for (owner, title) in wanted {
+            match logos::cached(title) {
+                Some(l) => self.add_logo(&owner, &l),
+                None => {
+                    let (tx, rx) = mpsc::channel();
+                    std::thread::spawn(move || {
+                        let _ = tx.send(logos::ensure(title));
+                    });
+                    self.st.borrow_mut().logo_rx.push((owner, rx));
+                }
+            }
+        }
+    }
+
+    fn add_logo(&self, owner: &str, logo: &logos::Logo) {
+        let pic = gtk::Picture::for_filename(&logo.path);
+        pic.set_content_fit(gtk::ContentFit::Contain);
+        pic.set_can_shrink(true);
+        pic.set_size_request(96, 26);
+        let plate = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        plate.add_css_class("lb-logo-plate");
+        plate.append(&pic);
+        plate.set_tooltip_text(Some(owner));
+        self.logos.append(&plate);
+        self.logos.set_visible(true);
+        let mut st = self.st.borrow_mut();
+        st.logo_credits.push((owner.to_string(), logo.info.licence.clone(), logo.info.restrictions.to_ascii_lowercase().contains("trademark")));
+        self.credit.set_text(&format!("{} \u{b7} {}", cache::CREDIT, logos::combined_credit(&st.logo_credits)));
+    }
+
+    fn poll_logos(&self) {
+        let ready: Vec<(String, Result<logos::Logo, String>)> = {
+            let mut st = self.st.borrow_mut();
+            let mut out = vec![];
+            st.logo_rx.retain(|(owner, rx)| match rx.try_recv() {
+                Ok(r) => {
+                    out.push((owner.clone(), r));
+                    false
+                }
+                Err(mpsc::TryRecvError::Empty) => true,
+                Err(_) => false,
+            });
+            out
+        };
+        for (owner, r) in ready {
+            // A logo that is not available (offline, not an accepted licence) just does not appear.
+            if let Ok(l) = r {
+                self.add_logo(&owner, &l);
+            }
+        }
+    }
+
     fn poll_download(&self) {
+        self.poll_logos();
         let got = self.st.borrow().rx.as_ref().and_then(|rx| rx.try_recv().ok());
         match got {
             Some(Ok(p)) => {
