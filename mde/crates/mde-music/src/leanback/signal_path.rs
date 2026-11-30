@@ -52,6 +52,11 @@ fn lossless(format: &str) -> bool {
     matches!(format.to_ascii_lowercase().as_str(), "flac" | "alac" | "wav" | "wave" | "aiff" | "aif" | "ape" | "wv" | "wavpack" | "dsf" | "dff" | "pcm")
 }
 
+/// A DSD file (DSF or DFF). This player converts it to PCM; it does not pass DSD through (no DoP).
+pub fn is_dsd(format: &str) -> bool {
+    matches!(format.to_ascii_lowercase().as_str(), "dsf" | "dff" | "dsd")
+}
+
 fn khz(hz: u32) -> String {
     if hz % 1000 == 0 { format!("{} kHz", hz / 1000) } else { format!("{:.1} kHz", hz as f64 / 1000.0) }
 }
@@ -81,6 +86,9 @@ pub fn stages(i: &PathInput) -> Vec<Stage> {
     out.push(Stage { name: "Source", detail: if src.is_empty() { "format not reported".into() } else { src.join(" \u{b7} ") }, level: if i.transcoded { Level::Altered } else if src.is_empty() { Level::Unknown } else { Level::Clean } });
     if i.transcoded {
         out.push(Stage { name: "Server", detail: "transcoded (not the original file)".into(), level: Level::Altered });
+    }
+    if i.source_format.as_deref().is_some_and(is_dsd) {
+        out.push(Stage { name: "DSD", detail: "converted to PCM (DSD is not passed through)".into(), level: Level::Altered });
     }
     // 2. Decoder: what came out.
     out.push(match &i.decoded {
@@ -132,6 +140,9 @@ pub fn verdict(i: &PathInput) -> Verdict {
         if s != d.rate {
             why.push(format!("resampled from {} to {}", khz(s), khz(d.rate)));
         }
+    }
+    if i.source_format.as_deref().is_some_and(is_dsd) {
+        why.push("DSD is converted to PCM".to_string());
     }
     if i.eq_active {
         why.push("the EQ is on".to_string());
@@ -259,5 +270,22 @@ mod tests {
             Verdict::Processed(w) => assert!(w.iter().any(|x| x.contains("crossfeed")) && w.iter().any(|x| x.contains("ReplayGain")), "{w:?}"),
             v => panic!("{v:?}"),
         }
+    }
+
+    #[test]
+    fn a_dsd_source_is_shown_as_converted_to_pcm_and_never_as_untouched() {
+        let mut i = flac_44();
+        i.source_format = Some("dsf".into());
+        i.source_rate = Some(2822400);
+        i.decoded = Some(Decoded { rate: 352800, channels: 2, format: "F32LE".into() });
+        let st = stages(&i);
+        let dsd = st.iter().find(|s| s.name == "DSD").expect("a DSD stage");
+        assert!(dsd.detail.contains("converted to PCM") && dsd.level == Level::Altered);
+        match verdict(&i) {
+            Verdict::Processed(w) => assert!(w.iter().any(|x| x.contains("DSD is converted to PCM")), "{w:?}"),
+            v => panic!("{v:?}"),
+        }
+        assert!(is_dsd("DFF") && is_dsd("dsf") && !is_dsd("flac"));
+        assert!(stages(&flac_44()).iter().all(|s| s.name != "DSD"));
     }
 }
