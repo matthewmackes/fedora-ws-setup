@@ -226,6 +226,32 @@ impl WnyTab {
             if r.is_empty() { None } else { Some(r) }
         });
 
+        // 511NY traffic cameras: only with the user's saved key, re-read from the config so a key saved from Settings is
+        // picked up within five minutes; the list itself is fetched at most every 30 minutes. `Some(None)` means nothing new.
+        let (ctx, crx) = mpsc::channel::<Option<Vec<nv::cameras::model::Camera>>>();
+        {
+            let last: std::sync::Mutex<Option<std::time::Instant>> = std::sync::Mutex::new(None);
+            let cam_fails = fails("cameras");
+            worker(visible.clone(), ctx, Duration::from_secs(300), Arc::default(), move || {
+                let key = default_path().map(|p| CameraConfig::load(&p)).and_then(|c| c.key_511().map(String::from));
+                let Some(key) = key else { return Some(None) };
+                if last.lock().unwrap().is_some_and(|t| t.elapsed() < Duration::from_secs(1800)) {
+                    return Some(None);
+                }
+                match nv::cameras::ny511::fetch(&key) {
+                    Some(list) => {
+                        *last.lock().unwrap() = Some(std::time::Instant::now());
+                        cam_fails.store(0, Ordering::Relaxed);
+                        Some(Some(list))
+                    }
+                    None => {
+                        cam_fails.fetch_add(1, Ordering::Relaxed);
+                        Some(None)
+                    }
+                }
+            });
+        }
+
         // The one alert round.
         let (ltx, lrx) = mpsc::channel::<Round>();
         worker(visible.clone(), ltx, Duration::from_secs(120), Arc::default(), || Some(chyron_feed::fetch_round(chrono::Utc::now().timestamp())));
@@ -303,6 +329,15 @@ impl WnyTab {
                     w.readings.quakes = r.quakes;
                 }
                 changed = true;
+            }
+            while let Ok(list) = crx.try_recv() {
+                if let Some(list) = list {
+                    let mut w = t.world.borrow_mut();
+                    w.seen.at.insert("cameras", mono());
+                    w.cameras = list;
+                    drop(w);
+                    changed = true;
+                }
             }
             while let Ok(round) = lrx.try_recv() {
                 t.canvas.set_alert_round(&round);
@@ -444,9 +479,9 @@ impl WnyTab {
         let w = self.world.borrow();
         let (stale, down) = w.down_layers();
         let gone = |l: &str| stale.contains(&l) || down.contains(&l);
-        // The real app has no camera sources connected yet (511NY needs the user's key, W995): only the crossings,
-        // feeds, airports and quakes are pins until then.
-        let mut all = pins::build(&[], &w.crossings, &w.readings.metars, &w.readings.quakes, &w.readings.gauges, chrono::Utc::now().timestamp(), &gone);
+        // Cameras come from 511NY once the user has saved their key; until then only the crossings, feeds, airports, quakes
+        // and gauges are pins.
+        let mut all = pins::build(&w.cameras, &w.crossings, &w.readings.metars, &w.readings.quakes, &w.readings.gauges, chrono::Utc::now().timestamp(), &gone);
         if let Some((label, pos)) = &w.home {
             all.push(pins::home(label, *pos));
         }
@@ -486,7 +521,7 @@ impl WnyTab {
         self.canvas.set_tour_data(TourData {
             alerts: w.round.land.clone(),
             crossings: w.crossings.clone(),
-            cameras: vec![],
+            cameras: w.cameras.clone(),
             headlines: w.news.clone(),
             summary: self.summary(&w),
             conditions: w.conditions.clone(),
@@ -511,7 +546,7 @@ impl WnyTab {
             conditions: w.conditions.clone(),
             pill: hudm::alert_pill(&w.round.land),
             health,
-            counts: (w.aircraft.len(), w.crossings.len(), 0),
+            counts: (w.aircraft.len(), w.crossings.len(), w.cameras.len()),
             summary: self.summary(&w),
         });
     }
@@ -529,7 +564,7 @@ impl WnyTab {
             quakes: &w.readings.quakes,
             aircraft: &w.aircraft,
             crossings: &w.crossings,
-            cameras: &[],
+            cameras: &w.cameras,
             feeds: &feed_list,
             config: &cfg,
             tour_on: self.canvas.tour_on(),

@@ -37,6 +37,7 @@ pub mod logo;
 pub mod lucide;
 pub mod map_screen;
 pub mod mapdata;
+pub mod ny511;
 pub mod model;
 pub mod motion;
 pub mod perf;
