@@ -57,6 +57,8 @@ pub struct Tile {
     /// 0.0-1.0 watched fraction (Continue Watching).
     pub progress: Option<f32>,
     pub live: bool,
+    /// Disc / picture badges for the poster corner (DVD, Blu-ray, 4K, HDR...): what the server reports about the file.
+    pub brands: Vec<leanback::brand::Brand>,
 }
 
 impl Tile {
@@ -72,6 +74,7 @@ impl Tile {
             summary: it.overview.clone(),
             progress: it.progress(),
             live: it.live || it.kind == ItemKind::Channel,
+            brands: it.media.brands().into_iter().filter(|b| matches!(b.family, leanback::brand::Family::Disc | leanback::brand::Family::Picture)).take(3).collect(),
         }
     }
 
@@ -453,7 +456,7 @@ mod tests {
     use leanback::testkit::{dpad_reachability_failures, Harness};
 
     fn tile(backend: &str, id: &str) -> Tile {
-        Tile { backend_id: backend.into(), id: id.into(), title: id.into(), subtitle: None, source: Source::from_backend(backend), art_url: None, fanart_url: Some(format!("fan-{id}")), summary: format!("about {id}"), progress: None, live: backend == "pluto" }
+        Tile { backend_id: backend.into(), id: id.into(), title: id.into(), subtitle: None, source: Source::from_backend(backend), art_url: None, fanart_url: Some(format!("fan-{id}")), summary: format!("about {id}"), progress: None, live: backend == "pluto", brands: vec![] }
     }
 
     fn inputs() -> HomeInputs {

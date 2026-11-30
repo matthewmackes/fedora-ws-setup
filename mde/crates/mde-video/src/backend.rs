@@ -132,6 +132,15 @@ pub fn item_from_json(v: &Value, backend_id: &str) -> Item {
             audio_codec: audio.and_then(|x| x["Codec"].as_str()).map(str::to_string),
             channels: audio.and_then(|x| x["Channels"].as_u64()).map(|c| c as u32),
             bitrate: source.and_then(|m| m["Bitrate"].as_u64()),
+            disc: source.and_then(|m| m["VideoType"].as_str().into_iter().chain(m["IsoType"].as_str()).find_map(|t| match t.to_ascii_lowercase().as_str() { "dvd" => Some("dvd".to_string()), "bluray" => Some("bluray".to_string()), _ => None })),
+            hdr: video.and_then(|x| x["VideoRangeType"].as_str().or_else(|| x["VideoRange"].as_str())).and_then(|r| match r.to_ascii_lowercase().as_str() {
+                "hdr10" | "hdr" => Some("hdr10".to_string()),
+                "hdr10plus" => Some("hdr10+".to_string()),
+                "hlg" => Some("hlg".to_string()),
+                r if r.starts_with("dovi") => Some("dolbyvision".to_string()),
+                _ => None,
+            }),
+            file_name: source.and_then(|m| m["Path"].as_str()).map(|p| p.rsplit(['/', '\\']).next().unwrap_or(p).to_string()),
         },
         people: v["People"]
             .as_array()
@@ -596,6 +605,9 @@ mod tests {
         assert_eq!(it.studios, vec!["Blender"]);
         assert_eq!(it.provider_ids["Imdb"], "tt1727587");
         assert_eq!(it.media.resolution_label(), Some("4K"));
+        // The shared format badges come from the same fields.
+        assert!(it.media.brands().iter().any(|b| b.label == "4K") && it.media.brands().iter().any(|b| b.label == "H.265"));
+        
         assert_eq!((it.media.video_codec.as_deref(), it.media.audio_codec.as_deref(), it.media.channels), (Some("hevc"), Some("eac3"), Some(6)));
         assert_eq!(it.people[0].name, "Halina Reijn");
         assert!(it.added > 1_700_000_000);

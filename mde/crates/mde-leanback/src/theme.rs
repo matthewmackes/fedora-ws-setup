@@ -76,7 +76,9 @@ window.lb-window, .lb-root {{ background: {BG}; color: {TEXT}; font-family: {FON
 .lb-guide-web {{ font-size: {small}px; color: alpha({TEXT}, 0.5); font-style: italic; }}
 .lb-guide-mini {{ background: alpha(black, 0.8); padding: {pad}px {gap}px; }}
 .lb-guide-prompt {{ background: alpha(black, 0.88); border: {ring}px solid {ACCENT}; border-radius: {rad}px; padding: {gap}px; }}
+{BRAND}
 "#,
+        BRAND = crate::brand::css(),
         TECH = TECH_FONT_FAMILY,
         title = m.title_px,
         title2 = (m.title_px * 0.5).round() as i32,

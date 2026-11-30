@@ -188,7 +188,7 @@ mod tests {
     use leanback::testkit::{dpad_reachability_failures, Harness};
 
     fn tile(backend: &str, id: &str) -> Tile {
-        Tile { backend_id: backend.into(), id: id.into(), title: id.into(), subtitle: None, source: Source::from_backend(backend), art_url: None, fanart_url: None, summary: String::new(), progress: None, live: false }
+        Tile { backend_id: backend.into(), id: id.into(), title: id.into(), subtitle: None, source: Source::from_backend(backend), art_url: None, fanart_url: None, summary: String::new(), progress: None, live: false, brands: vec![] }
     }
 
     fn screen(ext: bool) -> SearchScreen {

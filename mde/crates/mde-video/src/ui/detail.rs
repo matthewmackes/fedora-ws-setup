@@ -103,11 +103,14 @@ fn build_detail(app: &Rc<App>, col: &gtk::Box, it: &Item) {
     }
     info.append(&widgets::label(&widgets::meta_line(it), &["nv-dim"]));
     let chips = gtk::Box::new(gtk::Orientation::Horizontal, 6);
-    if let Some(r) = it.media.resolution_label() { chips.append(&widgets::chip(r)); }
-    if let Some(c) = &it.media.video_codec { chips.append(&widgets::chip(&c.to_uppercase())); }
-    if let Some(c) = &it.media.audio_codec {
-        let ch = it.media.channels.map(|n| if n >= 6 { " 5.1".to_string() } else if n == 2 { " 2.0".into() } else { String::new() }).unwrap_or_default();
-        chips.append(&widgets::chip(&format!("{}{ch}", c.to_uppercase())));
+    // The shared format badges: disc, picture, codec, sound, container.
+    let brands = it.media.brands();
+    if !brands.is_empty() {
+        chips.append(&leanback::view::brand_row(&brands));
+    }
+    if let Some(n) = it.media.channels {
+        let layout = match n { 1 => Some("1.0"), 2 => Some("2.0"), 6 => Some("5.1"), 8 => Some("7.1"), _ => None };
+        if let Some(l) = layout { chips.append(&widgets::chip(l)); }
     }
     for g in it.genres.iter().take(3) {
         // A genre is a link: it opens that genre's page.

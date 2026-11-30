@@ -24,7 +24,7 @@ mod local;
 mod news;
 mod outputs;
 mod personal;
-mod quality;
+pub(crate) mod quality;
 mod queue_edit;
 mod rates;
 mod sleep;

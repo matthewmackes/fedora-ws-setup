@@ -16,6 +16,7 @@
 //! * [`testkit`]: the W845 harness that drives screens with `Action` scripts.
 
 pub mod action;
+pub mod brand;
 pub mod cookies;
 pub mod digits;
 pub mod evdev;

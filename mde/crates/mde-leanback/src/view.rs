@@ -15,6 +15,35 @@ pub fn install_theme(display: &gtk::gdk::Display, m: &Metrics) -> gtk::CssProvid
     provider
 }
 
+/// A badge label for a format brand: the shared badge look in the family's colours.
+pub fn brand_label(b: &crate::brand::Brand) -> gtk::Label {
+    let l = gtk::Label::new(Some(b.label));
+    for c in b.css_classes() {
+        l.add_css_class(c);
+    }
+    l.set_valign(gtk::Align::Center);
+    l
+}
+
+/// A row of badges (empty when there are none).
+pub fn brand_row(brands: &[crate::brand::Brand]) -> gtk::Box {
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    row.set_halign(gtk::Align::Start);
+    for b in brands {
+        row.append(&brand_label(b));
+    }
+    row.set_visible(!brands.is_empty());
+    row
+}
+
+/// Install the badge colours for a desktop window (the Lean Back theme already has them). Call once per display.
+pub fn install_badge_theme(display: &gtk::gdk::Display) -> gtk::CssProvider {
+    let provider = gtk::CssProvider::new();
+    provider.load_from_string(&crate::brand::desktop_css());
+    gtk::style_context_add_provider_for_display(display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+    provider
+}
+
 /// Metrics for the monitor a window is on (falls back to 1080p).
 pub fn metrics_for_display(display: &gtk::gdk::Display) -> Metrics {
     let monitors = display.monitors();

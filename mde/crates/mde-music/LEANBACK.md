@@ -93,3 +93,12 @@ path panel; EQ panel.
 **Not seen on screen:** anything that needs a track playing (live visuals, cover colour from a real cover, lyrics, the alert
 banner and duck, the gapless switch, the sleep fade), the sleep and alert paths with the real remote, 4K output (the scaling is
 covered by tests at 720p/1080p/4K, not by a 4K display), and the Radio and Podcasts sections' playback.
+
+## Format badges
+
+FLAC, ALAC, WAV, AIFF, DSD, MP3, AAC, Opus, Vorbis, WMA, Dolby, DTS, H.264/H.265/AV1, 4K/1080p, HDR10, Dolby Vision, DVD,
+Blu-ray, UHD Blu-ray, CD, MKV, MP4 and more get one colour-coded badge across Music (Lean Back and the desktop window) and
+Video (Lean Back tiles and the desktop detail page): gold for lossless, a lighter gold ring for hi-res and DSD, grey for lossy,
+purple for surround sound, teal for video codecs, blue for picture and discs. They are our own wordmark badges, not the formats'
+official logos (most are licensed trademarks). A badge appears only when the server reports the format; nothing is guessed.
+The mapping lives in `mde-leanback/src/brand.rs`.

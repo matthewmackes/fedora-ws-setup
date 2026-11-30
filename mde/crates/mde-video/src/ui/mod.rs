@@ -162,6 +162,7 @@ fn load_css() {
     provider.load_from_string(include_str!("../style.css"));
     if let Some(display) = gdk::Display::default() {
         gtk::style_context_add_provider_for_display(&display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+        std::mem::forget(leanback::view::install_badge_theme(&display));
     }
 }
 

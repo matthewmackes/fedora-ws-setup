@@ -103,8 +103,8 @@ fn genre_subtitle(albums: Option<u32>, songs: Option<u32>) -> String {
 }
 
 fn tile_of_track(t: &Track) -> Tile {
-    // Quality is part of the line (W1029): "AC/DC · Back in Black · FLAC 96 kHz", with a hi-res mark when it is above CD.
-    let q = super::quality::badge(t).map(|b| format!(" \u{b7} {b}{}", if super::quality::hi_res(t) { " \u{2605}" } else { "" })).unwrap_or_default();
+    // The numbers are part of the line (W1029): "AC/DC · Back in Black · 96 kHz"; the format itself is a badge on the row.
+    let q = super::quality::detail(t).map(|d| format!(" \u{b7} {d}")).unwrap_or_default();
     Tile { id: t.id.clone(), title: t.title.clone(), subtitle: format!("{} \u{b7} {}{q}", t.artist, t.album), art_url: t.cover_url.clone(), badge: Some(t.source.badge().into()) }
 }
 
@@ -217,6 +217,8 @@ struct NowWidgets {
     title: gtk::Label,
     artist: gtk::Label,
     state: gtk::Label,
+    /// The playing track's format badges (FLAC, MP3, Hi-Res...).
+    formats: gtk::Box,
     /// The signal path panel (W1028), shown while the Signal path option is on.
     path: gtk::Box,
     lyrics: gtk::Box,
@@ -638,7 +640,10 @@ impl LeanbackUi {
         }
         right.append(&title);
         right.append(&artist);
+        let formats = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        formats.set_halign(gtk::Align::Start);
         right.append(&state);
+        right.append(&formats);
         right.append(&path);
         right.append(&lyrics);
         right.append(&viz);
@@ -649,7 +654,7 @@ impl LeanbackUi {
         root.append(&art);
         root.append(&right);
         let fading = vec![next.clone().upcast(), queue.clone().upcast(), progress.clone().upcast(), time.clone().upcast(), state.clone().upcast()];
-        NowWidgets { root, art, title, artist, state, path, lyrics, queue, next, progress, time, viz, fading }
+        NowWidgets { root, art, title, artist, state, formats, path, lyrics, queue, next, progress, time, viz, fading }
     }
 
     pub fn widget(&self) -> &gtk::Overlay {
@@ -1767,6 +1772,7 @@ impl Inner {
         let m = self.metrics.get();
         Self::clear(&self.list_page);
         self.list_page.append(&label(l.title(), "lb-title"));
+        let row_tracks = self.list_tracks.borrow().get(l.key()).cloned().unwrap_or_default();
         let focus = l.focused_index().unwrap_or(0);
         let vis = (((self.root.height() - 2 * m.margin_y - m.row_h * 3) / (m.row_h * 3 / 2)).max(3)) as usize;
         let start = focus.saturating_sub(vis / 2).min(l.items().len().saturating_sub(vis));
@@ -1790,6 +1796,13 @@ impl Inner {
             row.append(&num);
             row.append(&pic);
             row.append(&col);
+            // Format badges (FLAC, MP3, AAC, Hi-Res...) for track rows, from the tracks the list was built from.
+            if let Some(track) = row_tracks.get(i).filter(|_| row_tracks.len() == l.items().len()) {
+                let brands = super::quality::brands(track);
+                if !brands.is_empty() {
+                    row.append(&::leanback::view::brand_row(&brands));
+                }
+            }
             if let Some(b) = &t.badge {
                 row.append(&label(b, "lb-badge"));
             }
@@ -1970,6 +1983,15 @@ impl Inner {
         }
         bind_art(&w.art, s.art_url.as_deref());
         w.state.set_text(if s.playing { "Playing" } else { "Paused" });
+        Self::clear(&w.formats);
+        if let Some(track) = self.state.player.current().filter(|t| t.id == s.track_id) {
+            for b in super::quality::brands(&track) {
+                w.formats.append(&::leanback::view::brand_label(&b));
+            }
+            if let Some(d) = super::quality::detail(&track) {
+                w.formats.append(&label(&d, "lb-small"));
+            }
+        }
         w.progress.set_fraction(n.progress().unwrap_or(0.0) as f64);
         w.time.set_text(&match s.duration_secs {
             Some(d) => format!("{} / {}", clock(s.position_secs), clock(d)),

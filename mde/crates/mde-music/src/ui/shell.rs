@@ -83,11 +83,10 @@ fn load_css() {
     let provider = gtk4::CssProvider::new();
     let css = include_str!("../../data/style.css");
     provider.load_from_string(css);
-    gtk4::style_context_add_provider_for_display(
-        &gtk4::gdk::Display::default().expect("display"),
-        &provider,
-        gtk4::STYLE_PROVIDER_PRIORITY_USER,
-    );
+    let display = gtk4::gdk::Display::default().expect("display");
+    gtk4::style_context_add_provider_for_display(&display, &provider, gtk4::STYLE_PROVIDER_PRIORITY_USER);
+    // Format badges (FLAC, MP3, AAC...) share one look across Music, Video and Lean Back.
+    std::mem::forget(::leanback::view::install_badge_theme(&display));
 }
 
 fn build(app: &Application) -> Result<()> {
@@ -2068,6 +2067,7 @@ fn show_playlist_editor(state: &Rc<AppState>, ui: &LibraryUi, playlist: Playlist
             });
         }
         row.append(&label);
+        append_format_badges(&row, track);
         row.append(&up);
         row.append(&down);
         row.append(&remove);
@@ -4783,6 +4783,15 @@ fn track_row(state: &Rc<AppState>, track: Track) -> GtkBox {
     track_row_indexed(state, track.clone(), vec![track], 0)
 }
 
+/// Add the track's format badges (FLAC, MP3, AAC, Hi-Res...) to a row, when the server reports a format. One place so every list
+/// in the desktop window shows them the same way.
+pub(crate) fn append_format_badges(row: &GtkBox, track: &Track) {
+    let brands = crate::leanback::quality::brands(track);
+    if !brands.is_empty() {
+        row.append(&::leanback::view::brand_row(&brands));
+    }
+}
+
 fn track_row_indexed(state: &Rc<AppState>, track: Track, album_tracks: Vec<Track>, index: usize) -> GtkBox {
     let row = GtkBox::new(Orientation::Horizontal, 8);
     row.add_css_class("nm-track-row");
@@ -4806,7 +4815,7 @@ fn track_row_indexed(state: &Rc<AppState>, track: Track, album_tracks: Vec<Track
         .unwrap_or_else(|| "—".into());
     let ytm = track.source == SourceKind::YoutubeMusic || track.id.starts_with("ytm:");
     let label = Label::new(Some(&format!(
-        "{num:<4} {} — {}    {dur}    {fmt}    {rate}    {sample}",
+        "{num:<4} {} — {}    {dur}    {rate}    {sample}",
         track.title, track.album
     )));
     label.set_hexpand(true);
@@ -5017,6 +5026,7 @@ fn track_row_indexed(state: &Rc<AppState>, track: Track, album_tracks: Vec<Track
         row.append(&badge);
     }
     row.append(&label);
+    append_format_badges(&row, &track);
     row.append(&like);
     row.append(&play);
     row.append(&next);
@@ -5086,6 +5096,7 @@ fn fill_queue(state: &Rc<AppState>, box_: &GtkBox) {
             });
         }
         row.append(&btn);
+        append_format_badges(&row, t);
         row.append(&up);
         row.append(&down);
         box_.append(&row);
@@ -5346,8 +5357,11 @@ fn build_stage(state: Rc<AppState>) -> GtkBox {
     stage_artist.set_halign(Align::Center);
     stage_artist.set_ellipsize(gtk4::pango::EllipsizeMode::End);
     stage_artist.set_max_width_chars(42);
+    let stage_badges = GtkBox::new(Orientation::Horizontal, 6);
+    stage_badges.set_halign(Align::Center);
     art.append(&stage_title);
     art.append(&stage_artist);
+    art.append(&stage_badges);
     let seek = Scale::with_range(Orientation::Horizontal, 0.0, 1000.0, 1.0);
     seek.set_draw_value(false);
     seek.add_css_class("nm-seek");
@@ -5523,6 +5537,7 @@ fn build_stage(state: Rc<AppState>) -> GtkBox {
     let times_l = times.clone();
     let stage_title_l = stage_title.clone();
     let stage_artist_l = stage_artist.clone();
+    let stage_badges_l = stage_badges.clone();
     let lyrics_b = lyrics_box.clone();
     let queue_b = queue_box.clone();
     let credits_l = credits.clone();
@@ -5534,6 +5549,13 @@ fn build_stage(state: Rc<AppState>) -> GtkBox {
             stage_artist_l.set_text(&format!("{} — {}", t.artist, t.album));
             if *last.borrow() != t.id {
                 *last.borrow_mut() = t.id.clone();
+                // The playing track's format badges (FLAC, MP3, AAC, Hi-Res...) under the title.
+                while let Some(c) = stage_badges_l.first_child() {
+                    stage_badges_l.remove(&c);
+                }
+                for b in crate::leanback::quality::brands(&t) {
+                    stage_badges_l.append(&::leanback::view::brand_label(&b));
+                }
                 fill_lyrics(&st, &lyrics_b, &t);
                 credits_l.set_text(&format!(
                     "{}\nArtist: {}\nAlbum: {}\nFormat: {}\nBitrate: {}\nSource: {:?}",

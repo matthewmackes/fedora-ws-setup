@@ -64,9 +64,54 @@ pub struct MediaSummary {
     pub audio_codec: Option<String>,
     pub channels: Option<u32>,
     pub bitrate: Option<u64>,
+    /// The disc the file came from when the server says so ("dvd" / "bluray": Jellyfin's VideoType / IsoType).
+    #[serde(default)]
+    pub disc: Option<String>,
+    /// HDR flavour from the video stream ("hdr10", "dolbyvision", "hlg"), when reported.
+    #[serde(default)]
+    pub hdr: Option<String>,
+    /// The file's name, used only to read words like BluRay or DTS-HD from release names.
+    #[serde(default)]
+    pub file_name: Option<String>,
 }
 
 impl MediaSummary {
+    /// The format badges for this item (the shared look, see `::leanback::brand`): the disc it came from, picture (4K/1080p,
+    /// HDR), video codec, sound, container. Only what the server reports (and what its file name plainly says) is shown.
+    pub fn brands(&self) -> Vec<leanback::brand::Brand> {
+        use leanback::brand::{brand_for, brands_in, Brand};
+        let mut out: Vec<Brand> = Vec::new();
+        let mut add = |b: Option<Brand>| {
+            if let Some(b) = b {
+                if !out.contains(&b) {
+                    out.push(b);
+                }
+            }
+        };
+        let name_brands = self.file_name.as_deref().map(brands_in).unwrap_or_default();
+        // Disc: the server's own word first; otherwise the file name's.
+        add(self.disc.as_deref().and_then(brand_for));
+        if self.disc.is_none() {
+            for b in &name_brands {
+                if b.family == leanback::brand::Family::Disc {
+                    add(Some(*b));
+                }
+            }
+        }
+        add(self.resolution_label().and_then(brand_for));
+        add(self.hdr.as_deref().and_then(brand_for));
+        add(self.video_codec.as_deref().and_then(brand_for));
+        add(self.audio_codec.as_deref().and_then(brand_for));
+        // Cinema sound the codec name alone does not give (Atmos, DTS-HD) from the file name.
+        for b in &name_brands {
+            if b.family == leanback::brand::Family::Surround && matches!(b.label, "Dolby Atmos" | "DTS-HD" | "DTS:X") {
+                add(Some(*b));
+            }
+        }
+        add(self.container.as_deref().and_then(brand_for));
+        out
+    }
+
     /// "4K", "1080p", "720p", "SD".
     pub fn resolution_label(&self) -> Option<&'static str> {
         let h = self.height?;
@@ -336,5 +381,19 @@ mod tests {
         assert_eq!(ItemKind::from_jellyfin("Wat"), ItemKind::Unknown);
         assert!(ItemKind::Episode.is_landscape() && !ItemKind::Movie.is_landscape());
         assert!(!ItemKind::Series.is_playable());
+    }
+
+    #[test]
+    fn a_movie_gets_its_disc_picture_codec_sound_and_container_badges_from_what_is_reported() {
+        let m = MediaSummary { container: Some("mkv".into()), width: Some(3840), height: Some(2160), video_codec: Some("hevc".into()), audio_codec: Some("truehd".into()), channels: Some(8), disc: Some("bluray".into()), hdr: Some("dolbyvision".into()), file_name: Some("Movie.2160p.UHD.BluRay.TrueHD.Atmos.mkv".into()), ..Default::default() };
+        let l: Vec<&str> = m.brands().iter().map(|b| b.label).collect();
+        assert_eq!(l, ["Blu-ray", "4K", "Dolby Vision", "H.265", "Dolby TrueHD", "Dolby Atmos", "MKV"]);
+        // A DVD-sized rip with nothing but a codec: only what is known.
+        let sd = MediaSummary { width: Some(720), height: Some(480), video_codec: Some("mpeg2video".into()), audio_codec: Some("ac3".into()), disc: Some("dvd".into()), ..Default::default() };
+        assert_eq!(sd.brands().iter().map(|b| b.label).collect::<Vec<_>>(), ["DVD", "SD", "MPEG-2", "Dolby Digital"]);
+        assert!(MediaSummary::default().brands().is_empty(), "nothing reported, no badges");
+        // The file name is only a hint for the disc when the server says nothing.
+        let by_name = MediaSummary { file_name: Some("Film 1080p BluRay x264.mkv".into()), ..Default::default() };
+        assert_eq!(by_name.brands().iter().map(|b| b.label).collect::<Vec<_>>(), ["Blu-ray"]);
     }
 }

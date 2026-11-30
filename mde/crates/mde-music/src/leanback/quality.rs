@@ -28,6 +28,27 @@ pub fn badge(t: &Track) -> Option<String> {
     Some(format!("{name}{}", extra.unwrap_or_default()))
 }
 
+/// The format badges for a track (shared look, see `::leanback::brand`): the format (FLAC, MP3, AAC, DSD...) and, when the
+/// sample rate says it is above CD quality, a Hi-Res mark. Empty when the server does not report a format.
+pub fn brands(t: &Track) -> Vec<::leanback::brand::Brand> {
+    use ::leanback::brand::{brand_for, Brand, Family};
+    let mut out: Vec<Brand> = t.format.as_deref().into_iter().chain(t.content_type.as_deref()).filter_map(brand_for).take(1).collect();
+    if hi_res(t) && out.first().is_some_and(|b| matches!(b.family, Family::Lossless | Family::HiRes)) {
+        out.push(Brand { label: "Hi-Res", family: Family::HiRes });
+    }
+    out
+}
+
+/// The numbers that go with the badge: "96 kHz" for lossless, "320 kbps" for lossy; `None` when the server reports neither.
+pub fn detail(t: &Track) -> Option<String> {
+    let fmt = t.format.as_deref().or(t.content_type.as_deref())?.trim().trim_start_matches("audio/").trim_start_matches("x-").to_ascii_lowercase();
+    if lossless(&fmt) {
+        t.sample_rate.filter(|r| *r >= 8_000).map(|r| if r % 1000 == 0 { format!("{} kHz", r / 1000) } else { format!("{:.1} kHz", r as f64 / 1000.0) })
+    } else {
+        t.bit_rate.filter(|b| *b > 0).map(|b| format!("{b} kbps"))
+    }
+}
+
 /// Tracks at more than CD quality (44.1 kHz): the "hi-res" marker, only when the sample rate is known.
 pub fn hi_res(t: &Track) -> bool {
     t.sample_rate.is_some_and(|r| r > 48_000)
@@ -61,5 +82,20 @@ mod tests {
         assert_eq!(badge(&x).as_deref(), Some("AAC 256"));
         assert!(hi_res(&t(Some("flac"), Some(96_000), None)) && hi_res(&t(Some("flac"), Some(192_000), None)));
         assert!(!hi_res(&t(Some("flac"), Some(44_100), None)) && !hi_res(&t(Some("flac"), Some(48_000), None)) && !hi_res(&t(Some("flac"), None, None)));
+    }
+
+    #[test]
+    fn a_track_gets_its_format_badge_and_a_hi_res_mark_only_when_lossless_and_above_cd_and_the_numbers_come_apart() {
+        let flac96 = t(Some("flac"), Some(96_000), None);
+        let labels = |t: &Track| brands(t).iter().map(|b| b.label).collect::<Vec<_>>();
+        assert_eq!(labels(&flac96), ["FLAC", "Hi-Res"]);
+        assert_eq!(labels(&t(Some("flac"), Some(44_100), None)), ["FLAC"]);
+        assert_eq!(labels(&t(Some("mp3"), Some(96_000), Some(320))), ["MP3"], "lossy is never marked hi-res");
+        assert_eq!(labels(&t(Some("dsf"), None, None)), ["DSD"]);
+        assert_eq!(labels(&Track { content_type: Some("audio/mp4a-latm".into()), ..Default::default() }), ["AAC"]);
+        assert!(brands(&t(None, Some(96_000), None)).is_empty(), "no format reported: no badge");
+        assert_eq!(detail(&flac96).as_deref(), Some("96 kHz"));
+        assert_eq!(detail(&t(Some("mp3"), None, Some(320))).as_deref(), Some("320 kbps"));
+        assert_eq!(detail(&t(Some("flac"), None, Some(900))), None, "no sample rate reported: no number is invented");
     }
 }

@@ -1458,6 +1458,15 @@ fn tile_button(t: &Tile, size: (i32, i32)) -> gtk::Button {
     badge.set_margin_start(8);
     badge.set_margin_top(8);
     ov.add_overlay(&badge);
+    // What the file is: disc (DVD, Blu-ray) and picture (4K, HDR) badges in the poster's top-right corner.
+    if !t.brands.is_empty() && !t.live {
+        let row = leanback::view::brand_row(&t.brands);
+        row.set_halign(gtk::Align::End);
+        row.set_valign(gtk::Align::Start);
+        row.set_margin_end(8);
+        row.set_margin_top(8);
+        ov.add_overlay(&row);
+    }
     // A scrolled window with no natural-size propagation pins the tile to exactly `size`,
     // however large the artwork is.
     let sw = gtk::ScrolledWindow::new();
