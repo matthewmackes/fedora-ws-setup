@@ -616,6 +616,23 @@ pub fn demo_wnynow() -> glib::ExitCode {
                         canvas.set_hud(d);
                     }
                 }
+                // Save the canvas to a PNG at this exact moment (timing-exact screenshots: `--script 6000:warm,6150:snap:/tmp/a.png`).
+                a if a.starts_with("snap:") => {
+                    let (w, h) = (canvas.width().max(1) as f32, canvas.height().max(1) as f32);
+                    let paintable = gtk::WidgetPaintable::new(Some(&canvas));
+                    let snapshot = gtk::Snapshot::new();
+                    paintable.snapshot(&snapshot, w as f64, h as f64);
+                    match (snapshot.to_node(), gtk::prelude::NativeExt::renderer(&canvas.native().expect("a native surface"))) {
+                        (Some(node), Some(r)) => {
+                            let tex = r.render_texture(&node, Some(&gtk::graphene::Rect::new(0.0, 0.0, w, h)));
+                            match tex.save_to_png(&a["snap:".len()..]) {
+                                Ok(()) => println!("snap: {}", &a["snap:".len()..]),
+                                Err(e) => eprintln!("--script snap: {e}"),
+                            }
+                        }
+                        _ => eprintln!("--script snap: nothing to render"),
+                    }
+                }
                 "wheel-up" => canvas.zoom_wheel(-1.0),
                 "wheel-down" => canvas.zoom_wheel(1.0),
                 other => eprintln!("--script: unknown action {other:?} (this build knows: tour, f3/yellow/console, stop:<intro|weather|aircraft|bridges|alert|lake|headline|camera|overview>, in, out, cycle, wheel-up, wheel-down, up, down, left, right, ok, back, menu, f1/red, f2/green, f4/blue, focus:<pin id>)"),
