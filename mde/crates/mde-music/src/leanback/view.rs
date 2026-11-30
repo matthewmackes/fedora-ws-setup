@@ -75,7 +75,7 @@ enum Msg {
     /// The output rate PipeWire reports after a change was asked for: what was asked, and what it did.
     Rate(u32, Result<super::rates::State, String>),
     /// Headlines and alerts for Happening Now.
-    News(Vec<nv::cameras::chyron::Item>),
+    News(Vec<nv::cameras::chyron::Item>, Vec<aircraft3d::panel::Focus>),
     /// The albums behind the YouTube Music tiles (the channels), so Channel Up/Down and OK can use them.
     YtAlbums(Vec<crate::model::Album>),
     /// A channel's tracks, ready to play from the start (Channel Up/Down).
@@ -338,6 +338,11 @@ struct Inner {
     sleep_gen: Cell<u64>,
     /// The headlines and alerts behind the Happening Now tiles (`news:<index>`).
     news_items: RefCell<Vec<nv::cameras::chyron::Item>>,
+    /// The aircraft behind the 'Overhead' items (looked up by their `aircraft:<hex>` key), the hologram panel on a flight card, and
+    /// the aircraft the open card shows.
+    flights: RefCell<Vec<aircraft3d::panel::Focus>>,
+    card_panel: Rc<aircraft3d::panel::ModelPanel>,
+    card_focus: RefCell<Option<aircraft3d::panel::Focus>>,
     alerts: RefCell<super::alerting::Watcher>,
     /// YouTube Music channels (albums) and the one playing, if the queue came from one (W1007).
     yt_albums: RefCell<Vec<crate::model::Album>>,
@@ -471,6 +476,9 @@ impl LeanbackUi {
             sleep_minutes: Cell::new(0),
             sleep_gen: Cell::new(0),
             news_items: RefCell::default(),
+            flights: RefCell::default(),
+            card_panel: aircraft3d::panel::ModelPanel::new_compact(),
+            card_focus: RefCell::default(),
             alerts: RefCell::default(),
             yt_albums: RefCell::default(),
             channel: Cell::new(None),
@@ -529,7 +537,11 @@ impl LeanbackUi {
                     let mut items = nv::cameras::chyron::order(all, now);
                     // Earthquakes and music news are slow: a week's window, after the fresh items.
                     items.extend(super::local::slow_items(super::local::fetch_slow(), now, 6));
-                    if !items.is_empty() && tx.send(Msg::News(items)).is_err() {
+                    // Aircraft overhead (the nearest few with a 3D model), from the same live feed WNY Now uses.
+                    let flights = nv::cameras::aircraft::fetch().map(|l| super::overhead::flight_items(&l, now, 3)).unwrap_or_default();
+                    let (flight_items, focuses): (Vec<_>, Vec<_>) = flights.into_iter().unzip();
+                    items.extend(flight_items);
+                    if !items.is_empty() && tx.send(Msg::News(items, focuses)).is_err() {
                         return;
                     }
                     std::thread::sleep(std::time::Duration::from_secs(600));
@@ -866,6 +878,9 @@ impl Inner {
         if let Some(i) = key.strip_prefix("news:").map(|k| k.strip_prefix("news:").unwrap_or(k)).and_then(|n| n.parse::<usize>().ok()) {
             if let Some(it) = self.news_items.borrow().get(i) {
                 self.core.borrow_mut().push_text(super::news::card(it, chrono::Utc::now().timestamp()));
+                // A flight item's card also shows that aircraft's hologram.
+                let focus = it.url.as_deref().and_then(|u| u.strip_prefix("aircraft:")).and_then(|hex| self.flights.borrow().iter().find(|f| f.id == hex).cloned());
+                *self.card_focus.borrow_mut() = focus;
             }
             return;
         }
@@ -1389,7 +1404,8 @@ impl Inner {
                     self.core.borrow_mut().set_home_data(d);
                 }
                 Msg::Shows(list) => *self.shows.borrow_mut() = list,
-                Msg::News(items) => {
+                Msg::News(items, focuses) => {
+                    *self.flights.borrow_mut() = focuses;
                     for al in self.alerts.borrow_mut().fresh(&items) {
                         self.announce_alert(&al);
                     }
@@ -1910,6 +1926,14 @@ impl Inner {
             l.set_max_width_chars(60);
             l.set_xalign(0.0);
             self.options_page.append(&l);
+        }
+        // A flight card: the aircraft's hologram under the text (compact layout), or nothing for any other card.
+        match self.card_focus.borrow().as_ref() {
+            Some(f) => {
+                self.options_page.append(&self.card_panel.widget);
+                self.card_panel.show(f);
+            }
+            None => self.card_panel.hide(),
         }
     }
 

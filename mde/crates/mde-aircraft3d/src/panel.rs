@@ -160,6 +160,14 @@ impl ModelPanel {
             }
         }
         let st: Rc<RefCell<St>> = Rc::default();
+        {
+            // When the area is taken out of the window its GL context goes; release our objects with it so a later realize rebuilds them.
+            let st = st.clone();
+            area.connect_unrealize(move |a| {
+                a.make_current();
+                st.borrow_mut().holo = None;
+            });
+        }
         let this = Rc::new(Self { widget, area, caption, note, facts, credit, st, t0: std::time::Instant::now() });
         {
             let me = Rc::downgrade(&this);
