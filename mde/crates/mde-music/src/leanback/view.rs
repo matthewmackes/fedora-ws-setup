@@ -309,6 +309,8 @@ struct Inner {
     personal_tracks: RefCell<HashMap<&'static str, Vec<Track>>>,
     shows: RefCell<Vec<crate::podcasts::Show>>,
     stage: Rc<RefCell<StageState>>,
+    /// Now Playing shows only the stage, the title and the progress (W1045 full screen).
+    stage_full: Cell<bool>,
     /// The headlines and alerts behind the Happening Now tiles (`news:<index>`).
     news_items: RefCell<Vec<nv::cameras::chyron::Item>>,
     alerts: RefCell<super::alerting::Watcher>,
@@ -375,6 +377,8 @@ impl LeanbackUi {
         let now = Self::build_now(&metrics);
 
         let pages = gtk::Stack::new();
+        // Each page takes its own height: one tall page must not make every other page taller than the screen.
+        pages.set_vhomogeneous(false);
         pages.set_vexpand(true);
         pages.set_hexpand(true);
         pages.add_named(&home_page, Some("home"));
@@ -434,6 +438,7 @@ impl LeanbackUi {
             personal_tracks: RefCell::default(),
             shows: RefCell::default(),
             stage: Rc::new(RefCell::new(StageState::new())),
+            stage_full: Cell::new(false),
             news_items: RefCell::default(),
             alerts: RefCell::default(),
             yt_albums: RefCell::default(),
@@ -968,6 +973,10 @@ impl Inner {
                 m => format!("ReplayGain: {} (from the file's tags, from the next track)", m.label().to_lowercase()),
             };
             self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(text), now_ms());
+        } else if c == "stage:full" {
+            let on = !self.stage_full.get();
+            self.stage_full.set(on);
+            self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(if on { "Full-screen stage on".into() } else { "Full-screen stage off".into() }), now_ms());
         } else if c == "stage:next" {
             let next = {
                 let mut st = self.stage.borrow_mut();
@@ -1648,12 +1657,20 @@ impl Inner {
             let o = o.borrow();
             let cur = ::leanback::Screen::focused(&*o);
             self.options_page.append(&label("Options", "lb-title"));
-            for (i, it) in o.items().iter().enumerate() {
-                let l = label(&it.label, "lb-menu-item");
+            let items = o.items();
+            let range = super::options::window(items.len(), cur.unwrap_or(0) as usize, super::options::MAX_ROWS);
+            if range.start > 0 {
+                self.options_page.append(&label(&format!("\u{25b2} {} more", range.start), "lb-dim"));
+            }
+            for i in range.clone() {
+                let l = label(&items[i].label, "lb-menu-item");
                 if cur == Some(i as u32) {
                     l.add_css_class("lb-focused");
                 }
                 self.options_page.append(&l);
+            }
+            if range.end < items.len() {
+                self.options_page.append(&label(&format!("\u{25bc} {} more", items.len() - range.end), "lb-dim"));
             }
         }
     }
@@ -1799,6 +1816,21 @@ impl Inner {
             }
             w.queue.append(&l);
         }
+        // Full-screen stage: the picture takes the screen; the cover, lyrics, queue and path step aside.
+        let full = self.stage_full.get();
+        w.art.set_visible(!full);
+        w.lyrics.set_visible(!full);
+        w.queue.set_visible(!full);
+        w.next.set_visible(!full);
+        w.path.set_visible(!full && self.show_path.get());
+        w.viz.set_vexpand(full);
+        if let Some(col) = w.viz.parent() {
+            col.set_vexpand(true);
+            col.set_overflow(gtk::Overflow::Hidden);
+        }
+        w.root.set_overflow(gtk::Overflow::Hidden);
+        let row_h = self.metrics.get().row_h as f64;
+        w.viz.set_content_height(if full { (row_h * 0.5) as i32 } else { (row_h * 3.2) as i32 });
         let op = if idle == IdleState::Faded { 0.0 } else { 1.0 };
         for f in &w.fading {
             f.set_opacity(op);

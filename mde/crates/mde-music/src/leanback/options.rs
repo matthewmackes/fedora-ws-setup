@@ -93,6 +93,18 @@ impl Screen for OptionsScreen {
     }
 }
 
+/// How many option rows fit on a 720p screen with the title; longer menus scroll with the focus.
+pub const MAX_ROWS: usize = 10;
+
+/// The rows to show out of `len`, keeping `focus` inside the window (centred when it can be).
+pub fn window(len: usize, focus: usize, max: usize) -> std::ops::Range<usize> {
+    if len <= max {
+        return 0..len;
+    }
+    let start = focus.saturating_sub(max / 2).min(len - max);
+    start..start + max
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -117,5 +129,17 @@ mod tests {
         assert_eq!(k.legend().green, None);
         assert_eq!(k.all().len(), 2);
     })();
+    }
+
+    #[test]
+    fn a_long_menu_shows_a_window_that_follows_the_focus_and_a_short_one_shows_everything() {
+        assert_eq!(window(5, 3, 10), 0..5);
+        assert_eq!(window(16, 0, 10), 0..10);
+        assert_eq!(window(16, 8, 10), 3..13);
+        assert_eq!(window(16, 15, 10), 6..16, "the last item is shown at the bottom");
+        for focus in 0..16 {
+            let w = window(16, focus, 10);
+            assert!(w.contains(&focus) && w.len() == 10, "{focus}: {w:?}");
+        }
     }
 }
