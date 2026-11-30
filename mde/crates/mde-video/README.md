@@ -143,3 +143,5 @@ Settings tab, not on the map. The spec and every item's status are in `EPIC-WNY-
 `neighbourhood-video --remote-test [seconds]` lists the remote-like devices, then prints each press as the key code
 and the Lean Back action it becomes ("press code 103 -> Up"). `--selftest` also reports whether a remote is attached.
 Keys it shows as "unmapped" can be given an action in `~/.config/neighbourhood-leanback/keymap.json`.
+
+**Remote tested (2026-11-29, `--remote-test`, one remote at `/dev/input/event13`):** Up/Down/Left/Right (103/108/105/106), OK (28, acts on release), Back (158), Info (130), Guide (362), Play/Pause/Stop (207/119/166), Rewind/Fast-forward (168/208), Previous/Next (165/163), Red (167), Volume Up/Down/Mute (115/114/113), Channel Up/Down (402/403) and the digits 1-9 and 0 all map. `*` and `#` arrive as Shift+8 and Shift+3, so they act as Digit8 and Digit3. Codes 142 and 143 (sleep and wake) are unmapped. Home, Menu, Green, Yellow and Blue never reached the tester, so this remote seems not to have them (the keyboard still reaches the sheet tabs with F1, F2 and F4 and the console with F3).
