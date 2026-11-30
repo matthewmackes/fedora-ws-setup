@@ -34,10 +34,12 @@ pub enum Section {
     Radio,
     /// Shows as tiles; OK on a show opens its episodes (W1008).
     Podcasts,
+    /// YouTube Music's charts and home albums as channels (W1007).
+    YouTube,
 }
 
 impl Section {
-    pub const ALL: [Section; 8] = [Section::Artists, Section::Albums, Section::Playlists, Section::Genres, Section::Liked, Section::Recent, Section::Radio, Section::Podcasts];
+    pub const ALL: [Section; 9] = [Section::Artists, Section::Albums, Section::Playlists, Section::Genres, Section::Liked, Section::Recent, Section::Radio, Section::Podcasts, Section::YouTube];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -49,6 +51,7 @@ impl Section {
             Section::Recent => "Recently played",
             Section::Radio => "Radio",
             Section::Podcasts => "Podcasts",
+            Section::YouTube => "YouTube Music",
         }
     }
 
@@ -63,6 +66,7 @@ impl Section {
             Section::Recent => "recent",
             Section::Radio => "radio",
             Section::Podcasts => "podcast",
+            Section::YouTube => "yt",
         }
     }
 
@@ -81,6 +85,7 @@ pub struct HomeData {
     pub recent: Vec<Tile>,
     pub radio: Vec<Tile>,
     pub podcasts: Vec<Tile>,
+    pub youtube: Vec<Tile>,
 }
 
 impl HomeData {
@@ -94,6 +99,7 @@ impl HomeData {
             Section::Recent => &self.recent,
             Section::Radio => &self.radio,
             Section::Podcasts => &self.podcasts,
+            Section::YouTube => &self.youtube,
         }
     }
 }
@@ -312,7 +318,7 @@ mod tests {
     }
 
     fn data() -> HomeData {
-        HomeData { artists: tiles("ar", 12), albums: tiles("al", 7), playlists: tiles("pl", 3), genres: vec![], liked: vec![], recent: vec![], radio: vec![], podcasts: vec![] }
+        HomeData { artists: tiles("ar", 12), albums: tiles("al", 7), playlists: tiles("pl", 3), genres: vec![], liked: vec![], recent: vec![], radio: vec![], podcasts: vec![], youtube: vec![] }
     }
 
     fn home() -> (Harness, Rc<RefCell<MusicHome>>) {
@@ -368,8 +374,8 @@ mod tests {
         for _ in 0..Section::ALL.len() + 2 {
             hn.run("Down");
         }
-        assert_eq!(hn.focused(), Some(MENU_BASE + Section::ALL.len() as u32 - 1), "Podcasts is the last menu item and Down at the end stays put");
-        assert_eq!(Section::ALL[Section::ALL.len() - 1], Section::Podcasts);
+        assert_eq!(hn.focused(), Some(MENU_BASE + Section::ALL.len() as u32 - 1), "YouTube Music is the last menu item and Down at the end stays put");
+        assert_eq!(Section::ALL[Section::ALL.len() - 1], Section::YouTube);
         assert!(h.borrow().in_menu());
     })();
     })();

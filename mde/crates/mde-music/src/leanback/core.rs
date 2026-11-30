@@ -412,7 +412,7 @@ mod tests {
         (|| {
         let mut c = core();
         let mut t = 0;
-        assert_eq!(press(&mut c, "ChannelUp ChannelDown", &mut t), vec![Effect::Step(1), Effect::Step(-1)]);
+        assert_eq!(press(&mut c, "ChannelUp ChannelDown", &mut t), vec![Effect::Custom("channel:1".into()), Effect::Custom("channel:-1".into())]);
     })();
         (|| {
         struct Dead;

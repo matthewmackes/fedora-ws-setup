@@ -7,8 +7,12 @@ use ::leanback::{Action, Effect};
 /// Next/Previous skip tracks (Q31). The host ignores a skip when nothing is playing.
 pub fn global(action: Action) -> Option<Effect> {
     Some(match action {
-        Action::ChannelUp | Action::Next => Effect::Step(1),
-        Action::ChannelDown | Action::Previous => Effect::Step(-1),
+        // Next/Previous skip tracks. Channel Up/Down change channel (the next/previous YouTube Music channel, or, anywhere else,
+        // they skip like Next/Previous, so radio stations step station to station).
+        Action::Next => Effect::Step(1),
+        Action::Previous => Effect::Step(-1),
+        Action::ChannelUp => Effect::Custom("channel:1".into()),
+        Action::ChannelDown => Effect::Custom("channel:-1".into()),
         Action::VolumeUp => Effect::VolumeStep(1),
         Action::VolumeDown => Effect::VolumeStep(-1),
         Action::Mute => Effect::VolumeMute,
@@ -84,8 +88,9 @@ mod tests {
         (|| {
         // Merged from `global_keys` and `single_digit_jumps_at_once_and_zero_is_ten`; each runs in its own closure.
         (|| {
-        assert_eq!(global(Action::ChannelUp), Some(Effect::Step(1)));
-        assert_eq!(global(Action::ChannelDown), Some(Effect::Step(-1)));
+        assert_eq!(global(Action::ChannelUp), Some(Effect::Custom("channel:1".into())));
+        assert_eq!(global(Action::ChannelDown), Some(Effect::Custom("channel:-1".into())));
+        assert_eq!((global(Action::Next), global(Action::Previous)), (Some(Effect::Step(1)), Some(Effect::Step(-1))), "Next/Previous still skip tracks");
         assert_eq!(global(Action::VolumeUp), Some(Effect::VolumeStep(1)));
         assert_eq!(global(Action::Left), None);
     })();

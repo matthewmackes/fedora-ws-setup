@@ -8,6 +8,7 @@
 //! Note: inside this crate the toolkit is always spelled `::leanback` to avoid a clash with this
 //! module's own name.
 
+mod channels;
 pub mod core;
 pub mod eq_panel;
 pub mod home;

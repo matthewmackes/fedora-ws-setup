@@ -70,6 +70,10 @@ enum Msg {
     SectionTracks(&'static str, Vec<Track>),
     /// The shows behind the Podcasts tiles, so OK can open one.
     Shows(Vec<crate::podcasts::Show>),
+    /// The albums behind the YouTube Music tiles (the channels), so Channel Up/Down and OK can use them.
+    YtAlbums(Vec<crate::model::Album>),
+    /// A channel's tracks, ready to play from the start (Channel Up/Down).
+    PlayChannel(usize, String, Vec<Track>),
     /// The audio outputs found for the output menu.
     Outputs(Vec<super::outputs::Sink>),
     /// The system default output's name (for the signal path).
@@ -277,6 +281,9 @@ struct Inner {
     /// The tracks behind the Liked / Recently played tiles on Home, by section key (`liked`, `recent`), so OK can play from one.
     personal_tracks: RefCell<HashMap<&'static str, Vec<Track>>>,
     shows: RefCell<Vec<crate::podcasts::Show>>,
+    /// YouTube Music channels (albums) and the one playing, if the queue came from one (W1007).
+    yt_albums: RefCell<Vec<crate::model::Album>>,
+    channel: Cell<Option<usize>>,
     /// The signal path panel is on (W1028).
     show_path: Cell<bool>,
     /// Bit-perfect mode (W1021) and the EQ state to return to when it is turned off.
@@ -391,6 +398,8 @@ impl LeanbackUi {
             server_choices: RefCell::default(),
             personal_tracks: RefCell::default(),
             shows: RefCell::default(),
+            yt_albums: RefCell::default(),
+            channel: Cell::new(None),
             show_path: Cell::new(false),
             bit_perfect: Cell::new(false),
             saved_dsp: Cell::new(None),
@@ -630,6 +639,7 @@ impl Inner {
         let (liked_tiles, recent_tiles): (Vec<Tile>, Vec<Tile>) = (liked.iter().map(super::personal::tile).collect(), recent.iter().map(super::personal::tile).collect());
         self.personal_tracks.borrow_mut().insert("liked", liked);
         self.personal_tracks.borrow_mut().insert("recent", recent);
+        let yt = self.state.ytm.read().clone();
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             let artists = be.artists().unwrap_or_default().into_iter().map(|a| Tile { id: a.id, title: a.name, subtitle: a.album_count.map(|n| format!("{n} albums")).unwrap_or_default(), art_url: a.cover_url, badge: None }).collect();
@@ -646,15 +656,37 @@ impl Inner {
             let shows = super::podcasts::shows(server_shows);
             let podcast_tiles = shows.iter().map(super::podcasts::tile).collect();
             let _ = tx.send(Msg::Shows(shows));
-            let _ = tx.send(Msg::Home(HomeData { artists, albums, playlists, genres, liked: liked_tiles, recent: recent_tiles, radio: radio_tiles, podcasts: podcast_tiles }));
+            // YouTube Music: the charts and home albums are the channels.
+            let mut yt_albums: Vec<crate::model::Album> = Vec::new();
+            if let Some(yt) = yt.as_ref() {
+                for shelves in [yt.radio_shelves(), yt.home_shelves()].into_iter().flatten() {
+                    yt_albums.extend(shelves.into_iter().flat_map(|s| s.albums));
+                }
+            }
+            let yt_albums = super::channels::dedupe(yt_albums);
+            let yt_tiles = yt_albums.iter().map(super::channels::tile).collect();
+            let _ = tx.send(Msg::YtAlbums(yt_albums));
+            let _ = tx.send(Msg::Home(HomeData { artists, albums, playlists, genres, liked: liked_tiles, recent: recent_tiles, radio: radio_tiles, podcasts: podcast_tiles, youtube: yt_tiles }));
         });
     }
 
     fn open_route(&self, key: &str) {
+        // A YouTube Music channel (an album from the charts or home): its tracks, from the YouTube Music source.
+        if let Some(id) = key.strip_prefix("yt:") {
+            let Some(yt) = self.state.ytm.read().clone() else { return };
+            let (id, key, tx) = (id.to_string(), key.to_string(), self.tx.clone());
+            let name = self.yt_albums.borrow().iter().find(|a| a.id == id).map(|a| a.name.clone()).unwrap_or_else(|| "YouTube Music".into());
+            std::thread::spawn(move || {
+                let msg = yt.album_tracks(&id).map(|t| Msg::List { key, title: name, kind: ListKind::Tracks, tiles: t.iter().map(tile_of_track).collect(), tracks: t });
+                let _ = tx.send(msg.unwrap_or_else(|e| Msg::Toast(format!("Could not open: {e:#}"))));
+            });
+            return;
+        }
         // A tile of Liked Songs / Recently played / Radio: play that list from the chosen track (no server round trip).
         if let Some((section, id)) = key.split_once(':').filter(|(s, _)| matches!(*s, "liked" | "recent" | "radio")) {
             let list = self.personal_tracks.borrow().get(section).cloned().unwrap_or_default();
             if let Some(i) = list.iter().position(|t| t.id == id) {
+                self.channel.set(None);
                 self.play_queue(list, i);
             }
             return;
@@ -732,8 +764,20 @@ impl Inner {
         }
     }
 
+    /// The channel (a YouTube Music album) the open list belongs to, if it is one.
+    fn top_list_channel(&self) -> Option<usize> {
+        let Entry::List(l) = self.core.borrow().top().clone() else { return None };
+        let key = l.borrow().key().to_string();
+        let id = key.strip_prefix("yt:")?;
+        self.yt_albums.borrow().iter().position(|a| a.id == id)
+    }
+
     fn custom(self: &Rc<Self>, c: &str) {
         let p = &self.state.player;
+        // Playing from a list: remember whether it is a YouTube Music channel (Channel Up/Down then change channel).
+        if c.starts_with("play-track:") || c == "play-all" || c == "shuffle-all" {
+            self.channel.set(self.top_list_channel());
+        }
         if let Some(n) = c.strip_prefix("play-track:").and_then(|n| n.parse::<usize>().ok()) {
             self.play_queue(self.top_list_tracks(), n);
         } else if let Some(n) = c.strip_prefix("play-index:").and_then(|n| n.parse::<usize>().ok()) {
@@ -772,6 +816,27 @@ impl Inner {
                     }
                 }
             });
+        } else if let Some(n) = c.strip_prefix("channel:").and_then(|n| n.parse::<i32>().ok()) {
+            // Channel Up/Down: the next/previous YouTube Music channel when the queue came from one, else a plain skip
+            // (which, in a queue of radio stations, tunes the next/previous station).
+            let len = self.yt_albums.borrow().len();
+            match self.channel.get().and_then(|cur| super::channels::step(cur, n, len)) {
+                Some(next) => {
+                    let (album, yt) = (self.yt_albums.borrow().get(next).cloned(), self.state.ytm.read().clone());
+                    if let (Some(album), Some(yt)) = (album, yt) {
+                        let tx = self.tx.clone();
+                        std::thread::spawn(move || {
+                            let msg = yt.album_tracks(&album.id).map(|t| Msg::PlayChannel(next, album.name.clone(), t));
+                            let _ = tx.send(msg.unwrap_or_else(|e| Msg::Toast(format!("Could not tune that channel: {e:#}"))));
+                        });
+                    }
+                }
+                None => {
+                    if p.current().is_some() {
+                        crate::player::request_skip(if n > 0 { crate::player::SkipRequest::Next } else { crate::player::SkipRequest::Previous });
+                    }
+                }
+            }
         } else if c == "open-eq" {
             self.core.borrow_mut().push_eq(super::eq_panel::EqPanel::new(
                 p.eq_bands(),
@@ -979,6 +1044,13 @@ impl Inner {
                     self.core.borrow_mut().set_home_data(d);
                 }
                 Msg::Shows(list) => *self.shows.borrow_mut() = list,
+                Msg::YtAlbums(list) => *self.yt_albums.borrow_mut() = list,
+                Msg::PlayChannel(i, name, tracks) => {
+                    self.channel.set(Some(i));
+                    let n = self.yt_albums.borrow().len();
+                    self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(super::channels::announce(i, n, &name)), now);
+                    self.play_queue(tracks, 0);
+                }
                 Msg::Outputs(list) => {
                     let items = list.iter().enumerate().map(|(i, s)| super::options::OptionItem::new(super::outputs::label(s), Effect::Custom(format!("output:use:{i}")))).collect();
                     *self.output_name.borrow_mut() = list.iter().find(|s| s.is_default).map(|s| s.name.clone());

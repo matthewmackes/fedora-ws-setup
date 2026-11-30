@@ -326,7 +326,7 @@ mod tests {
         (|| {
         let (mut h, _) = np(10, 2);
         h.run("ChannelUp ChannelDown Next Previous");
-        assert_eq!(h.effects, vec![Effect::Step(1), Effect::Step(-1), Effect::Step(1), Effect::Step(-1)]);
+        assert_eq!(h.effects, vec![Effect::Custom("channel:1".into()), Effect::Custom("channel:-1".into()), Effect::Step(1), Effect::Step(-1)], "Channel keys change channel (a plain skip when no channel is playing); Next/Previous skip tracks");
     })();
         (|| {
         let (mut h, s) = np(10, 2);
