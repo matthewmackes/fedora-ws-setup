@@ -64,7 +64,7 @@ pub fn push_home(app: &Rc<App>) {
     }
     // Cameras: the live map (radar, aircraft, weather, border waits), contacting the weather and aircraft
     // services only once the tab is opened.
-    let cams = super::cameras::build_tab();
+    let cams = super::wnynow::live::build();
     if external {
         stack.add_titled_with_icon(&cams.widget, Some("cameras"), "WNY Now", "camera-web-symbolic");
     }

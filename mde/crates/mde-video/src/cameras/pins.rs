@@ -9,7 +9,7 @@ use super::border;
 use super::feeds;
 use super::geo::LatLon;
 use super::layers::{Metar, Quake};
-use super::model::{CameraKind, Service};
+use super::model::{Camera, CameraKind, Service};
 use super::scenario::Fixture;
 use super::scope::Scope;
 
@@ -138,14 +138,19 @@ fn wait_text(w: &border::Wait) -> String {
 /// [`home`].) Gauges have no pin: their stage data is not bundled, so they stay in the Conditions sheet.
 pub fn from_fixture(f: &Fixture) -> Vec<Pin> {
     let down = |l: &str| f.down_layers.contains(&l) || f.stale_layers.contains(&l);
+    build(&f.cameras, &f.crossings, &f.metars, &f.quakes, f.now_unix, &down)
+}
+
+/// Every pin from plain data (the live canvas and the scenarios both use this). `down(layer)` says a layer is stale or down.
+pub fn build(cameras: &[Camera], crossings: &[border::Crossing], metars: &[Metar], quakes: &[Quake], now_unix: i64, down: &dyn Fn(&str) -> bool) -> Vec<Pin> {
     let mut out = Vec::new();
-    for c in &f.cameras {
+    for c in cameras {
         if let Some(pos) = c.pos() {
             out.push(Pin { id: format!("cam:{}", c.id), kind: Kind::Camera(c.kind), name: c.name.clone(), pos, live: !down("cameras"), detail: c.source.clone() });
         }
     }
     for (_, name, lat, lon) in border::CROSSINGS {
-        let wait = f.crossings.iter().find(|c| c.name == name).map(|c| wait_text(&c.passenger)).unwrap_or_else(|| "no wait reported".into());
+        let wait = crossings.iter().find(|c| c.name == name).map(|c| wait_text(&c.passenger)).unwrap_or_else(|| "no wait reported".into());
         if let Some(pos) = LatLon::new(lat, lon) {
             out.push(Pin { id: format!("border:{name}"), kind: Kind::Border, name: name.to_string(), pos, live: !down("border"), detail: wait });
         }
@@ -155,12 +160,12 @@ pub fn from_fixture(f: &Fixture) -> Vec<Pin> {
             out.push(Pin { id: format!("feed:{}", feed.id), kind: Kind::Feed(feed.service), name: feed.name.clone(), pos, live: false, detail: String::new() });
         }
     }
-    for m in f.metars.iter().filter(|m| airport_notable(m)) {
+    for m in metars.iter().filter(|m| airport_notable(m)) {
         if let Some(pos) = airport_pos(&m.id) {
             out.push(Pin { id: format!("apt:{}", m.id), kind: Kind::Airport(m.category.to_ascii_uppercase()), name: m.id.clone(), pos, live: !down("weather"), detail: m.category.to_ascii_uppercase() });
         }
     }
-    for q in f.quakes.iter().filter(|q| quake_notable(q, f.now_unix * 1000)) {
+    for q in quakes.iter().filter(|q| quake_notable(q, now_unix * 1000)) {
         if let Some(pos) = q.pos {
             out.push(Pin { id: format!("quake:{}", q.time_ms), kind: Kind::Quake, name: format!("M{:.1} {}", q.magnitude, q.place), pos, live: false, detail: String::new() });
         }

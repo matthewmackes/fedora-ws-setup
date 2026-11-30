@@ -7,6 +7,7 @@ pub mod chime;
 pub mod hud;
 pub mod icons;
 pub mod keycard;
+pub mod live;
 pub mod sheet;
 pub mod takeover;
 pub mod ticker;

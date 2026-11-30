@@ -319,6 +319,34 @@ fn get(url: &str) -> Option<String> {
     Some(String::from_utf8_lossy(&b).into_owned())
 }
 
+/// The same readings as `fetch_all`, as data (for the WNY Now canvas) instead of text lines. A piece that fails to
+/// load is absent (`None` / empty).
+#[derive(Debug, Clone, Default)]
+pub struct Readings {
+    pub lake: Option<Lake>,
+    pub metars: Vec<Metar>,
+    pub gauges: Vec<Gauge>,
+    pub quakes: Vec<Quake>,
+}
+
+impl Readings {
+    pub fn is_empty(&self) -> bool {
+        self.lake.is_none() && self.metars.is_empty() && self.gauges.is_empty() && self.quakes.is_empty()
+    }
+}
+
+pub fn fetch_readings() -> Readings {
+    let co = |product: &str| get(&format!("https://api.tidesandcurrents.noaa.gov/api/prod/datagetter?station={BUFFALO_STATION}&product={product}&datum=IGLD&units=english&time_zone=lst_ldt&format=json&date=latest"));
+    let lake = match (co("water_level"), co("water_temperature"), co("wind")) {
+        (Some(l), Some(t), Some(w)) => Some(parse_lake(&l, &t, &w)),
+        _ => None,
+    };
+    let metars = get(&format!("https://aviationweather.gov/api/data/metar?ids={}&format=json", METAR_IDS.join(","))).map(|b| parse_metars(&b)).unwrap_or_default();
+    let gauges = get(&format!("https://waterservices.usgs.gov/nwis/iv/?format=json&sites={}&parameterCd=00060,00065&siteStatus=active", RIVER_SITES.join(","))).map(|j| parse_gauges(&j)).unwrap_or_default();
+    let quakes = get("https://earthquake.usgs.gov/fdsnws/event/1/query?format=geojson&latitude=42.89&longitude=-78.88&maxradiuskm=300&minmagnitude=1.5&limit=20&orderby=time").map(|j| parse_quakes(&j)).unwrap_or_default();
+    Readings { lake, metars, gauges, quakes }
+}
+
 pub fn fetch_all(now_unix: i64) -> Panel {
     let co = |product: &str| get(&format!("https://api.tidesandcurrents.noaa.gov/api/prod/datagetter?station={BUFFALO_STATION}&product={product}&datum=IGLD&units=english&time_zone=lst_ldt&format=json&date=latest"));
     let mut lines = Vec::new();

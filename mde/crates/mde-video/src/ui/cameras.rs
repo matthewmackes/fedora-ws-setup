@@ -694,7 +694,7 @@ impl MapView {
 
 
 /// Fetch workers pause while the widget is not on screen: a hidden tab makes no requests.
-fn visibility_flag(widget: &gtk::Widget) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+pub(super) fn visibility_flag(widget: &gtk::Widget) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
     use std::sync::atomic::{AtomicBool, Ordering};
     let visible = std::sync::Arc::new(AtomicBool::new(true));
     let (flag, w) = (visible.clone(), widget.clone());
@@ -706,7 +706,7 @@ fn visibility_flag(widget: &gtk::Widget) -> std::sync::Arc<std::sync::atomic::At
 }
 
 /// A worker that waits for the widget to be visible, runs `job`, then sleeps `every`. `fails` counts failures in a row.
-fn worker<T: Send + 'static>(visible: std::sync::Arc<std::sync::atomic::AtomicBool>, tx: std::sync::mpsc::Sender<T>, every: std::time::Duration, fails: Arc<std::sync::atomic::AtomicU32>, job: impl Fn() -> Option<T> + Send + 'static) {
+pub(super) fn worker<T: Send + 'static>(visible: std::sync::Arc<std::sync::atomic::AtomicBool>, tx: std::sync::mpsc::Sender<T>, every: std::time::Duration, fails: Arc<std::sync::atomic::AtomicU32>, job: impl Fn() -> Option<T> + Send + 'static) {
     use std::sync::atomic::Ordering;
     std::thread::spawn(move || loop {
         if visible.load(Ordering::Relaxed) {

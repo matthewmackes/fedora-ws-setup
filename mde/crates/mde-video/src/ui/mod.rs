@@ -829,67 +829,14 @@ pub fn demo_cameras() -> glib::ExitCode {
         let m = leanback::view::metrics_for_display(&display);
         let _theme = leanback::view::install_theme(&display, &m);
         let win = adw::ApplicationWindow::builder().application(app).default_width(1100).default_height(1000).title("WNY Now").build();
-        // `--tab`: the real Cameras tab widget (no sample cameras), as it appears in the app.
+        // `--tab`: the real WNY Now tab widget with live data, as it appears in the app.
         if std::env::args().any(|a| a == "--tab") {
-            let tab = if std::env::args().any(|a| a == "--viewer") {
-                // Sample cameras whose pictures come from a local test server (NV_DEMO_CAM_URL).
-                let url = std::env::var("NV_DEMO_CAM_URL").unwrap_or_else(|_| "http://127.0.0.1:8099/cam.jpg".into());
-                use nv::cameras::model::{Camera, CameraKind, Media, SourceClass};
-                let mk = |id: &str, name: &str, lat: f64, lon: f64| Camera { id: id.into(), name: name.into(), kind: CameraKind::Traffic, source: "demo".into(), class: SourceClass::Official, lat, lon, state: "NY".into(), county: None, media: Media::Still { url: url.clone(), every_secs: 3 } };
-                cameras::build_tab_with(vec![mk("c1", "I-190 at Church St", 42.8864, -78.8784), mk("c2", "Peace Bridge plaza", 42.9066, -78.9055), mk("c3", "Niagara Falls Blvd", 43.0962, -79.0377)])
-            } else {
-                cameras::build_tab()
-            };
+            let tab = wnynow::live::build();
             win.set_content(Some(&tab.widget));
             win.present();
-            // In the app the Home page owns the tab; here nothing does, so keep it alive for the run.
-            std::mem::forget(tab.clone());
             tab.ensure_loaded();
-            // `--home`: a made-up Home pin (clearly labelled as a demo position) to check how it draws.
-            if std::env::args().any(|a| a == "--home") {
-                let t = tab.clone();
-                glib::timeout_add_local_once(std::time::Duration::from_secs(4), move || t.set_home(Some(("Home (demo position)".into(), nv::cameras::geo::LatLon::new(42.9235, -78.7500).unwrap()))));
-            }
-            // `--menu` / `--bands`: open the Menu list or the distance list by itself (for screenshots).
-            for (flag, action) in [("--menu", leanback::Action::Menu), ("--bands", leanback::Action::Blue)] {
-                if std::env::args().any(|a| a == flag) {
-                    let t = tab.clone();
-                    glib::timeout_add_local_once(std::time::Duration::from_secs(5), move || {
-                        use leanback::screen::Screen;
-                        let _ = t.screen().borrow_mut().handle(action, 0);
-                        t.render_overlay();
-                    });
-                }
-            }
-            // `--conditions` / `--banner`: show the Conditions panel / the red alert banner by themselves.
-            if std::env::args().any(|a| a == "--conditions") {
-                let t = tab.clone();
-                glib::timeout_add_local_once(std::time::Duration::from_secs(20), move || t.demo_conditions());
-            }
-            if std::env::args().any(|a| a == "--banner") {
-                let t = tab.clone();
-                glib::timeout_add_local_once(std::time::Duration::from_secs(6), move || t.demo_banner("LAKE EFFECT SNOW WARNING: Southern Erie; Genesee"));
-            }
-            // `--keydialog`: open the 511NY key dialog by itself (for screenshots).
-            if std::env::args().any(|a| a == "--keydialog") {
-                let t = tab.clone();
-                glib::timeout_add_local_once(std::time::Duration::from_secs(5), move || t.key_dialog());
-            }
-            // `--viewer`: open the first sample camera by itself.
-            if std::env::args().any(|a| a == "--viewer") {
-                let t = tab.clone();
-                glib::timeout_add_local_once(std::time::Duration::from_secs(6), move || t.view_camera("c1"));
-            }
-            // `--panel`: open the Scanner panel by itself (for screenshots; a person presses Green / F2).
-            if std::env::args().any(|a| a == "--panel") {
-                let t = tab.clone();
-                glib::timeout_add_local_once(std::time::Duration::from_secs(6), move || t.open_panel());
-            }
-            // `--dashboard`: enter Dashboard mode by itself (for screenshots; a person presses Yellow / F3).
-            if std::env::args().any(|a| a == "--dashboard") {
-                let t = tab.clone();
-                glib::timeout_add_local_once(std::time::Duration::from_secs(6), move || t.enter_dashboard());
-            }
+            // In the app the Home page owns the tab; here nothing does, so keep it alive for the run.
+            std::mem::forget(tab);
             return;
         }
         use nv::cameras::map_screen::Extra;

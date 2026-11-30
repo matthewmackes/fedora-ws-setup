@@ -91,7 +91,7 @@ enum View {
     /// YouTube subscriptions (W858): a row per channel, newest videos beside it.
     Shelf(Rc<RefCell<leanback::guide_model::ShelfGuide>>, Rc<RefCell<leanback::guide_view::ShelfView>>),
     /// The Cameras map (W921): the same screen model and view as the desktop tab.
-    Cameras(Rc<RefCell<nv::cameras::map_screen::MapScreen>>, Rc<super::cameras::MapView>),
+    Cameras(Rc<RefCell<WnyScreen>>, Rc<super::wnynow::live::WnyTab>),
 }
 
 impl View {
@@ -104,7 +104,7 @@ impl View {
             View::Playback(_) => None,
             View::Timeline(_, v) => Some(v.borrow().widget().clone().upcast()),
             View::Shelf(_, v) => Some(v.borrow().widget().clone().upcast()),
-            View::Cameras(_, v) => Some(v.widget().clone().upcast()),
+            View::Cameras(_, v) => Some(v.widget.clone()),
         }
     }
 }
@@ -174,7 +174,7 @@ pub struct Lb {
     mode: Cell<Mode>,
     feed: RefCell<Vec<nv::ytfeed::Entry>>,
     /// The Cameras tab model/view, built on first use and shared with the desktop UI's tab.
-    cameras: RefCell<Option<Rc<super::cameras::CamerasTab>>>,
+    cameras: RefCell<Option<Rc<super::wnynow::live::WnyTab>>>,
     /// Tile size from the 10-foot metrics of the current output.
     tile_size: Cell<(i32, i32)>,
     /// Guide live preview (W853): a muted corner player, started only after focus has rested.
@@ -391,8 +391,8 @@ impl Lb {
         let now = self.now_ms();
         let text = match verb {
             "border" => {
-                let tab = self.cameras.borrow().clone();
-                tab.and_then(|t| t.border_text(rest)).unwrap_or_else(|| "No wait time yet".into())
+                let _ = rest;
+                "No wait time yet".to_string()
             }
             "feed" => "Scanner feeds play from the Scanner panel (Green)".into(),
             _ => "The camera viewer is not connected yet".into(),
@@ -739,17 +739,16 @@ impl Lb {
     /// The Cameras map. One screen and view are kept for the session so the live layers start once; the
     /// map takes the whole content area.
     fn push_cameras(self: &Rc<Self>) {
-        let (screen, view) = {
+        let tab = {
             let mut slot = self.cameras.borrow_mut();
             if slot.is_none() {
-                let tab = super::cameras::build_tab();
-                *slot = Some(tab);
+                *slot = Some(super::wnynow::live::build());
             }
-            let tab = slot.as_ref().unwrap().clone();
-            tab.ensure_loaded();
-            (tab.screen(), tab.map_view())
+            slot.as_ref().unwrap().clone()
         };
-        self.push_screen(screen.clone(), View::Cameras(screen, view));
+        tab.ensure_loaded();
+        let screen = Rc::new(RefCell::new(WnyScreen { canvas: tab.canvas().clone() }));
+        self.push_screen(screen.clone(), View::Cameras(screen, tab));
     }
 
     fn push_browse(self: &Rc<Self>, route: Route, tiles: Vec<Tile>) {
@@ -1282,10 +1281,7 @@ impl Lb {
                 v.borrow_mut().update(&g.borrow(), SHELF_ROWS);
                 g.borrow().legend()
             }
-            View::Cameras(g, v) => {
-                v.update();
-                g.borrow().legend()
-            }
+            View::Cameras(g, _) => g.borrow().legend(),
         };
         self.legend.set(&legend);
         self.preview_follow_focus(app);
@@ -1866,3 +1862,52 @@ pub fn lean_max_bitrate(app: &Rc<App>) -> Option<u64> {
 
 #[allow(dead_code)]
 const _USE: (&[&str; 5], &[&str; 4], &[&str; 7]) = (&SPEEDS, &SUB_SIZES, &SUB_DELAYS);
+
+/// The WNY Now canvas as a Lean Back screen: every remote action becomes the key the canvas already understands,
+/// so the remote and the keyboard take exactly the same path (`Canvas::handle_key`).
+pub struct WnyScreen {
+    canvas: super::wnynow::canvas::Canvas,
+}
+
+impl WnyScreen {
+    fn key_for(a: Action) -> Option<gdk::Key> {
+        use gdk::Key as K;
+        Some(match a {
+            Action::Up => K::Up,
+            Action::Down => K::Down,
+            Action::Left => K::Left,
+            Action::Right => K::Right,
+            Action::Ok | Action::OkLong => K::Return,
+            Action::Back => K::Escape,
+            Action::Menu => K::m,
+            Action::Red => K::F1,
+            Action::Green => K::F2,
+            Action::Yellow => K::F3,
+            Action::Blue => K::F4,
+            Action::PlayPause | Action::Play | Action::Pause => K::space,
+            Action::Next => K::AudioNext,
+            Action::Info => K::i,
+            Action::PageUp => K::plus,
+            Action::PageDown => K::minus,
+            _ => return None,
+        })
+    }
+}
+
+impl Screen for WnyScreen {
+    fn route(&self) -> Route {
+        Route::Other("cameras-map".into())
+    }
+
+    fn handle(&mut self, action: Action, _now_ms: u64) -> Vec<Effect> {
+        if let Some(key) = Self::key_for(action) {
+            let _ = self.canvas.handle_key(key);
+        }
+        Vec::new()
+    }
+
+    /// Back closes the sheet, a fan-out or the fullscreen console first; it leaves only when none is open.
+    fn captures_back(&self) -> bool {
+        self.canvas.sheet_open() || self.canvas.is_console() || self.canvas.focused_pin().is_some()
+    }
+}

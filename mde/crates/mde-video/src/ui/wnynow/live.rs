@@ -1,0 +1,509 @@
+//! The live WNY Now tab: the canvas fed by the real layers (radar, aircraft, weather, border waits, alerts, news,
+//! airport/lake/river/quake readings) instead of a scenario. Nothing is fetched until the tab is shown, and every
+//! worker pauses while the canvas is off screen. All shared state lives on the UI thread; workers only send results
+//! over channels (R-W6: one alert round feeds the ticker, the takeover, the shading, the pill and the tour).
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::rc::Rc;
+use std::sync::mpsc;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::Arc;
+use std::time::Duration;
+
+use gtk4 as gtk;
+use libadwaita as adw;
+use gtk::glib;
+use gtk::prelude::*;
+use nv::cameras::{
+    aircraft::Aircraft,
+    alerts::Round,
+    border::Crossing,
+    chyron,
+    chyron_feed,
+    config::{default_path, CameraConfig},
+    feeds, flow,
+    geo::{self, LatLon},
+    hud as hudm, layers, live, pins,
+    radar,
+    sheet::Tab,
+    sheet_rows, summary, theme,
+    weather::{self, Conditions},
+};
+
+use super::canvas::{Canvas, TourData};
+use super::hud::HudData;
+use crate::ui::cameras::{visibility_flag, worker};
+
+/// What the last round of each layer returned, and when. `at` is monotonic seconds.
+#[derive(Default)]
+struct Seen {
+    at: HashMap<&'static str, f64>,
+    fails: HashMap<&'static str, Arc<AtomicU32>>,
+}
+
+#[derive(Default)]
+struct World {
+    readings: layers::Readings,
+    conditions: Option<Conditions>,
+    crossings: Vec<Crossing>,
+    round: Round,
+    have_round: bool,
+    alert_items_ok: bool,
+    news: Vec<chyron::Item>,
+    news_down: Vec<String>,
+    aircraft: Vec<Aircraft>,
+    home: Option<(String, LatLon)>,
+    seen: Seen,
+}
+
+/// The tab: the canvas, and what drives it.
+pub struct WnyTab {
+    pub widget: gtk::Widget,
+    canvas: Canvas,
+    started: Cell<bool>,
+    world: Rc<RefCell<World>>,
+}
+
+fn mono() -> f64 {
+    glib::monotonic_time() as f64 / 1_000_000.0
+}
+
+/// How old a layer's answer may be before it shows stale, and before it shows down (seconds).
+fn limits(layer: &str) -> (f64, f64) {
+    match layer {
+        "radar" => (900.0, 2400.0),
+        "aircraft" => (45.0, 180.0),
+        "weather" => (1500.0, 4000.0),
+        "border" => (1500.0, 4000.0),
+        "news" => (1200.0, 4000.0),
+        _ => (f64::MAX, f64::MAX),
+    }
+}
+
+impl World {
+    fn health(&self, layer: &'static str) -> hudm::Health {
+        let (stale, down) = limits(layer);
+        let fails = self.seen.fails.get(layer).map(|f| f.load(Ordering::Relaxed)).unwrap_or(0);
+        match self.seen.at.get(layer) {
+            Some(t) => hudm::age_health(Some(mono() - t), stale, down),
+            // Never answered: loading until a few rounds have failed, then down (never claim "live" for nothing).
+            None if fails >= 2 => hudm::Health::Down,
+            None => hudm::Health::Live,
+        }
+    }
+
+    fn down_layers(&self) -> (Vec<&'static str>, Vec<&'static str>) {
+        let (mut stale, mut down) = (vec![], vec![]);
+        for (name, ..) in hudm::LAYERS {
+            match self.health(name) {
+                hudm::Health::Stale => stale.push(name),
+                hudm::Health::Down => down.push(name),
+                hudm::Health::Live => {}
+            }
+        }
+        (stale, down)
+    }
+}
+
+pub fn build() -> Rc<WnyTab> {
+    let canvas = Canvas::new();
+    canvas.set_hexpand(true);
+    canvas.set_vexpand(true);
+    canvas.set_focusable(true);
+    Rc::new(WnyTab { widget: canvas.clone().upcast(), canvas, started: Cell::new(false), world: Rc::default() })
+}
+
+impl WnyTab {
+    pub fn canvas(&self) -> &Canvas {
+        &self.canvas
+    }
+
+    /// Called when the tab is first shown: starts the live layers (nothing is fetched before that).
+    pub fn ensure_loaded(self: &Rc<Self>) {
+        if self.started.replace(true) {
+            return;
+        }
+        let canvas = self.canvas.clone();
+        let cfg = default_path().map(|p| CameraConfig::load(&p)).unwrap_or_default();
+        // Home and the remembered zoom (never closer than keeps Home in view).
+        let home = cfg.home.as_ref().and_then(|h| LatLon::new(h.lat, h.lon).map(|ll| (h.label.clone(), ll)));
+        let home_miles = home.as_ref().map(|(_, ll)| geo::miles_from_buffalo(*ll));
+        canvas.restore_zoom(cfg.zoom, home_miles);
+        self.world.borrow_mut().home = home;
+        canvas.connect_zoom_changed(|step| {
+            if let Some(path) = default_path() {
+                let mut c = CameraConfig::load(&path);
+                c.zoom = Some(step);
+                let _ = c.save(&path);
+            }
+        });
+        canvas.set_ticker_visible(!cfg.chyron_off);
+        canvas.set_tint(self.tint());
+        self.wire_rows();
+        self.start_workers();
+        self.start_clock();
+        self.refresh_all();
+        canvas.grab_focus();
+    }
+
+    /// The day/night tint from the real local time and today's sun.
+    fn tint(&self) -> theme::Tint {
+        let now = chrono::Local::now();
+        let minute = chrono::Timelike::hour(&now) as f64 * 60.0 + chrono::Timelike::minute(&now) as f64;
+        theme::tint(minute, today_sun())
+    }
+
+    // ---- workers -----------------------------------------------------------------------------
+
+    fn start_workers(self: &Rc<Self>) {
+        let visible = visibility_flag(self.widget.upcast_ref());
+        let fails = |name: &'static str| -> Arc<AtomicU32> {
+            let f: Arc<AtomicU32> = Arc::default();
+            self.world.borrow_mut().seen.fails.insert(name, f.clone());
+            f
+        };
+
+        // Radar: the last hour for the widest view, every 5 minutes.
+        let (rtx, rrx) = mpsc::channel::<(Vec<radar::Frame>, (f64, f64, f64, f64))>();
+        worker(visible.clone(), rtx, Duration::from_secs(300), fails("radar"), || {
+            let scope = nv::cameras::scope::Scope::new(1920.0, 1080.0, 50.0);
+            let bbox = radar::view_bbox(&scope, 160.0);
+            let (rw, rh) = radar::request_size(&scope);
+            let times = radar::frame_times(&radar::fetch_times()?);
+            let frames: Vec<radar::Frame> = times.into_iter().filter_map(|t| radar::fetch_frame(bbox, rw, rh, t)).collect();
+            if frames.is_empty() { None } else { Some((frames, bbox)) }
+        });
+
+        // Aircraft, every few seconds.
+        let (atx, arx) = mpsc::channel::<Vec<Aircraft>>();
+        worker(visible.clone(), atx, Duration::from_secs_f64(nv::cameras::aircraft::POLL_SECS), fails("aircraft"), nv::cameras::aircraft::fetch);
+
+        // Buffalo's conditions and the border waits, every 10 minutes.
+        type Wx = (Option<Conditions>, Vec<Crossing>);
+        let (wtx, wrx) = mpsc::channel::<Wx>();
+        worker(visible.clone(), wtx, Duration::from_secs(600), fails("weather"), || {
+            let stations = live::stations_near(42.8864, -78.8784);
+            let wx = weather::nearest_station(&stations, geo::BUFFALO).and_then(|(st, _)| live::conditions(&st.id));
+            let crossings: Vec<Crossing> = live::border_waits().into_iter().map(|(_, c)| c).collect();
+            if wx.is_none() && crossings.is_empty() { None } else { Some((wx, crossings)) }
+        });
+
+        // Lake, airports, rivers, quakes.
+        let (ytx, yrx) = mpsc::channel::<layers::Readings>();
+        worker(visible.clone(), ytx, Duration::from_secs(600), Arc::default(), || {
+            let r = layers::fetch_readings();
+            if r.is_empty() { None } else { Some(r) }
+        });
+
+        // The one alert round.
+        let (ltx, lrx) = mpsc::channel::<Round>();
+        worker(visible.clone(), ltx, Duration::from_secs(120), Arc::default(), || Some(chyron_feed::fetch_round(chrono::Utc::now().timestamp())));
+
+        // News, with its own back-off.
+        let news_fails = fails("news");
+        let (ntx, nrx) = mpsc::channel::<(Vec<chyron::Item>, Vec<(String, String)>, Vec<String>)>();
+        let backoff = std::sync::Mutex::new(chyron_feed::Backoff::default());
+        worker(visible, ntx, Duration::from_secs(chyron_feed::NEWS_EVERY_SECS), news_fails, move || {
+            let round = chyron_feed::fetch_news(&mut backoff.lock().unwrap(), chrono::Utc::now().timestamp() as u64);
+            if round.items.is_empty() && !round.failures.is_empty() { None } else { Some((round.items, round.logos, round.down)) }
+        });
+        // Publisher logos, once per source, off the UI thread.
+        let (logo_tx, logo_rx) = mpsc::channel::<(String, u32, u32, Vec<u8>)>();
+        let known_logos: Arc<std::sync::Mutex<std::collections::HashSet<String>>> = Default::default();
+
+        let this = Rc::downgrade(self);
+        glib::timeout_add_local(Duration::from_millis(300), move || {
+            let Some(t) = this.upgrade() else { return glib::ControlFlow::Break };
+            let mut changed = false;
+            while let Ok((frames, bbox)) = rrx.try_recv() {
+                t.canvas.set_radar(&frames, bbox);
+                t.world.borrow_mut().seen.at.insert("radar", mono());
+            }
+            while let Ok(list) = arx.try_recv() {
+                {
+                    let mut w = t.world.borrow_mut();
+                    w.seen.at.insert("aircraft", mono());
+                    w.aircraft = list.clone();
+                }
+                t.canvas.set_aircraft(list, false);
+                changed = true;
+            }
+            while let Ok((wx, crossings)) = wrx.try_recv() {
+                let mut w = t.world.borrow_mut();
+                if wx.is_some() {
+                    w.conditions = wx;
+                }
+                if !crossings.is_empty() {
+                    w.crossings = crossings;
+                    w.seen.at.insert("border", mono());
+                }
+                w.seen.at.insert("weather", mono());
+                changed = true;
+            }
+            while let Ok(r) = yrx.try_recv() {
+                let mut w = t.world.borrow_mut();
+                if r.lake.is_some() {
+                    w.readings.lake = r.lake;
+                }
+                if !r.metars.is_empty() {
+                    w.readings.metars = r.metars;
+                }
+                if !r.gauges.is_empty() {
+                    w.readings.gauges = r.gauges;
+                }
+                if !r.quakes.is_empty() {
+                    w.readings.quakes = r.quakes;
+                }
+                changed = true;
+            }
+            while let Ok(round) = lrx.try_recv() {
+                t.canvas.set_alert_round(&round);
+                let mut w = t.world.borrow_mut();
+                w.round = round;
+                w.have_round = true;
+                w.alert_items_ok = true;
+                changed = true;
+            }
+            while let Ok((items, logos, down)) = nrx.try_recv() {
+                for (source, url) in logos {
+                    if known_logos.lock().unwrap().insert(source.clone()) {
+                        let tx = logo_tx.clone();
+                        std::thread::spawn(move || {
+                            if let Ok(nv::cameras::still::Fetched::Image { bytes, .. }) = nv::cameras::still::fetch(&url, None) {
+                                if let Some(d) = leanback::art_view::decode_scaled(&bytes, 160, 60) {
+                                    let _ = tx.send((source, d.width as u32, d.height as u32, d.rgba));
+                                }
+                            }
+                        });
+                    }
+                }
+                if !items.is_empty() || !down.is_empty() {
+                    let mut w = t.world.borrow_mut();
+                    w.seen.at.insert("news", mono());
+                    w.news = items;
+                    w.news_down = down;
+                }
+                changed = true;
+            }
+            while let Ok((source, w, h, rgba)) = logo_rx.try_recv() {
+                t.canvas.set_ticker_logo(&source, w, h, rgba);
+            }
+            if changed {
+                t.refresh_all();
+            }
+            glib::ControlFlow::Continue
+        });
+    }
+
+    /// The HUD clock, health icons and day/night tint: once a second.
+    fn start_clock(self: &Rc<Self>) {
+        let this = Rc::downgrade(self);
+        glib::timeout_add_seconds_local(1, move || {
+            let Some(t) = this.upgrade() else { return glib::ControlFlow::Break };
+            t.refresh_hud();
+            glib::ControlFlow::Continue
+        });
+        let this = Rc::downgrade(self);
+        glib::timeout_add_seconds_local(300, move || {
+            let Some(t) = this.upgrade() else { return glib::ControlFlow::Break };
+            t.canvas.set_tint(t.tint());
+            glib::ControlFlow::Continue
+        });
+    }
+
+    // ---- pushing the world into the canvas ----------------------------------------------------
+
+    fn refresh_all(&self) {
+        self.refresh_pins();
+        self.refresh_ticker();
+        self.refresh_sheet();
+        self.refresh_tour();
+        self.refresh_hud();
+        let w = self.world.borrow();
+        self.canvas.set_wind(match &w.conditions {
+            Some(c) => flow::samples_from(c, &w.readings.metars),
+            None => vec![],
+        });
+    }
+
+    fn refresh_pins(&self) {
+        let w = self.world.borrow();
+        let (stale, down) = w.down_layers();
+        let gone = |l: &str| stale.contains(&l) || down.contains(&l);
+        // The real app has no camera sources connected yet (511NY needs the user's key, W995): only the crossings,
+        // feeds, airports and quakes are pins until then.
+        let mut all = pins::build(&[], &w.crossings, &w.readings.metars, &w.readings.quakes, chrono::Utc::now().timestamp(), &gone);
+        if let Some((label, pos)) = &w.home {
+            all.push(pins::home(label, *pos));
+        }
+        self.canvas.set_pins(all);
+    }
+
+    fn refresh_ticker(&self) {
+        let w = self.world.borrow();
+        let now = chrono::Utc::now().timestamp();
+        let mut items = w.round.items(now);
+        items.extend(w.news.iter().cloned());
+        items.extend(w.news_down.iter().map(|d| chyron::down_item(d)));
+        self.canvas.set_ticker_items(chyron::order(items, now));
+    }
+
+    fn refresh_tour(&self) {
+        let w = self.world.borrow();
+        self.canvas.set_tour_data(TourData {
+            alerts: w.round.land.clone(),
+            crossings: w.crossings.clone(),
+            cameras: vec![],
+            headlines: w.news.clone(),
+            summary: self.summary(&w),
+            conditions: w.conditions.clone(),
+        });
+    }
+
+    fn summary(&self, w: &World) -> String {
+        summary::summarise(&summary::Input { alerts: &w.round.land, aircraft: &w.aircraft, crossings: &w.crossings, conditions: w.conditions.as_ref(), temp_trend: None })
+    }
+
+    fn refresh_hud(&self) {
+        let w = self.world.borrow();
+        let local = chrono::Local::now().naive_local();
+        let sun = today_sun();
+        let health: Vec<hudm::Health> = hudm::LAYERS.iter().map(|(name, ..)| w.health(name)).collect();
+        self.canvas.set_hud(HudData {
+            now: local,
+            sun,
+            night: self.tint().night > 0.5,
+            conditions: w.conditions.clone(),
+            pill: hudm::alert_pill(&w.round.land),
+            health,
+            counts: (w.aircraft.len(), w.crossings.len(), 0),
+            summary: self.summary(&w),
+        });
+    }
+
+    fn refresh_sheet(&self) {
+        let w = self.world.borrow();
+        let cfg = default_path().map(|p| CameraConfig::load(&p)).unwrap_or_default();
+        let feed_list = feeds::catalogue();
+        let lake = w.readings.lake.clone().unwrap_or_default();
+        let data = sheet_rows::Data {
+            now_unix: chrono::Utc::now().timestamp(),
+            lake: &lake,
+            metars: &w.readings.metars,
+            gauges: &w.readings.gauges,
+            quakes: &w.readings.quakes,
+            aircraft: &w.aircraft,
+            crossings: &w.crossings,
+            cameras: &[],
+            feeds: &feed_list,
+            config: &cfg,
+            tour_on: self.canvas.tour_on(),
+            chime_on: true,
+            ticker_on: !cfg.chyron_off,
+            around: self.canvas.focused_pin().map(|p| p.pos).unwrap_or(geo::BUFFALO),
+        };
+        for tab in Tab::ALL {
+            self.canvas.set_sheet_rows(tab, sheet_rows::rows_for(tab, &data));
+        }
+    }
+
+    // ---- what a sheet row does ---------------------------------------------------------------
+
+    fn wire_rows(self: &Rc<Self>) {
+        let this = Rc::downgrade(self);
+        self.canvas.connect_sheet_row(move |tab, row| {
+            let Some(t) = this.upgrade() else { return };
+            match tab {
+                Tab::Scanner => t.open_feed(row),
+                Tab::Settings => t.settings_row(row),
+                _ => {}
+            }
+        });
+    }
+
+    /// OK on a Scanner row: open that feed's Broadcastify listen page (only that site, only numeric feed ids).
+    fn open_feed(&self, row: usize) {
+        let around = self.canvas.focused_pin().map(|p| p.pos).unwrap_or(geo::BUFFALO);
+        let list = feeds::catalogue();
+        let mut near: Vec<_> = list.iter().filter_map(|f| f.pos().map(|p| (f, geo::miles_between(p, around)))).collect();
+        near.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+        let Some((feed, _)) = near.into_iter().take(12).nth(row) else { return };
+        if let Some(url) = nv::cameras::scanner::broadcastify_page(feed) {
+            let _ = gtk::gio::AppInfo::launch_default_for_uri(&url, None::<&gtk::gio::AppLaunchContext>);
+        }
+    }
+
+    /// OK on a Settings row: the 511NY key opens its dialog; the switches flip. (Home is set in the config file; there is no geocoder.)
+    fn settings_row(self: &Rc<Self>, row: usize) {
+        match row {
+            0 => self.key_dialog(),
+            3 => self.canvas.tour_toggle(),
+            4 => {} // the chime stays on: it is quiet and only for Severe and above
+            5 => {
+                let on = !self.canvas.ticker_visible();
+                self.canvas.set_ticker_visible(on);
+                if let Some(path) = default_path() {
+                    let mut c = CameraConfig::load(&path);
+                    c.chyron_off = !on;
+                    let _ = c.save(&path);
+                }
+                self.refresh_sheet();
+            }
+            _ => {}
+        }
+    }
+
+    fn window(&self) -> Option<gtk::Window> {
+        self.widget.root().and_then(|r| r.downcast::<gtk::Window>().ok())
+    }
+
+    fn key_dialog(self: &Rc<Self>) {
+        use adw::prelude::*;
+        use nv::cameras::config::mask;
+        let Some(path) = default_path() else { return };
+        let current = CameraConfig::load(&path);
+        let body = match current.key_511() {
+            Some(k) => format!("A key is saved ({}). Paste a new one to replace it, or remove it. The key stays on this computer and is sent only to 511NY.", mask(k)),
+            None => "511NY gives traffic cameras to people with a free developer key. Paste it here. It stays on this computer (readable only by you) and is sent only to 511NY.".to_string(),
+        };
+        let d = adw::AlertDialog::new(Some("511NY developer key"), Some(&body));
+        let entry = gtk::PasswordEntry::new();
+        entry.set_show_peek_icon(true);
+        entry.set_activates_default(true);
+        d.set_extra_child(Some(&entry));
+        d.add_responses(&[("cancel", "Cancel"), ("remove", "Remove key"), ("save", "Save")]);
+        d.set_response_appearance("save", adw::ResponseAppearance::Suggested);
+        d.set_response_appearance("remove", adw::ResponseAppearance::Destructive);
+        d.set_response_enabled("remove", current.has_511());
+        d.set_default_response(Some("save"));
+        d.set_close_response("cancel");
+        let this = self.clone();
+        d.connect_response(None, move |_, id| {
+            let mut cfg = CameraConfig::load(&path);
+            match id {
+                "save" => {
+                    let k = entry.text().trim().to_string();
+                    if k.is_empty() {
+                        return;
+                    }
+                    cfg.ny511_key = Some(k);
+                }
+                "remove" => cfg.ny511_key = None,
+                _ => return,
+            }
+            let _ = cfg.save(&path);
+            this.refresh_sheet();
+            this.canvas.grab_focus();
+        });
+        d.present(self.window().as_ref());
+    }
+}
+
+/// Today's sunrise and sunset in minutes after local midnight, for the HUD arc and the day/night tint.
+fn today_sun() -> Option<(f64, f64)> {
+    use chrono::Datelike;
+    let now = chrono::Local::now();
+    let off = chrono::Offset::fix(now.offset()).local_minus_utc() as f64 / 3600.0;
+    layers::sun_times(now.year(), now.month(), now.day(), off)
+}

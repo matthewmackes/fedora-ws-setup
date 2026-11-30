@@ -944,6 +944,10 @@ impl Canvas {
         self.queue_draw();
     }
 
+    pub fn ticker_visible(&self) -> bool {
+        self.imp().state.borrow().ticker_on
+    }
+
     pub fn tour_on(&self) -> bool {
         self.imp().state.borrow().tour_on
     }

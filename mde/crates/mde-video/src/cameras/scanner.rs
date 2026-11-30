@@ -46,7 +46,7 @@ pub struct ScannerPanel {
 }
 
 /// Broadcastify's own page for a feed id like `bcfy:1775`.
-fn broadcastify_page(f: &AudioFeed) -> Option<String> {
+pub fn broadcastify_page(f: &AudioFeed) -> Option<String> {
     let id = f.id.strip_prefix("bcfy:")?;
     id.chars().all(|c| c.is_ascii_digit()).then(|| format!("https://www.broadcastify.com/listen/feed/{id}"))
 }
