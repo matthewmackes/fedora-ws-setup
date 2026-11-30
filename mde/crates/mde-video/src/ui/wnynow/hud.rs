@@ -65,9 +65,41 @@ fn value_unit(snap: &gtk::Snapshot, ctx: &pango::Context, value: &str, unit: &st
     vw + 2.0 + uw
 }
 
+/// What a changed temperature shows: the underline flash, the arrow, and the digits rolling (a tested `digit_roll`).
+#[derive(Debug, Clone, Default)]
+pub struct TempFx {
+    pub flash: f64,
+    pub arrow: Option<nv::cameras::motion::Trend>,
+    /// The old and new text and how long ago it changed (ms), while the roll runs.
+    pub roll: Option<(String, String, u64)>,
+}
+
+/// A value whose changed digits roll: each differing position slides the old digit up and out and the new one up from below.
+#[allow(clippy::too_many_arguments)]
+fn value_unit_roll(snap: &gtk::Snapshot, ctx: &pango::Context, old: &str, new: &str, elapsed_ms: u64, unit: &str, face: &text::Face, size: f64, x: f64, y: f64, ink: theme::Rgb, tint: Tint) -> f64 {
+    let rolls = nv::cameras::motion::digit_roll(old, new, elapsed_ms, theme::DUR_ROLL);
+    let total = text::measure(ctx, new, face, size);
+    let mut done = String::new();
+    snap.push_clip(&graphene::Rect::new(x as f32, (y - size * 0.1) as f32, (total + 4.0) as f32, (size * 1.5) as f32));
+    for r in &rolls {
+        let cx = x + text::measure(ctx, &done, face, size);
+        if r.t >= 1.0 || r.from == r.to {
+            text_at(snap, ctx, &r.to.to_string(), face, size, cx, y, rgba(ink, 1.0));
+        } else {
+            text_at(snap, ctx, &r.from.to_string(), face, size, cx, y - r.t * size, rgba(ink, 1.0 - r.t));
+            text_at(snap, ctx, &r.to.to_string(), face, size, cx, y + (1.0 - r.t) * size, rgba(ink, r.t));
+        }
+        done.push(r.to);
+    }
+    snap.pop();
+    let usz = size * theme::UNIT_SIZE;
+    let uw = text_at(snap, ctx, unit, &text::DATA, usz, x + total + 2.0, y + size * 0.18, rgba(tint.apply(c(theme::TEXT_SECONDARY)), theme::UNIT_ALPHA + 0.3));
+    total + 2.0 + uw
+}
+
 /// `temp_fx`: the temperature's change flash (1.0 at the change, 0.0 after) and the arrow to show for a minute after it.
 #[allow(clippy::too_many_arguments)]
-pub fn draw(snap: &gtk::Snapshot, ctx: &pango::Context, w: f64, h: f64, ty: Type, tint: Tint, d: &HudData, show_counts: bool, temp_fx: (f64, Option<nv::cameras::motion::Trend>)) {
+pub fn draw(snap: &gtk::Snapshot, ctx: &pango::Context, w: f64, h: f64, ty: Type, tint: Tint, d: &HudData, show_counts: bool, temp_fx: &TempFx) {
     let bar = ty.px(64.0);
     let pad = ty.space(3.0);
     let ink = |hex: u32| tint.apply(c(hex));
@@ -116,14 +148,17 @@ pub fn draw(snap: &gtk::Snapshot, ctx: &pango::Context, w: f64, h: f64, ty: Type
         icons::draw(snap, &Spec::new(hud::weather_icon(&cond.summary, d.night), icon_px, primary), x + icon_px as f64 / 2.0, mid, 0.0);
         x += icon_px as f64 + ty.space(1.0);
         if let Some((v, u)) = hud::temperature(cond) {
-            let tw = value_unit(snap, ctx, &v, u, &text::HUD_BIG, big, x, mid - big * 0.72, primary, tint);
+            let tw = match &temp_fx.roll {
+                Some((old, new, elapsed)) if *elapsed < theme::DUR_ROLL as u64 => value_unit_roll(snap, ctx, old, new, *elapsed, u, &text::HUD_BIG, big, x, mid - big * 0.72, primary, tint),
+                _ => value_unit(snap, ctx, &v, u, &text::HUD_BIG, big, x, mid - big * 0.72, primary, tint),
+            };
             // A changed reading: an underline that fades over 600 ms, and an arrow for a minute.
-            if temp_fx.0 > 0.0 {
+            if temp_fx.flash > 0.0 {
                 let y = mid + big * 0.55;
-                snap.append_color(&rgba(accent, temp_fx.0), &graphene::Rect::new(x as f32, y as f32, tw as f32, (ty.hairline() * 2.0) as f32));
+                snap.append_color(&rgba(accent, temp_fx.flash), &graphene::Rect::new(x as f32, y as f32, tw as f32, (ty.hairline() * 2.0) as f32));
             }
             x += tw + ty.space(0.5);
-            if let Some(t) = temp_fx.1 {
+            if let Some(t) = temp_fx.arrow {
                 let a = text::layout(ctx, if t == nv::cameras::motion::Trend::Up { "▲" } else { "▼" }, &text::LABEL, ty.px(theme::SZ_LABEL - 3.0));
                 let (aw, ah) = text::size_px(&a);
                 snap.save();

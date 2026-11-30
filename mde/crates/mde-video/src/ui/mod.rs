@@ -1,7 +1,6 @@
 //! Application shell: window, navigation, shared state and async helpers.
 
 mod bufview;
-mod cameras;
 mod detail;
 mod dlna_page;
 mod downloads_page;
@@ -713,6 +712,7 @@ pub fn demo_wnynow() -> glib::ExitCode {
             }),
             conditions: Some(fixture.conditions.clone()),
             series: Default::default(),
+            lake_band: None,
         });
         canvas.set_wind(nv::cameras::flow::samples_from(&fixture.conditions, &fixture.metars));
         canvas.set_plane_clock(fixture.now_unix as f64);
@@ -747,6 +747,12 @@ pub fn demo_wnynow() -> glib::ExitCode {
             } else if !fixture.radar_cells.is_empty() {
                 let frames = radar::synthetic_frames(rw, rh, &fixture.radar_cells, fixture.radar_drift, 12, fixture.now_unix * 1000);
                 canvas.set_radar(&frames, bbox);
+                // The lake-effect band, described from the last frame inside the lake-effect alert's area.
+                let le: Vec<_> = fixture.alerts.iter().filter(|a| nv::cameras::weather::is_lake_effect(a)).cloned().collect();
+                if let Some(last) = frames.last().filter(|_| !le.is_empty()) {
+                    let rings: Vec<Vec<[f64; 2]>> = nv::cameras::alert_areas::shades(&le, nv::cameras::terrain::get()).into_iter().flat_map(|s| s.rings).collect();
+                    canvas.set_lake_band(nv::cameras::band::infer(last, bbox, &rings).map(|b| nv::cameras::band::describe(&b)));
+                }
             }
         }
         win.set_content(Some(&canvas));
@@ -810,110 +816,21 @@ fn demo_stop(name: &str, f: &nv::cameras::scenario::Fixture) -> Option<nv::camer
     })
 }
 
-/// `neighbourhood-video --demo-cameras`: the map-first Cameras screen with sample cameras, driven by
-/// the keyboard, so the map can be seen and screenshotted before real sources are wired in.
+/// `neighbourhood-video --demo-cameras`: the real WNY Now tab (live data) in its own window, as it appears in the app.
 pub fn demo_cameras() -> glib::ExitCode {
-    use nv::cameras::model::{Camera, CameraKind, Media, SourceClass};
-    let cam = |id: &str, name: &str, kind: CameraKind, lat: f64, lon: f64| Camera {
-        id: id.into(), name: name.into(), kind, source: "demo".into(), class: SourceClass::Official, lat, lon, state: "NY".into(), county: None,
-        media: Media::Still { url: "https://example.invalid/a.jpg".into(), every_secs: 10 },
-    };
-    let cams = vec![
-        cam("dt1", "I-190 at Church St", CameraKind::Traffic, 42.8864, -78.8784),
-        cam("dt2", "Skyway", CameraKind::Traffic, 42.8790, -78.8700),
-        cam("dt3", "Canalside", CameraKind::Scenic, 42.8780, -78.8760),
-        cam("harbor", "Outer Harbor", CameraKind::Harbour, 42.8500, -78.8900),
-        cam("peace", "Peace Bridge plaza", CameraKind::Traffic, 42.9066, -78.9055),
-        cam("niagara", "Niagara Falls Blvd", CameraKind::Traffic, 43.0962, -79.0377),
-        cam("fortniagara", "Fort Niagara lighthouse", CameraKind::Scenic, 43.2620, -79.0630),
-        cam("lockport", "Lockport locks", CameraKind::Scenic, 43.1706, -78.6903),
-        cam("kbski", "Kissing Bridge", CameraKind::Weather, 42.5890, -78.6430),
-        cam("holival", "Holiday Valley", CameraKind::Weather, 42.2660, -78.6690),
-        cam("dunkirk", "Dunkirk pier", CameraKind::Harbour, 42.4895, -79.3349),
-        cam("batavia", "Batavia Thruway", CameraKind::Traffic, 42.9980, -78.1870),
-    ];
     let app = adw::Application::builder().application_id("org.mde.NeighbourhoodVideoCamerasDemo").build();
     app.connect_activate(move |app| {
         adw::StyleManager::default().set_color_scheme(adw::ColorScheme::ForceDark);
         let display = gdk::Display::default().expect("a display");
-        let m = leanback::view::metrics_for_display(&display);
-        let _theme = leanback::view::install_theme(&display, &m);
+        let metrics = leanback::view::metrics_for_display(&display);
+        let _theme = leanback::view::install_theme(&display, &metrics);
         let win = adw::ApplicationWindow::builder().application(app).default_width(1100).default_height(1000).title("WNY Now").build();
-        // `--tab`: the real WNY Now tab widget with live data, as it appears in the app.
-        if std::env::args().any(|a| a == "--tab") {
-            let tab = wnynow::live::build();
-            win.set_content(Some(&tab.widget));
-            win.present();
-            tab.ensure_loaded();
-            // In the app the Home page owns the tab; here nothing does, so keep it alive for the run.
-            std::mem::forget(tab);
-            return;
-        }
-        use nv::cameras::map_screen::Extra;
-        let ll = |lat: f64, lon: f64| nv::cameras::geo::LatLon::new(lat, lon).unwrap();
-        let extras = vec![
-            (Extra::Border { port: "090101".into(), name: "Peace Bridge".into(), label: "12 min".into() }, ll(42.9066, -78.9055)),
-            (Extra::Border { port: "090102".into(), name: "Rainbow Bridge".into(), label: "6 min".into() }, ll(43.0905, -79.0680)),
-            (Extra::Feed { id: "bcfy:47977".into(), name: "Buffalo Fire Dept".into(), service: nv::cameras::model::Service::Fire }, ll(42.8700, -78.8500)),
-            (Extra::Feed { id: "bcfy:42583".into(), name: "Buffalo PD Ch 2".into(), service: nv::cameras::model::Service::Police }, ll(42.8300, -78.7300)),
-        ];
-        let screen = std::rc::Rc::new(std::cell::RefCell::new(nv::cameras::map_screen::MapScreen::new(cams.clone(), 900.0).with_extras(extras)));
-        let view = std::rc::Rc::new(cameras::MapView::new(screen.clone()));
-        let caption = gtk::Label::new(None);
-        caption.add_css_class("lb-heading");
-        caption.add_css_class("lb-tech");
-        caption.set_margin_bottom(8);
-        let col = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        col.append(view.widget());
-        view.widget().set_vexpand(true);
-        col.append(&caption);
-        win.set_content(Some(&col));
-        let upd = {
-            let (screen, view, caption) = (screen.clone(), view.clone(), caption.clone());
-            move || {
-                let s = screen.borrow();
-                let text = match s.open_list() {
-                    Some((n, cur)) => format!("{} cameras here: {}", n.members.len(), n.members.iter().enumerate().map(|(i, &c)| format!("{}{}", if i == cur { "> " } else { "" }, s.cameras()[c].name)).collect::<Vec<_>>().join(" | ")),
-                    None => match (s.focused_camera(), s.focused_extra()) {
-                        (Some(c), _) => format!("{}  ·  {}", c.name, nv::cameras::map_screen::miles_label(c.pos().unwrap())),
-                        (None, Some(e)) => match &e.extra {
-                            nv::cameras::map_screen::Extra::Home { label } => format!("Home  ·  {label}"),
-                            nv::cameras::map_screen::Extra::Border { name, label, .. } => format!("{name} border crossing  ·  wait {label}"),
-                            nv::cameras::map_screen::Extra::Feed { name, service, .. } => format!("{name}  ·  {} scanner feed", service_word(*service)),
-                        },
-                        _ => String::new(),
-                    },
-                };
-                caption.set_text(&text);
-                view.update();
-            }
-        };
-        upd();
-        // Live radar, aircraft, border waits and weather: the same layers the real Cameras tab uses.
-        cameras::start_live(&view, &screen, std::rc::Rc::new(upd.clone()));
-        let keys = gtk::EventControllerKey::new();
-        {
-            let (screen, upd) = (screen.clone(), upd.clone());
-            keys.connect_key_pressed(move |_, key, _, _| {
-                use leanback::screen::Screen;
-                if let Some(a) = leanback::view::key_to_action(key, false, false) {
-                    let _ = screen.borrow_mut().handle(a, 0);
-                    upd();
-                    return glib::Propagation::Stop;
-                }
-                glib::Propagation::Proceed
-            });
-        }
-        win.add_controller(keys);
+        let tab = wnynow::live::build();
+        win.set_content(Some(&tab.widget));
         win.present();
+        tab.ensure_loaded();
+        // In the app the Home page owns the tab; here nothing does, so keep it alive for the run.
+        std::mem::forget(tab);
     });
     app.run_with_args::<&str>(&[])
-}
-
-fn service_word(s: nv::cameras::model::Service) -> &'static str {
-    match s {
-        nv::cameras::model::Service::Police => "police",
-        nv::cameras::model::Service::Fire => "fire",
-        nv::cameras::model::Service::Combined => "police and fire",
-    }
 }

@@ -33,7 +33,6 @@ use nv::cameras::{
 
 use super::canvas::{Canvas, TourData};
 use super::hud::HudData;
-use crate::ui::cameras::{visibility_flag, worker};
 
 /// What the last round of each layer returned, and when. `at` is monotonic seconds.
 #[derive(Default)]
@@ -60,6 +59,9 @@ struct World {
     cameras: Vec<nv::cameras::model::Camera>,
     /// Stops the open camera view's picture fetching.
     camera_stop: Option<Arc<std::sync::atomic::AtomicBool>>,
+    /// The newest radar frame and its box, and the lake-effect band described from it.
+    radar_last: Option<(radar::Frame, (f64, f64, f64, f64))>,
+    lake_band: Option<String>,
     /// The stored series the cards draw (rebuilt from the history whenever a reading is recorded).
     series: HashMap<String, Vec<(i64, f64)>>,
 }
@@ -246,7 +248,12 @@ impl WnyTab {
             let mut changed = false;
             while let Ok((frames, bbox)) = rrx.try_recv() {
                 t.canvas.set_radar(&frames, bbox);
-                t.world.borrow_mut().seen.at.insert("radar", mono());
+                {
+                    let mut w = t.world.borrow_mut();
+                    w.seen.at.insert("radar", mono());
+                    w.radar_last = frames.last().cloned().map(|f| (f, bbox));
+                }
+                changed = true;
             }
             while let Ok(list) = arx.try_recv() {
                 {
@@ -455,7 +462,26 @@ impl WnyTab {
         self.canvas.set_ticker_items(chyron::order(items, now));
     }
 
+    /// Describe the lake-effect band, if there is a lake-effect alert and the radar shows one inside its area.
+    fn refresh_band(&self) {
+        let band = {
+            let w = self.world.borrow();
+            let le: Vec<_> = w.round.land.iter().filter(|a| weather::is_lake_effect(a)).cloned().collect();
+            match (&w.radar_last, le.is_empty()) {
+                (Some((frame, bbox)), false) => {
+                    let shades = nv::cameras::alert_areas::shades(&le, nv::cameras::terrain::get());
+                    let rings: Vec<Vec<[f64; 2]>> = shades.into_iter().flat_map(|s| s.rings).collect();
+                    nv::cameras::band::infer(frame, *bbox, &rings).map(|b| nv::cameras::band::describe(&b))
+                }
+                _ => None,
+            }
+        };
+        self.canvas.set_lake_band(band.clone());
+        self.world.borrow_mut().lake_band = band;
+    }
+
     fn refresh_tour(&self) {
+        self.refresh_band();
         let w = self.world.borrow();
         self.canvas.set_tour_data(TourData {
             alerts: w.round.land.clone(),
@@ -465,6 +491,7 @@ impl WnyTab {
             summary: self.summary(&w),
             conditions: w.conditions.clone(),
             series: w.series.clone(),
+            lake_band: w.lake_band.clone(),
         });
     }
 
@@ -739,3 +766,40 @@ pub fn open_camera_view(canvas: &Canvas, cam: &nv::cameras::model::Camera) -> Ar
     });
     stop
 }
+
+/// Fetch workers pause while the widget is not on screen: a hidden tab makes no requests.
+pub(crate) fn visibility_flag(widget: &gtk::Widget) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let visible = std::sync::Arc::new(AtomicBool::new(true));
+    let (flag, w) = (visible.clone(), widget.clone());
+    gtk::glib::timeout_add_local(std::time::Duration::from_millis(500), move || {
+        flag.store(w.is_mapped(), Ordering::Relaxed);
+        gtk::glib::ControlFlow::Continue
+    });
+    visible
+}
+
+/// A worker that waits for the widget to be visible, runs `job`, then sleeps `every`. `fails` counts failures in a row.
+pub(crate) fn worker<T: Send + 'static>(visible: std::sync::Arc<std::sync::atomic::AtomicBool>, tx: std::sync::mpsc::Sender<T>, every: std::time::Duration, fails: Arc<std::sync::atomic::AtomicU32>, job: impl Fn() -> Option<T> + Send + 'static) {
+    use std::sync::atomic::Ordering;
+    std::thread::spawn(move || loop {
+        if visible.load(Ordering::Relaxed) {
+            match job() {
+                Some(v) => {
+                    fails.store(0, Ordering::Relaxed);
+                    if tx.send(v).is_err() {
+                        return;
+                    }
+                }
+                // A job that returns nothing failed: counted so the status line can say so.
+                None => {
+                    fails.fetch_add(1, Ordering::Relaxed);
+                }
+            }
+            std::thread::sleep(every);
+        } else {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+        }
+    });
+}
+

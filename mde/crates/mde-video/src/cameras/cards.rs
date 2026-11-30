@@ -55,6 +55,8 @@ pub struct Data<'a> {
     pub alert_rings: &'a dyn Fn(&str) -> Vec<Vec<[f64; 2]>>,
     /// A stored series (see `history`), as (unix time, value) pairs oldest first; empty when there is none.
     pub series: &'a dyn Fn(&str) -> Vec<(i64, f64)>,
+    /// The lake-effect band described from the radar (`band::describe`), when one was found.
+    pub lake_band: Option<&'a str>,
 }
 
 /// The smallest zoom step whose view holds a thing `half_extent_miles` out from the centre, with a margin.
@@ -210,6 +212,9 @@ fn alert_card(a: &Alert, d: &Data, lake_effect: bool) -> Option<Card> {
             if let Some((v, u, from)) = super::hud::wind(c) {
                 lines.push(("Wind".to_string(), format!("{v} {u} {from}")));
             }
+            if let Some(b) = d.lake_band {
+                lines.push(("Band (inferred)".to_string(), b.to_string()));
+            }
             if let Some(vis) = c.visibility_miles {
                 lines.push(("Visibility".to_string(), format!("{vis:.1} mi")));
             }
@@ -233,7 +238,7 @@ mod tests {
         let shades = alert_areas::shades(&f.alerts, terrain::get());
         let rings = move |id: &str| shades.iter().find(|s| s.alert_id == id).map(|s| s.rings.clone()).unwrap_or_default();
         let infer = |_: &Aircraft| None;
-        let d = Data { summary: "Calm: 41°F · 6 aircraft", conditions: Some(&f.conditions), alerts: &f.alerts, aircraft: &f.aircraft, crossings: &f.crossings, cameras: &f.cameras, headlines: &f.news, inferred: &infer, now_unix: f.now_unix, alert_rings: &rings, series: &|_| vec![] };
+        let d = Data { summary: "Calm: 41°F · 6 aircraft", conditions: Some(&f.conditions), alerts: &f.alerts, aircraft: &f.aircraft, crossings: &f.crossings, cameras: &f.cameras, headlines: &f.news, inferred: &infer, now_unix: f.now_unix, alert_rings: &rings, series: &|_| vec![], lake_band: None };
         card_for(&stop, &d)
     }
 
@@ -282,7 +287,7 @@ mod tests {
         assert!(card(&f, Stop::Aircraft("gone".into())).is_none());
         // The inferred line is labelled as inferred (rule R-W1).
         let infer = |_: &Aircraft| Some("Arriving BUF".to_string());
-        let d = Data { summary: "", conditions: None, alerts: &[], aircraft: &f.aircraft, crossings: &[], cameras: &[], headlines: &[], inferred: &infer, now_unix: 0, alert_rings: &|_| vec![], series: &|_| vec![] };
+        let d = Data { summary: "", conditions: None, alerts: &[], aircraft: &f.aircraft, crossings: &[], cameras: &[], headlines: &[], inferred: &infer, now_unix: 0, alert_rings: &|_| vec![], series: &|_| vec![], lake_band: None };
         let c2 = card_for(&Stop::Aircraft("c0ffee".into()), &d).unwrap();
         assert_eq!(c2.body.as_deref(), Some("Arriving BUF (inferred)"));
     }
@@ -350,7 +355,7 @@ mod tests {
         let infer = |_: &Aircraft| None;
         let name = f.crossings.first().unwrap().name.clone();
         let now = f.now_unix;
-        let none = Data { summary: "", conditions: None, alerts: &[], aircraft: &[], crossings: &f.crossings, cameras: &[], headlines: &[], inferred: &infer, now_unix: now, alert_rings: &|_| vec![], series: &|_| vec![] };
+        let none = Data { summary: "", conditions: None, alerts: &[], aircraft: &[], crossings: &f.crossings, cameras: &[], headlines: &[], inferred: &infer, now_unix: now, alert_rings: &|_| vec![], series: &|_| vec![], lake_band: None };
         let c = card_for(&Stop::Bridge(name.clone()), &none).unwrap();
         assert_eq!(c.title, name.to_uppercase());
         let labels: Vec<&str> = c.lines.iter().map(|l| l.0.as_str()).collect();

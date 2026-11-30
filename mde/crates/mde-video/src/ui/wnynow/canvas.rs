@@ -104,6 +104,8 @@ struct State {
     card: Option<cardview::CardView>,
     /// The temperature on the HUD: when it last changed and which way (the flash and the arrow).
     temp_watch: nv::cameras::motion::Watched,
+    /// The old and new temperature text and when it changed, for the digit roll.
+    temp_roll: Option<(String, String, u64)>,
     /// The camera view (W996), when one is open, and what to do when it closes.
     camera: Option<camviewdraw::CameraView>,
     on_camera_closed: Option<Rc<dyn Fn()>>,
@@ -182,6 +184,7 @@ impl Default for State {
             tour_aircraft: Vec::new(),
             card: None,
             temp_watch: nv::cameras::motion::Watched::new(),
+            temp_roll: None,
             camera: None,
             on_camera_closed: None,
             fader: Fader::default(),
@@ -508,7 +511,7 @@ mod imp {
             }
             // The HUD goes on top of the map.
             if let Some(d) = st.hud.as_ref().filter(|_| !sk("hud")) {
-                hud::draw(snapshot, &obj.pango_context(), w as f64, h as f64, ty, tint, d, !st.sheet.is_open(), (st.temp_watch.flash_at(now_ms(), theme::DUR_FLASH), st.temp_watch.arrow_at(now_ms(), theme::TREND_ARROW_SECS as u64 * 1000)));
+                hud::draw(snapshot, &obj.pango_context(), w as f64, h as f64, ty, tint, d, !st.sheet.is_open(), &hud::TempFx { flash: st.temp_watch.flash_at(now_ms(), theme::DUR_FLASH), arrow: st.temp_watch.arrow_at(now_ms(), theme::TREND_ARROW_SECS as u64 * 1000), roll: st.temp_roll.as_ref().map(|(o, n, t)| (o.clone(), n.clone(), now_ms().saturating_sub(*t))) });
             }
             // The takeover band, over the HUD's lower edge.
             if let Some(v) = if self.frozen.get() { st.takeover.view_frozen() } else { st.takeover.view(now_ms() as f64 / 1000.0) } {
@@ -582,7 +585,7 @@ impl Canvas {
                         let _ = ev; // the tour already carries on from the interrupt
                     }
                 }
-                imp.continuous.get() || st.zoom.animating(now) || st.sheet.animating(now) || st.fader.animating(now) || !st.pan.0.done(now) || !st.pan.1.done(now) || st.takeover.is_active() || st.temp_watch.flash_at(now, theme::DUR_FLASH) > 0.0
+                imp.continuous.get() || st.zoom.animating(now) || st.sheet.animating(now) || st.fader.animating(now) || !st.pan.0.done(now) || !st.pan.1.done(now) || st.takeover.is_active() || st.temp_watch.flash_at(now, theme::DUR_FLASH) > 0.0 || st.temp_roll.as_ref().is_some_and(|r| now.saturating_sub(r.2) < theme::DUR_ROLL as u64)
             };
             w.queue_draw();
             if keep {
@@ -946,6 +949,11 @@ impl Canvas {
 
     // ---- tour ----------------------------------------------------------------------------
 
+    /// The lake-effect band words for the lake-effect card (None: no band found).
+    pub fn set_lake_band(&self, band: Option<String>) {
+        self.imp().state.borrow_mut().tour_data.lake_band = band;
+    }
+
     /// What the tour plans from (alerts, bridge waits, cameras, headlines, the summary, the weather).
     pub fn set_tour_data(&self, data: TourData) {
         self.imp().state.borrow_mut().tour_data = data;
@@ -1134,6 +1142,9 @@ impl Canvas {
             if let Some(f) = data.conditions.as_ref().and_then(|c| c.temp_f) {
                 // Half a degree is sensor noise, not a change.
                 if st.temp_watch.observe(f, now_ms(), 0.5) {
+                    let old = st.hud.as_ref().and_then(|h| h.conditions.as_ref()).and_then(nv::cameras::hud::temperature).map(|t| t.0);
+                    let new = data.conditions.as_ref().and_then(nv::cameras::hud::temperature).map(|t| t.0);
+                    st.temp_roll = old.zip(new).filter(|(o, n)| o != n).map(|(o, n)| (o, n, now_ms()));
                     drop(st);
                     self.ensure_tick();
                     st = self.imp().state.borrow_mut();
@@ -2208,6 +2219,8 @@ pub struct TourData {
     pub conditions: Option<Conditions>,
     /// Stored series by name (`cameras::history`), for the sparklines on cards.
     pub series: std::collections::HashMap<String, Vec<(i64, f64)>>,
+    /// The lake-effect band as words, inferred from the radar (see `cameras::band`).
+    pub lake_band: Option<String>,
 }
 
 impl State {
@@ -2264,6 +2277,7 @@ impl State {
                 now_unix: chrono::Utc::now().timestamp(),
                 alert_rings: &rings,
                 series: &series,
+                lake_band: d.lake_band.as_deref(),
             },
         );
         // The overview is the whole scope; a stop with no card yet (a plane that left) just overviews too.
