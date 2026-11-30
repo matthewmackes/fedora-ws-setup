@@ -120,6 +120,9 @@ pub struct Alert {
     pub ends: Option<String>,
     /// UGC zone/county codes it covers (e.g. NYC029 = Erie County), used to place it on the map.
     pub zones: Vec<String>,
+    /// The warning polygon(s) as rings of `[lon, lat]`, when the NWS gave one (warnings usually do;
+    /// zone-based alerts and advisories do not). Exterior rings only.
+    pub polygon: Vec<Vec<[f64; 2]>>,
 }
 
 /// Parse `GET /alerts/active?area=NY` and keep only alerts that touch `counties` (NWS UGC county
@@ -150,6 +153,7 @@ pub fn parse_alerts(json: &str, counties: &[&str]) -> Vec<Alert> {
                         area: p["areaDesc"].as_str().unwrap_or("").to_string(),
                         ends: p["ends"].as_str().or_else(|| p["expires"].as_str()).map(String::from),
                         zones,
+                        polygon: polygon_rings(&f["geometry"]),
                     })
                 })
                 .collect()
@@ -157,6 +161,19 @@ pub fn parse_alerts(json: &str, counties: &[&str]) -> Vec<Alert> {
         .unwrap_or_default();
     out.sort_by(|a, b| b.severity.cmp(&a.severity).then_with(|| a.event.cmp(&b.event)));
     out
+}
+
+/// The exterior rings of a GeoJSON `Polygon` or `MultiPolygon` as `[lon, lat]` points (none for null).
+pub fn polygon_rings(geometry: &Value) -> Vec<Vec<[f64; 2]>> {
+    let ring = |r: &Value| -> Option<Vec<[f64; 2]>> {
+        let pts: Vec<[f64; 2]> = r.as_array()?.iter().filter_map(|p| Some([p.get(0)?.as_f64()?, p.get(1)?.as_f64()?])).collect();
+        (pts.len() >= 3).then_some(pts)
+    };
+    match geometry["type"].as_str() {
+        Some("Polygon") => geometry["coordinates"].get(0).and_then(ring).into_iter().collect(),
+        Some("MultiPolygon") => geometry["coordinates"].as_array().map(|ps| ps.iter().filter_map(|p| p.get(0).and_then(ring)).collect()).unwrap_or_default(),
+        _ => vec![],
+    }
 }
 
 /// NWS county codes (UGC) of the Western New York counties inside the 50-mile area.

@@ -1,6 +1,0 @@
-Font Awesome Free (https://fontawesome.com), by Fonticons, Inc.
-
-Used for the aircraft symbol (the "plane" icon, U+F072, Classic Solid) in the Cameras interface of
-Neighbourhood Video. Unmodified fa-solid-900.ttf from the 6.x release.
-Licences (full text in LICENSE.txt in this folder): the font is SIL OFL 1.1, the icons are CC BY 4.0,
-the code is MIT. Attribution is required and given here and in the app's credits.

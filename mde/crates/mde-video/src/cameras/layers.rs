@@ -3,7 +3,7 @@
 //! METAR), FAA airport delays, USGS river gauges, USGS earthquakes, and sunrise/sunset/moon computed
 //! offline. Pure parsers with fixtures taken from real responses; fetching is in [`fetch_all`].
 
-use super::geo::BUFFALO;
+use super::geo::{LatLon, BUFFALO};
 use serde_json::Value;
 
 pub const USER_AGENT: &str = "neighbourhood-video layers";
@@ -220,13 +220,20 @@ pub struct Quake {
     pub place: String,
     /// Milliseconds since the Unix epoch.
     pub time_ms: i64,
+    /// Where it happened (USGS gives longitude, latitude, depth).
+    pub pos: Option<LatLon>,
 }
 
 pub fn parse_quakes(json: &str) -> Vec<Quake> {
     let Ok(v) = serde_json::from_str::<Value>(json) else { return vec![] };
     v["features"]
         .as_array()
-        .map(|a| a.iter().filter_map(|q| Some(Quake { magnitude: q["properties"]["mag"].as_f64()?, place: q["properties"]["place"].as_str()?.to_string(), time_ms: q["properties"]["time"].as_i64()? })).collect())
+        .map(|a| a.iter().filter_map(|q| Some(Quake {
+            magnitude: q["properties"]["mag"].as_f64()?,
+            place: q["properties"]["place"].as_str()?.to_string(),
+            time_ms: q["properties"]["time"].as_i64()?,
+            pos: q["geometry"]["coordinates"].as_array().and_then(|c| LatLon::new(c.get(1)?.as_f64()?, c.first()?.as_f64()?)),
+        })).collect())
         .unwrap_or_default()
 }
 
@@ -502,6 +509,10 @@ mod tests {
         let q = parse_quakes(r#"{"features":[{"properties":{"mag":2.1,"place":"5 km N of Attica, NY","time":1795000000000}}]}"#);
         assert_eq!(quake_line(&q, 1795000000000 + 3 * 3_600_000), "M2.1 5 km N of Attica, NY (3 h ago)");
         assert_eq!(quake_line(&[], 0), "no earthquakes nearby");
+        assert_eq!(q[0].pos, None, "no geometry, no position");
+        // USGS gives [longitude, latitude, depth].
+        let q = parse_quakes(r#"{"features":[{"properties":{"mag":2.7,"place":"Attica","time":1},"geometry":{"coordinates":[-78.28,42.86,5.0]}}]}"#);
+        assert_eq!(q[0].pos, Some(LatLon { lat: 42.86, lon: -78.28 }));
     })();
     }
 

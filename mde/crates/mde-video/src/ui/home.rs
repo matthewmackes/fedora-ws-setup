@@ -66,7 +66,7 @@ pub fn push_home(app: &Rc<App>) {
     // services only once the tab is opened.
     let cams = super::cameras::build_tab();
     if external {
-        stack.add_titled_with_icon(&cams.widget, Some("cameras"), "Cameras", "camera-web-symbolic");
+        stack.add_titled_with_icon(&cams.widget, Some("cameras"), "WNY Now", "camera-web-symbolic");
     }
     // Background pre-load of the subscriptions feed (from the local list; no cookies), so it is fresh when opened.
     if external && app.settings.borrow().youtube_enabled && app.settings.borrow().youtube_preload {

@@ -40,6 +40,8 @@ hex = "0.4"
 gtk4 = { version = "0.9", features = ["v4_14"] }
 libadwaita = { version = "0.7", features = ["v1_5"] }
 glib = "0.20"
+pangocairo = "0.20"
+resvg = "0.44"
 gio = "0.20"
 gstreamer = "0.23"
 gstreamer-video = "0.23"
