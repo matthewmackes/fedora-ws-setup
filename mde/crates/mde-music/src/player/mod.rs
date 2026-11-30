@@ -66,6 +66,32 @@ pub fn drain_window_requests() -> Vec<WindowRequest> {
     std::mem::take(&mut *window_slot().lock())
 }
 
+/// ReplayGain (W1025): off by default; track or album loudness from the file's own tags.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReplayGain {
+    Off,
+    Track,
+    Album,
+}
+
+impl ReplayGain {
+    pub fn label(self) -> &'static str {
+        match self {
+            ReplayGain::Off => "Off",
+            ReplayGain::Track => "Track",
+            ReplayGain::Album => "Album",
+        }
+    }
+
+    pub fn next(self) -> ReplayGain {
+        match self {
+            ReplayGain::Off => ReplayGain::Track,
+            ReplayGain::Track => ReplayGain::Album,
+            ReplayGain::Album => ReplayGain::Off,
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Player {
     inner: Arc<Mutex<PlayerInner>>,
@@ -78,6 +104,10 @@ pub struct Player {
 struct PlayerInner {
     pipeline: gst::Element,
     equalizer: Option<gst::Element>,
+    spectrum_el: Option<gst::Element>,
+    /// The filter bin currently in the pipeline, so it can be taken apart and rebuilt when ReplayGain changes.
+    filter_bin: Option<gst::Element>,
+    replaygain: ReplayGain,
     queue: Vec<Track>,
     index: usize,
     shuffle: bool,
@@ -118,6 +148,8 @@ impl Player {
         if let Some(ref f) = filter {
             pipeline.set_property("audio-filter", f);
         }
+        let spectrum_for_state = spectrum_el.clone();
+        let filter_for_state = filter.clone();
         let spectrum = match (spectrum_el, filter.is_some()) {
             (Some(el), true) => pipeline.bus().map(|bus| crate::leanback::spectrum::SpectrumTap::attach(el, &bus)),
             _ => None,
@@ -140,6 +172,9 @@ impl Player {
             inner: Arc::new(Mutex::new(PlayerInner {
                 pipeline,
                 equalizer,
+                spectrum_el: spectrum_for_state,
+                filter_bin: filter_for_state,
+                replaygain: ReplayGain::Off,
                 queue: Vec::new(),
                 index: 0,
                 shuffle: false,
@@ -172,6 +207,49 @@ impl Player {
         let caps = eq.static_pad("sink")?.current_caps()?;
         let st = caps.structure(0)?;
         Some((st.get::<i32>("rate").ok()? as u32, st.get::<i32>("channels").ok()? as u32, st.get::<String>("format").ok()?))
+    }
+
+    pub fn replaygain(&self) -> ReplayGain {
+        self.inner.lock().replaygain
+    }
+
+    /// Choose ReplayGain; it takes effect from the next track (the chain is rebuilt while the pipeline is stopped).
+    pub fn set_replaygain(&self, mode: ReplayGain) {
+        self.inner.lock().replaygain = mode;
+    }
+
+    /// Rebuild the audio filter chain for the current ReplayGain mode. Only call with the pipeline in Null.
+    fn rebuild_filter(&self) {
+        let (pipeline, eq, spec, old, mode) = {
+            let g = self.inner.lock();
+            (g.pipeline.clone(), g.equalizer.clone(), g.spectrum_el.clone(), g.filter_bin.clone(), g.replaygain)
+        };
+        let want_rg = mode != ReplayGain::Off;
+        let has_rg = old.as_ref().and_then(|o| o.downcast_ref::<gst::Bin>()).map(|b| b.by_name("nm-rgvolume").is_some()).unwrap_or(false);
+        let rg = if want_rg { gst::ElementFactory::make("rgvolume").name("nm-rgvolume").build().ok() } else { None };
+        if want_rg && rg.is_none() {
+            tracing::warn!("rgvolume is not installed; ReplayGain is off");
+        }
+        if rg.is_some() == has_rg {
+            // The chain already matches; only the album/track choice may differ.
+            if let Some(rg) = old.as_ref().and_then(|o| o.downcast_ref::<gst::Bin>()).and_then(|b| b.by_name("nm-rgvolume")) {
+                rg.set_property("album-mode", mode == ReplayGain::Album);
+            }
+            return;
+        }
+        if let Some(bin) = old.as_ref().and_then(|o| o.downcast_ref::<gst::Bin>()) {
+            for e in bin.children() {
+                let _ = bin.remove(&e);
+            }
+        }
+        if let Some(r) = &rg {
+            r.set_property("album-mode", mode == ReplayGain::Album);
+        }
+        let new = crate::leanback::spectrum::build_filter_rg(rg.as_ref(), eq.as_ref(), spec.as_ref()).or_else(|| eq.clone());
+        if let Some(f) = &new {
+            pipeline.set_property("audio-filter", f);
+        }
+        self.inner.lock().filter_bin = new;
     }
 
     pub fn set_queue(&self, tracks: Vec<Track>, start: usize) {
@@ -227,6 +305,7 @@ impl Player {
             if this.inner.lock().play_gen != gen {
                 return;
             }
+            this.rebuild_filter();
             pipeline.set_property("uri", current);
             pipeline.set_property("volume", volume);
             let _ = pipeline.set_state(gst::State::Playing);
@@ -600,5 +679,25 @@ mod tests {
         let _ = std::fs::remove_file(&path);
         assert!(pos >= 1, "position after seek was {pos}");
     })();
+    }
+
+    #[test]
+    fn replaygain_puts_rgvolume_in_the_chain_only_when_on_and_album_mode_follows_the_choice() {
+        let Ok(p) = Player::new() else { return };
+        let has_rg = |p: &Player| p.inner.lock().filter_bin.as_ref().and_then(|o| o.downcast_ref::<gst::Bin>().map(|b| b.by_name("nm-rgvolume"))).flatten();
+        assert!(has_rg(&p).is_none(), "off by default");
+        assert_eq!(p.replaygain(), ReplayGain::Off);
+        p.set_replaygain(ReplayGain::Track);
+        p.rebuild_filter();
+        let rg = has_rg(&p).expect("rgvolume in the chain");
+        assert!(!rg.property::<bool>("album-mode"));
+        p.set_replaygain(ReplayGain::Album);
+        p.rebuild_filter();
+        assert!(has_rg(&p).unwrap().property::<bool>("album-mode"));
+        p.set_replaygain(ReplayGain::Off);
+        p.rebuild_filter();
+        assert!(has_rg(&p).is_none(), "taken out again");
+        assert!(p.inner.lock().filter_bin.is_some(), "EQ and spectrum are still in the chain");
+        assert_eq!((ReplayGain::Off.next(), ReplayGain::Track.next(), ReplayGain::Album.next()), (ReplayGain::Track, ReplayGain::Album, ReplayGain::Off));
     }
 }

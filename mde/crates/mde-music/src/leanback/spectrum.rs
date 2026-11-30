@@ -111,7 +111,12 @@ pub fn parse_message(msg: &gst::Message) -> Option<Vec<f32>> {
 
 /// `nmeq ! spectrum` (whichever exist) as one bin for playbin's `audio-filter`.
 pub fn build_filter(eq: Option<&gst::Element>, spectrum: Option<&gst::Element>) -> Option<gst::Element> {
-    let parts: Vec<&gst::Element> = [eq, spectrum].into_iter().flatten().collect();
+    build_filter_rg(None, eq, spectrum)
+}
+
+/// The same chain with an optional ReplayGain element (`rgvolume`) in front of the EQ (W1025).
+pub fn build_filter_rg(rg: Option<&gst::Element>, eq: Option<&gst::Element>, spectrum: Option<&gst::Element>) -> Option<gst::Element> {
+    let parts: Vec<&gst::Element> = [rg, eq, spectrum].into_iter().flatten().collect();
     match parts.len() {
         0 => None,
         1 => Some(parts[0].clone()),

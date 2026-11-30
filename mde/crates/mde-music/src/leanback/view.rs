@@ -909,6 +909,14 @@ impl Inner {
             self.core.borrow_mut().set_volume_cap(next);
             let _ = self.state.history.set_setting("lb_volume_cap", &super::vol_cap::to_setting(next));
             self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(super::vol_cap::label(next)), now_ms());
+        } else if c == "cycle-replaygain" {
+            let next = self.state.player.replaygain().next();
+            self.state.player.set_replaygain(next);
+            let text = match next {
+                crate::player::ReplayGain::Off => "ReplayGain: off (tracks play at their own level)".to_string(),
+                m => format!("ReplayGain: {} (from the file's tags, from the next track)", m.label().to_lowercase()),
+            };
+            self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(text), now_ms());
         } else if c == "stage:next" {
             let next = {
                 let mut st = self.stage.borrow_mut();
