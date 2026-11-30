@@ -137,6 +137,9 @@ impl Station {
             album: self.subtitle(),
             stream_url: self.stream_url.clone(),
             cover_url: raster_cover(self.favicon.as_deref()),
+            // The station's own codec and bit rate (radio-browser), so the format badge shows (MP3, AAC...).
+            format: Some(self.codec.trim().to_string()).filter(|c| !c.is_empty()),
+            bit_rate: Some(self.bitrate).filter(|b| *b > 0),
             ..Default::default()
         }
     }

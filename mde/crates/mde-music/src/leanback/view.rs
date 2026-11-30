@@ -1707,7 +1707,7 @@ impl Inner {
         }
     }
 
-    fn tile_widget(&self, t: &Tile, focused: bool, index: usize) -> gtk::Box {
+    fn tile_widget(&self, t: &Tile, focused: bool, index: usize, brands: &[::leanback::brand::Brand]) -> gtk::Box {
         let m = self.metrics.get();
         let tile = gtk::Box::new(gtk::Orientation::Vertical, 4);
         tile.add_css_class("lb-tile");
@@ -1723,6 +1723,9 @@ impl Inner {
         tile.append(&pic);
         tile.append(&label(&t.title, "lb-tile-caption"));
         tile.append(&label(&t.subtitle, "lb-small"));
+        if !brands.is_empty() {
+            tile.append(&::leanback::view::brand_row(brands));
+        }
         tile.update_property(&[gtk::accessible::Property::Label(&format!("{}. {}, {}", index + 1, t.title, t.subtitle))]);
         tile
     }
@@ -1762,7 +1765,10 @@ impl Inner {
         for r in rows.iter().skip(top).take(vis) {
             let row = gtk::Box::new(gtk::Orientation::Horizontal, m.gap);
             for i in r.clone() {
-                row.append(&self.tile_widget(&h.tiles()[i], h.focused_tile_index() == Some(i), i));
+                let tile = &h.tiles()[i];
+                // Liked, Recent and Radio tiles are tracks: show their format (FLAC, MP3, AAC...).
+                let brands = self.personal_tracks.borrow().get(h.section().key()).and_then(|ts| ts.iter().find(|x| x.id == tile.id).map(super::quality::brands)).unwrap_or_default();
+                row.append(&self.tile_widget(tile, h.focused_tile_index() == Some(i), i, &brands));
             }
             self.home_rows.append(&row);
         }
