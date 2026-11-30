@@ -116,6 +116,15 @@ impl Screen for ListScreen {
     }
 
     fn handle(&mut self, action: Action, now_ms: u64) -> Vec<Effect> {
+        // A long list: Right/Left jump to the next/previous starting letter (the A-Z jump, W1012).
+        if matches!(action, Action::Right | Action::Left) && self.items.len() >= JUMP_MIN {
+            if let Some(i) = self.focused_index() {
+                let t = letter_jump(&self.items, i, action == Action::Right);
+                self.graph.set_focus(t as u32);
+                let letter = initial(&self.items[t].title);
+                return vec![Effect::Toast(format!("{letter}"))];
+            }
+        }
         if let Some(d) = ::leanback::focus::Dir::from_action(action) {
             self.graph.move_focus(d);
             return vec![];
@@ -153,6 +162,38 @@ impl Screen for ListScreen {
 
     fn focused(&self) -> Option<u32> {
         self.graph.focused()
+    }
+}
+
+/// Lists at least this long get the letter jump.
+const JUMP_MIN: usize = 30;
+
+/// The uppercase first letter of a title for jumping ('#' for digits and symbols), ignoring a leading "The ".
+pub fn initial(title: &str) -> char {
+    let t = title.trim();
+    let t = if t.len() > 4 && t[..4].eq_ignore_ascii_case("the ") { &t[4..] } else { t };
+    match t.chars().next().map(|c| c.to_uppercase().next().unwrap_or(c)) {
+        Some(c) if c.is_alphabetic() => c,
+        _ => '#',
+    }
+}
+
+/// The index of the first item of the next (or previous) starting letter after `from`; stays at the ends.
+pub fn letter_jump(items: &[Tile], from: usize, forward: bool) -> usize {
+    let here = initial(&items[from].title);
+    if forward {
+        (from + 1..items.len()).find(|&i| initial(&items[i].title) != here).unwrap_or(items.len() - 1)
+    } else {
+        // Back to the start of this letter first; from the start of a letter, to the start of the previous one.
+        let start = (0..=from).rev().take_while(|&i| initial(&items[i].title) == here).last().unwrap_or(from);
+        if start < from {
+            return start;
+        }
+        if start == 0 {
+            return 0;
+        }
+        let prev = initial(&items[start - 1].title);
+        (0..start).rev().take_while(|&i| initial(&items[i].title) == prev).last().unwrap_or(0)
     }
 }
 
@@ -247,5 +288,31 @@ mod tests {
         assert_eq!(o[1], OptionItem::new("Radio from this artist", Effect::Custom("artist-mix:42".into())));
         let genre = ListScreen::new("genre:7", "Genre", ListKind::Albums, vec![Tile { id: "a1".into(), title: "Album".into(), ..Default::default() }]);
         assert!(!genre.options().iter().any(|i| i.label.contains("Top tracks") || i.label.contains("Radio from")));
+    }
+
+    #[test]
+    fn right_and_left_jump_between_starting_letters_on_long_lists_and_not_on_short_ones() {
+        let names = ["Abba", "Adele", "The Band", "Beck", "Bjork", "Cher", "Zappa", "1999"];
+        let many: Vec<Tile> = names.iter().map(|n| Tile { id: n.to_string(), title: n.to_string(), ..Default::default() }).collect();
+        assert_eq!(initial("The Band"), 'B');
+        assert_eq!(initial("1999"), '#');
+        let ts: Vec<&str> = many.iter().map(|t| t.title.as_str()).collect();
+        assert_eq!(ts, ["Abba", "Adele", "The Band", "Beck", "Bjork", "Cher", "Zappa", "1999"]);
+        assert_eq!(letter_jump(&many, 0, true), 2, "A to B");
+        assert_eq!(letter_jump(&many, 2, true), 5, "B to C");
+        assert_eq!(letter_jump(&many, 4, false), 2, "back to the start of B");
+        assert_eq!(letter_jump(&many, 2, false), 0, "from the start of B to the start of A");
+        assert_eq!(letter_jump(&many, 0, false), 0);
+        assert_eq!(letter_jump(&many, 7, true), 7, "stays at the end");
+        // On a long list the keys move; on a short one they do nothing.
+        let long: Vec<Tile> = (0..60).map(|i| Tile { id: format!("{i}"), title: format!("{}{i}", (b'A' + (i / 5) as u8) as char), ..Default::default() }).collect();
+        let mut l = ListScreen::new("k", "T", ListKind::Albums, long);
+        l.handle(Action::Right, 0);
+        assert_eq!(l.focused_index(), Some(5));
+        l.handle(Action::Left, 0);
+        assert_eq!(l.focused_index(), Some(0));
+        let mut short = ListScreen::new("k", "T", ListKind::Albums, items(5));
+        short.handle(Action::Right, 0);
+        assert_eq!(short.focused_index(), Some(0));
     }
 }
