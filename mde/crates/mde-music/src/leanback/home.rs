@@ -148,6 +148,18 @@ impl MusicHome {
         self.rebuild(f);
     }
 
+    /// Jump to the first tile of the next (or previous) starting letter in this section (W1012); returns the letter to show.
+    pub fn jump_letter(&mut self, forward: bool) -> Option<char> {
+        let n = self.tiles().len();
+        if n == 0 {
+            return None;
+        }
+        let from = self.focused_tile_index().unwrap_or(0);
+        let t = super::list::letter_jump(self.tiles(), from, forward);
+        self.focus_tile(t);
+        Some(super::list::initial(&self.tiles()[t].title))
+    }
+
     pub fn news_tiles(&self) -> Vec<Tile> {
         self.data.news.clone()
     }
@@ -199,6 +211,10 @@ impl MusicHome {
 
     pub fn options(&self) -> Vec<OptionItem> {
         let mut v = self.keys.all();
+        if self.tiles().len() >= 30 {
+            v.push(OptionItem::new("Jump to the next letter", Effect::Custom("home-letter:1".into())));
+            v.push(OptionItem::new("Jump to the previous letter", Effect::Custom("home-letter:-1".into())));
+        }
         v.push(OptionItem::new("Queue", Effect::Custom("open-queue".into())));
         v.push(OptionItem::new("EQ…", Effect::Custom("open-eq".into())));
         v.push(OptionItem::new("Maximum volume (cycle)", Effect::Custom("cycle-volume-cap".into())));
@@ -534,5 +550,21 @@ mod tests {
         hn.run("Left Down");
         assert_eq!(h.borrow().section(), Section::Recent);
         assert_eq!(h.borrow().tiles().len(), 2);
+    }
+
+    #[test]
+    fn the_home_options_offer_a_letter_jump_only_on_long_sections_and_it_moves_the_focus() {
+        let tiles: Vec<Tile> = (0..60).map(|i| Tile { id: format!("{i}"), title: format!("{}{i}", (b'A' + (i / 6) as u8) as char), ..Default::default() }).collect();
+        let mut h = MusicHome::new(5);
+        h.set_data(HomeData { artists: tiles, ..HomeData::default() });
+        assert!(h.options().iter().any(|o| o.label == "Jump to the next letter"));
+        h.enter_tiles();
+        assert_eq!(h.focused_tile_index(), Some(0));
+        assert_eq!(h.jump_letter(true), Some('B'));
+        assert_eq!(h.focused_tile_index(), Some(6));
+        assert_eq!(h.jump_letter(false), Some('A'));
+        assert_eq!(h.focused_tile_index(), Some(0));
+        let short = MusicHome::new(5);
+        assert!(!short.options().iter().any(|o| o.label.starts_with("Jump")));
     }
 }

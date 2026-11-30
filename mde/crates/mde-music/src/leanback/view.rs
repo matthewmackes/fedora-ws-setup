@@ -942,6 +942,11 @@ impl Inner {
             self.core.borrow_mut().set_volume_cap(next);
             let _ = self.state.history.set_setting("lb_volume_cap", &super::vol_cap::to_setting(next));
             self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(super::vol_cap::label(next)), now_ms());
+        } else if let Some(dir) = c.strip_prefix("home-letter:") {
+            let letter = self.core.borrow().home().borrow_mut().jump_letter(dir == "1");
+            if let Some(l) = letter {
+                self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(l.to_string()), now_ms());
+            }
         } else if c == "cycle-rate" {
             let current = super::rates::read().map(|s| s.forced).unwrap_or(0);
             let want = super::rates::next(current);
