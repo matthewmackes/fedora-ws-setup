@@ -315,6 +315,10 @@ struct Inner {
     show_path: Cell<bool>,
     /// Bit-perfect mode (W1021) and the EQ state to return to when it is turned off.
     bit_perfect: Cell<bool>,
+    /// The crossfeed profile you chose (W1031); bit-perfect mode switches it off without forgetting it.
+    crossfeed: Cell<mde_media_core::eq::crossfeed::Profile>,
+    /// The ReplayGain mode you chose (W1025); bit-perfect mode turns it off without forgetting it.
+    replaygain: Cell<crate::player::ReplayGain>,
     saved_dsp: Cell<Option<super::signal_path::SavedDsp>>,
     /// Names for search type-ahead (the loaded library) and your recent searches (W1013).
     suggest_pool: Rc<RefCell<Vec<String>>>,
@@ -432,6 +436,8 @@ impl LeanbackUi {
             channel: Cell::new(None),
             show_path: Cell::new(false),
             bit_perfect: Cell::new(false),
+            crossfeed: Cell::new(mde_media_core::eq::crossfeed::Profile::Off),
+            replaygain: Cell::new(crate::player::ReplayGain::Off),
             saved_dsp: Cell::new(None),
             suggest_pool: Rc::default(),
             recent_searches: Rc::default(),
@@ -496,6 +502,24 @@ impl LeanbackUi {
             inner.state.player.set_eq_bypass(bypass);
             inner.saved_dsp.set(Some(saved));
             inner.bit_perfect.set(true);
+        }
+        // ReplayGain is remembered across runs (W1025).
+        inner.replaygain.set(match inner.state.history.get_setting("lb_replaygain").as_deref() {
+            Some("Track") => crate::player::ReplayGain::Track,
+            Some("Album") => crate::player::ReplayGain::Album,
+            _ => crate::player::ReplayGain::Off,
+        });
+        // Crossfeed is remembered across runs (W1031).
+        {
+            use mde_media_core::eq::crossfeed::Profile;
+            let saved = match inner.state.history.get_setting("lb_crossfeed").as_deref() {
+                Some("light") => Profile::Light,
+                Some("medium") => Profile::Medium,
+                Some("strong") => Profile::Strong,
+                _ => Profile::Off,
+            };
+            inner.crossfeed.set(saved);
+            inner.apply_crossfeed();
         }
         // Search type-ahead: the loaded names and your recent searches (W1013).
         if let Some(v) = inner.state.history.get_setting("lb_recent_searches").and_then(|j| serde_json::from_str::<Vec<String>>(&j).ok()) {
@@ -909,9 +933,25 @@ impl Inner {
             self.core.borrow_mut().set_volume_cap(next);
             let _ = self.state.history.set_setting("lb_volume_cap", &super::vol_cap::to_setting(next));
             self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(super::vol_cap::label(next)), now_ms());
+        } else if c == "cycle-crossfeed" {
+            let next = self.crossfeed.get().next();
+            self.crossfeed.set(next);
+            self.apply_crossfeed();
+            let key = next.label().to_lowercase();
+            let _ = self.state.history.set_setting("lb_crossfeed", &key);
+            let text = if self.bit_perfect.get() && next != mde_media_core::eq::crossfeed::Profile::Off {
+                format!("Crossfeed: {key} (takes effect when bit-perfect mode is off)")
+            } else if next == mde_media_core::eq::crossfeed::Profile::Off {
+                "Crossfeed: off".to_string()
+            } else {
+                format!("Crossfeed: {key} (for headphones)")
+            };
+            self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(text), now_ms());
         } else if c == "cycle-replaygain" {
-            let next = self.state.player.replaygain().next();
-            self.state.player.set_replaygain(next);
+            let next = self.replaygain.get().next();
+            self.replaygain.set(next);
+            self.apply_crossfeed();
+            let _ = self.state.history.set_setting("lb_replaygain", next.label());
             let text = match next {
                 crate::player::ReplayGain::Off => "ReplayGain: off (tracks play at their own level)".to_string(),
                 m => format!("ReplayGain: {} (from the file's tags, from the next track)", m.label().to_lowercase()),
@@ -943,8 +983,9 @@ impl Inner {
                 p.set_eq_bypass(super::signal_path::disable(self.saved_dsp.take()));
             }
             self.bit_perfect.set(on);
+            self.apply_crossfeed();
             let _ = self.state.history.set_setting("lb_bit_perfect", if on { "1" } else { "0" });
-            self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(if on { "Bit-perfect mode on: EQ bypassed".into() } else { "Bit-perfect mode off".into() }), now_ms());
+            self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(if on { "Bit-perfect mode on: EQ and crossfeed bypassed".into() } else { "Bit-perfect mode off".into() }), now_ms());
         } else if c == "toggle-path" {
             self.show_path.set(!self.show_path.get());
             // Learn the current default output off the UI thread, for the Output line.
@@ -1587,6 +1628,15 @@ impl Inner {
     }
 
     /// What the signal path is built from: the playing track's own format, the stream the decoder delivers, the EQ and the volume.
+    /// The crossfeed that is actually running: the one you chose, except bit-perfect mode runs none.
+    fn apply_crossfeed(&self) {
+        use mde_media_core::eq::crossfeed::Profile;
+        let p = if self.bit_perfect.get() { Profile::Off } else { self.crossfeed.get() };
+        mde_media_core::eq::shared_crossfeed().lock().set_profile(p);
+        let rg = if self.bit_perfect.get() { crate::player::ReplayGain::Off } else { self.replaygain.get() };
+        self.state.player.set_replaygain(rg);
+    }
+
     fn path_input(&self) -> super::signal_path::PathInput {
         use super::signal_path::{Decoded, PathInput};
         let p = &self.state.player;
@@ -1600,6 +1650,8 @@ impl Inner {
             volume: p.volume(),
             output: self.output_name.borrow().clone(),
             transcoded: p.transcode() == crate::model::TranscodeMode::Transcode,
+            crossfeed: Some(mde_media_core::eq::shared_crossfeed().lock().profile()).filter(|p| *p != mde_media_core::eq::crossfeed::Profile::Off).map(|p| p.label().to_string()),
+            replaygain: Some(p.replaygain()).filter(|m| *m != crate::player::ReplayGain::Off).map(|m| m.label().to_lowercase()),
         }
     }
 

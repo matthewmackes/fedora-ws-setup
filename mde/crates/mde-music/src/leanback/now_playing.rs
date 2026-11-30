@@ -180,6 +180,7 @@ impl NowPlaying {
 
     pub fn options(&self) -> Vec<OptionItem> {
         let mut v = self.keys().all();
+        v.push(OptionItem::new("Headphone crossfeed (off / light / medium / strong)", Effect::Custom("cycle-crossfeed".into())));
         v.push(OptionItem::new("ReplayGain (off / track / album)", Effect::Custom("cycle-replaygain".into())));
         v.push(OptionItem::new("Visual scene (cycle / automatic)", Effect::Custom("stage:next".into())));
         v.push(OptionItem::new("Bit-perfect mode (on / off)", Effect::Custom("toggle-bitperfect".into())));

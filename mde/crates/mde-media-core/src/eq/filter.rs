@@ -85,6 +85,8 @@ mod imp {
                 eq.process_mono(samples);
             } else {
                 eq.process_interleaved(samples);
+                drop(eq);
+                crate::eq::shared_crossfeed().lock().process_interleaved(samples);
             }
             Ok(gst::FlowSuccess::Ok)
         }
@@ -109,6 +111,7 @@ mod imp {
             crate::eq::shared_eq()
                 .lock()
                 .set_rate(info.rate() as f64);
+            crate::eq::shared_crossfeed().lock().set_rate(info.rate() as f64);
             Ok(())
         }
     }

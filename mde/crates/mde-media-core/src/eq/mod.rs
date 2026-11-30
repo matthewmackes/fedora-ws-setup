@@ -4,6 +4,7 @@
 //! Post-decode insert: playbin `audio-filter` → `nmeq` (in-place F32). Soft bypass
 //! skips the biquads and leaves the dry samples untouched.
 
+pub mod crossfeed;
 mod filter;
 
 pub use filter::ensure_registered;
@@ -638,6 +639,12 @@ impl GraphicEq {
             band.process_mono(samples);
         }
     }
+}
+
+/// The crossfeed applied after the EQ in the same filter (W1031); off until a profile is chosen.
+pub fn shared_crossfeed() -> &'static Mutex<crossfeed::Crossfeed> {
+    static CF: OnceLock<Mutex<crossfeed::Crossfeed>> = OnceLock::new();
+    CF.get_or_init(|| Mutex::new(crossfeed::Crossfeed::new(48000.0)))
 }
 
 pub fn shared_eq() -> &'static Mutex<GraphicEq> {

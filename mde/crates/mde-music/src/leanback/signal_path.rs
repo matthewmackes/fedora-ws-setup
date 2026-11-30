@@ -19,6 +19,9 @@ pub struct PathInput {
     pub output: Option<String>,
     /// The server transcoded the stream (then it is not the original file).
     pub transcoded: bool,
+    /// The crossfeed profile when one is on ("Light", ...), and the ReplayGain mode when on ("track", "album").
+    pub crossfeed: Option<String>,
+    pub replaygain: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -90,6 +93,12 @@ pub fn stages(i: &PathInput) -> Vec<Stage> {
     });
     // 3. DSP.
     out.push(Stage { name: "EQ", detail: if i.eq_active { "on".into() } else { "off (flat)".into() }, level: if i.eq_active { Level::Altered } else { Level::Clean } });
+    if let Some(m) = &i.replaygain {
+        out.push(Stage { name: "ReplayGain", detail: format!("{m} gain from the file's tags"), level: Level::Altered });
+    }
+    if let Some(p) = &i.crossfeed {
+        out.push(Stage { name: "Crossfeed", detail: format!("{} (headphones)", p.to_lowercase()), level: Level::Altered });
+    }
     // 4. Volume.
     let unity = (i.volume - 1.0).abs() < 1e-6;
     out.push(Stage { name: "Volume", detail: if unity { "software 100% (unity)".into() } else { format!("software {:.0}% ({:+.1} dB)", i.volume * 100.0, 20.0 * i.volume.max(1e-6).log10()) }, level: if unity { Level::Clean } else { Level::Altered } });
@@ -126,6 +135,12 @@ pub fn verdict(i: &PathInput) -> Verdict {
     }
     if i.eq_active {
         why.push("the EQ is on".to_string());
+    }
+    if i.crossfeed.is_some() {
+        why.push("crossfeed is on".to_string());
+    }
+    if i.replaygain.is_some() {
+        why.push("ReplayGain is on".to_string());
     }
     if (i.volume - 1.0).abs() > 1e-6 {
         why.push("the software volume is not at unity".to_string());
@@ -169,7 +184,7 @@ mod tests {
     use super::*;
 
     fn flac_44() -> PathInput {
-        PathInput { source_format: Some("flac".into()), source_bitrate: Some(900), source_rate: Some(44100), decoded: Some(Decoded { rate: 44100, channels: 2, format: "S16LE".into() }), eq_active: false, volume: 1.0, output: Some("PipeWire".into()), transcoded: false }
+        PathInput { source_format: Some("flac".into()), source_bitrate: Some(900), source_rate: Some(44100), decoded: Some(Decoded { rate: 44100, channels: 2, format: "S16LE".into() }), eq_active: false, volume: 1.0, output: Some("PipeWire".into()), transcoded: false, crossfeed: None, replaygain: None }
     }
 
     #[test]
@@ -230,5 +245,19 @@ mod tests {
         assert!(!disable(None), "no memory: the EQ is left on, never silently bypassed");
         assert_eq!(mode_line(true), "BIT-PERFECT MODE ON: EQ bypassed");
         assert_eq!(mode_line(false), "");
+    }
+
+    #[test]
+    fn crossfeed_and_replaygain_show_as_stages_and_make_the_path_processed() {
+        let mut i = flac_44();
+        assert_eq!(verdict(&i), Verdict::Untouched);
+        i.crossfeed = Some("Light".into());
+        i.replaygain = Some("track".into());
+        let names: Vec<&str> = stages(&i).iter().map(|s| s.name).collect();
+        assert!(names.contains(&"Crossfeed") && names.contains(&"ReplayGain"), "{names:?}");
+        match verdict(&i) {
+            Verdict::Processed(w) => assert!(w.iter().any(|x| x.contains("crossfeed")) && w.iter().any(|x| x.contains("ReplayGain")), "{w:?}"),
+            v => panic!("{v:?}"),
+        }
     }
 }
