@@ -15,14 +15,22 @@ pub fn install_theme(display: &gtk::gdk::Display, m: &Metrics) -> gtk::CssProvid
     provider
 }
 
-/// A badge label for a format brand: the shared badge look in the family's colours.
-pub fn brand_label(b: &crate::brand::Brand) -> gtk::Label {
-    let l = gtk::Label::new(Some(b.label));
+/// A badge for a format brand: the shared badge look in the family's colours, with the family's open-theme symbolic icon in
+/// front when the icon theme has it (otherwise text only).
+pub fn brand_label(b: &crate::brand::Brand) -> gtk::Box {
+    let badge = gtk::Box::new(gtk::Orientation::Horizontal, 3);
     for c in b.css_classes() {
-        l.add_css_class(c);
+        badge.add_css_class(c);
     }
-    l.set_valign(gtk::Align::Center);
-    l
+    badge.set_valign(gtk::Align::Center);
+    let icon = b.family.icon_name();
+    if gtk::gdk::Display::default().is_some_and(|d| gtk::IconTheme::for_display(&d).has_icon(icon)) {
+        let img = gtk::Image::from_icon_name(icon);
+        img.set_pixel_size(12);
+        badge.append(&img);
+    }
+    badge.append(&gtk::Label::new(Some(b.label)));
+    badge
 }
 
 /// A row of badges (empty when there are none).

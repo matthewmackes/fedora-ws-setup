@@ -25,6 +25,17 @@ pub enum Family {
 }
 
 impl Family {
+    /// A symbolic icon from the desktop's open icon theme (Adwaita, freely licensed), looked up by name at run time: nothing is
+    /// bundled. If the theme lacks it the badge is text only.
+    pub fn icon_name(self) -> &'static str {
+        match self {
+            Family::Lossless | Family::HiRes | Family::Lossy => "audio-x-generic-symbolic",
+            Family::Surround => "audio-speakers-symbolic",
+            Family::Codec | Family::Picture | Family::Container => "video-x-generic-symbolic",
+            Family::Disc => "media-optical-symbolic",
+        }
+    }
+
     pub fn key(self) -> &'static str {
         match self {
             Family::Lossless => "lossless",
@@ -244,6 +255,16 @@ mod tests {
         assert!(l("Just A Plain Title").is_empty());
         assert!(!l("The HD Show").contains(&"720p"), "a bare word like HD is not a 720p claim");
         assert_eq!(l("Album [FLAC 24-96]"), ["FLAC"]);
+    }
+
+    #[test]
+    fn every_family_has_an_open_theme_icon_name_and_discs_and_sound_have_their_own() {
+        for f in [Family::Lossless, Family::HiRes, Family::Lossy, Family::Surround, Family::Codec, Family::Picture, Family::Disc, Family::Container] {
+            assert!(f.icon_name().ends_with("-symbolic"), "{f:?}");
+        }
+        assert_eq!(Family::Disc.icon_name(), "media-optical-symbolic");
+        assert_ne!(Family::Surround.icon_name(), Family::Lossless.icon_name());
+        assert_eq!(Family::Lossless.icon_name(), Family::Lossy.icon_name(), "audio formats share the note");
     }
 
     #[test]
