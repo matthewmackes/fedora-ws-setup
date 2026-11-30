@@ -151,6 +151,11 @@ impl Core {
         self.stack.push(e);
     }
 
+    /// A panel of ready-made options (the server menu): chosen with OK, which closes the panel and runs the entry.
+    pub fn push_options(&mut self, items: Vec<OptionItem>) {
+        self.push(Entry::Options(Rc::new(RefCell::new(OptionsScreen::new(items)))));
+    }
+
     pub fn push_list(&mut self, l: ListScreen) {
         self.push(Entry::List(Rc::new(RefCell::new(l))));
     }

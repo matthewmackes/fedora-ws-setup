@@ -152,6 +152,7 @@ impl MusicHome {
 
     pub fn options(&self) -> Vec<OptionItem> {
         let mut v = self.keys.all();
+        v.push(OptionItem::new("Server…", Effect::Custom("settings:servers".into())));
         v.push(OptionItem::new("Open Neighbourhood Video", Effect::Custom(super::launcher::Target::Video.effect_key().into())));
         v.push(OptionItem::new("Back to the desktop", Effect::LeaveLeanBack));
         v
@@ -455,5 +456,14 @@ mod tests {
         // and the colour key and the option run the same effect
         assert!(opts.iter().any(|o| o.effect == Effect::OpenSearch));
     })();
+    }
+
+    #[test]
+    fn the_home_options_offer_the_server_menu_before_the_other_apps_and_leaving() {
+        let labels: Vec<String> = MusicHome::new(5).options().into_iter().map(|o| o.label).collect();
+        let pos = |l: &str| labels.iter().position(|x| x == l).unwrap_or_else(|| panic!("{l} missing in {labels:?}"));
+        assert!(pos("Server…") < pos("Open Neighbourhood Video") && pos("Open Neighbourhood Video") < pos("Back to the desktop"));
+        let server = MusicHome::new(5).options().into_iter().find(|o| o.label == "Server…").unwrap();
+        assert_eq!(server.effect, Effect::Custom("settings:servers".into()), "the host lists the servers on this key");
     }
 }

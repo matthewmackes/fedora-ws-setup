@@ -609,12 +609,9 @@ fn show_player_stage(state: &AppState) {
     });
 }
 
-fn activate_server(
-    state: &AppState,
-    stack: &Stack,
-    server: ServerTarget,
-    backend: Arc<dyn MediaBackend>,
-) {
+/// Make `backend` the active server: register the session, start the library snapshot, remember it as the last good server
+/// (the non-UI half of `activate_server`, shared with Lean Back's server menu).
+pub(crate) fn adopt_server(state: &AppState, server: ServerTarget, backend: Arc<dyn MediaBackend>) {
     let _ = backend.register_session();
     {
         let sid = server.id.clone();
@@ -631,6 +628,15 @@ fn activate_server(
     crate::podcasts::retry_saved_subscriptions(retry);
     *state.server.write() = Some(server.clone());
     let _ = state.history.set_setting(LAST_SERVER_KEY, &server.id);
+}
+
+fn activate_server(
+    state: &AppState,
+    stack: &Stack,
+    server: ServerTarget,
+    backend: Arc<dyn MediaBackend>,
+) {
+    adopt_server(state, server.clone(), backend);
     stack.set_visible_child_name("main");
     if let Some(root) = stack.root() {
         show_connected_server(&root, &server);

@@ -66,6 +66,10 @@ pub fn key_to_action(key: gdk::Key, ctrl: bool) -> Option<Action> {
 /// Messages from worker threads (network) to the UI thread.
 enum Msg {
     Home(HomeData),
+    /// The servers found for the Lean Back server menu.
+    Servers(Vec<crate::model::ServerTarget>),
+    /// A server the user chose connected (or not): adopt it and reload the library.
+    Connected(crate::model::ServerTarget, Arc<dyn crate::backend::MediaBackend>),
     List { key: String, title: String, kind: ListKind, tiles: Vec<Tile>, tracks: Vec<Track> },
     Lyrics(String, Option<String>),
     Play(Vec<Track>, usize),
@@ -256,6 +260,8 @@ struct Inner {
     /// Lean Back came up before a server was connected (the desktop's reconnect is still running): the tick loads the
     /// library as soon as a backend arrives, instead of leaving Home empty until a key is pressed (W1001).
     waiting_for_server: ServerWait,
+    /// The servers offered by the menu (`server:use:<index>` indexes into this).
+    server_choices: RefCell<Vec<crate::model::ServerTarget>>,
     viz_timer: RefCell<Option<gtk::glib::SourceId>>,
     tick_timer: RefCell<Option<gtk::glib::SourceId>>,
     shown_osd: RefCell<Option<::leanback::osd::OsdModel>>,
@@ -356,6 +362,7 @@ impl LeanbackUi {
             dedupe: RefCell::new(Dedupe::new(80)),
             active: Cell::new(false),
             waiting_for_server: ServerWait::default(),
+            server_choices: RefCell::default(),
             viz_timer: RefCell::default(),
             tick_timer: RefCell::default(),
             shown_osd: RefCell::default(),
@@ -640,6 +647,25 @@ impl Inner {
                 Err(e) => e,
             };
             self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(msg), now_ms());
+        } else if c == "settings:servers" {
+            let tx = self.tx.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(match crate::places::list_servers() {
+                    Ok(list) if !list.is_empty() => Msg::Servers(list),
+                    Ok(_) => Msg::Toast("No music servers found: add one on the desktop (Ctrl+L)".into()),
+                    Err(e) => Msg::Toast(format!("Could not list servers: {e}")),
+                });
+            });
+        } else if let Some(i) = c.strip_prefix("server:use:").and_then(|n| n.parse::<usize>().ok()) {
+            let Some(server) = self.server_choices.borrow().get(i).cloned() else { return };
+            self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(format!("Connecting to {}…", super::servers::display_name(&server))), now_ms());
+            let tx = self.tx.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(match crate::backend::connect(&server) {
+                    Ok(be) => Msg::Connected(server, be),
+                    Err(e) => Msg::Toast(format!("Could not connect to {}: {e:#}", super::servers::display_name(&server))),
+                });
+            });
         } else if c == "play-all" {
             self.play_queue(self.top_list_tracks(), 0);
         } else if c == "shuffle-all" {
@@ -721,6 +747,20 @@ impl Inner {
         while let Ok(m) = self.rx.try_recv() {
             match m {
                 Msg::Home(d) => self.core.borrow_mut().set_home_data(d),
+                Msg::Servers(list) => {
+                    let current = self.state.server.read().clone();
+                    let (servers, labels) = super::servers::menu(list, current.as_ref());
+                    let items = labels.into_iter().enumerate().map(|(i, l)| super::options::OptionItem::new(l, Effect::Custom(format!("server:use:{i}")))).collect();
+                    *self.server_choices.borrow_mut() = servers;
+                    self.core.borrow_mut().push_options(items);
+                }
+                Msg::Connected(server, be) => {
+                    let name = super::servers::display_name(&server);
+                    crate::ui::adopt_server(&self.state, server, be);
+                    self.waiting_for_server.done();
+                    self.refresh_data();
+                    self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(format!("Connected to {name}")), now);
+                }
                 Msg::List { key, title, kind, tiles, tracks } => {
                     if !tracks.is_empty() {
                         self.list_tracks.borrow_mut().insert(key.clone(), tracks);

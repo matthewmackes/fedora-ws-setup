@@ -55,7 +55,7 @@ M0 spec · M1 services (breadth first) · M2 audio chain · M3 `mde-stage` + Vis
 |---|---|---|---|---|
 | W1000 | M0 | This spec + worklist rows | File exists; rows mirror the table | done |
 | W1001 | M1 | Reconnect to the last good server when Lean Back opens with none (retry loop in `leanback/view.rs`, reuse `shell.rs` `reconnect_server`/`activate_server`/`places::startup_server`) | Cold `--leanback` fills Home with no sign-in step; test for the retry | verify |
-| W1002 | M1 | Settings panel in Lean Back: Server choice + Connect, output device later | Panel opens from Blue/Guide/menu; Connect switches server; Harness test | todo |
+| W1002 | M1 | Settings panel in Lean Back: Server choice + Connect, output device later | Panel opens from Blue/Guide/menu; Connect switches server; Harness test | verify |
 | W1003 | M1 | Home = Now Playing first with shelves (Continue, For You, New, Radio, Podcasts) | Home shows what is playing then shelves; D-pad reachability test | todo |
 | W1004 | M1 | Liked Songs + Recently played lists (`taste`, `History::recent`) | Both open as track lists and play | todo |
 | W1005 | M1 | For You + Instant Mix from any track/artist (`home_shelves`, `made_for_you`, `instant_mix`) | Menu entry starts a mix; test on a fake backend | todo |
