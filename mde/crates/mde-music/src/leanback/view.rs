@@ -201,6 +201,8 @@ struct NowWidgets {
     title: gtk::Label,
     artist: gtk::Label,
     state: gtk::Label,
+    /// The signal path panel (W1028), shown while the Signal path option is on.
+    path: gtk::Box,
     lyrics: gtk::Box,
     queue: gtk::Box,
     next: gtk::Label,
@@ -269,6 +271,8 @@ struct Inner {
     /// The tracks behind the Liked / Recently played tiles on Home, by section key (`liked`, `recent`), so OK can play from one.
     personal_tracks: RefCell<HashMap<&'static str, Vec<Track>>>,
     shows: RefCell<Vec<crate::podcasts::Show>>,
+    /// The signal path panel is on (W1028).
+    show_path: Cell<bool>,
     viz_timer: RefCell<Option<gtk::glib::SourceId>>,
     tick_timer: RefCell<Option<gtk::glib::SourceId>>,
     shown_osd: RefCell<Option<::leanback::osd::OsdModel>>,
@@ -372,6 +376,7 @@ impl LeanbackUi {
             server_choices: RefCell::default(),
             personal_tracks: RefCell::default(),
             shows: RefCell::default(),
+            show_path: Cell::new(false),
             viz_timer: RefCell::default(),
             tick_timer: RefCell::default(),
             shown_osd: RefCell::default(),
@@ -408,6 +413,8 @@ impl LeanbackUi {
         let title = label("", "lb-title");
         let artist = label("", "lb-heading");
         let state = label("", "lb-small");
+        let path = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        path.set_visible(false);
         let lyrics = gtk::Box::new(gtk::Orientation::Vertical, 6);
         lyrics.set_vexpand(true);
         lyrics.set_valign(gtk::Align::Center);
@@ -425,6 +432,7 @@ impl LeanbackUi {
         right.append(&title);
         right.append(&artist);
         right.append(&state);
+        right.append(&path);
         right.append(&lyrics);
         right.append(&viz);
         right.append(&progress);
@@ -434,7 +442,7 @@ impl LeanbackUi {
         root.append(&art);
         root.append(&right);
         let fading = vec![next.clone().upcast(), queue.clone().upcast(), progress.clone().upcast(), time.clone().upcast(), state.clone().upcast()];
-        NowWidgets { root, art, title, artist, state, lyrics, queue, next, progress, time, viz, fading }
+        NowWidgets { root, art, title, artist, state, path, lyrics, queue, next, progress, time, viz, fading }
     }
 
     pub fn widget(&self) -> &gtk::Overlay {
@@ -689,6 +697,8 @@ impl Inner {
                 Err(e) => e,
             };
             self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(msg), now_ms());
+        } else if c == "toggle-path" {
+            self.show_path.set(!self.show_path.get());
         } else if c == "open-queue" {
             let q = self.state.player.queue();
             let focus = self.state.player.index();
@@ -1172,7 +1182,50 @@ impl Inner {
         }
     }
 
+    /// What the signal path is built from: the playing track's own format, the stream the decoder delivers, the EQ and the volume.
+    fn path_input(&self) -> super::signal_path::PathInput {
+        use super::signal_path::{Decoded, PathInput};
+        let p = &self.state.player;
+        let t = p.current();
+        PathInput {
+            source_format: t.as_ref().and_then(|t| t.format.clone().or_else(|| t.content_type.clone())).map(|f| f.trim_start_matches("audio/").to_string()),
+            source_bitrate: t.as_ref().and_then(|t| t.bit_rate),
+            source_rate: t.as_ref().and_then(|t| t.sample_rate),
+            decoded: p.stream_format().map(|(rate, channels, format)| Decoded { rate, channels, format }),
+            eq_active: !p.eq_bypass() && p.eq_bands().iter().any(|b| b.abs() > 1e-6),
+            volume: p.volume(),
+            output: None,
+            transcoded: p.transcode() == crate::model::TranscodeMode::Transcode,
+        }
+    }
+
+    fn render_path(&self) {
+        use super::signal_path::{badge, stages, Level};
+        let w = &self.now;
+        w.path.set_visible(self.show_path.get());
+        if !self.show_path.get() {
+            return;
+        }
+        Self::clear(&w.path);
+        let input = self.path_input();
+        w.path.append(&label("SIGNAL PATH", "lb-dim"));
+        for st in stages(&input) {
+            let mark = match st.level {
+                Level::Clean => "\u{25cf}",
+                Level::Altered => "\u{25b2}",
+                Level::Unknown => "\u{25cb}",
+            };
+            let l = label(&format!("{mark}  {:<8} {}", st.name, st.detail), if st.level == Level::Altered { "lb-heading" } else { "lb-small" });
+            w.path.append(&l);
+        }
+        let b = badge(&input);
+        if !b.is_empty() {
+            w.path.append(&label(&b, "lb-small"));
+        }
+    }
+
     fn render_now(&self, n: &super::now_playing::NowPlaying, idle: IdleState) {
+        self.render_path();
         let w = &self.now;
         let s = n.snapshot();
         if s.track_id.is_empty() {

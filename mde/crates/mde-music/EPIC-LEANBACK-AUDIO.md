@@ -77,7 +77,7 @@ M0 spec · M1 services (breadth first) · M2 audio chain · M3 `mde-stage` + Vis
 | W1025 | M2 | Crossfade (off by default, never on albums); ReplayGain off by default, track/album | Settings; album never crossfades | todo |
 | W1026 | M2 | Safe volume: software + hardware, cap, dB OSD | Cap enforced; OSD in dB | todo |
 | W1027 | M2 | Whole-album cache + offline albums; transcode only when the device cannot decode | Offline album plays with the server off | todo |
-| W1028 | M2 | Signal-path model and view | Path built from real caps; Info shows it | todo |
+| W1028 | M2 | Signal-path model and view | Path built from real caps; Info shows it | partial |
 | W1029 | M2 | Quality badges on tiles and lists | FLAC 24/96, DSD64, MP3 320 badges | todo |
 | W1030 | M2 | Parametric EQ in Lean Back (bands, Q, gain) per output device; plain bypass A/B | Edit with the remote; per-device recall | todo |
 | W1031 | M2 | Crossfeed + headphone profiles | Level control; profile applied | todo |

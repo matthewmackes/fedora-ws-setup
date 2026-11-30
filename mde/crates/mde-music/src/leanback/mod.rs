@@ -18,6 +18,7 @@ pub mod now_playing;
 pub mod options;
 mod personal;
 mod queue_edit;
+pub mod signal_path;
 mod podcasts;
 mod radio;
 mod servers;

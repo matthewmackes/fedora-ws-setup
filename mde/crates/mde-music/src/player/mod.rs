@@ -164,6 +164,16 @@ impl Player {
         self.inner.lock().pipeline.bus().expect("playbin bus")
     }
 
+    /// What the decoder actually delivers to the filter chain right now: (sample rate Hz, channels, sample format), read
+    /// from the negotiated caps on the EQ element's input. `None` when nothing is playing or there is no EQ element.
+    pub fn stream_format(&self) -> Option<(u32, u32, String)> {
+        let g = self.inner.lock();
+        let eq = g.equalizer.as_ref()?;
+        let caps = eq.static_pad("sink")?.current_caps()?;
+        let st = caps.structure(0)?;
+        Some((st.get::<i32>("rate").ok()? as u32, st.get::<i32>("channels").ok()? as u32, st.get::<String>("format").ok()?))
+    }
+
     pub fn set_queue(&self, tracks: Vec<Track>, start: usize) {
         let mut g = self.inner.lock();
         g.queue = tracks;
