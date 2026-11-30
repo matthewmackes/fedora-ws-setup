@@ -3832,6 +3832,63 @@ The Menu panics when opened (`ui/cameras.rs:1242`, found by reading the code); t
 
 ---
 
+## Epic: Audiophile Lean Back for Neighbourhood Music (W1000–W1099)
+
+Spec: `mde-music/EPIC-LEANBACK-AUDIO.md` (decisions Q1–Q100, rules, risks). Opened 2026-11-29. Build order breadth first; install and push once at the end (W1074).
+
+| ID | Phase | Item | Status |
+|---|---|---|---|
+| W1000 | M0 | This spec + worklist rows — *File exists; rows mirror the table* | done |
+| W1001 | M1 | Reconnect to the last good server when Lean Back opens with none (retry loop in `leanback/view.rs`, reuse `shell.rs` `reconnect_server`/`activate_server`/`places::startup_server`) — *Cold `--leanback` fills Home with no sign-in step; test for the retry* | todo |
+| W1002 | M1 | Settings panel in Lean Back: Server choice + Connect, output device later — *Panel opens from Blue/Guide/menu; Connect switches server; Harness test* | todo |
+| W1003 | M1 | Home = Now Playing first with shelves (Continue, For You, New, Radio, Podcasts) — *Home shows what is playing then shelves; D-pad reachability test* | todo |
+| W1004 | M1 | Liked Songs + Recently played lists (`taste`, `History::recent`) — *Both open as track lists and play* | todo |
+| W1005 | M1 | For You + Instant Mix from any track/artist (`home_shelves`, `made_for_you`, `instant_mix`) — *Menu entry starts a mix; test on a fake backend* | todo |
+| W1006 | M1 | Radio tuner: stations, Channel Up/Down, digit tuning, favourites, ICY now-playing, logos, codec/bitrate — *Channel keys change station; digits tune; metadata shown; Harness tests* | todo |
+| W1007 | M1 | YouTube Music channels (favourite mixes + charts/moods) on Channel Up/Down, merged search — *Channel keys step mixes; search merges (`unify`)* | todo |
+| W1008 | M1 | Podcasts: shows, episodes, resume, skip -15/+30, speed, sleep timer, chapters — *Resume position restored; speed/sleep from remote; tests* | todo |
+| W1009 | M1 | Artist page: bio, top tracks, discography, similar, radio — *Opens from an artist tile; actions work* | todo |
+| W1010 | M1 | Classical views: composer / work / performer grouping — *Composer filter groups works and movements* | todo |
+| W1011 | M1 | Full queue screen: reorder, remove, save as playlist — *Edits apply to the real queue; Harness tests* | todo |
+| W1012 | M1 | Library navigation at 5k-50k: A-Z jump rail, filters, accelerating scroll, cached lists — *Jump to a letter in two presses on 50k fixtures* | todo |
+| W1013 | M1 | Search: type-ahead suggestions, recent searches, albums/artists/tracks merged — *Suggestions appear as you type* | todo |
+| W1014 | M1 | Immersive art-first album page; credits view (personnel, label, year, catalogue) — *Album opens art-first; Info shows credits* | todo |
+| W1015 | M1 | Cast: Play on... with groups (Chromecast/DLNA/AirPlay) — *Devices listed; group start; stop* | todo |
+| W1020 | M2 | Output device list + per-device settings store — *Device chosen from the remote; remembered* | todo |
+| W1021 | M2 | Bit-perfect mode (DSP off, volume at unity, exclusive where the device allows) — *Mode on shows path with no DSP; test with a generated file* | todo |
+| W1022 | M2 | Fixed output-rate menu + best-quality resampler; auto bit depth — *Rate applied; path shows resampling* | todo |
+| W1023 | M2 | DSD: native or DoP — *DSD file plays to a capable sink; path says DoP* | todo |
+| W1024 | M2 | Sample-accurate gapless (replace auto-advance in `player/mod.rs`) — *Boundary test with generated files, zero-sample gap* | todo |
+| W1025 | M2 | Crossfade (off by default, never on albums); ReplayGain off by default, track/album — *Settings; album never crossfades* | todo |
+| W1026 | M2 | Safe volume: software + hardware, cap, dB OSD — *Cap enforced; OSD in dB* | todo |
+| W1027 | M2 | Whole-album cache + offline albums; transcode only when the device cannot decode — *Offline album plays with the server off* | todo |
+| W1028 | M2 | Signal-path model and view — *Path built from real caps; Info shows it* | todo |
+| W1029 | M2 | Quality badges on tiles and lists — *FLAC 24/96, DSD64, MP3 320 badges* | todo |
+| W1030 | M2 | Parametric EQ in Lean Back (bands, Q, gain) per output device; plain bypass A/B — *Edit with the remote; per-device recall* | todo |
+| W1031 | M2 | Crossfeed + headphone profiles — *Level control; profile applied* | todo |
+| W1032 | M2 | Meters: peak/true-peak and spectrogram — *Values correct on test tones* | todo |
+| W1033 | M2 | Audio safety: real-time priority, large buffer in bit-perfect, underrun counter — *Counter shown; stays 0 under Stage load* | todo |
+| W1040 | M3 | New crate `mde-stage` (scene trait, canvas, shared theme, perf ladder) — *Music, Video and WNY Now build against it* | todo |
+| W1041 | M3 | wgpu renderer into a GTK texture, GSK fallback — *Spike on the T480 first; fallback works without Vulkan* | todo |
+| W1042 | M3 | Audio analysis: BPM, energy, mood; cached in the history DB — *Tests with synthetic tones; cache hit skips analysis* | todo |
+| W1043 | M3 | Scene chooser: tags first, then analysis; manual override — *Deterministic choice per fixture; override key* | todo |
+| W1044 | M3 | Scene plug-in loader (GLSL + JSON folder) — *A dropped scene appears without a rebuild* | todo |
+| W1045 | M3 | 20+ scenes: classic, generative, art-led, data — *Each has a snapshot and a frame budget* | todo |
+| W1046 | M3 | Weather-driven styling: gradients, particles, day/night, colour temperature, weather fractals — *Style follows a fixture report; music leads* | todo |
+| W1047 | M3 | WNY scenes in the Stage: radar backdrop, overlay, aircraft trails, whole map — *Moved from `ui/wnynow` into the shared crate* | todo |
+| W1048 | M3 | Synced lyrics overlay, large type — *Readable at 3 m; follows the track* | todo |
+| W1049 | M3 | Ambient mode (paused) — *Weather/time-driven scene when nothing plays* | todo |
+| W1050 | M3 | Desktop Stage tab + fullscreen window on the same engine — *Desktop shows the same scenes* | todo |
+| W1060 | M4 | Happening Now: shared page (Music, Video, WNY Now) with headlines, local items, music news — *One page, three entry points* | todo |
+| W1061 | M4 | AP feed (source and licence verified first) — *Verified, or `blocked` with the reason* | todo |
+| W1062 | M4 | Headline + summary cards in-app; optional ticker over any scene — *Cards readable; ticker toggle* | todo |
+| W1063 | M4 | Alerts in music: Severe/Extreme + Moderate lake-effect, banner + chime, duck ~12 dB then restore — *Ducking test on the volume path* | todo |
+| W1070 | M5 | Accessibility: high contrast, large type, reduced-motion; photosensitivity warning (+ flash cap, default on) — *Reduced-motion calms every scene* | todo |
+| W1071 | M5 | Remote map for this remote (Guide/Info/digits as shortcuts; power keys 142/143 = fade + pause/standby) — *`keymap.json` shipped; test per key* | todo |
+| W1072 | M5 | Display scaling 720p-4K for type and effects — *Snapshots at 720p/1080p/4K* | todo |
+| W1073 | M5 | Docs, screenshot list, credits, full screenshot pass — *Every state screenshot-checked* | todo |
+| W1074 | M5 | **One release**: build all, install locally, commit, push — *Installed, committed, pushed* | todo |
+
 ## Explicitly out of scope for this worklist
 
 - Reintroducing labwc / LightDM / Python Regedit as default.
