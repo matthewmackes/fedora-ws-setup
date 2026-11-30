@@ -313,6 +313,9 @@ struct Inner {
     stage_full: Cell<bool>,
     /// Flash limit (W1070): on by default; beats brighten scenes by at most half as much.
     flash_cap: Cell<bool>,
+    /// Large text / high contrast (W1070), installed as a second style layer over the theme.
+    look: Cell<super::access::Look>,
+    look_provider: RefCell<Option<gtk::CssProvider>>,
     /// The sleep timer in minutes (0 = off) and a counter that cancels an earlier timer when it changes (W1071).
     sleep_minutes: Cell<u32>,
     sleep_gen: Cell<u64>,
@@ -445,6 +448,8 @@ impl LeanbackUi {
             stage: Rc::new(RefCell::new(StageState::new())),
             stage_full: Cell::new(false),
             flash_cap: Cell::new(true),
+            look: Cell::new(super::access::Look::Normal),
+            look_provider: RefCell::new(None),
             sleep_minutes: Cell::new(0),
             sleep_gen: Cell::new(0),
             news_items: RefCell::default(),
@@ -520,6 +525,8 @@ impl LeanbackUi {
             inner.saved_dsp.set(Some(saved));
             inner.bit_perfect.set(true);
         }
+        // The remembered look (large text / high contrast).
+        inner.look.set(super::access::Look::from_key(&inner.state.history.get_setting("lb_look").unwrap_or_default()));
         // The flash limit is on unless you switched it off (W1070).
         inner.flash_cap.set(inner.state.history.get_setting("lb_flash_cap").as_deref() != Some("off"));
         // ReplayGain is remembered across runs (W1025).
@@ -622,6 +629,7 @@ impl LeanbackUi {
                 *p.borrow_mut() = Some(install_theme(&d, &m));
             });
         }
+        i.apply_look();
         i.refresh_data();
         i.render();
         // One 250 ms tick while Lean Back is on (idle fade, long press, workers, position).
@@ -988,6 +996,12 @@ impl Inner {
                 m => format!("ReplayGain: {} (from the file's tags, from the next track)", m.label().to_lowercase()),
             };
             self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(text), now_ms());
+        } else if c == "cycle-look" {
+            let next = self.look.get().next();
+            self.look.set(next);
+            let _ = self.state.history.set_setting("lb_look", next.key());
+            self.apply_look();
+            self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(format!("Look: {}", next.label())), now_ms());
         } else if c == "sleep" {
             self.sleep_fade();
         } else if c == "sleep-timer" {
@@ -1430,6 +1444,22 @@ impl Inner {
                 }
             });
         }
+    }
+
+    /// Install the style layer for the chosen look over the theme (and take the old one off).
+    fn apply_look(&self) {
+        let Some(d) = gtk::gdk::Display::default() else { return };
+        if let Some(old) = self.look_provider.borrow_mut().take() {
+            gtk::style_context_remove_provider_for_display(&d, &old);
+        }
+        let css = super::access::css(&self.metrics.get(), self.look.get());
+        if css.is_empty() {
+            return;
+        }
+        let p = gtk::CssProvider::new();
+        p.load_from_string(&css);
+        gtk::style_context_add_provider_for_display(&d, &p, gtk::STYLE_PROVIDER_PRIORITY_USER + 1);
+        *self.look_provider.borrow_mut() = Some(p);
     }
 
     /// Fade the music out over a few seconds, pause, and put the volume back (W1071).
