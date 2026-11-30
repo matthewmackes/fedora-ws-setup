@@ -8,11 +8,11 @@ use crate::weather::Sky;
 /// The scenes that suit this music and sky, best first.
 pub fn candidates(mood: Mood, tempo: Tempo, sky: Sky) -> Vec<SceneId> {
     let mut v = match (mood, tempo) {
-        (Mood::Calm, Tempo::Slow) => vec![SceneId::Wash, SceneId::Aurora, SceneId::Rings],
-        (Mood::Calm, _) => vec![SceneId::Rings, SceneId::Waves, SceneId::Wash],
-        (Mood::Warm, Tempo::Fast) => vec![SceneId::Mirror, SceneId::Radial, SceneId::Bars],
-        (Mood::Warm, _) => vec![SceneId::Mirror, SceneId::Vu, SceneId::Rings],
-        (Mood::Upbeat, Tempo::Fast) => vec![SceneId::Bars, SceneId::Tunnel, SceneId::Starfield, SceneId::Radial],
+        (Mood::Calm, Tempo::Slow) => vec![SceneId::Wash, SceneId::Aurora, SceneId::Tree, SceneId::Rings],
+        (Mood::Calm, _) => vec![SceneId::Rings, SceneId::Waves, SceneId::Spiral, SceneId::Wash],
+        (Mood::Warm, Tempo::Fast) => vec![SceneId::Mirror, SceneId::Radial, SceneId::Lissajous, SceneId::Bars],
+        (Mood::Warm, _) => vec![SceneId::Mirror, SceneId::Vu, SceneId::Scope, SceneId::Rings],
+        (Mood::Upbeat, Tempo::Fast) => vec![SceneId::Bars, SceneId::Tunnel, SceneId::Dots, SceneId::Starfield, SceneId::Radial],
         (Mood::Upbeat, _) => vec![SceneId::Bars, SceneId::Mirror, SceneId::Starfield],
     };
     // Weather that moves (rain, snow, a storm) gets its own scene among the choices.

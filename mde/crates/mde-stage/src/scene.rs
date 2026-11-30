@@ -49,10 +49,15 @@ pub enum SceneId {
     Waves,
     Vu,
     Aurora,
+    Scope,
+    Tree,
+    Spiral,
+    Lissajous,
+    Dots,
 }
 
 impl SceneId {
-    pub const ALL: [SceneId; 11] = [SceneId::Bars, SceneId::Mirror, SceneId::Rings, SceneId::Particles, SceneId::Wash, SceneId::Radial, SceneId::Starfield, SceneId::Tunnel, SceneId::Waves, SceneId::Vu, SceneId::Aurora];
+    pub const ALL: [SceneId; 16] = [SceneId::Bars, SceneId::Mirror, SceneId::Rings, SceneId::Particles, SceneId::Wash, SceneId::Radial, SceneId::Starfield, SceneId::Tunnel, SceneId::Waves, SceneId::Vu, SceneId::Aurora, SceneId::Scope, SceneId::Tree, SceneId::Spiral, SceneId::Lissajous, SceneId::Dots];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -67,6 +72,11 @@ impl SceneId {
             SceneId::Waves => "Waves",
             SceneId::Vu => "VU meters",
             SceneId::Aurora => "Aurora",
+            SceneId::Scope => "Oscilloscope",
+            SceneId::Tree => "Weather tree",
+            SceneId::Spiral => "Spiral",
+            SceneId::Lissajous => "Lissajous",
+            SceneId::Dots => "Dot grid",
         }
     }
 
@@ -268,6 +278,110 @@ fn aurora(f: &Frame) -> Vec<Prim> {
     out
 }
 
+/// A line across the picture shaped by the spectrum, like an oscilloscope trace.
+fn scope(f: &Frame) -> Vec<Prim> {
+    let p = weather::palette(f.sky, f.night, f.temp_f);
+    let n = f.bands.len().max(1);
+    let mut out = vec![background(f)];
+    let mut prev: Option<(f32, f32)> = None;
+    for k in 0..=96 {
+        let x = k as f32 / 96.0;
+        let b = if f.bands.is_empty() { 0.0 } else { f.bands[((x * (n - 1) as f32).round() as usize).min(n - 1)] };
+        let y = 0.5 + (0.32 * b.clamp(0.0, 1.0)) * ((k as f64 * 0.9 + f.t * 6.0).sin() as f32);
+        if let Some((px, py)) = prev {
+            out.push(Prim::Line { x0: px, y0: py, x1: x, y1: y, w: 0.004 + 0.003 * f.beat, c: rgba(p.accent, 0.9) });
+        }
+        prev = Some((x, y));
+    }
+    out
+}
+
+/// A fractal tree. The weather is the wind: calm air barely moves it, a storm whips it; snow and rain dim the leaves, and
+/// the music opens the branches (energy) and thickens the trunk on the beat.
+fn tree(f: &Frame) -> Vec<Prim> {
+    let p = weather::palette(f.sky, f.night, f.temp_f);
+    let wind = match f.sky {
+        Sky::Storm => 0.35,
+        Sky::Rain => 0.15,
+        Sky::Snow | Sky::Fog => 0.04,
+        Sky::Clear | Sky::Cloudy => 0.08,
+    };
+    let spread = 0.35 + 0.35 * f.energy() as f64;
+    let mut out = vec![background(f)];
+    // (x, y, angle from straight up, length, depth)
+    let mut stack = vec![(0.5f64, 0.95f64, 0.0f64, 0.22f64, 0u32)];
+    while let Some((x, y, a, len, d)) = stack.pop() {
+        let sway = (f.t * 0.8 + d as f64 * 0.7).sin() * wind * (d as f64 + 1.0) * 0.25;
+        let ang = a + sway;
+        let (x1, y1) = (x + ang.sin() * len * 0.5625, y - ang.cos() * len);
+        out.push(Prim::Line { x0: x as f32, y0: y as f32, x1: x1 as f32, y1: y1 as f32, w: (0.012 / (d as f32 + 1.0) + 0.003 * f.beat).max(0.0015), c: rgba(p.accent, 0.35 + 0.5 / (d as f32 + 1.0)) });
+        if d < 7 {
+            stack.push((x1, y1, ang - spread, len * 0.72, d + 1));
+            stack.push((x1, y1, ang + spread, len * 0.72, d + 1));
+        } else {
+            out.push(Prim::Circle { x: x1 as f32, y: y1 as f32, r: 0.006, c: rgba(p.accent, 0.5) });
+        }
+    }
+    out
+}
+
+/// A spiral that unwinds with time; the bands set the radius along it.
+fn spiral(f: &Frame) -> Vec<Prim> {
+    let p = weather::palette(f.sky, f.night, f.temp_f);
+    let n = f.bands.len().max(1);
+    let mut out = vec![background(f)];
+    let mut prev: Option<(f32, f32)> = None;
+    for k in 0..=160 {
+        let u = k as f64 / 160.0;
+        let b = if f.bands.is_empty() { 0.0 } else { f.bands[((u * (n - 1) as f64) as usize).min(n - 1)] } as f64;
+        let r = 0.04 + u * 0.4 + 0.05 * b;
+        let a = u * 6.0 * std::f64::consts::TAU + f.t * 0.5;
+        let pt = (0.5 + (a.cos() * r * 0.5625) as f32, 0.5 + (a.sin() * r) as f32);
+        if let Some((px, py)) = prev {
+            out.push(Prim::Line { x0: px, y0: py, x1: pt.0, y1: pt.1, w: 0.004, c: rgba(p.accent, 0.3 + 0.6 * u as f32) });
+        }
+        prev = Some(pt);
+    }
+    out
+}
+
+/// A Lissajous figure whose ratio follows the tempo and whose size follows the energy.
+fn lissajous(f: &Frame) -> Vec<Prim> {
+    let p = weather::palette(f.sky, f.night, f.temp_f);
+    let (a, b) = match f.tempo {
+        Tempo::Slow => (2.0, 3.0),
+        Tempo::Medium => (3.0, 4.0),
+        Tempo::Fast => (5.0, 4.0),
+    };
+    let size = 0.2 + 0.2 * f.energy() as f64 + 0.03 * f.beat as f64;
+    let mut out = vec![background(f)];
+    let mut prev: Option<(f32, f32)> = None;
+    for k in 0..=200 {
+        let u = k as f64 / 200.0 * std::f64::consts::TAU;
+        let pt = (0.5 + ((a * u + f.t * 0.4).sin() * size * 0.5625) as f32, 0.5 + ((b * u).sin() * size * 1.1) as f32);
+        if let Some((px, py)) = prev {
+            out.push(Prim::Line { x0: px, y0: py, x1: pt.0, y1: pt.1, w: 0.004, c: rgba(p.accent, 0.8) });
+        }
+        prev = Some(pt);
+    }
+    out
+}
+
+/// A grid of dots; each column takes its band's level as its size, and the beat lights the whole grid.
+fn dots(f: &Frame) -> Vec<Prim> {
+    let p = weather::palette(f.sky, f.night, f.temp_f);
+    let n = f.bands.len().max(1);
+    let mut out = vec![background(f)];
+    for col in 0..16usize {
+        let b = if f.bands.is_empty() { 0.0 } else { f.bands[col * n / 16] }.clamp(0.0, 1.0);
+        for row in 0..9usize {
+            let lit = ((8 - row) as f32 / 9.0) < b + 0.1;
+            out.push(Prim::Circle { x: (col as f32 + 0.5) / 16.0, y: 0.1 + row as f32 * 0.1, r: 0.012 + 0.012 * b, c: rgba(p.accent, if lit { 0.5 + 0.4 * f.beat } else { 0.12 }) });
+        }
+    }
+    out
+}
+
 pub fn render(scene: SceneId, f: &Frame) -> Vec<Prim> {
     match scene {
         SceneId::Bars => bars(f),
@@ -281,6 +395,11 @@ pub fn render(scene: SceneId, f: &Frame) -> Vec<Prim> {
         SceneId::Waves => waves(f),
         SceneId::Vu => vu(f),
         SceneId::Aurora => aurora(f),
+        SceneId::Scope => scope(f),
+        SceneId::Tree => tree(f),
+        SceneId::Spiral => spiral(f),
+        SceneId::Lissajous => lissajous(f),
+        SceneId::Dots => dots(f),
     }
 }
 
