@@ -5,6 +5,7 @@ mod backend;
 mod cache;
 mod control;
 mod model;
+mod offline;
 mod mpris;
 mod performer;
 mod places;

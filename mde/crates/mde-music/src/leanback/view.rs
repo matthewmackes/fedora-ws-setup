@@ -983,6 +983,23 @@ impl Inner {
             self.core.borrow_mut().set_volume_cap(next);
             let _ = self.state.history.set_setting("lb_volume_cap", &super::vol_cap::to_setting(next));
             self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(super::vol_cap::label(next)), now_ms());
+        } else if c == "offline:keep" || c == "offline:remove" {
+            let tracks = self.top_list_tracks();
+            let album = tracks.first().map(|t| t.album.clone()).unwrap_or_default();
+            let tx = self.tx.clone();
+            if c == "offline:remove" {
+                let n = crate::offline::remove_in(&crate::offline::dir(), &tracks);
+                self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(format!("{album}: {n} offline file(s) removed")), now_ms());
+            } else if let Some(be) = self.state.backend.read().clone() {
+                self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(format!("Keeping {album} offline: downloading…")), now_ms());
+                std::thread::spawn(move || {
+                    let url_for = |t: &Track| be.stream_url(t, crate::model::TranscodeMode::Direct).ok().filter(|u| u.contains("://"));
+                    let report = crate::offline::download(&crate::offline::dir(), &tracks, &url_for, &|_, _| {});
+                    let _ = tx.send(Msg::Toast(report.message(&album)));
+                });
+            } else {
+                self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast("No server is connected".into()), now_ms());
+            }
         } else if let Some(dir) = c.strip_prefix("home-letter:") {
             let letter = self.core.borrow().home().borrow_mut().jump_letter(dir == "1");
             if let Some(l) = letter {

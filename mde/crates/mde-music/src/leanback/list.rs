@@ -98,6 +98,11 @@ impl ListScreen {
             v.insert(0, OptionItem::new("Top tracks", Effect::Custom(format!("artist-top:{id}"))));
             v.insert(1, OptionItem::new("Radio from this artist", Effect::Custom(format!("artist-mix:{id}"))));
         }
+        // An album's tracks can be kept on disk to play with the server off (W1027).
+        if self.kind == ListKind::Tracks && self.key.starts_with("album:") {
+            v.push(OptionItem::new("Keep this album offline", Effect::Custom("offline:keep".into())));
+            v.push(OptionItem::new("Remove the offline copy", Effect::Custom("offline:remove".into())));
+        }
         // The queue is editable: move, remove, clear, save (W1011).
         if self.key == "queue" && self.focused_index().is_some() {
             v.insert(1, OptionItem::new("Move up", Effect::Custom("queue:up".into())));
