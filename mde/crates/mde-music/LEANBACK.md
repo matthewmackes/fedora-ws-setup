@@ -29,7 +29,7 @@ reading card — the waits are for cars *entering the US*, as US Customs and Bor
 
 Shuffle · Repeat · Like · Show/Hide lyrics · **Output sample rate** (system-wide PipeWire pin; the message says what PipeWire
 actually did) · **Headphone crossfeed** (light 700 Hz/4.5 dB, medium 700 Hz/6 dB, strong 650 Hz/9.5 dB) · **ReplayGain**
-(off/track/album, from the file's tags) · **Sleep now / Sleep timer** · **Flash limit** · **Full-screen stage** · **Visual
+(off/track/album, from the file's tags) · **Sleep now / Sleep timer** · **Headline ticker over the stage** · **Gapless playback** · **Large text / high contrast** · **Flash limit** · **Full-screen stage** · **Visual
 scene** (cycle / automatic) · **Bit-perfect mode** · **Signal path** · EQ… · Maximum volume · Output device… · Queue.
 
 ## Honest signal path

@@ -28,6 +28,19 @@ pub fn card(it: &Item, now: i64) -> TextPanel {
     TextPanel::new(&it.text, &by, &body)
 }
 
+/// The one line the ticker scrolls: each headline with its source, alerts first (the shared ordering already puts them first),
+/// separated by a bullet. Empty when there is nothing to show.
+pub fn ticker_text(items: &[Item]) -> String {
+    items.iter().take(12).map(|i| format!("{}: {}", i.source, i.text)).collect::<Vec<_>>().join("   \u{2022}   ")
+}
+
+/// Where the left edge of the text is at time `t` seconds: it enters from the right edge, crosses at `speed` pixels a second, and
+/// starts again once it has fully left, so there is always one clean pass. Never reads past the text.
+pub fn ticker_x(width: f64, text_w: f64, t: f64, speed: f64) -> f64 {
+    let cycle = (width + text_w).max(1.0);
+    width - (t * speed).rem_euclid(cycle)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -50,5 +63,20 @@ mod tests {
         assert!(c.byline().starts_with("WIVB"), "{}", c.byline());
         assert_eq!(c.visible(), ["Snow is coming."]);
         assert!(card(&item(Kind::News, None), 1600).is_empty());
+    }
+
+    #[test]
+    fn the_ticker_joins_the_headlines_with_their_sources_and_scrolls_right_to_left_in_one_clean_pass() {
+        let a = Item { kind: Kind::News, source: "NPR".into(), text: "One".into(), published: None, expires: None, url: None, note: None, summary: None };
+        let b = Item { source: "WIVB".into(), text: "Two".into(), ..a.clone() };
+        assert_eq!(ticker_text(&[a.clone(), b]), "NPR: One   \u{2022}   WIVB: Two");
+        assert_eq!(ticker_text(&[]), "");
+        assert_eq!(ticker_text(&vec![a; 40]).matches("NPR").count(), 12, "at most 12 items");
+        // Starts at the right edge, moves left, and the whole text has left when the pass ends.
+        assert_eq!(ticker_x(1000.0, 600.0, 0.0, 100.0), 1000.0);
+        assert_eq!(ticker_x(1000.0, 600.0, 5.0, 100.0), 500.0);
+        assert!((ticker_x(1000.0, 600.0, 15.9, 100.0) + 590.0).abs() < 1e-6, "nearly gone: only 10 px of it is still on screen");
+        assert_eq!(ticker_x(1000.0, 600.0, 16.0, 100.0), 1000.0, "and round again");
+        assert!(ticker_x(0.0, 0.0, 3.0, 100.0).is_finite());
     }
 }

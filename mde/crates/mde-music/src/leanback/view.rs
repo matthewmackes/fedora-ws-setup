@@ -318,6 +318,8 @@ struct Inner {
     stage_full: Cell<bool>,
     /// Flash limit (W1070): on by default; beats brighten scenes by at most half as much.
     flash_cap: Cell<bool>,
+    /// The headline ticker over the stage (W1062), off until you switch it on.
+    ticker: Cell<bool>,
     /// Large text / high contrast (W1070), installed as a second style layer over the theme.
     look: Cell<super::access::Look>,
     look_provider: RefCell<Option<gtk::CssProvider>>,
@@ -453,6 +455,7 @@ impl LeanbackUi {
             stage: Rc::new(RefCell::new(StageState::new())),
             stage_full: Cell::new(false),
             flash_cap: Cell::new(true),
+            ticker: Cell::new(false),
             look: Cell::new(super::access::Look::Normal),
             look_provider: RefCell::new(None),
             sleep_minutes: Cell::new(0),
@@ -485,6 +488,23 @@ impl LeanbackUi {
                 None => stage::render(frame_and_scene.1, &frame_and_scene.0),
             };
             draw_prims(cr, w as f64, h as f64, &prims, i.stage.borrow().cover.as_ref());
+            if i.ticker.get() {
+                let text = super::news::ticker_text(&i.news_items.borrow());
+                if !text.is_empty() {
+                    let (w, h) = (w as f64, h as f64);
+                    let size = (h * 0.08).clamp(14.0, 48.0);
+                    cr.set_source_rgba(0.0, 0.0, 0.0, 0.6);
+                    cr.rectangle(0.0, h - size * 1.6, w, size * 1.6);
+                    let _ = cr.fill();
+                    cr.select_font_face("Sans", gtk::cairo::FontSlant::Normal, gtk::cairo::FontWeight::Bold);
+                    cr.set_font_size(size);
+                    let tw = cr.text_extents(&text).map(|e| e.x_advance()).unwrap_or(0.0);
+                    let x = super::news::ticker_x(w, tw, i.stage.borrow().started.elapsed().as_secs_f64(), size * 4.0);
+                    cr.set_source_rgba(1.0, 1.0, 1.0, 0.95);
+                    cr.move_to(x, h - size * 0.5);
+                    let _ = cr.show_text(&text);
+                }
+            }
         });
         // Happening Now: headlines and alerts now, then every ten minutes, on their own thread (shared code with Video / WNY Now).
         {
@@ -548,6 +568,7 @@ impl LeanbackUi {
                 inner.stage.borrow_mut().plugins = ok;
             }
         }
+        inner.ticker.set(inner.state.history.get_setting("lb_ticker").as_deref() == Some("on"));
         // Gapless playback is on unless you switched it off (W1024).
         inner.state.player.set_gapless(inner.state.history.get_setting("lb_gapless").as_deref() != Some("off"));
         // The remembered look (large text / high contrast).
@@ -1038,6 +1059,12 @@ impl Inner {
                 m => format!("ReplayGain: {} (from the file's tags, from the next track)", m.label().to_lowercase()),
             };
             self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(text), now_ms());
+        } else if c == "toggle-ticker" {
+            let on = !self.ticker.get();
+            self.ticker.set(on);
+            let _ = self.state.history.set_setting("lb_ticker", if on { "on" } else { "off" });
+            self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(if on { "Headline ticker on" } else { "Headline ticker off" }.into()), now_ms());
+            self.now.viz.queue_draw();
         } else if c == "toggle-gapless" {
             let on = !self.state.player.gapless();
             self.state.player.set_gapless(on);
