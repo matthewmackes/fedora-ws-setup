@@ -1911,3 +1911,21 @@ impl Screen for WnyScreen {
         self.canvas.sheet_open() || self.canvas.is_console() || self.canvas.focused_pin().is_some()
     }
 }
+
+#[cfg(test)]
+mod wny_screen_tests {
+    use super::*;
+
+    #[test]
+    fn every_remote_action_the_canvas_understands_maps_to_its_key_and_the_rest_to_none() {
+        use gdk::Key as K;
+        let m = |a| WnyScreen::key_for(a);
+        assert_eq!((m(Action::Up), m(Action::Down), m(Action::Left), m(Action::Right)), (Some(K::Up), Some(K::Down), Some(K::Left), Some(K::Right)));
+        assert_eq!((m(Action::Ok), m(Action::OkLong), m(Action::Back)), (Some(K::Return), Some(K::Return), Some(K::Escape)));
+        assert_eq!((m(Action::Menu), m(Action::Red), m(Action::Green), m(Action::Yellow), m(Action::Blue)), (Some(K::m), Some(K::F1), Some(K::F2), Some(K::F3), Some(K::F4)));
+        assert_eq!((m(Action::PlayPause), m(Action::Play), m(Action::Pause)), (Some(K::space), Some(K::space), Some(K::space)));
+        assert_eq!((m(Action::SeekForward), m(Action::PageUp)), (Some(K::plus), Some(K::plus)), "FF zooms in");
+        assert_eq!((m(Action::SeekBack), m(Action::PageDown)), (Some(K::minus), Some(K::minus)), "RW zooms out");
+        assert_eq!((m(Action::VolumeUp), m(Action::Mute), m(Action::Digit(3))), (None, None, None), "volume is the player's, not the map's");
+    }
+}

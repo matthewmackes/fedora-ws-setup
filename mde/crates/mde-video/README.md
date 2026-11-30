@@ -106,6 +106,35 @@ the screen cuts instead of fading. `neighbourhood-video --demo-buffering` plays 
 seconds behind live, so short network drops do not freeze the picture. Off plays the channel directly. A log of
 stalls is kept in `~/.cache/neighbourhood-video/pluto/health.log`.
 
+## WNY Now (the Cameras screen)
+
+The Cameras screen is **WNY Now**, a radar-console map of Western New York in the desktop's Home tabs and in Lean Back
+(Menu → Cameras). It is live: NOAA radar loop, aircraft (adsb.fi / adsb.lol), Buffalo's conditions and the lake, airport,
+river and earthquake readings, CBP border waits, NWS / Great Lakes marine / IPAWS alerts, and news headlines in the
+ticker. Nothing is fetched until the tab is shown, and every layer pauses while it is off screen.
+
+| Key / remote | Does |
+|---|---|
+| Arrows, OK, Back | Move between pins, open one (a crossing opens its card, a camera its picture), step out |
+| Mouse | Hover focuses a pin, click opens it, the wheel zooms |
+| `+` / `-` / `Z`, FF / RW | Zoom 5, 10, 25 or 50 miles (remembered); never closer than keeps Home in view |
+| `M`, Menu | The bottom sheet: Menu, Conditions, Scanner, Aircraft, Bridges, Distance, Settings |
+| F1 / F2 / F4, Red / Green / Blue | Sheet tabs. F3 / Yellow is the fullscreen console (any key but Space and Right leaves) |
+| Space, Play/Pause | The tour on or off. The tour visits the weather, notable aircraft, bridges, headlines, cameras and alerts by itself |
+| `I` | Open the headline in the ticker |
+
+Settings (in the sheet): the 511NY key, Home (an address, sent once to the US Census geocoder), the tour, the alert
+chime and the ticker. Severe and Extreme alerts take over the top of the screen once, with a quiet chime. Arrival and
+departure lines for Buffalo and Niagara Falls are **inferred** from tracks and are labelled as such.
+
+No traffic or scenic camera pictures are connected yet: 511NY needs a developer key and the keyless sources probed so
+far (W994 in `../WORKLIST.md`) have no usable image address. The camera view itself is built.
+
+Demos (no network): `neighbourhood-video --demo-wnynow --scenario calm|storm|lake-effect|emergency|stale|night
+--state <screen> --freeze --perf --zoom MILES --exit-after SECONDS`, `--script 1000:menu,2500:camera:peace` for keys, and
+`--demo-cameras --tab` for the live tab in its own window. Credits for every data source and licence are in the sheet's
+Settings tab, not on the map. The spec and every item's status are in `EPIC-WNY-NOW.md` and `../WORKLIST.md` (W960-W999).
+
 ## Testing a remote
 
 `neighbourhood-video --remote-test [seconds]` lists the remote-like devices, then prints each press as the key code
