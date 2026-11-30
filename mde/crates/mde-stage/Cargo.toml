@@ -1,0 +1,13 @@
+[package]
+name = "mde-stage"
+version.workspace = true
+edition.workspace = true
+license = "AGPL-3.0-or-later"
+description = "The Visual Stage: scenes that turn music (spectrum, tempo, mood) and the weather into drawing primitives. Headless and deterministic; the GTK/GPU renderers live in the apps."
+authors.workspace = true
+
+[lib]
+name = "stage"
+path = "src/lib.rs"
+
+[dependencies]

@@ -83,13 +83,13 @@ M0 spec · M1 services (breadth first) · M2 audio chain · M3 `mde-stage` + Vis
 | W1031 | M2 | Crossfeed + headphone profiles | Level control; profile applied | todo |
 | W1032 | M2 | Meters: peak/true-peak and spectrogram | Values correct on test tones | todo |
 | W1033 | M2 | Audio safety: real-time priority, large buffer in bit-perfect, underrun counter | Counter shown; stays 0 under Stage load | todo |
-| W1040 | M3 | New crate `mde-stage` (scene trait, canvas, shared theme, perf ladder) | Music, Video and WNY Now build against it | todo |
+| W1040 | M3 | New crate `mde-stage` (scene trait, canvas, shared theme, perf ladder) | Music, Video and WNY Now build against it | partial |
 | W1041 | M3 | wgpu renderer into a GTK texture, GSK fallback | Spike on the T480 first; fallback works without Vulkan | todo |
-| W1042 | M3 | Audio analysis: BPM, energy, mood; cached in the history DB | Tests with synthetic tones; cache hit skips analysis | todo |
-| W1043 | M3 | Scene chooser: tags first, then analysis; manual override | Deterministic choice per fixture; override key | todo |
+| W1042 | M3 | Audio analysis: BPM, energy, mood; cached in the history DB | Tests with synthetic tones; cache hit skips analysis | partial |
+| W1043 | M3 | Scene chooser: tags first, then analysis; manual override | Deterministic choice per fixture; override key | partial |
 | W1044 | M3 | Scene plug-in loader (GLSL + JSON folder) | A dropped scene appears without a rebuild | todo |
-| W1045 | M3 | 20+ scenes: classic, generative, art-led, data | Each has a snapshot and a frame budget | todo |
-| W1046 | M3 | Weather-driven styling: gradients, particles, day/night, colour temperature, weather fractals | Style follows a fixture report; music leads | todo |
+| W1045 | M3 | 20+ scenes: classic, generative, art-led, data | Each has a snapshot and a frame budget | partial |
+| W1046 | M3 | Weather-driven styling: gradients, particles, day/night, colour temperature, weather fractals | Style follows a fixture report; music leads | partial |
 | W1047 | M3 | WNY scenes in the Stage: radar backdrop, overlay, aircraft trails, whole map | Moved from `ui/wnynow` into the shared crate | todo |
 | W1048 | M3 | Synced lyrics overlay, large type | Readable at 3 m; follows the track | todo |
 | W1049 | M3 | Ambient mode (paused) | Weather/time-driven scene when nothing plays | todo |
