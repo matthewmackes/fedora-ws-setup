@@ -93,7 +93,9 @@ fn genre_subtitle(albums: Option<u32>, songs: Option<u32>) -> String {
 }
 
 fn tile_of_track(t: &Track) -> Tile {
-    Tile { id: t.id.clone(), title: t.title.clone(), subtitle: format!("{} \u{b7} {}", t.artist, t.album), art_url: t.cover_url.clone(), badge: Some(t.source.badge().into()) }
+    // Quality is part of the line (W1029): "AC/DC · Back in Black · FLAC 96 kHz", with a hi-res mark when it is above CD.
+    let q = super::quality::badge(t).map(|b| format!(" \u{b7} {b}{}", if super::quality::hi_res(t) { " \u{2605}" } else { "" })).unwrap_or_default();
+    Tile { id: t.id.clone(), title: t.title.clone(), subtitle: format!("{} \u{b7} {}{q}", t.artist, t.album), art_url: t.cover_url.clone(), badge: Some(t.source.badge().into()) }
 }
 
 thread_local! {

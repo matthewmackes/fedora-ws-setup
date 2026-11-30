@@ -19,6 +19,7 @@ pub mod now_playing;
 pub mod options;
 mod outputs;
 mod personal;
+mod quality;
 mod queue_edit;
 mod suggest;
 mod vol_cap;
