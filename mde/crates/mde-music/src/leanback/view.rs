@@ -313,6 +313,9 @@ struct Inner {
     stage_full: Cell<bool>,
     /// Flash limit (W1070): on by default; beats brighten scenes by at most half as much.
     flash_cap: Cell<bool>,
+    /// The sleep timer in minutes (0 = off) and a counter that cancels an earlier timer when it changes (W1071).
+    sleep_minutes: Cell<u32>,
+    sleep_gen: Cell<u64>,
     /// The headlines and alerts behind the Happening Now tiles (`news:<index>`).
     news_items: RefCell<Vec<nv::cameras::chyron::Item>>,
     alerts: RefCell<super::alerting::Watcher>,
@@ -442,6 +445,8 @@ impl LeanbackUi {
             stage: Rc::new(RefCell::new(StageState::new())),
             stage_full: Cell::new(false),
             flash_cap: Cell::new(true),
+            sleep_minutes: Cell::new(0),
+            sleep_gen: Cell::new(0),
             news_items: RefCell::default(),
             alerts: RefCell::default(),
             yt_albums: RefCell::default(),
@@ -983,6 +988,25 @@ impl Inner {
                 m => format!("ReplayGain: {} (from the file's tags, from the next track)", m.label().to_lowercase()),
             };
             self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(text), now_ms());
+        } else if c == "sleep" {
+            self.sleep_fade();
+        } else if c == "sleep-timer" {
+            let m = super::sleep::next_timer(self.sleep_minutes.get());
+            self.sleep_minutes.set(m);
+            let gen = self.sleep_gen.get().wrapping_add(1);
+            self.sleep_gen.set(gen);
+            if m > 0 {
+                let weak = Rc::downgrade(self);
+                gtk::glib::timeout_add_local_once(std::time::Duration::from_secs(m as u64 * 60), move || {
+                    if let Some(i) = weak.upgrade() {
+                        if i.sleep_gen.get() == gen {
+                            i.sleep_minutes.set(0);
+                            i.sleep_fade();
+                        }
+                    }
+                });
+            }
+            self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(format!("Sleep timer: {}", super::sleep::timer_label(m))), now_ms());
         } else if c == "stage:flash" {
             let on = !self.flash_cap.get();
             self.flash_cap.set(on);
@@ -1406,6 +1430,24 @@ impl Inner {
                 }
             });
         }
+    }
+
+    /// Fade the music out over a few seconds, pause, and put the volume back (W1071).
+    fn sleep_fade(self: &Rc<Self>) {
+        let start = self.state.player.volume();
+        self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast("Sleeping: fading out".into()), now_ms());
+        let (weak, began) = (Rc::downgrade(self), std::time::Instant::now());
+        gtk::glib::timeout_add_local(std::time::Duration::from_millis(super::sleep::STEP_MS), move || {
+            let Some(i) = weak.upgrade() else { return gtk::glib::ControlFlow::Break };
+            let elapsed = began.elapsed().as_millis() as u64;
+            if elapsed >= super::sleep::FADE_MS {
+                let _ = i.state.player.pause();
+                i.state.player.set_volume(start);
+                return gtk::glib::ControlFlow::Break;
+            }
+            i.state.player.set_volume(super::sleep::gain_at(start, elapsed, super::sleep::FADE_MS));
+            gtk::glib::ControlFlow::Continue
+        });
     }
 
     fn set_visualiser(self: &Rc<Self>, on: bool) {

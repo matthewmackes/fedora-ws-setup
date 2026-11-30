@@ -42,6 +42,8 @@ pub enum Action {
     Search,
     Subtitles,
     Audio,
+    /// The remote's sleep button: fade out and pause (W1071).
+    Sleep,
     PageUp,
     PageDown,
     /// Toggle Lean Back (keyboard Ctrl+L, gamepad Guide button).
@@ -114,6 +116,7 @@ impl FromStr for Action {
             "Search" => Action::Search,
             "Subtitles" => Action::Subtitles,
             "Audio" => Action::Audio,
+            "Sleep" => Action::Sleep,
             "PageUp" => Action::PageUp,
             "PageDown" => Action::PageDown,
             "ToggleLeanBack" => Action::ToggleLeanBack,
@@ -157,6 +160,8 @@ pub fn default_evdev(code: u16) -> Option<Action> {
         401 => Blue,
         217 => Search, // KEY_SEARCH
         370 => Subtitles,
+        142 => Sleep, // KEY_SLEEP (the remote's power key)
+        143 => Play,  // KEY_WAKEUP: coming back from standby resumes
         392 => Audio,
         104 => PageUp,
         109 => PageDown,

@@ -20,6 +20,7 @@ pub fn global(action: Action) -> Option<Effect> {
         Action::Play => Effect::Custom("play".into()),
         Action::Pause => Effect::Custom("pause".into()),
         Action::Search => Effect::OpenSearch,
+        Action::Sleep => Effect::Custom("sleep".into()),
         _ => return None,
     })
 }
