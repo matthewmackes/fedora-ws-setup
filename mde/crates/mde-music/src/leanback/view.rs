@@ -2373,4 +2373,39 @@ mod stage_gallery {
             }
         }
     }
+
+    /// W1072: the stage draws at 720p, 1080p and 4K with the same picture (it is in 0-1 coordinates), and the theme's sizes grow
+    /// with the output so type and focus rings stay readable from the sofa.
+    #[test]
+    fn the_stage_draws_the_same_picture_at_720p_1080p_and_4k_and_the_theme_scales_with_the_output() {
+        let bands: Vec<f32> = (0..32).map(|i| 1.0 - i as f32 / 40.0).collect();
+        let f = stage::Frame { bands, t: 4.0, beat: 0.4, mood: stage::Mood::Upbeat, tempo: stage::Tempo::Medium, sky: stage::Sky::Clear, night: false, temp_f: Some(55.0), art: None };
+        let mut lit = vec![];
+        for (w, h) in [(1280, 720), (1920, 1080), (3840, 2160)] {
+            let mut surface = gtk::cairo::ImageSurface::create(gtk::cairo::Format::ARgb32, w, h).unwrap();
+            let cr = gtk::cairo::Context::new(&surface).unwrap();
+            draw_prims(&cr, w as f64, h as f64, &stage::render(stage::SceneId::Bars, &f), None);
+            drop(cr);
+            surface.flush();
+            let stride = surface.stride() as usize;
+            let data = surface.data().unwrap();
+            // The share of the bottom third that differs from the sky above it: where the bars are drawn.
+            let px = |x: usize, y: usize| { let i = y * stride + x * 4; (data[i], data[i + 1], data[i + 2]) };
+            let mut bar_cols = 0;
+            for x in (0..w as usize).step_by((w as usize / 64).max(1)) {
+                if px(x, h as usize - 4) != px(x, h as usize / 10) {
+                    bar_cols += 1;
+                }
+            }
+            lit.push(bar_cols);
+        }
+        assert!(lit.iter().all(|n| *n >= 55), "the bars are drawn across the picture at every size: {lit:?}");
+        let sizes: Vec<_> = [(1280, 720), (1920, 1080), (3840, 2160)].iter().map(|(w, h)| ::leanback::metrics::Metrics::for_output(*w, *h)).collect();
+        assert!(sizes[0].font_px < sizes[1].font_px && sizes[1].font_px < sizes[2].font_px, "type grows with the output");
+        assert!(sizes[0].ring_px >= 3 && sizes[2].ring_px > sizes[0].ring_px, "the focus ring grows and never vanishes");
+        assert!(sizes[2].tile_w == 2 * sizes[1].tile_w, "4K is exactly double 1080p");
+        for (m, h) in sizes.iter().zip([720, 1080, 2160]) {
+            assert!(m.margin_y as f64 >= h as f64 * 0.049, "the overscan margin is 5% of the height at {h}p");
+        }
+    }
 }

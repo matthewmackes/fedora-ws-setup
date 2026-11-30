@@ -80,3 +80,15 @@ built-in scenes. A scene is a list of layers (`circle`, `ring`, `bars`, `dots`);
 ```
 
 A file with a mistake is reported by name and skipped.
+
+## Checked on screen (1368×768, this machine)
+
+Seen with real key events and a screenshot: Home (Artists grid, every section menu entry, Happening Now tiles); a headline reading
+card; an album track list; Options (Home, Now Playing, scrolling window with "n more"); Now Playing idle with the stage; the
+stage's weather and cover colouring (gallery images, plus a synthetic cover); full-screen stage; large text; high contrast on
+Now Playing and Home; a scene from the scenes folder; the letter jump on the Artists grid; the server list; the queue; the signal
+path panel; EQ panel.
+
+**Not seen on screen:** anything that needs a track playing (live visuals, cover colour from a real cover, lyrics, the alert
+banner and duck, the gapless switch, the sleep fade), the sleep and alert paths with the real remote, 4K output (the scaling is
+covered by tests at 720p/1080p/4K, not by a 4K display), and the Radio and Podcasts sections' playback.
