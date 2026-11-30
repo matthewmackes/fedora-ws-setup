@@ -1,5 +1,6 @@
 //! Local items for Happening Now (W1060): earthquakes within 500 km of Buffalo from the USGS, and the border waits at the four
-//! Buffalo-Niagara crossings from US Customs and Border Protection (both keyless), as news items. Flights are not here yet.
+//! Buffalo-Niagara crossings from US Customs and Border Protection, and music news from NPR Music (all keyless), as news items.
+//! Flights are not here yet.
 
 use nv::cameras::chyron::{Item, Kind};
 
@@ -30,6 +31,7 @@ pub fn parse(json: &str) -> Vec<Item> {
         .collect()
 }
 
+const MUSIC_URL: &str = "https://feeds.npr.org/1039/rss.xml";
 const CBP_URL: &str = "https://bwt.cbp.gov/xml/bwt.xml";
 const CROSSINGS: [&str; 4] = ["Peace Bridge", "Rainbow Bridge", "Lewiston Bridge", "Whirlpool Bridge"];
 
@@ -77,17 +79,40 @@ fn lanes_note(open: &str) -> String {
     match open.parse::<u32>() { Ok(n) if n > 0 => format!(", {n} lane{} open", if n == 1 { "" } else { "s" }), _ => String::new() }
 }
 
-pub fn fetch() -> Vec<Item> {
+/// Music news from NPR Music's RSS feed (the shared parser the other headlines use), the newest few.
+pub fn parse_music(xml: &str) -> Vec<Item> {
+    nv::cameras::chyron::parse_rss(xml, "NPR Music").into_iter().take(5).collect()
+}
+
+/// Items from slow sources (earthquakes, music news) are kept for a week, not the twelve hours the headline ordering allows:
+/// newest first, one of each text, at most `max`.
+pub fn slow_items(mut items: Vec<Item>, now: i64, max: usize) -> Vec<Item> {
+    const WEEK: i64 = 7 * 24 * 3600;
+    items.retain(|i| i.published.is_some_and(|p| now - p <= WEEK));
+    items.sort_by_key(|i| std::cmp::Reverse(i.published));
+    let mut seen = std::collections::HashSet::new();
+    items.retain(|i| seen.insert(i.text.clone()));
+    items.truncate(max);
+    items
+}
+
+fn get(url: &str, limit: u64) -> Option<String> {
     use std::io::Read;
     let mut body = String::new();
-    let ok = ureq::get(URL).set("User-Agent", "neighbourhood-music happening now").timeout(std::time::Duration::from_secs(20)).call().ok().and_then(|r| r.into_reader().take(400_000).read_to_string(&mut body).ok());
-    let mut items = if ok.is_some() { parse(&body) } else { vec![] };
-    let mut xml = String::new();
-    let ok = ureq::get(CBP_URL).set("User-Agent", "neighbourhood-music happening now").timeout(std::time::Duration::from_secs(20)).call().ok().and_then(|r| r.into_reader().take(2_000_000).read_to_string(&mut xml).ok());
-    if ok.is_some() {
-        items.extend(parse_border(&xml, chrono::Utc::now().timestamp()));
-    }
-    items
+    ureq::get(url).set("User-Agent", "neighbourhood-music happening now").timeout(std::time::Duration::from_secs(20)).call().ok()?.into_reader().take(limit).read_to_string(&mut body).ok()?;
+    Some(body)
+}
+
+/// Fresh local items: the border waits (as of now).
+pub fn fetch_fresh() -> Vec<Item> {
+    get(CBP_URL, 2_000_000).map(|x| parse_border(&x, chrono::Utc::now().timestamp())).unwrap_or_default()
+}
+
+/// Slow local items: earthquakes and music news, kept for a week.
+pub fn fetch_slow() -> Vec<Item> {
+    let mut all = get(URL, 400_000).map(|j| parse(&j)).unwrap_or_default();
+    all.extend(get(MUSIC_URL, 1_000_000).map(|x| parse_music(&x)).unwrap_or_default());
+    slow_items(all, chrono::Utc::now().timestamp(), 6)
 }
 
 #[cfg(test)]
@@ -132,5 +157,25 @@ mod tests {
         let items = parse_border(&xml, 0);
         assert_eq!(items.len(), 4, "{:?}", items.iter().map(|i| &i.text).collect::<Vec<_>>());
         assert!(items.iter().all(|i| i.text.contains("(cars entering the US)")));
+    }
+
+    #[test]
+    fn music_news_is_the_newest_five_from_the_feed_with_their_summaries() {
+        let item = |n: u32| format!("<item><title>Story {n}</title><link>https://x/{n}</link><pubDate>Mon, 30 Nov 2026 10:0{n}:00 +0000</pubDate><description>About {n}.</description></item>");
+        let xml = format!("<rss><channel><title>NPR Topics: Music</title>{}</channel></rss>", (1..=8).map(item).collect::<String>());
+        let items = parse_music(&xml);
+        assert_eq!(items.len(), 5);
+        assert!(items.iter().all(|i| i.source == "NPR Music"));
+        assert_eq!(items[0].text, "Story 1");
+        assert_eq!(items[0].summary.as_deref(), Some("About 1."));
+        assert!(parse_music("nonsense").is_empty());
+    }
+
+    #[test]
+    fn slow_items_keep_a_week_newest_first_without_repeats_and_within_the_cap() {
+        let at = |text: &str, age_h: i64| Item { kind: Kind::News, source: "S".into(), text: text.into(), published: Some(1_000_000 - age_h * 3600), expires: None, url: None, note: None, summary: None };
+        let got = slow_items(vec![at("old", 24 * 8), at("two days", 48), at("one hour", 1), at("one hour", 1), at("no date", 0)].into_iter().map(|mut i| { if i.text == "no date" { i.published = None; } i }).collect(), 1_000_000, 5);
+        assert_eq!(got.iter().map(|i| i.text.as_str()).collect::<Vec<_>>(), ["one hour", "two days"]);
+        assert_eq!(slow_items(vec![at("a", 1), at("b", 2), at("c", 3)], 1_000_000, 2).len(), 2);
     }
 }
