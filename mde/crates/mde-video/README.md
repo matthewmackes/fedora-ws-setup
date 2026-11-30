@@ -128,7 +128,10 @@ chime and the ticker. Severe and Extreme alerts take over the top of the screen 
 departure lines for Buffalo and Niagara Falls are **inferred** from tracks and are labelled as such.
 
 No traffic or scenic camera pictures are connected yet: 511NY needs a developer key and the keyless sources probed so
-far (W994 in `../WORKLIST.md`) have no usable image address. The camera view itself is built.
+far (W994 in `../WORKLIST.md`) have no usable image address. The camera view itself is built. With a 511NY key saved (Settings → 511NY key) the app lists 511NY's cameras within 50 miles.
+You can also add your own public camera pictures, no key needed, in `~/.config/neighbourhood-video/cameras.json`:
+`"custom_cameras": [{"name": "Canalside", "url": "https://example.org/cam.jpg", "lat": 42.878, "lon": -78.876, "every_secs": 30}]`
+(the address must be a picture that refreshes, http or https; one that is outside the 50-mile area or has no name is skipped and the reason is printed when the tab starts).
 
 Demos (no network): `neighbourhood-video --demo-wnynow --scenario calm|storm|lake-effect|emergency|stale|night
 --state <screen> --freeze --perf --zoom MILES --exit-after SECONDS`, `--script 1000:menu,2500:camera:peace` for keys, and

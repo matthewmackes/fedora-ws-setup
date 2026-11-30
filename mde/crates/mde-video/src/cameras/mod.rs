@@ -18,6 +18,7 @@ pub mod chyron;
 pub mod console;
 pub mod chyron_feed;
 pub mod config;
+pub mod custom;
 pub mod dashboard;
 pub mod feeds;
 pub mod flow;

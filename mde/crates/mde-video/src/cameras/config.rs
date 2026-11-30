@@ -22,6 +22,21 @@ pub struct CameraConfig {
     /// Whether the quiet alert chime is off (on by default).
     #[serde(default)]
     pub chime_off: bool,
+    /// The user's own cameras: a name, the address of a picture that refreshes, and where it is. See `custom_cameras`.
+    #[serde(default)]
+    pub custom_cameras: Vec<CustomCamera>,
+}
+
+/// One camera the user added by hand in `cameras.json`: `{"name": "Canalside", "url": "https://.../cam.jpg", "lat": 42.878, "lon": -78.876, "every_secs": 30}`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct CustomCamera {
+    pub name: String,
+    pub url: String,
+    pub lat: f64,
+    pub lon: f64,
+    /// Seconds between picture refreshes (default 15, never faster than every 5).
+    #[serde(default)]
+    pub every_secs: Option<u32>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -100,7 +115,7 @@ mod tests {
         (|| {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("sub").join("cameras.json");
-        let c = CameraConfig { ny511_key: Some(" abc123 ".into()), broadcastify_user: Some("me".into()), broadcastify_password: Some("pw".into()), home: Some(HomePlace { label: "Home".into(), lat: 43.0, lon: -78.75 }), zoom: Some(25.0), chyron_off: false, chime_off: false };
+        let c = CameraConfig { ny511_key: Some(" abc123 ".into()), broadcastify_user: Some("me".into()), broadcastify_password: Some("pw".into()), home: Some(HomePlace { label: "Home".into(), lat: 43.0, lon: -78.75 }), zoom: Some(25.0), chyron_off: false, chime_off: false, custom_cameras: vec![] };
         c.save(&p).unwrap();
         assert_eq!(CameraConfig::load(&p), c);
         assert_eq!(c.key_511(), Some("abc123"), "whitespace trimmed");

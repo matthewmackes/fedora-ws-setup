@@ -57,6 +57,11 @@ struct World {
     history: Option<Rc<History>>,
     /// The cameras the connected sources provide (none until a source is connected: W994/W995).
     cameras: Vec<nv::cameras::model::Camera>,
+    /// The two sources of `cameras`: 511NY (fetched) and the user's own list (read from the config).
+    cams_511: Vec<nv::cameras::model::Camera>,
+    cams_custom: Vec<nv::cameras::model::Camera>,
+    /// Why entries of the user's own list were dropped (shown nowhere yet but logged once).
+    custom_dropped: Vec<String>,
     /// Stops the open camera view's picture fetching.
     camera_stop: Option<Arc<std::sync::atomic::AtomicBool>>,
     /// The newest radar frame and its box, and the lake-effect band described from it.
@@ -140,6 +145,17 @@ impl WnyTab {
         let home_miles = home.as_ref().map(|(_, ll)| geo::miles_from_buffalo(*ll));
         canvas.restore_zoom(cfg.zoom, home_miles);
         self.world.borrow_mut().home = home;
+        {
+            // The user's own cameras (cameras.json `custom_cameras`) need no network and show at once.
+            let (cams, dropped) = nv::cameras::custom::load(&cfg.custom_cameras);
+            for d in &dropped {
+                eprintln!("cameras.json: custom camera skipped: {d}");
+            }
+            let mut w = self.world.borrow_mut();
+            w.cams_custom = cams;
+            w.custom_dropped = dropped;
+            w.cameras = w.cams_custom.iter().chain(w.cams_511.iter()).cloned().collect();
+        }
         canvas.connect_zoom_changed(|step| {
             if let Some(path) = default_path() {
                 let mut c = CameraConfig::load(&path);
@@ -334,7 +350,8 @@ impl WnyTab {
                 if let Some(list) = list {
                     let mut w = t.world.borrow_mut();
                     w.seen.at.insert("cameras", mono());
-                    w.cameras = list;
+                    w.cams_511 = list;
+                    w.cameras = w.cams_custom.iter().chain(w.cams_511.iter()).cloned().collect();
                     drop(w);
                     changed = true;
                 }
