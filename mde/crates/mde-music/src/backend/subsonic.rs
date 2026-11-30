@@ -288,6 +288,7 @@ impl SubsonicBackend {
             liked: t.get("starred").is_some(),
             source: SourceKind::Server,
             video_url: None,
+            composer: composer_of(t),
             id,
         }
     }
@@ -940,5 +941,39 @@ mod tests {
         assert_eq!(SubsonicBackend::version_cmp("1.15.0", "1.15.9"), 0);
     })();
     })();
+    }
+}
+
+/// The composer of a song from a Subsonic reply: the plain `composer` field, OpenSubsonic's `displayComposer`, or the names of
+/// the `contributors` whose role is composer (joined with ", "). `None` when the server reports none.
+pub fn composer_of(t: &Value) -> Option<String> {
+    let clean = |s: &str| Some(s.trim().to_string()).filter(|s| !s.is_empty());
+    if let Some(c) = t.get("displayComposer").and_then(|v| v.as_str()).and_then(clean) {
+        return Some(c);
+    }
+    if let Some(c) = t.get("composer").and_then(|v| v.as_str()).and_then(clean) {
+        return Some(c);
+    }
+    let names: Vec<String> = t
+        .get("contributors")
+        .and_then(|v| v.as_array())
+        .map(|a| a.iter().filter(|c| c.get("role").and_then(|r| r.as_str()).is_some_and(|r| r.eq_ignore_ascii_case("composer"))).filter_map(|c| c.get("artist").and_then(|a| a.get("name")).and_then(|n| n.as_str()).and_then(clean)).collect())
+        .unwrap_or_default();
+    (!names.is_empty()).then(|| names.join(", "))
+}
+
+#[cfg(test)]
+mod composer_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn the_composer_is_read_from_opensubsonic_or_plain_fields_and_absent_when_the_server_has_none() {
+        assert_eq!(composer_of(&json!({"displayComposer": "Ludwig van Beethoven"})).as_deref(), Some("Ludwig van Beethoven"));
+        assert_eq!(composer_of(&json!({"composer": " J. S. Bach "})).as_deref(), Some("J. S. Bach"));
+        assert_eq!(composer_of(&json!({"contributors": [{"role": "performer", "artist": {"name": "Karajan"}}, {"role": "Composer", "artist": {"name": "Mozart"}}, {"role": "composer", "artist": {"name": "Salieri"}}]})).as_deref(), Some("Mozart, Salieri"));
+        // What the connected server (plain Subsonic, a rock library) actually sends: no composer at all.
+        assert_eq!(composer_of(&json!({"title": "Roll Over Beethoven", "artist": "The Beatles", "genre": "Pop Rock"})), None);
+        assert_eq!(composer_of(&json!({"displayComposer": "  "})), None);
     }
 }

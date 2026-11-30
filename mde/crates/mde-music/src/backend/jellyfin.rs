@@ -138,6 +138,7 @@ impl JellyfinBackend {
                 .and_then(|v| v.as_bool())
                 .unwrap_or(false),
             source: SourceKind::Server,
+            composer: it.get("Composers").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|c| c.as_str()).collect::<Vec<_>>().join(", ")).filter(|c| !c.is_empty()),
             video_url: None,
             id,
         }

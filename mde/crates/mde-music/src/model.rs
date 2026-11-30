@@ -85,6 +85,9 @@ pub struct Track {
     pub source: SourceKind,
     #[serde(default)]
     pub video_url: Option<String>,
+    /// The composer when the server reports one (OpenSubsonic `displayComposer` / `contributors`, a `composer` field).
+    #[serde(default)]
+    pub composer: Option<String>,
 }
 
 /// A separate video the Watch tab can show. Audio playback does not require one.
