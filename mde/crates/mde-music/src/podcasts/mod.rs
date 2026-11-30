@@ -169,6 +169,7 @@ impl Episode {
             stream_url: self.stream_url.clone(),
             cover_url: self.artwork.clone().or_else(|| show.artwork.clone()),
             duration_secs: self.duration_secs,
+            format: audio_format_of_url(&self.stream_url),
             ..Default::default()
         }
     }
@@ -806,6 +807,14 @@ fn nonempty(value: String) -> Option<String> {
     }
 }
 
+/// The audio format a stream URL's file extension names ("https://x/ep.mp3?token=1" gives "mp3"); `None` when the path has no
+/// recognised audio extension (no badge is better than a guessed one).
+pub(crate) fn audio_format_of_url(url: &str) -> Option<String> {
+    let path = url.split(['?', '#']).next().unwrap_or("");
+    let ext = path.rsplit('/').next()?.rsplit_once('.')?.1.to_ascii_lowercase();
+    matches!(ext.as_str(), "mp3" | "m4a" | "aac" | "ogg" | "opus" | "wav" | "flac" | "oga").then_some(ext)
+}
+
 pub(crate) fn stable_id(value: &str) -> String {
     let digest = md5::Md5::digest(value.as_bytes());
     hex::encode(digest)
@@ -1066,5 +1075,15 @@ mod tests {
         assert_eq!(load_favorites_from(&path), vec![show]);
     })();
     })();
+    }
+
+    #[test]
+    fn an_episodes_format_comes_from_its_url_extension_only() {
+        assert_eq!(audio_format_of_url("https://cdn.example.com/show/ep1.mp3?token=abc#t=5").as_deref(), Some("mp3"));
+        assert_eq!(audio_format_of_url("https://x/EP.M4A").as_deref(), Some("m4a"));
+        assert_eq!(audio_format_of_url("https://x/stream/12345"), None, "no extension, no claim");
+        assert_eq!(audio_format_of_url("https://x/page.html"), None);
+        assert_eq!(audio_format_of_url("https://x.mp3/episode"), None, "a dot in the host is not an extension");
+        assert_eq!(audio_format_of_url(""), None);
     }
 }

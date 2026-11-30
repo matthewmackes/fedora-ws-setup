@@ -1170,9 +1170,10 @@ fn stats_text(app: &Rc<App>, v: &Rc<PlayerView>, pos: f64, dur: f64) -> String {
         extra.push_str(&format!("\nSession       {}", l.session.as_ref().map(|s| format!("{} old", nv::plutocache::fmt_age(chrono::Utc::now().timestamp() - s.started_at))).unwrap_or_else(|| "none".into())));
     }
     format!(
-        "Method   {:?}{}\nContainer {}\nVideo    {} {}\nAudio    {} {}ch\nDecode   {}\nBuffer   {}\nTime     {:.1} / {:.1} s",
+        "Method   {:?}{}\nFormat   {}\nContainer {}\nVideo    {} {}\nAudio    {} {}ch\nDecode   {}\nBuffer   {}\nTime     {:.1} / {:.1} s",
         p.plan.method,
         if p.plan.transcode_reasons.is_empty() { String::new() } else { format!(" ({})", p.plan.transcode_reasons.join(", ")) },
+        { let l: Vec<&str> = m.brands().iter().map(|b| b.label).collect(); if l.is_empty() { "not reported".to_string() } else { l.join(" \u{b7} ") } },
         p.plan.container.clone().unwrap_or_default(),
         m.video_codec.clone().unwrap_or_default(),
         m.resolution_label().unwrap_or(""),

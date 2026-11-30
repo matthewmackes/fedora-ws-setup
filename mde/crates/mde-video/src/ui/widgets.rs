@@ -169,6 +169,18 @@ pub fn card(app: &Rc<App>, it: &Item) -> gtk::Button {
         badge.set_margin_top(6);
         overlay.add_overlay(&badge);
     }
+    // What the file is: disc (DVD, Blu-ray) and picture (4K, HDR) badges in the poster's top-right corner.
+    if !it.live && it.kind != ItemKind::YouTube {
+        let brands: Vec<_> = it.media.brands().into_iter().filter(|b| matches!(b.family, leanback::brand::Family::Disc | leanback::brand::Family::Picture)).take(2).collect();
+        if !brands.is_empty() {
+            let row = leanback::view::brand_row(&brands);
+            row.set_halign(gtk::Align::End);
+            row.set_valign(gtk::Align::Start);
+            row.set_margin_end(6);
+            row.set_margin_top(6);
+            overlay.add_overlay(&row);
+        }
+    }
     if it.live {
         let badge = chip("● LIVE");
         badge.add_css_class("nv-live-badge");
