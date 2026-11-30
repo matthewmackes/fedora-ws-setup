@@ -30,6 +30,7 @@ mod radio;
 mod servers;
 pub mod spectrum;
 pub mod view;
+mod weather;
 
 use ::leanback::screen::Screen;
 use std::cell::RefCell;

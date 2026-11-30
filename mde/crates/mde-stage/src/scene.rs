@@ -12,6 +12,8 @@ pub enum Prim {
     Fill { top: Rgba, bottom: Rgba },
     Rect { x: f32, y: f32, w: f32, h: f32, c: Rgba },
     Circle { x: f32, y: f32, r: f32, c: Rgba },
+    /// A circle drawn as an outline of width `w` (a fraction of the picture width).
+    Ring { x: f32, y: f32, r: f32, w: f32, c: Rgba },
     Line { x0: f32, y0: f32, x1: f32, y1: f32, w: f32, c: Rgba },
 }
 
@@ -112,7 +114,7 @@ fn rings(f: &Frame) -> Vec<Prim> {
     for (i, b) in f.bands.iter().enumerate() {
         let base = (i + 1) as f32 / n as f32 * 0.45;
         let r = base * (1.0 + 0.35 * b.clamp(0.0, 1.0) + 0.12 * f.beat);
-        out.push(Prim::Circle { x: 0.5, y: 0.5, r, c: rgba(p.accent, 0.12 + 0.35 * b) });
+        out.push(Prim::Ring { x: 0.5, y: 0.5, r, w: 0.004 + 0.012 * b.clamp(0.0, 1.0) + 0.006 * f.beat, c: rgba(p.accent, 0.25 + 0.6 * b.clamp(0.0, 1.0)) });
     }
     out
 }
@@ -181,6 +183,7 @@ mod tests {
             Prim::Fill { top, bottom } => ca(top) && ca(bottom),
             Prim::Rect { x, y, w, h, c } => ok(*x) && ok(*y) && ok(*w) && ok(*h) && ca(c),
             Prim::Circle { x, y, r, c } => ok(*x) && ok(*y) && (0.0..=1.0).contains(r) && ca(c),
+            Prim::Ring { x, y, r, w, c } => ok(*x) && ok(*y) && (0.0..=1.0).contains(r) && *w > 0.0 && ca(c),
             Prim::Line { x0, y0, x1, y1, w, c } => ok(*x0) && ok(*y0) && ok(*x1) && ok(*y1) && *w > 0.0 && ca(c),
         }
     }
@@ -220,7 +223,7 @@ mod tests {
     fn the_beat_enlarges_rings_and_wash_and_energy_brightens_particles() {
         let quiet = frame(&[0.3; 8], 1.0, 0.0, Sky::Clear);
         let hit = frame(&[0.3; 8], 1.0, 1.0, Sky::Clear);
-        let radius = |f: &Frame, s| render(s, f).iter().filter_map(|p| if let Prim::Circle { r, .. } = p { Some(*r) } else { None }).fold(0.0f32, f32::max);
+        let radius = |f: &Frame, s| render(s, f).iter().filter_map(|p| match p { Prim::Circle { r, .. } | Prim::Ring { r, .. } => Some(*r), _ => None }).fold(0.0f32, f32::max);
         assert!(radius(&hit, SceneId::Rings) > radius(&quiet, SceneId::Rings));
         assert!(radius(&hit, SceneId::Wash) > radius(&quiet, SceneId::Wash));
         let alpha = |f: &Frame| match render(SceneId::Particles, f).get(1) {

@@ -84,7 +84,7 @@ M0 spec · M1 services (breadth first) · M2 audio chain · M3 `mde-stage` + Vis
 | W1032 | M2 | Meters: peak/true-peak and spectrogram | Values correct on test tones | todo |
 | W1033 | M2 | Audio safety: real-time priority, large buffer in bit-perfect, underrun counter | Counter shown; stays 0 under Stage load | todo |
 | W1040 | M3 | New crate `mde-stage` (scene trait, canvas, shared theme, perf ladder) | Music, Video and WNY Now build against it | partial |
-| W1041 | M3 | wgpu renderer into a GTK texture, GSK fallback | Spike on the T480 first; fallback works without Vulkan | todo |
+| W1041 | M3 | wgpu renderer into a GTK texture, GSK fallback | Spike on the T480 first; fallback works without Vulkan | partial |
 | W1042 | M3 | Audio analysis: BPM, energy, mood; cached in the history DB | Tests with synthetic tones; cache hit skips analysis | partial |
 | W1043 | M3 | Scene chooser: tags first, then analysis; manual override | Deterministic choice per fixture; override key | partial |
 | W1044 | M3 | Scene plug-in loader (GLSL + JSON folder) | A dropped scene appears without a rebuild | todo |

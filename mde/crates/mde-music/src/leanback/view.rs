@@ -70,6 +70,8 @@ enum Msg {
     SectionTracks(&'static str, Vec<Track>),
     /// The shows behind the Podcasts tiles, so OK can open one.
     Shows(Vec<crate::podcasts::Show>),
+    /// The latest weather for the Visual Stage.
+    Weather(stage::Sky, Option<f64>),
     /// The albums behind the YouTube Music tiles (the channels), so Channel Up/Down and OK can use them.
     YtAlbums(Vec<crate::model::Album>),
     /// A channel's tracks, ready to play from the start (Channel Up/Down).
@@ -223,6 +225,25 @@ struct NowWidgets {
     fading: Vec<gtk::Widget>,
 }
 
+/// The Visual Stage's running state on Now Playing (W1040+): the beat tracker, the weather, and the scene in use.
+struct StageState {
+    beat: stage::BeatTracker,
+    started: std::time::Instant,
+    track: String,
+    /// The scene chosen for this track once there was enough music to judge (None until then).
+    picked: Option<stage::SceneId>,
+    /// A scene chosen with the Visual scene option; `None` = automatic.
+    manual: Option<stage::SceneId>,
+    sky: stage::Sky,
+    temp_f: Option<f64>,
+}
+
+impl StageState {
+    fn new() -> Self {
+        Self { beat: stage::BeatTracker::new(), started: std::time::Instant::now(), track: String::new(), picked: None, manual: None, sky: stage::Sky::Cloudy, temp_f: None }
+    }
+}
+
 /// Lean Back opened with no server connected yet (W1001): load the library when one arrives, tell the user only once.
 #[derive(Default)]
 struct ServerWait {
@@ -281,6 +302,7 @@ struct Inner {
     /// The tracks behind the Liked / Recently played tiles on Home, by section key (`liked`, `recent`), so OK can play from one.
     personal_tracks: RefCell<HashMap<&'static str, Vec<Track>>>,
     shows: RefCell<Vec<crate::podcasts::Show>>,
+    stage: Rc<RefCell<StageState>>,
     /// YouTube Music channels (albums) and the one playing, if the queue came from one (W1007).
     yt_albums: RefCell<Vec<crate::model::Album>>,
     channel: Cell<Option<usize>>,
@@ -398,6 +420,7 @@ impl LeanbackUi {
             server_choices: RefCell::default(),
             personal_tracks: RefCell::default(),
             shows: RefCell::default(),
+            stage: Rc::new(RefCell::new(StageState::new())),
             yt_albums: RefCell::default(),
             channel: Cell::new(None),
             show_path: Cell::new(false),
@@ -416,16 +439,22 @@ impl LeanbackUi {
         let weak = Rc::downgrade(&inner);
         inner.now.viz.set_draw_func(move |_, cr, w, h| {
             let Some(i) = weak.upgrade() else { return };
-            let bars = i.bars.borrow();
-            let n = bars.levels().len().max(1) as f64;
-            cr.set_source_rgba(0.9, 0.28, 0.3, 0.85);
-            for (k, l) in bars.levels().iter().enumerate() {
-                let bw = w as f64 / n;
-                let bh = (*l as f64) * h as f64;
-                cr.rectangle(k as f64 * bw + bw * 0.12, h as f64 - bh, bw * 0.76, bh);
-            }
-            let _ = cr.fill();
+            let frame_and_scene = i.stage_frame();
+            let prims = stage::render(frame_and_scene.1, &frame_and_scene.0);
+            draw_prims(cr, w as f64, h as f64, &prims);
         });
+        // The weather for the Visual Stage: now, then every ten minutes, on its own thread.
+        {
+            let tx = inner.tx.clone();
+            std::thread::spawn(move || loop {
+                if let Some((sky, t)) = super::weather::fetch() {
+                    if tx.send(Msg::Weather(sky, t)).is_err() {
+                        return;
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_secs(600));
+            });
+        }
         // Learn the default output once at start, so the EQ you chose for it comes back (W1030).
         {
             let tx = inner.tx.clone();
@@ -480,7 +509,7 @@ impl LeanbackUi {
         progress.add_css_class("lb-progress");
         let time = label("", "lb-small");
         let viz = gtk::DrawingArea::new();
-        viz.set_content_height((m.row_h as f64 * 1.2) as i32);
+        viz.set_content_height((m.row_h as f64 * 3.2) as i32);
         viz.set_hexpand(true);
         for w in [title.upcast_ref::<gtk::Widget>(), artist.upcast_ref(), art.upcast_ref()] {
             let _ = w;
@@ -849,6 +878,22 @@ impl Inner {
             self.core.borrow_mut().set_volume_cap(next);
             let _ = self.state.history.set_setting("lb_volume_cap", &super::vol_cap::to_setting(next));
             self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(super::vol_cap::label(next)), now_ms());
+        } else if c == "stage:next" {
+            let next = {
+                let mut st = self.stage.borrow_mut();
+                st.manual = match st.manual {
+                    None => Some(stage::SceneId::ALL[0]),
+                    Some(cur) if cur == *stage::SceneId::ALL.last().unwrap() => None,
+                    Some(cur) => Some(cur.next()),
+                };
+                st.manual
+            };
+            let text = match next {
+                Some(s) => format!("Visual scene: {}", s.name()),
+                None => "Visual scene: automatic (by the music and the weather)".to_string(),
+            };
+            self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(text), now_ms());
+            self.now.viz.queue_draw();
         } else if c == "toggle-bitperfect" {
             let on = !self.bit_perfect.get();
             if on {
@@ -1044,6 +1089,11 @@ impl Inner {
                     self.core.borrow_mut().set_home_data(d);
                 }
                 Msg::Shows(list) => *self.shows.borrow_mut() = list,
+                Msg::Weather(sky, temp) => {
+                    let mut st = self.stage.borrow_mut();
+                    st.sky = sky;
+                    st.temp_f = temp;
+                }
                 Msg::YtAlbums(list) => *self.yt_albums.borrow_mut() = list,
                 Msg::PlayChannel(i, name, tracks) => {
                     self.channel.set(Some(i));
@@ -1162,6 +1212,33 @@ impl Inner {
     }
 
     /// Visualiser on only while Now Playing shows, music plays and motion is allowed (W871a).
+    /// The Visual Stage's frame for this instant and the scene to draw it with. The scene is the one you chose, else (after a
+    /// few seconds of music, so the analysis has something to read) the one the music and the weather suggest for this track.
+    fn stage_frame(&self) -> (stage::Frame, stage::SceneId) {
+        let bands: Vec<f32> = self.bars.borrow().levels().to_vec();
+        let mut st = self.stage.borrow_mut();
+        let id = self.state.player.current().map(|t| t.id).unwrap_or_default();
+        if st.track != id {
+            st.track = id.clone();
+            st.picked = None;
+            st.beat.reset();
+            st.started = std::time::Instant::now();
+        }
+        let t = st.started.elapsed().as_secs_f64();
+        let n = bands.len().max(1);
+        let energy = bands.iter().sum::<f32>() / n as f32;
+        let (lo, hi) = (bands.iter().take(n / 4).sum::<f32>() / (n / 4).max(1) as f32, bands.iter().skip(n / 2).sum::<f32>() / (n - n / 2).max(1) as f32);
+        let brightness = if lo + hi > 1e-3 { hi / (lo + hi) } else { 0.5 };
+        let (mood, _) = stage::mood::decide::<&str>(&[], st.beat.bpm(), Some(energy), Some(brightness));
+        let tempo = stage::mood::tempo_of(st.beat.bpm());
+        if st.picked.is_none() && t > 6.0 {
+            st.picked = Some(stage::pick(mood, tempo, st.sky, stage::chooser::seed_of(&id)));
+        }
+        let scene = st.manual.or(st.picked).unwrap_or(stage::SceneId::Bars);
+        let night = chrono::Timelike::hour(&chrono::Local::now()) < 6 || chrono::Timelike::hour(&chrono::Local::now()) >= 20;
+        (stage::Frame { bands, t, beat: st.beat.pulse(), mood, tempo, sky: st.sky, night, temp_f: st.temp_f }, scene)
+    }
+
     fn set_visualiser(self: &Rc<Self>, on: bool) {
         let motion = gtk::Settings::default().map(|s| s.is_gtk_enable_animations()).unwrap_or(true);
         let on = on && motion;
@@ -1181,6 +1258,14 @@ impl Inner {
                 let Some(i) = weak.upgrade() else { return gtk::glib::ControlFlow::Break };
                 let db = i.state.player.spectrum().map(|t| t.latest()).unwrap_or_default();
                 if i.bars.borrow_mut().ingest(&db, now_ms()) {
+                    {
+                        let bars = i.bars.borrow();
+                        let low = &bars.levels()[..4.min(bars.levels().len())];
+                        let bass = low.iter().sum::<f32>() / low.len().max(1) as f32;
+                        let mut st = i.stage.borrow_mut();
+                        let t = st.started.elapsed().as_secs_f64();
+                        st.beat.update(t, bass);
+                    }
                     i.now.viz.queue_draw();
                 }
                 gtk::glib::ControlFlow::Continue
@@ -1539,6 +1624,45 @@ impl Inner {
     }
 }
 
+/// Draw the stage's primitives with cairo at the area's size.
+fn draw_prims(cr: &gtk::cairo::Context, w: f64, h: f64, prims: &[stage::Prim]) {
+    use stage::Prim;
+    for p in prims {
+        match p {
+            Prim::Fill { top, bottom } => {
+                let g = gtk::cairo::LinearGradient::new(0.0, 0.0, 0.0, h);
+                g.add_color_stop_rgba(0.0, top[0] as f64, top[1] as f64, top[2] as f64, top[3] as f64);
+                g.add_color_stop_rgba(1.0, bottom[0] as f64, bottom[1] as f64, bottom[2] as f64, bottom[3] as f64);
+                let _ = cr.set_source(&g);
+                let _ = cr.paint();
+            }
+            Prim::Rect { x, y, w: rw, h: rh, c } => {
+                cr.set_source_rgba(c[0] as f64, c[1] as f64, c[2] as f64, c[3] as f64);
+                cr.rectangle(*x as f64 * w, *y as f64 * h, *rw as f64 * w, *rh as f64 * h);
+                let _ = cr.fill();
+            }
+            Prim::Circle { x, y, r, c } => {
+                cr.set_source_rgba(c[0] as f64, c[1] as f64, c[2] as f64, c[3] as f64);
+                cr.arc(*x as f64 * w, *y as f64 * h, *r as f64 * h.min(w), 0.0, std::f64::consts::TAU);
+                let _ = cr.fill();
+            }
+            Prim::Ring { x, y, r, w: rw, c } => {
+                cr.set_source_rgba(c[0] as f64, c[1] as f64, c[2] as f64, c[3] as f64);
+                cr.set_line_width(*rw as f64 * w);
+                cr.arc(*x as f64 * w, *y as f64 * h, *r as f64 * h.min(w), 0.0, std::f64::consts::TAU);
+                let _ = cr.stroke();
+            }
+            Prim::Line { x0, y0, x1, y1, w: lw, c } => {
+                cr.set_source_rgba(c[0] as f64, c[1] as f64, c[2] as f64, c[3] as f64);
+                cr.set_line_width(*lw as f64 * w);
+                cr.move_to(*x0 as f64 * w, *y0 as f64 * h);
+                cr.line_to(*x1 as f64 * w, *y1 as f64 * h);
+                let _ = cr.stroke();
+            }
+        }
+    }
+}
+
 use std::sync::Arc;
 
 /// Wire Lean Back into the main window: the mode toggle (Ctrl+L and Home), the `lb-window` class,
@@ -1806,5 +1930,41 @@ mod server_wait_tests {
         w.done();
         assert!(!w.should_load(true), "loaded once, never again");
         assert!(w.start(), "a later disconnect is announced afresh");
+    }
+}
+
+#[cfg(test)]
+mod stage_gallery {
+    use super::*;
+
+    /// Draws every scene for a few skies into PNG files (only when `NV_STAGE_GALLERY` names a folder), so the scenes can be
+    /// looked at without playing any music.
+    #[test]
+    fn the_scene_gallery_renders_every_scene_for_every_sky() {
+        let Some(dir) = std::env::var_os("NV_STAGE_GALLERY") else { return };
+        let dir = std::path::PathBuf::from(dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let bands: Vec<f32> = (0..32).map(|i| { let x = i as f32 / 31.0; (0.85 * (1.0 - x).powf(1.6) + 0.1 * (x * 9.0).sin().abs()).clamp(0.0, 1.0) }).collect();
+        for (sky, name) in [(stage::Sky::Clear, "clear"), (stage::Sky::Rain, "rain"), (stage::Sky::Snow, "snow"), (stage::Sky::Storm, "storm")] {
+            for scene in stage::SceneId::ALL {
+                let f = stage::Frame { bands: bands.clone(), t: 7.3, beat: 0.6, mood: stage::Mood::Upbeat, tempo: stage::Tempo::Medium, sky, night: false, temp_f: Some(48.0) };
+                let mut surface = gtk::cairo::ImageSurface::create(gtk::cairo::Format::ARgb32, 640, 360).unwrap();
+                let cr = gtk::cairo::Context::new(&surface).unwrap();
+                draw_prims(&cr, 640.0, 360.0, &stage::render(scene, &f));
+                drop(cr);
+                surface.flush();
+                let stride = surface.stride() as usize;
+                let data = surface.data().unwrap();
+                // Cairo's ARGB32 is BGRA bytes (little endian); write a binary PPM, which ImageMagick converts.
+                let mut ppm = format!("P6\n640 360\n255\n").into_bytes();
+                for y in 0..360usize {
+                    for x in 0..640usize {
+                        let i = y * stride + x * 4;
+                        ppm.extend_from_slice(&[data[i + 2], data[i + 1], data[i]]);
+                    }
+                }
+                std::fs::write(dir.join(format!("{name}-{scene:?}.ppm")), ppm).unwrap();
+            }
+        }
     }
 }
