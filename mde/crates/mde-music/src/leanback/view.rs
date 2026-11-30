@@ -307,6 +307,7 @@ struct Inner {
     stage: Rc<RefCell<StageState>>,
     /// The headlines and alerts behind the Happening Now tiles (`news:<index>`).
     news_items: RefCell<Vec<nv::cameras::chyron::Item>>,
+    alerts: RefCell<super::alerting::Watcher>,
     /// YouTube Music channels (albums) and the one playing, if the queue came from one (W1007).
     yt_albums: RefCell<Vec<crate::model::Album>>,
     channel: Cell<Option<usize>>,
@@ -426,6 +427,7 @@ impl LeanbackUi {
             shows: RefCell::default(),
             stage: Rc::new(RefCell::new(StageState::new())),
             news_items: RefCell::default(),
+            alerts: RefCell::default(),
             yt_albums: RefCell::default(),
             channel: Cell::new(None),
             show_path: Cell::new(false),
@@ -1122,6 +1124,9 @@ impl Inner {
                 }
                 Msg::Shows(list) => *self.shows.borrow_mut() = list,
                 Msg::News(items) => {
+                    for al in self.alerts.borrow_mut().fresh(&items) {
+                        self.announce_alert(&al);
+                    }
                     let tiles: Vec<Tile> = items.iter().enumerate().map(|(i, it)| super::news::tile(i, it)).collect();
                     *self.news_items.borrow_mut() = items;
                     self.core.borrow().home().borrow_mut().set_news(tiles);
@@ -1274,6 +1279,28 @@ impl Inner {
         let scene = st.manual.or(st.picked).unwrap_or(stage::SceneId::Bars);
         let night = chrono::Timelike::hour(&chrono::Local::now()) < 6 || chrono::Timelike::hour(&chrono::Local::now()) >= 20;
         (stage::Frame { bands, t, beat: st.beat.pulse(), mood, tempo, sky: st.sky, night, temp_f: st.temp_f }, scene)
+    }
+
+    /// An alert that interrupts: a banner, a two-note chime, and the music pulled down 12 dB for a few seconds, then restored
+    /// (unless the volume was changed meanwhile).
+    fn announce_alert(self: &Rc<Self>, al: &nv::cameras::chyron::Item) {
+        self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(format!("ALERT \u{b7} {}", al.text)), now_ms());
+        std::thread::spawn(|| {
+            let _ = std::process::Command::new("gst-launch-1.0").args(["-q", "audiotestsrc", "freq=880", "num-buffers=12", "samplesperbuffer=2205", "!", "audioconvert", "!", "autoaudiosink"]).status();
+        });
+        let before = self.state.player.volume();
+        if before > 0.0 {
+            let ducked = before * super::alerting::duck_gain();
+            self.state.player.set_volume(ducked);
+            let weak = Rc::downgrade(self);
+            gtk::glib::timeout_add_local_once(std::time::Duration::from_secs(super::alerting::DUCK_SECS), move || {
+                if let Some(i) = weak.upgrade() {
+                    if let Some(v) = super::alerting::restore_to(before, ducked, i.state.player.volume()) {
+                        i.state.player.set_volume(v);
+                    }
+                }
+            });
+        }
     }
 
     fn set_visualiser(self: &Rc<Self>, on: bool) {
