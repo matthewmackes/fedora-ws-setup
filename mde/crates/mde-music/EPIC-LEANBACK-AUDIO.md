@@ -75,7 +75,7 @@ M0 spec · M1 services (breadth first) · M2 audio chain · M3 `mde-stage` + Vis
 | W1023 | M2 | DSD: native or DoP | DSD file plays to a capable sink; path says DoP | todo |
 | W1024 | M2 | Sample-accurate gapless (replace auto-advance in `player/mod.rs`) | Boundary test with generated files, zero-sample gap | todo |
 | W1025 | M2 | Crossfade (off by default, never on albums); ReplayGain off by default, track/album | Settings; album never crossfades | todo |
-| W1026 | M2 | Safe volume: software + hardware, cap, dB OSD | Cap enforced; OSD in dB | todo |
+| W1026 | M2 | Safe volume: software + hardware, cap, dB OSD | Cap enforced; OSD in dB | partial |
 | W1027 | M2 | Whole-album cache + offline albums; transcode only when the device cannot decode | Offline album plays with the server off | todo |
 | W1028 | M2 | Signal-path model and view | Path built from real caps; Info shows it | partial |
 | W1029 | M2 | Quality badges on tiles and lists | FLAC 24/96, DSD64, MP3 320 badges | todo |

@@ -20,6 +20,7 @@ mod outputs;
 mod personal;
 mod queue_edit;
 mod suggest;
+mod vol_cap;
 pub mod signal_path;
 mod podcasts;
 mod radio;

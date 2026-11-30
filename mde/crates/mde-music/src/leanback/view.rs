@@ -415,6 +415,10 @@ impl LeanbackUi {
             }
             let _ = cr.fill();
         });
+        // The maximum volume is remembered across runs (W1026).
+        if let Some(cap) = inner.state.history.get_setting("lb_volume_cap").and_then(|v| super::vol_cap::from_setting(&v)) {
+            inner.core.borrow_mut().set_volume_cap(Some(cap));
+        }
         // Bit-perfect mode is remembered across runs (W1021): switch the EQ to bypass again, remembering it was on.
         if inner.state.history.get_setting("lb_bit_perfect").as_deref() == Some("1") {
             let (bypass, saved) = super::signal_path::enable(inner.state.player.eq_bypass());
@@ -751,6 +755,11 @@ impl Inner {
                     }
                 }
             });
+        } else if c == "cycle-volume-cap" {
+            let next = super::vol_cap::next(self.core.borrow().volume_cap());
+            self.core.borrow_mut().set_volume_cap(next);
+            let _ = self.state.history.set_setting("lb_volume_cap", &super::vol_cap::to_setting(next));
+            self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(super::vol_cap::label(next)), now_ms());
         } else if c == "toggle-bitperfect" {
             let on = !self.bit_perfect.get();
             if on {

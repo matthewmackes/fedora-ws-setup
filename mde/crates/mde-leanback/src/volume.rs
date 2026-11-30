@@ -61,18 +61,31 @@ impl VolumeBackend for Wpctl {
 
 pub struct VolumeController<B: VolumeBackend> {
     backend: B,
+    /// A maximum the user chose, below the normal ceiling (a safe listening limit); `None` = the normal ceiling.
+    cap: Option<f32>,
 }
 
 impl<B: VolumeBackend> VolumeController<B> {
     pub fn new(backend: B) -> Self {
-        Self { backend }
+        Self { backend, cap: None }
+    }
+
+    /// Set (or clear) the user's maximum volume, 0.0-1.0. Stepping up never goes past it; a sink already above it is never
+    /// pulled down by a Vol+ press (it just does not rise), and Vol- still lowers it.
+    pub fn set_cap(&mut self, cap: Option<f32>) {
+        self.cap = cap.map(|c| c.clamp(0.0, MAX_LEVEL));
+    }
+
+    pub fn cap(&self) -> Option<f32> {
+        self.cap
     }
 
     /// Step up or down by `steps` presses of 5 %. Unmutes when raising. Returns the new state for
     /// the OSD.
     pub fn step(&mut self, steps: i32) -> Result<Vol, String> {
         let cur = self.backend.get()?;
-        let ceiling = MAX_LEVEL.max(cur.level).min(HARD_MAX);
+        let base = self.cap.unwrap_or(MAX_LEVEL).min(MAX_LEVEL);
+        let ceiling = base.max(cur.level).min(HARD_MAX);
         let level = (((cur.level / STEP).round() + steps as f32) * STEP).clamp(0.0, ceiling);
         self.backend.set_level(level)?;
         if steps > 0 && cur.muted {
@@ -179,5 +192,25 @@ mod tests {
         assert!(c.toggle_mute().unwrap().muted);
         assert!(!c.toggle_mute().unwrap().muted);
     })();
+    }
+
+    #[test]
+    fn a_user_maximum_stops_stepping_up_never_lowers_a_louder_sink_and_can_be_cleared() {
+        let mut c = VolumeController::new(FakeVolume::new(0.60, false));
+        c.set_cap(Some(0.70));
+        assert_eq!(c.cap(), Some(0.70));
+        assert!((c.step(1).unwrap().level - 0.65).abs() < 1e-4);
+        assert!((c.step(5).unwrap().level - 0.70).abs() < 1e-4, "a long press stops at the maximum");
+        assert!((c.step(1).unwrap().level - 0.70).abs() < 1e-4, "and stays there");
+        assert!(c.step(-1).unwrap().level < 0.70, "Vol- still works");
+        // Already above the maximum (set before it was chosen): Vol+ does not push it higher, and nothing is pulled down.
+        let mut loud = VolumeController::new(FakeVolume::new(0.90, false));
+        loud.set_cap(Some(0.70));
+        assert!((loud.step(1).unwrap().level - 0.90).abs() < 1e-4, "no higher, no lower");
+        // Clearing it restores the normal 100% ceiling; an out-of-range cap is clamped.
+        c.set_cap(None);
+        assert!((c.step(20).unwrap().level - MAX_LEVEL).abs() < 1e-4);
+        c.set_cap(Some(3.0));
+        assert_eq!(c.cap(), Some(MAX_LEVEL));
     }
 }

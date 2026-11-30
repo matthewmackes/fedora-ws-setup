@@ -95,6 +95,15 @@ impl Core {
         }
     }
 
+    /// The user's maximum volume (W1026), 0.0-1.0, or `None` for the normal ceiling.
+    pub fn set_volume_cap(&mut self, cap: Option<f32>) {
+        self.vol.set_cap(cap);
+    }
+
+    pub fn volume_cap(&self) -> Option<f32> {
+        self.vol.cap()
+    }
+
     pub fn set_suggestions(&mut self, f: impl Fn(&str) -> Vec<String> + 'static) {
         self.suggest = Some(Rc::new(f));
     }
@@ -227,7 +236,15 @@ impl Core {
 
     fn volume(&mut self, f: impl FnOnce(&mut VolumeController<Dyn>) -> Result<Vol, String>, now_ms: u64) {
         match f(&mut self.vol) {
-            Ok(v) => self.osd.show(OsdModel::Volume { level: v.level, muted: v.muted }, now_ms),
+            Ok(v) => match self.vol.cap().filter(|c| v.level >= c - 1e-3 && !v.muted) {
+                // At (or already above) the user's own maximum: say so with the real level (one OSD at a time).
+                Some(c) => {
+                    let (lvl, cap) = ((v.level * 100.0).round() as i32, (c * 100.0).round() as i32);
+                    let text = if lvl > cap { format!("Volume {lvl}% \u{b7} above your maximum ({cap}%)") } else { format!("Volume {lvl}% \u{b7} at your maximum") };
+                    self.osd.show(OsdModel::Toast(text), now_ms)
+                }
+                None => self.osd.show(OsdModel::Volume { level: v.level, muted: v.muted }, now_ms),
+            },
             Err(_) => self.osd.show(OsdModel::Toast("Volume is not available".into()), now_ms),
         }
     }
@@ -405,5 +422,28 @@ mod tests {
         c.key(Action::VolumeUp, 100);
         assert!(matches!(c.osd(100), Some(OsdModel::Toast(_))));
     })();
+    }
+
+    #[test]
+    fn the_volume_maximum_stops_the_keys_says_so_and_never_pulls_a_louder_sink_down() {
+        let mut c = Core::new(0, 5, Box::new(FakeVolume::new(0.60, false)));
+        c.set_volume_cap(Some(0.70));
+        let mut t = 1_000u64;
+        for _ in 0..4 {
+            press(&mut c, "VolumeUp", &mut t);
+        }
+        let osd = c.osd(t).cloned();
+        assert_eq!(osd, Some(OsdModel::Toast("Volume 70% \u{b7} at your maximum".into())), "{osd:?}");
+        // A sink that is already louder than the maximum: Vol+ leaves it alone and the notice tells the truth.
+        let mut loud = Core::new(0, 5, Box::new(FakeVolume::new(0.90, false)));
+        loud.set_volume_cap(Some(0.70));
+        let mut t2 = 1_000u64;
+        press(&mut loud, "VolumeUp", &mut t2);
+        assert_eq!(loud.osd(t2).cloned(), Some(OsdModel::Toast("Volume 90% \u{b7} above your maximum (70%)".into())));
+        // With no maximum the normal volume bar is shown.
+        let mut free = Core::new(0, 5, Box::new(FakeVolume::new(0.50, false)));
+        let mut t3 = 1_000u64;
+        press(&mut free, "VolumeUp", &mut t3);
+        assert!(matches!(free.osd(t3), Some(OsdModel::Volume { .. })));
     }
 }
