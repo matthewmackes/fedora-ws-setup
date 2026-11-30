@@ -19,6 +19,9 @@ pub struct CameraConfig {
     /// Whether the news chyron shows (on by default).
     #[serde(default)]
     pub chyron_off: bool,
+    /// Whether the quiet alert chime is off (on by default).
+    #[serde(default)]
+    pub chime_off: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -97,7 +100,7 @@ mod tests {
         (|| {
         let dir = tempfile::tempdir().unwrap();
         let p = dir.path().join("sub").join("cameras.json");
-        let c = CameraConfig { ny511_key: Some(" abc123 ".into()), broadcastify_user: Some("me".into()), broadcastify_password: Some("pw".into()), home: Some(HomePlace { label: "Home".into(), lat: 43.0, lon: -78.75 }), zoom: Some(25.0), chyron_off: false };
+        let c = CameraConfig { ny511_key: Some(" abc123 ".into()), broadcastify_user: Some("me".into()), broadcastify_password: Some("pw".into()), home: Some(HomePlace { label: "Home".into(), lat: 43.0, lon: -78.75 }), zoom: Some(25.0), chyron_off: false, chime_off: false };
         c.save(&p).unwrap();
         assert_eq!(CameraConfig::load(&p), c);
         assert_eq!(c.key_511(), Some("abc123"), "whitespace trimmed");

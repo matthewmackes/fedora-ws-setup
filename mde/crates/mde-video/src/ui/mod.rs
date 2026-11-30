@@ -703,6 +703,7 @@ pub fn demo_wnynow() -> glib::ExitCode {
                 temp_trend: None,
             }),
             conditions: Some(fixture.conditions.clone()),
+            series: Default::default(),
         });
         canvas.set_wind(nv::cameras::flow::samples_from(&fixture.conditions, &fixture.metars));
         canvas.set_plane_clock(fixture.now_unix as f64);

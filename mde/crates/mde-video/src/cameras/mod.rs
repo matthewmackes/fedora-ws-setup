@@ -22,6 +22,7 @@ pub mod flow;
 pub mod geo;
 pub mod hazard_colours;
 pub mod highways;
+pub mod history;
 pub mod hud;
 pub mod infoband;
 pub mod layers;

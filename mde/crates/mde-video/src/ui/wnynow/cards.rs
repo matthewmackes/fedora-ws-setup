@@ -12,6 +12,9 @@ use nv::cameras::motion::{ease_out_cubic, type_on};
 use nv::cameras::text;
 use nv::cameras::theme::{self, c, Tint, Type, DUR_WIPE, TYPE_ON_MS_PER_CHAR};
 
+/// Height of a sparkline at 1080p.
+const SPARK_H: f64 = 44.0;
+
 /// Width of the label column in a card line, at 1080p.
 const LABEL_COL: f64 = 190.0;
 
@@ -49,7 +52,8 @@ pub fn size(ctx: &pango::Context, card: &Card, ty: Type) -> (f64, f64) {
         l.set_wrap(pango::WrapMode::WordChar);
         text::size_px(&l).1 + ty.space(1.0)
     });
-    (w, pad * 2.0 + ty.px(48.0) + line_h * card.lines.len() as f64 + body_h.unwrap_or(0.0))
+    let spark_h = if card.spark.is_empty() { 0.0 } else { ty.px(SPARK_H + 22.0) };
+    (w, pad * 2.0 + ty.px(48.0) + line_h * card.lines.len() as f64 + body_h.unwrap_or(0.0) + spark_h)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -128,6 +132,28 @@ pub fn draw(snap: &gtk::Snapshot, ctx: &pango::Context, view: &CardView, w: f64,
             snap.restore();
         }
         ly += line_h;
+    }
+    if !view.card.spark.is_empty() {
+        let appear = ((age as f64 - 300.0 - view.card.lines.len() as f64 * 90.0) / 300.0).clamp(0.0, 1.0);
+        let (sw, sh) = (cw - pad * 2.0, ty.px(SPARK_H));
+        let top = ly + ty.px(18.0);
+        let ll = text::layout(ctx, &view.card.spark_label, &text::LABEL, ty.px(theme::SZ_LABEL - 7.0));
+        snap.save();
+        snap.translate(&graphene::Point::new((x + pad) as f32, ly as f32));
+        snap.append_layout(&ll, &rgba(ink(theme::TEXT_SECONDARY), appear));
+        snap.restore();
+        let b = gsk::PathBuilder::new();
+        for (i, (px, py)) in view.card.spark.iter().enumerate() {
+            let (X, Y) = ((x + pad + px * sw) as f32, (top + (1.0 - py) * sh) as f32);
+            if i == 0 { b.move_to(X, Y) } else { b.line_to(X, Y) }
+        }
+        snap.append_stroke(&b.to_path(), &gsk::Stroke::new((ty.hairline() * 2.0) as f32), &rgba(edge, appear));
+        if let Some((px, py)) = view.card.spark.last() {
+            let d = ty.px(3.0);
+            let (cx, cy) = (x + pad + px * sw, top + (1.0 - py) * sh);
+            snap.append_color(&rgba(edge, appear), &graphene::Rect::new((cx - d) as f32, (cy - d) as f32, (d * 2.0) as f32, (d * 2.0) as f32));
+        }
+        ly += ty.px(SPARK_H + 22.0);
     }
     if let Some(body) = &view.card.body {
         let appear = ((age as f64 - 300.0 - view.card.lines.len() as f64 * 90.0) / 300.0).clamp(0.0, 1.0);

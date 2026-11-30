@@ -347,6 +347,11 @@ pub fn fetch_readings() -> Readings {
     Readings { lake, metars, gauges, quakes }
 }
 
+/// The last 24 hours of Lake Erie's water level at Buffalo, (unix time, feet), for the history store's backfill.
+pub fn fetch_lake_history() -> Vec<(i64, f64)> {
+    get(&format!("https://api.tidesandcurrents.noaa.gov/api/prod/datagetter?station={BUFFALO_STATION}&product=water_level&datum=IGLD&units=english&time_zone=gmt&format=json&range=24")).map(|j| super::history::parse_coops_series(&j)).unwrap_or_default()
+}
+
 pub fn fetch_all(now_unix: i64) -> Panel {
     let co = |product: &str| get(&format!("https://api.tidesandcurrents.noaa.gov/api/prod/datagetter?station={BUFFALO_STATION}&product={product}&datum=IGLD&units=english&time_zone=lst_ldt&format=json&date=latest"));
     let mut lines = Vec::new();

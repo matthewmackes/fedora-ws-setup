@@ -37,6 +37,14 @@ pub fn conditions(station: &str) -> Option<Conditions> {
     get(&format!("https://api.weather.gov/stations/{station}/observations/latest"), weather::USER_AGENT).and_then(|b| weather::parse_conditions(&b, station))
 }
 
+/// A station's recent temperatures (about the last day), (unix time, °F) oldest first, for the history store's backfill.
+pub fn temperature_history(station: &str) -> Vec<(i64, f64)> {
+    if station.is_empty() || !station.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return vec![];
+    }
+    get(&format!("https://api.weather.gov/stations/{station}/observations?limit=30"), weather::USER_AGENT).map(|b| super::history::parse_nws_temperatures(&b)).unwrap_or_default()
+}
+
 /// Active alerts for New York, filtered to the Western New York counties.
 pub fn alerts() -> Vec<Alert> {
     get("https://api.weather.gov/alerts/active?area=NY", weather::USER_AGENT).map(|b| weather::parse_alerts(&b, &weather::WNY_COUNTIES)).unwrap_or_default()

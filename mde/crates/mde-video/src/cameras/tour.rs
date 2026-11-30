@@ -42,6 +42,8 @@ pub enum Stop {
     Headline(usize),
     /// A live camera, by id.
     Camera(String),
+    /// One border crossing, by name (a click or OK on its pin): every lane type, hours, and the last hours of waits.
+    Bridge(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

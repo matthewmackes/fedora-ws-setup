@@ -265,6 +265,24 @@ mod imp {
                 glib::Propagation::Stop
             });
             obj.add_controller(wheel);
+            // The pointer: hover moves the focus to the pin under it; a click activates it (a cluster steps in).
+            let motion = gtk::EventControllerMotion::new();
+            let weak = obj.downgrade();
+            motion.connect_motion(move |_, x, y| {
+                if let Some(canvas) = weak.upgrade() {
+                    canvas.pointer_hover(x, y);
+                }
+            });
+            obj.add_controller(motion);
+            let click = gtk::GestureClick::new();
+            click.set_button(gdk::BUTTON_PRIMARY);
+            let weak = obj.downgrade();
+            click.connect_pressed(move |_, _, x, y| {
+                if let Some(canvas) = weak.upgrade() {
+                    canvas.pointer_click(x, y);
+                }
+            });
+            obj.add_controller(click);
         }
     }
 
@@ -1172,6 +1190,59 @@ impl Canvas {
         self.queue_draw();
     }
 
+    /// The cluster under a point, within a tile's reach.
+    fn cluster_at(&self, x: f64, y: f64) -> Option<usize> {
+        let st = self.imp().state.borrow();
+        let reach = Type::for_output(self.height()).px(30.0);
+        st.clusters_snapshot()
+            .iter()
+            .enumerate()
+            .map(|(i, c)| (i, (c.x - x).hypot(c.y - y)))
+            .filter(|(_, d)| *d <= reach)
+            .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
+            .map(|(i, _)| i)
+    }
+
+    /// Mouse over a pin: it takes the focus (nothing opens). Off the sheet only; the sheet owns the lower part.
+    pub fn pointer_hover(&self, x: f64, y: f64) {
+        if self.sheet_open() || self.is_console() {
+            return;
+        }
+        let Some(ci) = self.cluster_at(x, y) else { return };
+        {
+            let mut st = self.imp().state.borrow_mut();
+            let clusters = st.clusters_snapshot();
+            let id = st.pins[clusters[ci].members[0]].id.clone();
+            if st.focus.as_deref() == Some(id.as_str()) {
+                return;
+            }
+            st.focus = Some(id);
+            st.member = None;
+        }
+        self.queue_draw();
+    }
+
+    /// A click: on a pin, the same as OK on it; elsewhere, drop the cursor. In the fullscreen console any click leaves it.
+    pub fn pointer_click(&self, x: f64, y: f64) {
+        self.grab_focus();
+        if self.is_console() {
+            self.console_toggle();
+            return;
+        }
+        if self.sheet_open() {
+            return;
+        }
+        match self.cluster_at(x, y) {
+            Some(_) => {
+                self.pointer_hover(x, y);
+                self.pin_activate();
+            }
+            None => {
+                self.pin_back();
+            }
+        }
+    }
+
     /// OK: on a single pin, activate it; on a cluster, step into it; on a fanned-out member, activate it.
     pub fn pin_activate(&self) {
         let (pin, cb) = {
@@ -2034,6 +2105,8 @@ pub struct TourData {
     pub headlines: Vec<NewsItem>,
     pub summary: String,
     pub conditions: Option<Conditions>,
+    /// Stored series by name (`cameras::history`), for the sparklines on cards.
+    pub series: std::collections::HashMap<String, Vec<(i64, f64)>>,
 }
 
 impl State {
@@ -2075,6 +2148,7 @@ impl State {
         let rings = |id: &str| shades.iter().find(|s| s.alert_id == id).map(|s| s.rings.clone()).unwrap_or_default();
         let infer = |_: &Aircraft| None;
         let d = &self.tour_data;
+        let series = |name: &str| d.series.get(name).cloned().unwrap_or_default();
         let card = cards::card_for(
             stop,
             &cards::Data {
@@ -2086,8 +2160,9 @@ impl State {
                 cameras: &d.cameras,
                 headlines: &d.headlines,
                 inferred: &infer,
-                now_unix: 0,
+                now_unix: chrono::Utc::now().timestamp(),
                 alert_rings: &rings,
+                series: &series,
             },
         );
         // The overview is the whole scope; a stop with no card yet (a plane that left) just overviews too.

@@ -22,7 +22,7 @@ use nv::cameras::{
     chyron,
     chyron_feed,
     config::{default_path, CameraConfig},
-    feeds, flow,
+    feeds, flow, history::{self, History},
     geo::{self, LatLon},
     hud as hudm, layers, live, pins,
     radar,
@@ -55,6 +55,9 @@ struct World {
     aircraft: Vec<Aircraft>,
     home: Option<(String, LatLon)>,
     seen: Seen,
+    history: Option<Rc<History>>,
+    /// The stored series the cards draw (rebuilt from the history whenever a reading is recorded).
+    series: HashMap<String, Vec<(i64, f64)>>,
 }
 
 /// The tab: the canvas, and what drives it.
@@ -139,7 +142,18 @@ impl WnyTab {
             }
         });
         canvas.set_ticker_visible(!cfg.chyron_off);
+        canvas.set_chime_enabled(!cfg.chime_off);
         canvas.set_tint(self.tint());
+        self.world.borrow_mut().history = history::default_path().and_then(|p| History::open(&p)).map(Rc::new);
+        self.start_backfill();
+        canvas.connect_pin_activated({
+            let weak = Rc::downgrade(self);
+            move |pin| {
+                if let Some(t) = weak.upgrade() {
+                    t.pin_opened(pin);
+                }
+            }
+        });
         self.wire_rows();
         self.start_workers();
         self.start_clock();
@@ -226,10 +240,19 @@ impl WnyTab {
                     w.seen.at.insert("aircraft", mono());
                     w.aircraft = list.clone();
                 }
+                t.record("aircraft", list.len() as f64);
                 t.canvas.set_aircraft(list, false);
                 changed = true;
             }
             while let Ok((wx, crossings)) = wrx.try_recv() {
+                if let Some(f) = wx.as_ref().and_then(|c| c.temp_f) {
+                    t.record("temp", f);
+                }
+                for c in &crossings {
+                    if let nv::cameras::border::Wait::Delay { minutes, .. } = c.passenger {
+                        t.record(&history::bridge_series(&c.name), minutes as f64);
+                    }
+                }
                 let mut w = t.world.borrow_mut();
                 if wx.is_some() {
                     w.conditions = wx;
@@ -242,6 +265,9 @@ impl WnyTab {
                 changed = true;
             }
             while let Ok(r) = yrx.try_recv() {
+                if let Some(ft) = r.lake.as_ref().and_then(|l| l.level_ft) {
+                    t.record("lake", ft);
+                }
                 let mut w = t.world.borrow_mut();
                 if r.lake.is_some() {
                     w.readings.lake = r.lake;
@@ -290,10 +316,48 @@ impl WnyTab {
                 t.canvas.set_ticker_logo(&source, w, h, rgba);
             }
             if changed {
+                t.reload_series();
                 t.refresh_all();
             }
             glib::ControlFlow::Continue
         });
+    }
+
+    /// Last day's temperature and lake level, once, so the sparklines have a line from the first minute.
+    fn start_backfill(self: &Rc<Self>) {
+        if self.world.borrow().history.is_none() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel::<(Vec<(i64, f64)>, Vec<(i64, f64)>)>();
+        std::thread::spawn(move || {
+            let stations = live::stations_near(42.8864, -78.8784);
+            let temps = weather::nearest_station(&stations, geo::BUFFALO).map(|(st, _)| live::temperature_history(&st.id)).unwrap_or_default();
+            let _ = tx.send((temps, layers::fetch_lake_history()));
+        });
+        let this = Rc::downgrade(self);
+        glib::timeout_add_local(Duration::from_millis(500), move || {
+            let Some(t) = this.upgrade() else { return glib::ControlFlow::Break };
+            match rx.try_recv() {
+                Ok((temps, lake)) => {
+                    if let Some(h) = t.world.borrow().history.clone() {
+                        h.backfill("temp", &temps);
+                        h.backfill("lake", &lake);
+                    }
+                    t.reload_series();
+                    t.refresh_tour();
+                    glib::ControlFlow::Break
+                }
+                Err(mpsc::TryRecvError::Empty) => glib::ControlFlow::Continue,
+                Err(_) => glib::ControlFlow::Break,
+            }
+        });
+    }
+
+    /// OK or a click on a pin: a border crossing opens its card; the rest have nothing to open yet.
+    fn pin_opened(&self, pin: &pins::Pin) {
+        if matches!(pin.kind, pins::Kind::Border) {
+            self.canvas.show_stop(&nv::cameras::tour::Stop::Bridge(pin.name.clone()), false);
+        }
     }
 
     /// The HUD clock, health icons and day/night tint: once a second.
@@ -310,6 +374,24 @@ impl WnyTab {
             t.canvas.set_tint(t.tint());
             glib::ControlFlow::Continue
         });
+    }
+
+    // ---- history ------------------------------------------------------------------------------
+
+    fn record(&self, series: &str, value: f64) {
+        if let Some(h) = &self.world.borrow().history {
+            h.record(series, chrono::Utc::now().timestamp(), value);
+        }
+    }
+
+    /// Re-read the series the cards draw.
+    fn reload_series(&self) {
+        let mut w = self.world.borrow_mut();
+        let Some(h) = w.history.clone() else { return };
+        let since = chrono::Utc::now().timestamp() - history::KEEP_SECS;
+        let mut names: Vec<String> = vec!["temp".into(), "lake".into(), "aircraft".into()];
+        names.extend(nv::cameras::border::CROSSINGS.iter().map(|c| history::bridge_series(c.1)));
+        w.series = names.into_iter().map(|n| (n.clone(), h.series(&n, since))).filter(|(_, v)| !v.is_empty()).collect();
     }
 
     // ---- pushing the world into the canvas ----------------------------------------------------
@@ -358,6 +440,7 @@ impl WnyTab {
             headlines: w.news.clone(),
             summary: self.summary(&w),
             conditions: w.conditions.clone(),
+            series: w.series.clone(),
         });
     }
 
@@ -399,7 +482,7 @@ impl WnyTab {
             feeds: &feed_list,
             config: &cfg,
             tour_on: self.canvas.tour_on(),
-            chime_on: true,
+            chime_on: !cfg.chime_off,
             ticker_on: !cfg.chyron_off,
             around: self.canvas.focused_pin().map(|p| p.pos).unwrap_or(geo::BUFFALO),
         };
@@ -439,7 +522,15 @@ impl WnyTab {
         match row {
             0 => self.key_dialog(),
             3 => self.canvas.tour_toggle(),
-            4 => {} // the chime stays on: it is quiet and only for Severe and above
+            4 => {
+                if let Some(path) = default_path() {
+                    let mut c = CameraConfig::load(&path);
+                    c.chime_off = !c.chime_off;
+                    self.canvas.set_chime_enabled(!c.chime_off);
+                    let _ = c.save(&path);
+                }
+                self.refresh_sheet();
+            }
             5 => {
                 let on = !self.canvas.ticker_visible();
                 self.canvas.set_ticker_visible(on);

@@ -34,6 +34,9 @@ pub struct Card {
     /// A sentence or two of prose (a headline, an alert's headline, the situation summary).
     pub body: Option<String>,
     pub focus: Focus,
+    /// A sparkline under the lines (x and y 0.0-1.0, y up) with what it shows; empty draws nothing.
+    pub spark: Vec<(f64, f64)>,
+    pub spark_label: String,
 }
 
 /// What the cards draw on.
@@ -50,6 +53,8 @@ pub struct Data<'a> {
     pub now_unix: i64,
     /// Shaded alert footprints by alert id: rings of `[lon, lat]`, to frame the area.
     pub alert_rings: &'a dyn Fn(&str) -> Vec<Vec<[f64; 2]>>,
+    /// A stored series (see `history`), as (unix time, value) pairs oldest first; empty when there is none.
+    pub series: &'a dyn Fn(&str) -> Vec<(i64, f64)>,
 }
 
 /// The smallest zoom step whose view holds a thing `half_extent_miles` out from the centre, with a margin.
@@ -91,7 +96,7 @@ fn centred(miles: f64) -> Focus {
 pub fn card_for(stop: &Stop, d: &Data) -> Option<Card> {
     match stop {
         Stop::Overview => None,
-        Stop::Intro => Some(Card { icon: "radar", title: "WNY NOW".into(), tint: None, lines: vec![], body: Some(d.summary.to_string()), focus: centred(25.0) }),
+        Stop::Intro => Some(Card { spark: vec![], spark_label: String::new(), icon: "radar", title: "WNY NOW".into(), tint: None, lines: vec![], body: Some(d.summary.to_string()), focus: centred(25.0) }),
         Stop::Weather => {
             let c = d.conditions?;
             let mut lines = vec![];
@@ -105,7 +110,10 @@ pub fn card_for(stop: &Stop, d: &Data) -> Option<Card> {
                 lines.push(("Visibility".to_string(), format!("{vis:.1} mi")));
             }
             lines.push(("Station".to_string(), c.station.clone()));
-            Some(Card { icon: super::hud::weather_icon(&c.summary, false), title: c.summary.to_uppercase(), tint: None, lines, body: None, focus: centred(25.0) })
+            let temps = (d.series)("temp");
+            let spark = super::history::sparkline(&temps, d.now_unix - super::history::KEEP_SECS, d.now_unix.max(temps.last().map(|p| p.0).unwrap_or(0)));
+            let spark_label = if spark.is_empty() { String::new() } else { "TEMPERATURE, LAST 24 H".to_string() };
+            Some(Card { spark, spark_label, icon: super::hud::weather_icon(&c.summary, false), title: c.summary.to_uppercase(), tint: None, lines, body: None, focus: centred(25.0) })
         }
         Stop::Aircraft(hex) => {
             let a = d.aircraft.iter().find(|a| &a.hex == hex)?;
@@ -131,7 +139,7 @@ pub fn card_for(stop: &Stop, d: &Data) -> Option<Card> {
             // What it is doing near the airports is inferred, never reported: the card says so.
             let body = (d.inferred)(a).map(|s| format!("{s} (inferred)"));
             let tint = a.emergency.then(|| theme::c(theme::EMERGENCY));
-            Some(Card { icon: "plane", title: a.callsign.clone(), tint, lines, body, focus: Focus { at: Some(a.pos), miles: 10.0 } })
+            Some(Card { spark: vec![], spark_label: String::new(), icon: "plane", title: a.callsign.clone(), tint, lines, body, focus: Focus { at: Some(a.pos), miles: 10.0 } })
         }
         Stop::Bridges => {
             let mut lines = vec![];
@@ -146,7 +154,30 @@ pub fn card_for(stop: &Stop, d: &Data) -> Option<Card> {
             }
             let centre = super::border::CROSSINGS.iter().filter_map(|c| LatLon::new(c.2, c.3)).fold((0.0, 0.0, 0), |a, p| (a.0 + p.lat, a.1 + p.lon, a.2 + 1));
             let at = (centre.2 > 0).then(|| LatLon { lat: centre.0 / centre.2 as f64, lon: centre.1 / centre.2 as f64 });
-            Some(Card { icon: "landmark", title: "BORDER WAITS".into(), tint: None, lines, body: None, focus: Focus { at, miles: 10.0 } })
+            Some(Card { spark: vec![], spark_label: String::new(), icon: "landmark", title: "BORDER WAITS".into(), tint: None, lines, body: None, focus: Focus { at, miles: 10.0 } })
+        }
+        Stop::Bridge(name) => {
+            let c = d.crossings.iter().find(|c| &c.name == name)?;
+            let wait = |w: &Wait| match w {
+                Wait::Delay { minutes: 0, lanes_open } => format!("no wait · {lanes_open} lanes open"),
+                Wait::Delay { minutes, lanes_open: 0 } => format!("{minutes} min"),
+                Wait::Delay { minutes, lanes_open } => format!("{minutes} min · {lanes_open} lane{} open", if *lanes_open == 1 { "" } else { "s" }),
+                Wait::Closed => "closed".to_string(),
+                Wait::Unknown => "not reported".to_string(),
+            };
+            let mut lines = vec![("Cars".to_string(), wait(&c.passenger)), ("NEXUS".to_string(), wait(&c.nexus)), ("Trucks".to_string(), wait(&c.commercial))];
+            if !c.hours.is_empty() {
+                lines.push(("Hours".to_string(), c.hours.clone()));
+            }
+            if let Some(u) = &c.updated {
+                lines.push(("Updated".to_string(), u.clone()));
+            }
+            let at = super::border::CROSSINGS.iter().find(|x| x.1 == name).and_then(|x| LatLon::new(x.2, x.3));
+            let from = d.now_unix - 6 * 3600;
+            let recent: Vec<(i64, f64)> = (d.series)(&super::history::bridge_series(name)).into_iter().filter(|p| p.0 >= from).collect();
+            let spark = super::history::sparkline(&recent, from, d.now_unix.max(recent.last().map(|p| p.0).unwrap_or(0)));
+            let spark_label = if spark.is_empty() { String::new() } else { "CAR WAIT, LAST 6 H".to_string() };
+            Some(Card { spark, spark_label, icon: "landmark", title: name.to_uppercase(), tint: None, lines, body: None, focus: Focus { at, miles: 5.0 } })
         }
         Stop::Alert(id) => alert_card(d.alerts.iter().find(|a| &a.id == id)?, d, false),
         Stop::LakeEffect => alert_card(d.alerts.iter().find(|a| super::weather::is_lake_effect(a))?, d, true),
@@ -156,13 +187,13 @@ pub fn card_for(stop: &Stop, d: &Data) -> Option<Card> {
             if let Some(n) = &h.note {
                 lines.push(("Age".to_string(), n.clone()));
             }
-            Some(Card { icon: "newspaper", title: h.source.to_uppercase(), tint: None, lines, body: Some(h.text.clone()), focus: centred(25.0) })
+            Some(Card { spark: vec![], spark_label: String::new(), icon: "newspaper", title: h.source.to_uppercase(), tint: None, lines, body: Some(h.text.clone()), focus: centred(25.0) })
         }
         Stop::Camera(id) => {
             let cam = d.cameras.iter().find(|c| format!("cam:{}", c.id) == *id || &c.id == id)?;
             let pos = cam.pos()?;
             let lines = vec![("Kind".to_string(), cam.kind.label().to_string()), ("Source".to_string(), cam.source.clone()), ("Distance".to_string(), format!("{:.1} mi", miles_from_buffalo(pos)))];
-            Some(Card { icon: "cctv", title: cam.name.clone(), tint: None, lines, body: None, focus: Focus { at: Some(pos), miles: 5.0 } })
+            Some(Card { spark: vec![], spark_label: String::new(), icon: "cctv", title: cam.name.clone(), tint: None, lines, body: None, focus: Focus { at: Some(pos), miles: 5.0 } })
         }
     }
 }
@@ -189,7 +220,7 @@ fn alert_card(a: &Alert, d: &Data, lake_effect: bool) -> Option<Card> {
         Some((at, half)) => Focus { at: Some(at), miles: zoom_to_fit(half) },
         None => centred(25.0),
     };
-    Some(Card { icon: super::hud::hazard_icon(&a.event), title: a.event.to_uppercase(), tint: Some(colour), lines, body: Some(a.headline.clone()).filter(|s| !s.is_empty()), focus })
+    Some(Card { spark: vec![], spark_label: String::new(), icon: super::hud::hazard_icon(&a.event), title: a.event.to_uppercase(), tint: Some(colour), lines, body: Some(a.headline.clone()).filter(|s| !s.is_empty()), focus })
 }
 
 #[cfg(test)]
@@ -202,7 +233,7 @@ mod tests {
         let shades = alert_areas::shades(&f.alerts, terrain::get());
         let rings = move |id: &str| shades.iter().find(|s| s.alert_id == id).map(|s| s.rings.clone()).unwrap_or_default();
         let infer = |_: &Aircraft| None;
-        let d = Data { summary: "Calm: 41°F · 6 aircraft", conditions: Some(&f.conditions), alerts: &f.alerts, aircraft: &f.aircraft, crossings: &f.crossings, cameras: &f.cameras, headlines: &f.news, inferred: &infer, now_unix: f.now_unix, alert_rings: &rings };
+        let d = Data { summary: "Calm: 41°F · 6 aircraft", conditions: Some(&f.conditions), alerts: &f.alerts, aircraft: &f.aircraft, crossings: &f.crossings, cameras: &f.cameras, headlines: &f.news, inferred: &infer, now_unix: f.now_unix, alert_rings: &rings, series: &|_| vec![] };
         card_for(&stop, &d)
     }
 
@@ -251,7 +282,7 @@ mod tests {
         assert!(card(&f, Stop::Aircraft("gone".into())).is_none());
         // The inferred line is labelled as inferred (rule R-W1).
         let infer = |_: &Aircraft| Some("Arriving BUF".to_string());
-        let d = Data { summary: "", conditions: None, alerts: &[], aircraft: &f.aircraft, crossings: &[], cameras: &[], headlines: &[], inferred: &infer, now_unix: 0, alert_rings: &|_| vec![] };
+        let d = Data { summary: "", conditions: None, alerts: &[], aircraft: &f.aircraft, crossings: &[], cameras: &[], headlines: &[], inferred: &infer, now_unix: 0, alert_rings: &|_| vec![], series: &|_| vec![] };
         let c2 = card_for(&Stop::Aircraft("c0ffee".into()), &d).unwrap();
         assert_eq!(c2.body.as_deref(), Some("Arriving BUF (inferred)"));
     }
@@ -311,5 +342,27 @@ mod tests {
         assert!((half - 0.1 * 69.0).abs() < 1.0, "{half}");
         assert!(frame_of(&[]).is_none());
         assert!(distance_text(LatLon { lat: 43.0962, lon: -79.0377 }).contains("NNW") || distance_text(LatLon { lat: 43.0962, lon: -79.0377 }).contains("NW"));
+    }
+
+    #[test]
+    fn a_bridge_card_lists_every_lane_type_and_draws_a_sparkline_only_when_there_is_history() {
+        let f = build(Scenario::Storm);
+        let infer = |_: &Aircraft| None;
+        let name = f.crossings.first().unwrap().name.clone();
+        let now = f.now_unix;
+        let none = Data { summary: "", conditions: None, alerts: &[], aircraft: &[], crossings: &f.crossings, cameras: &[], headlines: &[], inferred: &infer, now_unix: now, alert_rings: &|_| vec![], series: &|_| vec![] };
+        let c = card_for(&Stop::Bridge(name.clone()), &none).unwrap();
+        assert_eq!(c.title, name.to_uppercase());
+        let labels: Vec<&str> = c.lines.iter().map(|l| l.0.as_str()).collect();
+        assert!(labels.starts_with(&["Cars", "NEXUS", "Trucks"]), "{labels:?}");
+        assert!(c.spark.is_empty() && c.spark_label.is_empty(), "no history, no sparkline");
+        assert!(c.focus.at.is_some() && c.focus.miles == 5.0);
+        let hist = |s: &str| if s == super::super::history::bridge_series(&name) { vec![(now - 3600 * 5, 5.0), (now - 3600 * 3, 20.0), (now - 60, 12.0)] } else { vec![] };
+        let some = Data { series: &hist, ..none };
+        let c = card_for(&Stop::Bridge(name.clone()), &some).unwrap();
+        assert_eq!(c.spark.len(), 3);
+        assert!(c.spark.iter().all(|p| (0.0..=1.0).contains(&p.0) && (0.0..=1.0).contains(&p.1)));
+        assert!(c.spark_label.contains("6 H"));
+        assert!(card_for(&Stop::Bridge("Nowhere Bridge".into()), &some).is_none());
     }
 }
