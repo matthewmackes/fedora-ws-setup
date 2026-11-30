@@ -132,7 +132,16 @@ fn scanner(d: &Data) -> Vec<Row> {
 fn aircraft_rows(d: &Data) -> Vec<Row> {
     let mut planes: Vec<&Aircraft> = d.aircraft.iter().filter(|a| !a.on_ground).collect();
     planes.sort_by(|a, b| miles_from_buffalo(a.pos).partial_cmp(&miles_from_buffalo(b.pos)).unwrap_or(std::cmp::Ordering::Equal));
-    let mut v = vec![Row::heading("NEAREST FIRST")];
+    let mut v = Vec::new();
+    // Buffalo and Niagara Falls traffic, as far as it can be told from the tracks: labelled inferred, never reported.
+    let board = super::infer::board(d.aircraft);
+    if !board.is_empty() {
+        v.push(Row::heading("ARRIVALS AND DEPARTURES (inferred from tracks)"));
+        for (callsign, i) in board {
+            v.push(Row::new("plane", callsign, i.text(), "inferred"));
+        }
+    }
+    v.push(Row::heading("NEAREST FIRST"));
     for a in planes {
         let who = [a.kind.as_deref(), a.operator.as_deref().filter(|o| !o.is_empty())].iter().flatten().copied().collect::<Vec<_>>().join(" · ");
         let speed = a.ground_speed_kt.map(|s| format!(" · {} kt", s.round() as i64)).unwrap_or_default();
@@ -142,7 +151,7 @@ fn aircraft_rows(d: &Data) -> Vec<Row> {
         }
         v.push(r);
     }
-    if v.len() == 1 {
+    if v.last().is_some_and(|r| r.heading) {
         v.push(Row::new("plane", "No aircraft in the area", "", ""));
     }
     v
@@ -286,7 +295,7 @@ mod tests {
     #[test]
     fn aircraft_are_listed_nearest_first_and_an_emergency_is_tinted() {
         let r = rows(Scenario::Emergency, Tab::Aircraft);
-        let planes: Vec<&Row> = r.iter().filter(|x| !x.heading).collect();
+        let planes: Vec<&Row> = r.iter().filter(|x| !x.heading && x.value != "inferred").collect();
         assert_eq!(planes.len(), 7);
         let em = planes.iter().find(|x| x.title == "N421MD").unwrap();
         assert_eq!(em.tint, Some(theme::c(theme::EMERGENCY)));

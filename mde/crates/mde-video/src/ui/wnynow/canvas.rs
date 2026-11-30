@@ -2146,7 +2146,7 @@ impl State {
     fn show_stop(&mut self, stop: &Stop, now: u64, dur_ms: u32) {
         let shades = &self.shades;
         let rings = |id: &str| shades.iter().find(|s| s.alert_id == id).map(|s| s.rings.clone()).unwrap_or_default();
-        let infer = |_: &Aircraft| None;
+        let infer = |a: &Aircraft| nv::cameras::infer::infer(a).map(|i| i.text());
         let d = &self.tour_data;
         let series = |name: &str| d.series.get(name).cloned().unwrap_or_default();
         let card = cards::card_for(
