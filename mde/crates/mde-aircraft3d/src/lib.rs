@@ -5,6 +5,7 @@ pub mod cache;
 pub mod catalog;
 pub mod edges;
 pub mod gltf1;
+pub mod guard;
 pub mod pose;
 pub mod specs;
 pub mod tint;

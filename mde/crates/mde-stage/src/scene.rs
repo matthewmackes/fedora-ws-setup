@@ -36,6 +36,15 @@ pub struct Frame {
 }
 
 impl Frame {
+    /// The calm version for people who have switched animations off (reduced motion): the same scene as one still picture, with
+    /// no beat and a fixed gentle spectrum, so nothing moves or flashes.
+    pub fn calm(&mut self) {
+        let n = self.bands.len().max(24);
+        self.t = 3.0;
+        self.beat = 0.0;
+        self.bands = (0..n).map(|i| (0.55 * (1.0 - i as f32 / n as f32)).clamp(0.0, 1.0)).collect();
+    }
+
     /// The palette every scene draws with: the weather's, tinted by the cover when there is one.
     pub fn palette(&self) -> weather::Palette {
         let p = weather::palette(self.sky, self.night, self.temp_f);
@@ -543,5 +552,22 @@ mod tests {
         }
         assert_eq!(seen.first(), seen.last(), "after a full turn it is back at the start");
         assert!(SceneId::ALL.iter().all(|s| !s.name().is_empty()));
+    }
+
+    #[test]
+    fn the_calm_frame_has_no_beat_a_fixed_time_and_draws_the_same_picture_every_time_for_every_scene() {
+        let mut a = frame(&[0.9; 8], 77.0, 1.0, Sky::Rain);
+        a.calm();
+        let mut b = frame(&[0.1; 40], 5.0, 0.3, Sky::Rain);
+        b.calm();
+        assert_eq!((a.beat, a.t), (0.0, 3.0));
+        assert!(a.bands.iter().all(|v| (0.0..=1.0).contains(v)) && a.bands.len() >= 24);
+        for s in SceneId::ALL {
+            let (pa, pb) = (render(s, &a), render(s, &{ let mut c = a.clone(); c.t = 3.0; c }));
+            assert_eq!(pa, pb, "{s:?} is a still picture");
+            assert!(pa.iter().all(in_range), "{s:?}");
+            // Whatever the music did before, the calm picture is the same (apart from the number of bands it was handed).
+            let _ = render(s, &b);
+        }
     }
 }

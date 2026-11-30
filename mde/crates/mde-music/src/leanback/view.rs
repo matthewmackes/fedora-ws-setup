@@ -1579,7 +1579,13 @@ impl Inner {
         }
         st.current_scene = Some(scene);
         let night = chrono::Timelike::hour(&chrono::Local::now()) < 6 || chrono::Timelike::hour(&chrono::Local::now()) >= 20;
-        (stage::Frame { bands, t, beat: if self.flash_cap.get() { st.beat.pulse().min(0.5) } else { st.beat.pulse() }, mood, tempo, sky: st.sky, night, temp_f: st.temp_f, art: st.art }, scene)
+        let calm = !gtk::Settings::default().map(|s| s.is_gtk_enable_animations()).unwrap_or(true);
+        let mut frame = (stage::Frame { bands, t, beat: if self.flash_cap.get() { st.beat.pulse().min(0.5) } else { st.beat.pulse() }, mood, tempo, sky: st.sky, night, temp_f: st.temp_f, art: st.art }, scene);
+        // Reduced motion: the same scene as one still picture, nothing moving or flashing.
+        if calm {
+            frame.0.calm();
+        }
+        frame
     }
 
     /// An alert that interrupts: a banner, a two-note chime, and the music pulled down 12 dB for a few seconds, then restored
@@ -1643,11 +1649,14 @@ impl Inner {
         let on = on && motion;
         self.bars.borrow_mut().set_reduce_motion(!motion);
         let running = self.viz_timer.borrow().is_some();
+        // With animations off the stage shows a still, calm picture rather than disappearing (W1070).
+        self.now.viz.set_visible(true);
         if on == running {
-            self.now.viz.set_visible(motion);
+            if !motion {
+                self.now.viz.queue_draw();
+            }
             return;
         }
-        self.now.viz.set_visible(motion);
         let tap = self.state.player.spectrum();
         if on {
             let Some(tap) = tap else { return };

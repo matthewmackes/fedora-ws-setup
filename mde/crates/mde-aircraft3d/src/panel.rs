@@ -2,7 +2,7 @@
 //! 3D model as a hologram: the real heading and climb, the carrier's colour, red for an emergency. The models are downloaded on
 //! first use and cached; a type with no model shows nothing (never a wrong aircraft). Only the focused aircraft is shown.
 
-use crate::{cache, catalog, edges, gltf1, pose, render::Hologram, specs, tint};
+use crate::{cache, catalog, edges, gltf1, guard::LoadGuard, pose, render::Hologram, specs, tint};
 use gtk::prelude::*;
 use gtk4 as gtk;
 use std::cell::RefCell;
@@ -25,6 +25,11 @@ pub struct Focus {
     pub ground_speed_kt: Option<f64>,
     pub squawk: Option<String>,
     pub emergency: bool,
+}
+
+/// True when the desktop's animations are switched off (reduced motion): the hologram is then a still picture at its real heading.
+fn reduced_motion() -> bool {
+    !gtk::Settings::default().map(|s| s.is_gtk_enable_animations()).unwrap_or(true)
 }
 
 /// What the panel needs to draw one aircraft.
@@ -53,6 +58,9 @@ struct St {
     mesh_id: usize,
     /// The 'nearest family model' note for the aircraft shown, restored when a first-use download finishes.
     family_note: String,
+    /// Dropped to a still picture because frames were too slow (the guard); the sway stops.
+    frozen: bool,
+    guard: LoadGuard,
     rx: Option<mpsc::Receiver<Result<std::path::PathBuf, String>>>,
 }
 
@@ -163,10 +171,40 @@ impl ModelPanel {
         }
         {
             let a = this.area.clone();
-            this.area.add_tick_callback(move |_, _| {
-                if a.is_visible() {
-                    a.queue_render();
+            let me = Rc::downgrade(&this);
+            let last: std::cell::Cell<Option<i64>> = std::cell::Cell::new(None);
+            this.area.add_tick_callback(move |_, clock| {
+                let Some(me) = me.upgrade() else { return gtk::glib::ControlFlow::Break };
+                if !a.is_visible() {
+                    last.set(None);
+                    return gtk::glib::ControlFlow::Continue;
                 }
+                if reduced_motion() {
+                    // Reduced motion: drawn when it changes (show), not every frame.
+                    return gtk::glib::ControlFlow::Continue;
+                }
+                let now_us = clock.frame_time();
+                let now_ms = (now_us / 1000).max(0) as u64;
+                let mut st = me.st.borrow_mut();
+                if st.frozen {
+                    // A still picture: no animation until the guard says to try again.
+                    if st.guard.retry_due(now_ms) {
+                        st.frozen = false;
+                        last.set(None);
+                        drop(st);
+                        a.queue_render();
+                    }
+                    return gtk::glib::ControlFlow::Continue;
+                }
+                if let Some(prev) = last.get() {
+                    let frame_ms = (now_us - prev) as f64 / 1000.0;
+                    if st.guard.observe(frame_ms, now_ms) {
+                        st.frozen = true;
+                    }
+                }
+                last.set(Some(now_us));
+                drop(st);
+                a.queue_render();
                 gtk::glib::ControlFlow::Continue
             });
         }
@@ -197,7 +235,7 @@ impl ModelPanel {
             }
         }
         // The real heading and climb, with a slow sway (+-25 degrees) so the form reads in 3D.
-        let sway = (self.t0.elapsed().as_secs_f32() * 0.5).sin() * 25.0;
+        let sway = if st.frozen || reduced_motion() { 0.0 } else { (self.t0.elapsed().as_secs_f32() * 0.5).sin() * 25.0 };
         let m = pose::orientation(pose_.heading + sway, pose_.climb, 0.0) * crate::glam::Mat4::from_translation(-mesh.centre);
         if let Some((hg, _)) = st.holo.as_ref() {
             hg.draw(pose::camera(w as f32 / h.max(1) as f32, mesh.radius) * m, pose_.rgb, w, h);
@@ -224,6 +262,7 @@ impl ModelPanel {
         self.facts.set_text(&facts);
         self.facts.set_visible(!facts.is_empty());
         self.widget.set_visible(true);
+        self.area.queue_render();
         let same = self.st.borrow().hex.as_deref() == Some(ac.id.as_str());
         {
             let mut st = self.st.borrow_mut();
