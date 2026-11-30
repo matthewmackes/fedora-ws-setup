@@ -1755,7 +1755,7 @@ impl Clone for EpisodeList {
 
 // ── free helpers ────────────────────────────────────────────────────────────
 
-fn load_episodes(
+pub(crate) fn load_episodes(
     backend: Option<&Arc<dyn crate::backend::MediaBackend>>,
     show: &Show,
 ) -> anyhow::Result<Vec<Episode>> {

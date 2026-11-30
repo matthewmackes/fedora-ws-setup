@@ -68,6 +68,8 @@ enum Msg {
     Home(HomeData),
     /// The tracks behind a Home section's tiles (the radio list), so OK can play from a tile.
     SectionTracks(&'static str, Vec<Track>),
+    /// The shows behind the Podcasts tiles, so OK can open one.
+    Shows(Vec<crate::podcasts::Show>),
     /// The servers found for the Lean Back server menu.
     Servers(Vec<crate::model::ServerTarget>),
     /// A server the user chose connected (or not): adopt it and reload the library.
@@ -266,6 +268,7 @@ struct Inner {
     server_choices: RefCell<Vec<crate::model::ServerTarget>>,
     /// The tracks behind the Liked / Recently played tiles on Home, by section key (`liked`, `recent`), so OK can play from one.
     personal_tracks: RefCell<HashMap<&'static str, Vec<Track>>>,
+    shows: RefCell<Vec<crate::podcasts::Show>>,
     viz_timer: RefCell<Option<gtk::glib::SourceId>>,
     tick_timer: RefCell<Option<gtk::glib::SourceId>>,
     shown_osd: RefCell<Option<::leanback::osd::OsdModel>>,
@@ -368,6 +371,7 @@ impl LeanbackUi {
             waiting_for_server: ServerWait::default(),
             server_choices: RefCell::default(),
             personal_tracks: RefCell::default(),
+            shows: RefCell::default(),
             viz_timer: RefCell::default(),
             tick_timer: RefCell::default(),
             shown_osd: RefCell::default(),
@@ -582,7 +586,12 @@ impl Inner {
             let stations = super::radio::stations(server_stations);
             let radio_tiles = stations.iter().map(super::radio::tile).collect();
             let _ = tx.send(Msg::SectionTracks("radio", super::radio::tracks(&stations)));
-            let _ = tx.send(Msg::Home(HomeData { artists, albums, playlists, genres, liked: liked_tiles, recent: recent_tiles, radio: radio_tiles }));
+            // Podcasts: your saved shows, your server's, and Apple's trending.
+            let server_shows: Vec<crate::podcasts::Show> = be.podcasts().unwrap_or_default().iter().map(crate::podcasts::Show::from_server).collect();
+            let shows = super::podcasts::shows(server_shows);
+            let podcast_tiles = shows.iter().map(super::podcasts::tile).collect();
+            let _ = tx.send(Msg::Shows(shows));
+            let _ = tx.send(Msg::Home(HomeData { artists, albums, playlists, genres, liked: liked_tiles, recent: recent_tiles, radio: radio_tiles, podcasts: podcast_tiles }));
         });
     }
 
@@ -598,9 +607,17 @@ impl Inner {
         let Some(be) = self.backend() else { return };
         let (kind, id) = key.split_once(':').unwrap_or((key, ""));
         let (kind, id, key) = (kind.to_string(), id.to_string(), key.to_string());
+        let show = if kind == "podcast" { self.shows.borrow().iter().find(|s| s.id == id).cloned() } else { None };
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             let msg = match kind.as_str() {
+                "podcast" => match &show {
+                    Some(show) => crate::ui::podcast_page::load_episodes(Some(&be), show).map(|eps| {
+                        let tracks: Vec<Track> = eps.iter().map(|e| e.to_track(show)).collect();
+                        Msg::List { key: key.clone(), title: show.title.clone(), kind: ListKind::Tracks, tiles: tracks.iter().map(tile_of_track).collect(), tracks }
+                    }),
+                    None => Err(anyhow::anyhow!("that show is no longer in the list")),
+                },
                 "artist" => be.artist_albums(&id).map(|albums| Msg::List {
                     key: key.clone(),
                     title: "Albums".into(),
@@ -772,6 +789,7 @@ impl Inner {
         while let Ok(m) = self.rx.try_recv() {
             match m {
                 Msg::Home(d) => self.core.borrow_mut().set_home_data(d),
+                Msg::Shows(list) => *self.shows.borrow_mut() = list,
                 Msg::SectionTracks(key, tracks) => {
                     self.personal_tracks.borrow_mut().insert(key, tracks);
                 }
