@@ -77,6 +77,7 @@ struct World {
 pub struct WnyTab {
     pub widget: gtk::Widget,
     canvas: Canvas,
+    panel: Rc<super::model3d::ModelPanel>,
     started: Cell<bool>,
     world: Rc<RefCell<World>>,
 }
@@ -127,7 +128,12 @@ pub fn build() -> Rc<WnyTab> {
     canvas.set_hexpand(true);
     canvas.set_vexpand(true);
     canvas.set_focusable(true);
-    Rc::new(WnyTab { widget: canvas.clone().upcast(), canvas, started: Cell::new(false), world: Rc::default() })
+    // The canvas with the aircraft model panel floating over its corner.
+    let overlay = gtk::Overlay::new();
+    overlay.set_child(Some(&canvas));
+    let panel = super::model3d::ModelPanel::new();
+    overlay.add_overlay(&panel.widget);
+    Rc::new(WnyTab { widget: overlay.upcast(), canvas, panel, started: Cell::new(false), world: Rc::default() })
 }
 
 impl WnyTab {
@@ -183,6 +189,24 @@ impl WnyTab {
                 }
             });
         }
+        // The 3D aircraft panel follows the focus: an aircraft stop (the tour's, or one you picked) shows its model beside the
+        // card; any other stop hides it. Only the focused aircraft is ever shown.
+        canvas.connect_stop_changed({
+            let weak = Rc::downgrade(self);
+            move |stop| {
+                let Some(t) = weak.upgrade() else { return };
+                match stop {
+                    nv::cameras::tour::Stop::Aircraft(hex) => {
+                        let ac = t.world.borrow().aircraft.iter().find(|a| &a.hex == hex).cloned();
+                        match ac {
+                            Some(ac) => t.panel.show(&ac),
+                            None => t.panel.hide(),
+                        }
+                    }
+                    _ => t.panel.hide(),
+                }
+            }
+        });
         // The tour opens each camera stop's picture in the camera window by itself.
         canvas.connect_tour_camera({
             let weak = Rc::downgrade(self);

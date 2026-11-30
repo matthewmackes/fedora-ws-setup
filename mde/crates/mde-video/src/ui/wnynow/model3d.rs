@@ -1,0 +1,262 @@
+//! The spinning-aircraft panel (W1082): when the tour (or a click) focuses an aircraft, a GL panel beside the flight card shows its
+//! 3D model as a hologram: the real heading and climb, the carrier's colour, red for an emergency. The models are downloaded on
+//! first use and cached; a type with no model shows nothing (never a wrong aircraft). Only the focused aircraft is shown.
+
+use aircraft3d::{cache, catalog, edges, gltf1, pose, render::Hologram, tint};
+use gtk::prelude::*;
+use gtk4 as gtk;
+use nv::cameras::aircraft::Aircraft;
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::mpsc;
+
+/// What the panel needs to draw one aircraft.
+#[derive(Clone)]
+struct Pose {
+    heading: f32,
+    climb: f32,
+    rgb: [f32; 3],
+}
+
+struct Mesh {
+    model: gltf1::Model,
+    lines: Vec<[u32; 2]>,
+    centre: aircraft3d::glam::Vec3,
+    radius: f32,
+}
+
+#[derive(Default)]
+struct St {
+    mesh: Option<Rc<Mesh>>,
+    /// The GL objects for the mesh currently uploaded (built lazily inside the render, with the context current).
+    holo: Option<(Hologram, usize)>,
+    pose: Option<Pose>,
+    /// Which aircraft is shown (its hex), so a refresh of the same one does not restart anything.
+    hex: Option<String>,
+    mesh_id: usize,
+    /// The 'nearest family model' note for the aircraft shown, restored when a first-use download finishes.
+    family_note: String,
+    rx: Option<mpsc::Receiver<Result<std::path::PathBuf, String>>>,
+}
+
+pub struct ModelPanel {
+    pub widget: gtk::Box,
+    area: gtk::GLArea,
+    caption: gtk::Label,
+    note: gtk::Label,
+    credit: gtk::Label,
+    st: Rc<RefCell<St>>,
+    t0: std::time::Instant,
+}
+
+/// The facts line for the aircraft: type, registration, operator.
+pub fn caption_for(ac: &Aircraft) -> String {
+    let mut parts: Vec<String> = vec![];
+    if let Some(d) = ac.description.as_deref().filter(|d| !d.is_empty()) {
+        parts.push(d.to_string());
+    } else if let Some(k) = ac.kind.as_deref() {
+        parts.push(catalog::model_for(k).map(|c| catalog::display_name(c.model).to_string()).unwrap_or_else(|| k.to_string()));
+    }
+    if let Some(r) = ac.registration.as_deref() {
+        parts.push(r.to_string());
+    }
+    let carrier = tint::carrier(&ac.callsign).map(|(n, _)| n.to_string()).or_else(|| ac.operator.clone());
+    if let Some(c) = carrier {
+        parts.push(c);
+    }
+    parts.join(" \u{b7} ")
+}
+
+impl ModelPanel {
+    pub fn new() -> Rc<Self> {
+        let widget = gtk::Box::new(gtk::Orientation::Vertical, 2);
+        widget.add_css_class("lb-guide-panel");
+        widget.set_halign(gtk::Align::End);
+        widget.set_valign(gtk::Align::End);
+        widget.set_margin_end(24);
+        widget.set_margin_bottom(70);
+        widget.set_visible(false);
+        widget.set_can_target(false);
+        let area = gtk::GLArea::new();
+        area.set_required_version(3, 3);
+        area.set_has_depth_buffer(true);
+        area.set_size_request(440, 260);
+        area.set_can_target(false);
+        let caption = gtk::Label::new(None);
+        caption.add_css_class("lb-small");
+        caption.set_wrap(true);
+        caption.set_max_width_chars(46);
+        let note = gtk::Label::new(None);
+        note.add_css_class("lb-dim");
+        note.add_css_class("lb-small");
+        let credit = gtk::Label::new(Some(cache::CREDIT));
+        credit.add_css_class("lb-dim");
+        credit.set_wrap(true);
+        credit.set_max_width_chars(60);
+        credit.set_opacity(0.55);
+        for w in [area.upcast_ref::<gtk::Widget>(), caption.upcast_ref(), note.upcast_ref(), credit.upcast_ref()] {
+            widget.append(w);
+        }
+        let st: Rc<RefCell<St>> = Rc::default();
+        let this = Rc::new(Self { widget, area, caption, note, credit, st, t0: std::time::Instant::now() });
+        {
+            let me = Rc::downgrade(&this);
+            this.area.connect_render(move |a, _| {
+                let Some(me) = me.upgrade() else { return gtk::glib::Propagation::Stop };
+                me.draw(a);
+                gtk::glib::Propagation::Stop
+            });
+        }
+        {
+            let a = this.area.clone();
+            this.area.add_tick_callback(move |_, _| {
+                if a.is_visible() {
+                    a.queue_render();
+                }
+                gtk::glib::ControlFlow::Continue
+            });
+        }
+        // Poll for a finished download.
+        {
+            let me = Rc::downgrade(&this);
+            gtk::glib::timeout_add_local(std::time::Duration::from_millis(250), move || {
+                let Some(me) = me.upgrade() else { return gtk::glib::ControlFlow::Break };
+                me.poll_download();
+                gtk::glib::ControlFlow::Continue
+            });
+        }
+        this
+    }
+
+    fn draw(&self, a: &gtk::GLArea) {
+        let (w, h) = (a.width() * a.scale_factor(), a.height() * a.scale_factor());
+        let mut st = self.st.borrow_mut();
+        let (Some(mesh), Some(pose_)) = (st.mesh.clone(), st.pose.clone()) else { return };
+        if st.holo.as_ref().map(|(_, id)| *id) != Some(st.mesh_id) {
+            a.make_current();
+            match aircraft3d::render::context_from_epoxy().and_then(|gl| Hologram::new(gl, &mesh.model, &mesh.lines)) {
+                Ok(hg) => st.holo = Some((hg, st.mesh_id)),
+                Err(e) => {
+                    tracing::warn!("aircraft hologram: {e}");
+                    return;
+                }
+            }
+        }
+        // The real heading and climb, with a slow sway (+-25 degrees) so the form reads in 3D.
+        let sway = (self.t0.elapsed().as_secs_f32() * 0.5).sin() * 25.0;
+        let m = pose::orientation(pose_.heading + sway, pose_.climb, 0.0) * aircraft3d::glam::Mat4::from_translation(-mesh.centre);
+        if let Some((hg, _)) = st.holo.as_ref() {
+            hg.draw(pose::camera(w as f32 / h.max(1) as f32, mesh.radius) * m, pose_.rgb, w, h);
+        }
+    }
+
+    /// Show the model for `ac` (the aircraft in focus), or nothing when its type has no model.
+    pub fn show(self: &Rc<Self>, ac: &Aircraft) {
+        let choice = ac.kind.as_deref().and_then(catalog::model_for);
+        let Some(choice) = choice else {
+            self.hide();
+            return;
+        };
+        let rgb = tint::rgb_for(&ac.callsign, ac.emergency);
+        let pose_ = Pose { heading: ac.track_deg.unwrap_or(0.0) as f32, climb: pose::climb_angle(ac.vertical_rate_fpm.map(|v| v as f64), ac.ground_speed_kt), rgb };
+        let mut caption = caption_for(ac);
+        if ac.emergency {
+            caption = format!("EMERGENCY (squawk {}) \u{b7} {caption}", ac.squawk.as_deref().unwrap_or("?"));
+        }
+        self.caption.set_text(&caption);
+        self.note.set_text(&choice.note);
+        self.note.set_visible(!choice.note.is_empty());
+        self.widget.set_visible(true);
+        let same = self.st.borrow().hex.as_deref() == Some(ac.hex.as_str());
+        {
+            let mut st = self.st.borrow_mut();
+            st.pose = Some(pose_);
+            st.hex = Some(ac.hex.clone());
+            st.family_note = choice.note.clone();
+        }
+        if same && self.st.borrow().mesh.is_some() {
+            return;
+        }
+        match cache::cached(choice.model) {
+            Some(p) => self.load(&p),
+            None => {
+                self.note.set_text(&format!("Downloading the {} model\u{2026}", catalog::display_name(choice.model)));
+                self.note.set_visible(true);
+                let (tx, rx) = mpsc::channel();
+                let stem = choice.model;
+                std::thread::spawn(move || {
+                    let _ = tx.send(cache::ensure(stem));
+                });
+                let mut st = self.st.borrow_mut();
+                st.mesh = None;
+                st.rx = Some(rx);
+            }
+        }
+    }
+
+    fn poll_download(&self) {
+        let got = self.st.borrow().rx.as_ref().and_then(|rx| rx.try_recv().ok());
+        match got {
+            Some(Ok(p)) => {
+                self.st.borrow_mut().rx = None;
+                self.load(&p);
+                let note = self.st.borrow().family_note.clone();
+                self.note.set_text(&note);
+                self.note.set_visible(!note.is_empty());
+            }
+            Some(Err(e)) => {
+                self.st.borrow_mut().rx = None;
+                self.note.set_text(&format!("Model not available: {e}"));
+            }
+            None => {}
+        }
+    }
+
+    fn load(&self, path: &std::path::Path) {
+        let mesh = std::fs::read(path).map_err(|e| e.to_string()).and_then(|b| gltf1::parse(&b)).map(|model| {
+            let (centre, radius) = pose::fit(&model);
+            let lines = edges::feature_edges(&model, 28.0);
+            Rc::new(Mesh { model, lines, centre, radius })
+        });
+        match mesh {
+            Ok(m) => {
+                let mut st = self.st.borrow_mut();
+                st.mesh = Some(m);
+                st.mesh_id += 1;
+            }
+            Err(e) => {
+                self.note.set_text(&format!("Model could not be read: {e}"));
+                self.note.set_visible(true);
+            }
+        }
+    }
+
+    pub fn hide(&self) {
+        self.widget.set_visible(false);
+        let mut st = self.st.borrow_mut();
+        st.hex = None;
+        st.pose = None;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ac() -> Aircraft {
+        Aircraft { hex: "a1b2c3".into(), callsign: "DAL1234".into(), registration: Some("N123DL".into()), kind: Some("B738".into()), description: Some("BOEING 737-800".into()), operator: Some("Delta".into()), pos: nv::cameras::geo::LatLon::new(42.9, -78.7).unwrap(), altitude_ft: Some(12_000), on_ground: false, ground_speed_kt: Some(280.0), track_deg: Some(90.0), vertical_rate_fpm: Some(1500), squawk: Some("1200".into()), emergency: false, age_secs: 1.0 }
+    }
+
+    #[test]
+    fn the_caption_names_the_type_the_registration_and_the_carrier() {
+        assert_eq!(caption_for(&ac()), "BOEING 737-800 \u{b7} N123DL \u{b7} Delta Air Lines");
+        let mut a = ac();
+        a.description = None;
+        a.callsign = "N123DL".into();
+        assert_eq!(caption_for(&a), "Boeing 737-800 \u{b7} N123DL \u{b7} Delta", "the operator field when the callsign names no known carrier");
+        a.kind = Some("ZZZZ".into());
+        a.registration = None;
+        a.operator = None;
+        assert_eq!(caption_for(&a), "ZZZZ");
+    }
+}

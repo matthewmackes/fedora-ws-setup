@@ -115,6 +115,9 @@ struct State {
     tour_camera_event: Option<Option<String>>,
     /// The camera window on screen was opened by the tour (so the tour, not you, closes it when it moves on).
     tour_opened_camera: bool,
+    /// Told whenever a stop is shown (the tour's, or one you picked), so the aircraft panel can follow the focus.
+    on_stop: Option<Rc<dyn Fn(&Stop)>>,
+    stop_event: Option<Stop>,
     /// The key card and hints fade in on input and out after quiet; `keycard_forced` shows them regardless (demo).
     fader: Fader,
     keycard_forced: bool,
@@ -196,6 +199,8 @@ impl Default for State {
             on_tour_camera: None,
             tour_camera_event: None,
             tour_opened_camera: false,
+            on_stop: None,
+            stop_event: None,
             fader: Fader::default(),
             keycard_forced: false,
             sheet: Sheet::new(),
@@ -807,6 +812,11 @@ impl Canvas {
         self.queue_draw();
     }
 
+    /// Told whenever a stop is shown (the tour moving on, or a pin picked): the aircraft panel follows the focus with it.
+    pub fn connect_stop_changed(&self, f: impl Fn(&Stop) + 'static) {
+        self.imp().state.borrow_mut().on_stop = Some(Rc::new(f));
+    }
+
     /// Told when the tour arrives at a camera stop: open that camera's picture in the camera window.
     pub fn connect_tour_camera(&self, f: impl Fn(&str) + 'static) {
         self.imp().state.borrow_mut().on_tour_camera = Some(Rc::new(f));
@@ -815,6 +825,13 @@ impl Canvas {
     /// Pass a tour stop change on to the host: a camera stop opens the camera window; moving on to any other stop closes a
     /// window the tour opened (one you opened yourself stays until you close it).
     fn deliver_tour_camera(&self) {
+        let (stop_event, stop_cb) = {
+            let mut st = self.imp().state.borrow_mut();
+            (st.stop_event.take(), st.on_stop.clone())
+        };
+        if let (Some(stop), Some(cb)) = (stop_event, stop_cb) {
+            cb(&stop);
+        }
         let (event, cb, opened) = {
             let mut st = self.imp().state.borrow_mut();
             (st.tour_camera_event.take(), st.on_tour_camera.clone(), st.tour_opened_camera)
@@ -1025,6 +1042,7 @@ impl Canvas {
         if !instant {
             self.ensure_tick();
         }
+        self.deliver_tour_camera();
         self.queue_draw();
     }
 
@@ -2315,6 +2333,7 @@ impl State {
 
     /// Make `stop` current: build its card and fly the view to its subject over `dur_ms` (0 = at once).
     fn show_stop(&mut self, stop: &Stop, now: u64, dur_ms: u32) {
+        self.stop_event = Some(stop.clone());
         let shades = &self.shades;
         let rings = |id: &str| shades.iter().find(|s| s.alert_id == id).map(|s| s.rings.clone()).unwrap_or_default();
         let infer = |a: &Aircraft| nv::cameras::infer::infer(a).map(|i| i.text());

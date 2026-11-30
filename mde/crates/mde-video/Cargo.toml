@@ -20,6 +20,8 @@ tungstenite = "0.24"
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 mde-media-core = { path = "../mde-media-core", features = ["gst", "mpris"] }
 mde-leanback = { path = "../mde-leanback", features = ["gtk"] }
+# 3D aircraft holograms on the WNY Now aircraft card (models downloaded on first use).
+mde-aircraft3d = { path = "../mde-aircraft3d", features = ["gtk", "net"] }
 anyhow = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }

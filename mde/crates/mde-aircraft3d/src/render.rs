@@ -25,6 +25,12 @@ pub fn epoxy_loader() -> Result<impl Fn(&str) -> *const c_void, String> {
     })
 }
 
+/// A glow context on the GL context GTK has made current (call from a GLArea's realize or render).
+pub fn context_from_epoxy() -> Result<glow::Context, String> {
+    let loader = epoxy_loader()?;
+    Ok(unsafe { glow::Context::from_loader_function(|s| loader(s)) })
+}
+
 const VERT: &str = "#version 330 core\nlayout(location=0) in vec3 pos;\nuniform mat4 mvp;\nvoid main(){ gl_Position = mvp * vec4(pos, 1.0); }\n";
 const FRAG: &str = "#version 330 core\nuniform vec4 colour;\nout vec4 frag;\nvoid main(){ frag = colour; }\n";
 

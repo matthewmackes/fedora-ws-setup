@@ -32,7 +32,7 @@ pub fn fit(model: &Model) -> (Vec3, f32) {
 /// perspective projection for a view `aspect` (width over height) wide.
 pub fn camera(aspect: f32, radius: f32) -> Mat4 {
     let fov = 35f32.to_radians();
-    let dist = radius / (fov * 0.5).sin() * 1.12;
+    let dist = radius / (fov * 0.5).sin() * 1.0;
     let eye = Vec3::new(0.0, dist * 0.34, dist * 0.94);
     let view = Mat4::look_at_rh(eye, Vec3::ZERO, Vec3::Y);
     Mat4::perspective_rh_gl(fov, aspect.max(0.1), dist * 0.1, dist * 3.0) * view
