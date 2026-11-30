@@ -15,6 +15,9 @@ pub enum Prim {
     /// A circle drawn as an outline of width `w` (a fraction of the picture width).
     Ring { x: f32, y: f32, r: f32, w: f32, c: Rgba },
     Line { x0: f32, y0: f32, x1: f32, y1: f32, w: f32, c: Rgba },
+    /// The album cover, blurred, over the whole picture. The renderer supplies the picture; with none it draws nothing, so a
+    /// scene always puts the weather background underneath.
+    Cover { alpha: f32 },
 }
 
 /// Everything a scene may use. `bands` are spectrum levels 0.0-1.0, low to high; `beat` is 1.0 on a beat and fades to 0.0.
@@ -65,10 +68,11 @@ pub enum SceneId {
     Spiral,
     Lissajous,
     Dots,
+    Art,
 }
 
 impl SceneId {
-    pub const ALL: [SceneId; 16] = [SceneId::Bars, SceneId::Mirror, SceneId::Rings, SceneId::Particles, SceneId::Wash, SceneId::Radial, SceneId::Starfield, SceneId::Tunnel, SceneId::Waves, SceneId::Vu, SceneId::Aurora, SceneId::Scope, SceneId::Tree, SceneId::Spiral, SceneId::Lissajous, SceneId::Dots];
+    pub const ALL: [SceneId; 17] = [SceneId::Bars, SceneId::Mirror, SceneId::Rings, SceneId::Particles, SceneId::Wash, SceneId::Radial, SceneId::Starfield, SceneId::Tunnel, SceneId::Waves, SceneId::Vu, SceneId::Aurora, SceneId::Scope, SceneId::Tree, SceneId::Spiral, SceneId::Lissajous, SceneId::Dots, SceneId::Art];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -88,6 +92,7 @@ impl SceneId {
             SceneId::Spiral => "Spiral",
             SceneId::Lissajous => "Lissajous",
             SceneId::Dots => "Dot grid",
+            SceneId::Art => "Album wash",
         }
     }
 
@@ -393,6 +398,19 @@ fn dots(f: &Frame) -> Vec<Prim> {
     out
 }
 
+/// The album cover, blurred, over the weather; the spectrum rises along the bottom in the cover's colour and the beat lifts the
+/// cover's brightness a little.
+fn art(f: &Frame) -> Vec<Prim> {
+    let p = f.palette();
+    let n = f.bands.len().max(1) as f32;
+    let mut out = vec![background(f), Prim::Cover { alpha: 0.85 }, Prim::Rect { x: 0.0, y: 0.0, w: 1.0, h: 1.0, c: [0.0, 0.0, 0.0, (0.45 - 0.15 * f.beat).clamp(0.0, 1.0)] }];
+    for (i, b) in f.bands.iter().enumerate() {
+        let h = b.clamp(0.0, 1.0) * 0.25;
+        out.push(Prim::Rect { x: i as f32 / n + 0.2 / n, y: 1.0 - h, w: 0.6 / n, h, c: rgba(p.accent, 0.85) });
+    }
+    out
+}
+
 pub fn render(scene: SceneId, f: &Frame) -> Vec<Prim> {
     match scene {
         SceneId::Bars => bars(f),
@@ -411,6 +429,7 @@ pub fn render(scene: SceneId, f: &Frame) -> Vec<Prim> {
         SceneId::Spiral => spiral(f),
         SceneId::Lissajous => lissajous(f),
         SceneId::Dots => dots(f),
+        SceneId::Art => art(f),
     }
 }
 
@@ -430,6 +449,7 @@ mod tests {
             Prim::Rect { x, y, w, h, c } => ok(*x) && ok(*y) && ok(*w) && ok(*h) && ca(c),
             Prim::Circle { x, y, r, c } => ok(*x) && ok(*y) && (0.0..=1.0).contains(r) && ca(c),
             Prim::Ring { x, y, r, w, c } => ok(*x) && ok(*y) && (0.0..=1.0).contains(r) && *w > 0.0 && ca(c),
+            Prim::Cover { alpha } => (0.0..=1.0).contains(alpha),
             Prim::Line { x0, y0, x1, y1, w, c } => ok(*x0) && ok(*y0) && ok(*x1) && ok(*y1) && *w > 0.0 && ca(c),
         }
     }

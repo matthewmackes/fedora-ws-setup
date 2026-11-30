@@ -245,11 +245,13 @@ struct StageState {
     /// Scenes dropped into the scenes folder (W1044), and the one chosen by hand (None = a built-in or automatic).
     plugins: Vec<stage::PluginScene>,
     manual_plugin: Option<usize>,
+    /// The cover as a tiny picture; drawn scaled up with smoothing it is a blur (Album wash).
+    cover: Option<gtk::gdk_pixbuf::Pixbuf>,
 }
 
 impl StageState {
     fn new() -> Self {
-        Self { beat: stage::BeatTracker::new(), started: std::time::Instant::now(), track: String::new(), picked: None, manual: None, sky: stage::Sky::Cloudy, temp_f: None, art: None, plugins: Vec::new(), manual_plugin: None }
+        Self { beat: stage::BeatTracker::new(), started: std::time::Instant::now(), track: String::new(), picked: None, manual: None, sky: stage::Sky::Cloudy, temp_f: None, art: None, plugins: Vec::new(), manual_plugin: None, cover: None }
     }
 }
 
@@ -482,7 +484,7 @@ impl LeanbackUi {
                 Some(p) => p.render(&frame_and_scene.0),
                 None => stage::render(frame_and_scene.1, &frame_and_scene.0),
             };
-            draw_prims(cr, w as f64, h as f64, &prims);
+            draw_prims(cr, w as f64, h as f64, &prims, i.stage.borrow().cover.as_ref());
         });
         // Happening Now: headlines and alerts now, then every ten minutes, on their own thread (shared code with Video / WNY Now).
         {
@@ -1427,6 +1429,7 @@ impl Inner {
             st.track = id.clone();
             st.picked = None;
             st.art = None;
+            st.cover = None;
             st.beat.reset();
             st.started = std::time::Instant::now();
         }
@@ -1437,6 +1440,7 @@ impl Inner {
                 if let Some((r, g, b)) = crate::artwork::accent_from_file(std::path::Path::new(&path)) {
                     st.art = Some([r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0]);
                 }
+                st.cover = gtk::gdk_pixbuf::Pixbuf::from_file_at_scale(&path, 24, 24, false).ok();
             }
         }
         let t = st.started.elapsed().as_secs_f64();
@@ -1449,7 +1453,11 @@ impl Inner {
         if st.picked.is_none() && t > 6.0 {
             st.picked = Some(stage::pick(mood, tempo, st.sky, stage::chooser::seed_of(&id)));
         }
-        let scene = st.manual.or(st.picked).unwrap_or(stage::SceneId::Bars);
+        let mut scene = st.manual.or(st.picked).unwrap_or(stage::SceneId::Bars);
+        // The album wash needs a cover; without one the weather wash stands in.
+        if scene == stage::SceneId::Art && st.cover.is_none() {
+            scene = stage::SceneId::Wash;
+        }
         let night = chrono::Timelike::hour(&chrono::Local::now()) < 6 || chrono::Timelike::hour(&chrono::Local::now()) >= 20;
         (stage::Frame { bands, t, beat: if self.flash_cap.get() { st.beat.pulse().min(0.5) } else { st.beat.pulse() }, mood, tempo, sky: st.sky, night, temp_f: st.temp_f, art: st.art }, scene)
     }
@@ -1962,7 +1970,7 @@ impl Inner {
 }
 
 /// Draw the stage's primitives with cairo at the area's size.
-fn draw_prims(cr: &gtk::cairo::Context, w: f64, h: f64, prims: &[stage::Prim]) {
+fn draw_prims(cr: &gtk::cairo::Context, w: f64, h: f64, prims: &[stage::Prim], cover: Option<&gtk::gdk_pixbuf::Pixbuf>) {
     use stage::Prim;
     for p in prims {
         match p {
@@ -1988,6 +1996,17 @@ fn draw_prims(cr: &gtk::cairo::Context, w: f64, h: f64, prims: &[stage::Prim]) {
                 cr.set_line_width(*rw as f64 * w);
                 cr.arc(*x as f64 * w, *y as f64 * h, *r as f64 * h.min(w), 0.0, std::f64::consts::TAU);
                 let _ = cr.stroke();
+            }
+            Prim::Cover { alpha } => {
+                if let Some(pb) = cover.filter(|p| p.width() > 0 && p.height() > 0) {
+                    use gtk::gdk::prelude::GdkCairoContextExt;
+                    let _ = cr.save();
+                    cr.scale(w / pb.width() as f64, h / pb.height() as f64);
+                    cr.set_source_pixbuf(pb, 0.0, 0.0);
+                    cr.source().set_filter(gtk::cairo::Filter::Bilinear);
+                    let _ = cr.paint_with_alpha(*alpha as f64);
+                    let _ = cr.restore();
+                }
             }
             Prim::Line { x0, y0, x1, y1, w: lw, c } => {
                 cr.set_source_rgba(c[0] as f64, c[1] as f64, c[2] as f64, c[3] as f64);
@@ -2287,7 +2306,7 @@ mod stage_gallery {
                 let f = stage::Frame { bands: bands.clone(), t: 7.3, beat: 0.6, mood: stage::Mood::Upbeat, tempo: stage::Tempo::Medium, sky, night: false, temp_f: Some(48.0), art: if name == "art" { Some([0.8, 0.12, 0.15]) } else { None } };
                 let mut surface = gtk::cairo::ImageSurface::create(gtk::cairo::Format::ARgb32, 640, 360).unwrap();
                 let cr = gtk::cairo::Context::new(&surface).unwrap();
-                draw_prims(&cr, 640.0, 360.0, &stage::render(scene, &f));
+                draw_prims(&cr, 640.0, 360.0, &stage::render(scene, &f), None);
                 drop(cr);
                 surface.flush();
                 let stride = surface.stride() as usize;
@@ -2301,6 +2320,32 @@ mod stage_gallery {
                     }
                 }
                 std::fs::write(dir.join(format!("{name}-{scene:?}.ppm")), ppm).unwrap();
+                if name == "art" && scene == stage::SceneId::Art {
+                    // A synthetic cover (a warm-to-cool gradient with a bright disc) to see the blur.
+                    let pb = gtk::gdk_pixbuf::Pixbuf::new(gtk::gdk_pixbuf::Colorspace::Rgb, false, 8, 24, 24).unwrap();
+                    for y in 0..24 {
+                        for x in 0..24 {
+                            let d = (((x as f32 - 12.0).powi(2) + (y as f32 - 12.0).powi(2)).sqrt() < 5.0) as u8;
+                            let c = |v: i32| v.clamp(0, 255) as u8;
+                            pb.put_pixel(x, y, c(220 - x as i32 * 7 + d as i32 * 30), c(60 + y as i32 * 6), c(40 + x as i32 * 8 + d as i32 * 120), 255);
+                        }
+                    }
+                    let mut s2 = gtk::cairo::ImageSurface::create(gtk::cairo::Format::ARgb32, 640, 360).unwrap();
+                    let cr2 = gtk::cairo::Context::new(&s2).unwrap();
+                    draw_prims(&cr2, 640.0, 360.0, &stage::render(scene, &f), Some(&pb));
+                    drop(cr2);
+                    s2.flush();
+                    let stride = s2.stride() as usize;
+                    let data = s2.data().unwrap();
+                    let mut ppm = format!("P6\n640 360\n255\n").into_bytes();
+                    for y in 0..360usize {
+                        for x in 0..640usize {
+                            let i = y * stride + x * 4;
+                            ppm.extend_from_slice(&[data[i + 2], data[i + 1], data[i]]);
+                        }
+                    }
+                    std::fs::write(dir.join("art-cover.ppm"), ppm).unwrap();
+                }
             }
         }
     }

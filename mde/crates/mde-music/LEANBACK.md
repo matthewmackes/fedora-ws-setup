@@ -41,9 +41,10 @@ choices); it cannot stop other applications or the system mixer.
 ## Visual Stage
 
 The picture under the title is chosen per track from the music (mood, tempo from the beat, energy) and the Buffalo weather
-(National Weather Service, refreshed every ten minutes), and coloured from the album cover. Sixteen scenes: spectrum bars,
+(National Weather Service, refreshed every ten minutes), and coloured from the album cover. Seventeen scenes: spectrum bars,
 mirror, rings, weather particles, weather wash, radial, starfield, tunnel, waves, VU meters, aurora, oscilloscope, weather
-tree, spiral, Lissajous, dot grid. Rain falls, snow drifts, storms shake the tree, night darkens the sky.
+tree, spiral, Lissajous, dot grid, and the album wash (the cover blurred across the picture; the weather wash stands in
+when a track has no cover). Rain falls, snow drifts, storms shake the tree, night darkens the sky.
 
 **Safety.** Beats are limited to three a second, and the **Flash limit** (on by default) halves how far a beat brightens a
 scene. A one-time warning is shown the first time the visualiser starts. With the desktop's animations switched off the
