@@ -79,7 +79,7 @@ M0 spec · M1 services (breadth first) · M2 audio chain · M3 `mde-stage` + Vis
 | W1027 | M2 | Whole-album cache + offline albums; transcode only when the device cannot decode | Offline album plays with the server off | todo |
 | W1028 | M2 | Signal-path model and view | Path built from real caps; Info shows it | partial |
 | W1029 | M2 | Quality badges on tiles and lists | FLAC 24/96, DSD64, MP3 320 badges | todo |
-| W1030 | M2 | Parametric EQ in Lean Back (bands, Q, gain) per output device; plain bypass A/B | Edit with the remote; per-device recall | todo |
+| W1030 | M2 | Parametric EQ in Lean Back (bands, Q, gain) per output device; plain bypass A/B | Edit with the remote; per-device recall | partial |
 | W1031 | M2 | Crossfeed + headphone profiles | Level control; profile applied | todo |
 | W1032 | M2 | Meters: peak/true-peak and spectrogram | Values correct on test tones | todo |
 | W1033 | M2 | Audio safety: real-time priority, large buffer in bit-perfect, underrun counter | Counter shown; stays 0 under Stage load | todo |

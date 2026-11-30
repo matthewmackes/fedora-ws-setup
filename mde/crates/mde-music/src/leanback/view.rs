@@ -415,6 +415,13 @@ impl LeanbackUi {
             }
             let _ = cr.fill();
         });
+        // Learn the default output once at start, so the EQ you chose for it comes back (W1030).
+        {
+            let tx = inner.tx.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(Msg::OutputName(super::outputs::list().into_iter().find(|s| s.is_default).map(|s| s.name)));
+            });
+        }
         // The maximum volume is remembered across runs (W1026).
         if let Some(cap) = inner.state.history.get_setting("lb_volume_cap").and_then(|v| super::vol_cap::from_setting(&v)) {
             inner.core.borrow_mut().set_volume_cap(Some(cap));
@@ -755,6 +762,13 @@ impl Inner {
                     }
                 }
             });
+        } else if c == "open-eq" {
+            self.core.borrow_mut().push_eq(super::eq_panel::EqPanel::new(
+                p.eq_bands(),
+                p.eq_bypass(),
+            ));
+        } else if let Some(rest) = c.strip_prefix("eq:") {
+            self.apply_eq(rest);
         } else if c == "cycle-volume-cap" {
             let next = super::vol_cap::next(self.core.borrow().volume_cap());
             self.core.borrow_mut().set_volume_cap(next);
@@ -961,7 +975,13 @@ impl Inner {
                     *self.output_choices.borrow_mut() = list;
                     self.core.borrow_mut().push_options(items);
                 }
-                Msg::OutputName(n) => *self.output_name.borrow_mut() = n,
+                Msg::OutputName(n) => {
+                    let changed = *self.output_name.borrow() != n;
+                    *self.output_name.borrow_mut() = n;
+                    if changed {
+                        self.recall_eq();
+                    }
+                }
                 Msg::SectionTracks(key, tracks) => {
                     self.personal_tracks.borrow_mut().insert(key, tracks);
                 }
@@ -1125,6 +1145,10 @@ impl Inner {
                 self.pages.set_visible_child_name("options");
                 self.render_options(&top);
             }
+            Entry::Eq(e) => {
+                self.pages.set_visible_child_name("options");
+                self.render_eq(&e.borrow());
+            }
             Entry::Keyboard(k) => {
                 self.pages.set_visible_child_name("keyboard");
                 self.keyboard.render(&k.borrow());
@@ -1266,6 +1290,20 @@ impl Inner {
         }
     }
 
+    fn render_eq(&self, e: &super::eq_panel::EqPanel) {
+        Self::clear(&self.options_page);
+        self.options_page.append(&label("EQ", "lb-title"));
+        for (i, row) in e.rows().iter().enumerate() {
+            let l = label(row, "lb-menu-item");
+            if i == e.cursor() {
+                l.add_css_class("lb-focused");
+            }
+            self.options_page.append(&l);
+        }
+        let note = if self.bit_perfect.get() { "Bit-perfect mode is on: the EQ is bypassed until you turn the mode off" } else { "Left/Right change a band by 0.5 dB; remembered for this output device" };
+        self.options_page.append(&label(note, "lb-dim"));
+    }
+
     fn render_options(&self, top: &Entry) {
         Self::clear(&self.options_page);
         if let Entry::Options(o) = top {
@@ -1296,6 +1334,47 @@ impl Inner {
             volume: p.volume(),
             output: self.output_name.borrow().clone(),
             transcoded: p.transcode() == crate::model::TranscodeMode::Transcode,
+        }
+    }
+
+    /// An EQ panel change: apply it to the player and remember it for the current output device.
+    fn apply_eq(&self, rest: &str) {
+        let p = &self.state.player;
+        let mut it = rest.split(':');
+        match (it.next(), it.next(), it.next()) {
+            (Some("band"), Some(b), Some(db)) => {
+                if let (Ok(b), Ok(db)) = (b.parse::<usize>(), db.parse::<f64>()) {
+                    p.set_eq_band(b, db);
+                }
+            }
+            (Some("bypass"), Some(v), None) => p.set_eq_bypass(v == "1"),
+            (Some("flat"), None, None) => (0..super::eq_panel::BANDS).for_each(|b| p.set_eq_band(b, 0.0)),
+            _ => return,
+        }
+        self.remember_eq();
+    }
+
+    fn remember_eq(&self) {
+        let p = &self.state.player;
+        let setting = super::eq_panel::EqSetting { bypass: p.eq_bypass(), gains: p.eq_bands() };
+        let key = super::eq_panel::setting_key(self.output_name.borrow().as_deref());
+        let _ = self.state.history.set_setting(&key, &setting.to_json());
+    }
+
+    /// The output device changed (or became known): bring back the EQ you chose for it, if you chose one.
+    fn recall_eq(&self) {
+        if self.bit_perfect.get() {
+            return;
+        }
+        let key = super::eq_panel::setting_key(self.output_name.borrow().as_deref());
+        let Some(s) = self.state.history.get_setting(&key).and_then(|j| super::eq_panel::EqSetting::from_json(&j)) else { return };
+        let p = &self.state.player;
+        for (b, g) in s.gains.iter().enumerate() {
+            p.set_eq_band(b, *g);
+        }
+        p.set_eq_bypass(s.bypass);
+        if let Entry::Eq(e) = self.core.borrow().top() {
+            e.borrow_mut().set(&s);
         }
     }
 

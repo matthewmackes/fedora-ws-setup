@@ -9,6 +9,7 @@
 //! module's own name.
 
 pub mod core;
+pub mod eq_panel;
 pub mod home;
 pub mod keys;
 pub mod launcher;

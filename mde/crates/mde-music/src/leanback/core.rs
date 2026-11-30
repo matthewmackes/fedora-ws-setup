@@ -4,6 +4,7 @@
 use super::home::{HomeData, MusicHome};
 use super::list::ListScreen;
 use super::now_playing::{NowPlaying, Snapshot};
+use super::eq_panel::EqPanel;
 use super::options::{OptionItem, OptionsScreen, CLOSE};
 use super::Shared;
 use ::leanback::idle::{Idle, IdleState};
@@ -23,6 +24,8 @@ pub enum Entry {
     Now(Rc<RefCell<NowPlaying>>),
     Options(Rc<RefCell<OptionsScreen>>),
     Keyboard(Rc<RefCell<KeyboardScreen>>),
+    /// The EQ panel (W1030).
+    Eq(Rc<RefCell<EqPanel>>),
 }
 
 impl Entry {
@@ -33,6 +36,7 @@ impl Entry {
             Entry::Now(s) => Box::new(Shared(s.clone())),
             Entry::Options(s) => Box::new(Shared(s.clone())),
             Entry::Keyboard(s) => Box::new(Shared(s.clone())),
+            Entry::Eq(s) => Box::new(Shared(s.clone())),
         }
     }
 
@@ -41,7 +45,7 @@ impl Entry {
             Entry::Home(s) => s.borrow().options(),
             Entry::List(s) => s.borrow().options(),
             Entry::Now(s) => s.borrow().options(),
-            Entry::Options(_) | Entry::Keyboard(_) => vec![],
+            Entry::Options(_) | Entry::Keyboard(_) | Entry::Eq(_) => vec![],
         }
     }
 
@@ -50,7 +54,7 @@ impl Entry {
             Entry::Home(s) => s.borrow().backdrop(),
             Entry::List(s) => s.borrow().backdrop(),
             Entry::Now(s) => s.borrow().backdrop(),
-            Entry::Options(_) | Entry::Keyboard(_) => None,
+            Entry::Options(_) | Entry::Keyboard(_) | Entry::Eq(_) => None,
         }
     }
 }
@@ -163,6 +167,11 @@ impl Core {
     /// A panel of ready-made options (the server menu): chosen with OK, which closes the panel and runs the entry.
     pub fn push_options(&mut self, items: Vec<OptionItem>) {
         self.push(Entry::Options(Rc::new(RefCell::new(OptionsScreen::new(items)))));
+    }
+
+    /// The EQ panel on top.
+    pub fn push_eq(&mut self, p: EqPanel) {
+        self.push(Entry::Eq(Rc::new(RefCell::new(p))));
     }
 
     pub fn push_list(&mut self, l: ListScreen) {
