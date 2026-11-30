@@ -69,7 +69,7 @@ M0 spec · M1 services (breadth first) · M2 audio chain · M3 `mde-stage` + Vis
 | W1013 | M1 | Search: type-ahead suggestions, recent searches, albums/artists/tracks merged | Suggestions appear as you type | todo |
 | W1014 | M1 | Immersive art-first album page; credits view (personnel, label, year, catalogue) | Album opens art-first; Info shows credits | todo |
 | W1015 | M1 | Cast: Play on... with groups (Chromecast/DLNA/AirPlay) | Devices listed; group start; stop | todo |
-| W1020 | M2 | Output device list + per-device settings store | Device chosen from the remote; remembered | todo |
+| W1020 | M2 | Output device list + per-device settings store | Device chosen from the remote; remembered | partial |
 | W1021 | M2 | Bit-perfect mode (DSP off, volume at unity, exclusive where the device allows) | Mode on shows path with no DSP; test with a generated file | todo |
 | W1022 | M2 | Fixed output-rate menu + best-quality resampler; auto bit depth | Rate applied; path shows resampling | todo |
 | W1023 | M2 | DSD: native or DoP | DSD file plays to a capable sink; path says DoP | todo |

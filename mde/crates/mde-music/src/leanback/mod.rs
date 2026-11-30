@@ -16,6 +16,7 @@ pub mod list;
 pub mod lyrics;
 pub mod now_playing;
 pub mod options;
+mod outputs;
 mod personal;
 mod queue_edit;
 pub mod signal_path;

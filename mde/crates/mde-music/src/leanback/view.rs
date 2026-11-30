@@ -70,6 +70,10 @@ enum Msg {
     SectionTracks(&'static str, Vec<Track>),
     /// The shows behind the Podcasts tiles, so OK can open one.
     Shows(Vec<crate::podcasts::Show>),
+    /// The audio outputs found for the output menu.
+    Outputs(Vec<super::outputs::Sink>),
+    /// The system default output's name (for the signal path).
+    OutputName(Option<String>),
     /// The servers found for the Lean Back server menu.
     Servers(Vec<crate::model::ServerTarget>),
     /// A server the user chose connected (or not): adopt it and reload the library.
@@ -273,6 +277,9 @@ struct Inner {
     shows: RefCell<Vec<crate::podcasts::Show>>,
     /// The signal path panel is on (W1028).
     show_path: Cell<bool>,
+    /// The outputs the menu offered (`output:use:<index>` indexes into this) and the default output's name.
+    output_choices: RefCell<Vec<super::outputs::Sink>>,
+    output_name: RefCell<Option<String>>,
     viz_timer: RefCell<Option<gtk::glib::SourceId>>,
     tick_timer: RefCell<Option<gtk::glib::SourceId>>,
     shown_osd: RefCell<Option<::leanback::osd::OsdModel>>,
@@ -377,6 +384,8 @@ impl LeanbackUi {
             personal_tracks: RefCell::default(),
             shows: RefCell::default(),
             show_path: Cell::new(false),
+            output_choices: RefCell::default(),
+            output_name: RefCell::default(),
             viz_timer: RefCell::default(),
             tick_timer: RefCell::default(),
             shown_osd: RefCell::default(),
@@ -697,8 +706,33 @@ impl Inner {
                 Err(e) => e,
             };
             self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(msg), now_ms());
+        } else if c == "settings:outputs" {
+            let tx = self.tx.clone();
+            std::thread::spawn(move || {
+                let sinks = super::outputs::list();
+                let _ = tx.send(if sinks.is_empty() { Msg::Toast("No audio outputs found (is PipeWire running?)".into()) } else { Msg::Outputs(sinks) });
+            });
+        } else if let Some(i) = c.strip_prefix("output:use:").and_then(|n| n.parse::<usize>().ok()) {
+            let Some(sink) = self.output_choices.borrow().get(i).cloned() else { return };
+            let tx = self.tx.clone();
+            std::thread::spawn(move || {
+                match super::outputs::set_default(&sink.id) {
+                    Ok(()) => {
+                        let _ = tx.send(Msg::Toast(format!("Output: {}", sink.name)));
+                        let _ = tx.send(Msg::OutputName(Some(sink.name.clone())));
+                    }
+                    Err(e) => {
+                        let _ = tx.send(Msg::Toast(format!("Could not switch to {}: {e}", sink.name)));
+                    }
+                }
+            });
         } else if c == "toggle-path" {
             self.show_path.set(!self.show_path.get());
+            // Learn the current default output off the UI thread, for the Output line.
+            let tx = self.tx.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(Msg::OutputName(super::outputs::list().into_iter().find(|s| s.is_default).map(|s| s.name)));
+            });
         } else if c == "open-queue" {
             let q = self.state.player.queue();
             let focus = self.state.player.index();
@@ -862,6 +896,13 @@ impl Inner {
             match m {
                 Msg::Home(d) => self.core.borrow_mut().set_home_data(d),
                 Msg::Shows(list) => *self.shows.borrow_mut() = list,
+                Msg::Outputs(list) => {
+                    let items = list.iter().enumerate().map(|(i, s)| super::options::OptionItem::new(super::outputs::label(s), Effect::Custom(format!("output:use:{i}")))).collect();
+                    *self.output_name.borrow_mut() = list.iter().find(|s| s.is_default).map(|s| s.name.clone());
+                    *self.output_choices.borrow_mut() = list;
+                    self.core.borrow_mut().push_options(items);
+                }
+                Msg::OutputName(n) => *self.output_name.borrow_mut() = n,
                 Msg::SectionTracks(key, tracks) => {
                     self.personal_tracks.borrow_mut().insert(key, tracks);
                 }
@@ -1194,7 +1235,7 @@ impl Inner {
             decoded: p.stream_format().map(|(rate, channels, format)| Decoded { rate, channels, format }),
             eq_active: !p.eq_bypass() && p.eq_bands().iter().any(|b| b.abs() > 1e-6),
             volume: p.volume(),
-            output: None,
+            output: self.output_name.borrow().clone(),
             transcoded: p.transcode() == crate::model::TranscodeMode::Transcode,
         }
     }
