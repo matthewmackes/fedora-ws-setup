@@ -180,6 +180,7 @@ impl NowPlaying {
 
     pub fn options(&self) -> Vec<OptionItem> {
         let mut v = self.keys().all();
+        v.push(OptionItem::new("Bit-perfect mode (on / off)", Effect::Custom("toggle-bitperfect".into())));
         v.push(OptionItem::new("Signal path (show / hide)", Effect::Custom("toggle-path".into())));
         v.push(OptionItem::new("Output device…", Effect::Custom("settings:outputs".into())));
         v.push(OptionItem::new("Queue", Effect::Custom("open-queue".into())));

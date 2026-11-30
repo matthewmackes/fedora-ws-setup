@@ -142,6 +142,28 @@ pub fn badge(i: &PathInput) -> String {
     }
 }
 
+/// The DSP state to return to when bit-perfect mode is turned off again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SavedDsp {
+    pub eq_bypass: bool,
+}
+
+/// Turning bit-perfect mode on: the EQ goes to bypass (remembering whether it already was), and nothing else is touched
+/// (the volume in particular is never raised for you: a level jump is not ours to make; the path says if it is not unity).
+pub fn enable(eq_bypass_now: bool) -> (bool, SavedDsp) {
+    (true, SavedDsp { eq_bypass: eq_bypass_now })
+}
+
+/// Turning it off: the EQ returns to what it was before.
+pub fn disable(saved: Option<SavedDsp>) -> bool {
+    saved.map(|s| s.eq_bypass).unwrap_or(false)
+}
+
+/// The mode's own line for the path panel.
+pub fn mode_line(on: bool) -> &'static str {
+    if on { "BIT-PERFECT MODE ON: EQ bypassed" } else { "" }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -197,5 +219,16 @@ mod tests {
         assert_eq!(depth_of("S24LE"), Some((24, false)));
         assert_eq!(depth_of("F32LE"), Some((32, true)));
         assert_eq!(depth_of("weird"), None);
+    }
+
+    #[test]
+    fn bit_perfect_mode_bypasses_the_eq_remembers_what_it_was_and_restores_it() {
+        assert_eq!(enable(false), (true, SavedDsp { eq_bypass: false }));
+        assert_eq!(enable(true), (true, SavedDsp { eq_bypass: true }), "an EQ that was already bypassed is remembered as such");
+        assert!(!disable(Some(SavedDsp { eq_bypass: false })), "the EQ comes back on");
+        assert!(disable(Some(SavedDsp { eq_bypass: true })), "and stays bypassed if it was");
+        assert!(!disable(None), "no memory: the EQ is left on, never silently bypassed");
+        assert_eq!(mode_line(true), "BIT-PERFECT MODE ON: EQ bypassed");
+        assert_eq!(mode_line(false), "");
     }
 }

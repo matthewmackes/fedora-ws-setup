@@ -277,6 +277,9 @@ struct Inner {
     shows: RefCell<Vec<crate::podcasts::Show>>,
     /// The signal path panel is on (W1028).
     show_path: Cell<bool>,
+    /// Bit-perfect mode (W1021) and the EQ state to return to when it is turned off.
+    bit_perfect: Cell<bool>,
+    saved_dsp: Cell<Option<super::signal_path::SavedDsp>>,
     /// Names for search type-ahead (the loaded library) and your recent searches (W1013).
     suggest_pool: Rc<RefCell<Vec<String>>>,
     recent_searches: Rc<RefCell<Vec<String>>>,
@@ -387,6 +390,8 @@ impl LeanbackUi {
             personal_tracks: RefCell::default(),
             shows: RefCell::default(),
             show_path: Cell::new(false),
+            bit_perfect: Cell::new(false),
+            saved_dsp: Cell::new(None),
             suggest_pool: Rc::default(),
             recent_searches: Rc::default(),
             output_choices: RefCell::default(),
@@ -410,6 +415,13 @@ impl LeanbackUi {
             }
             let _ = cr.fill();
         });
+        // Bit-perfect mode is remembered across runs (W1021): switch the EQ to bypass again, remembering it was on.
+        if inner.state.history.get_setting("lb_bit_perfect").as_deref() == Some("1") {
+            let (bypass, saved) = super::signal_path::enable(inner.state.player.eq_bypass());
+            inner.state.player.set_eq_bypass(bypass);
+            inner.saved_dsp.set(Some(saved));
+            inner.bit_perfect.set(true);
+        }
         // Search type-ahead: the loaded names and your recent searches (W1013).
         if let Some(v) = inner.state.history.get_setting("lb_recent_searches").and_then(|j| serde_json::from_str::<Vec<String>>(&j).ok()) {
             *inner.recent_searches.borrow_mut() = v;
@@ -739,6 +751,18 @@ impl Inner {
                     }
                 }
             });
+        } else if c == "toggle-bitperfect" {
+            let on = !self.bit_perfect.get();
+            if on {
+                let (bypass, saved) = super::signal_path::enable(p.eq_bypass());
+                p.set_eq_bypass(bypass);
+                self.saved_dsp.set(Some(saved));
+            } else {
+                p.set_eq_bypass(super::signal_path::disable(self.saved_dsp.take()));
+            }
+            self.bit_perfect.set(on);
+            let _ = self.state.history.set_setting("lb_bit_perfect", if on { "1" } else { "0" });
+            self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(if on { "Bit-perfect mode on: EQ bypassed".into() } else { "Bit-perfect mode off".into() }), now_ms());
         } else if c == "toggle-path" {
             self.show_path.set(!self.show_path.get());
             // Learn the current default output off the UI thread, for the Output line.
@@ -1288,6 +1312,10 @@ impl Inner {
         let b = badge(&input);
         if !b.is_empty() {
             w.path.append(&label(&b, "lb-small"));
+        }
+        let m = super::signal_path::mode_line(self.bit_perfect.get());
+        if !m.is_empty() {
+            w.path.append(&label(m, "lb-heading"));
         }
     }
 
