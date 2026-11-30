@@ -16,11 +16,11 @@ pub struct OptRow {
 }
 
 impl OptRow {
-    fn choice(id: &'static str, label: &str, choices: Vec<String>, selected: usize) -> Self {
+    pub fn choice(id: &'static str, label: &str, choices: Vec<String>, selected: usize) -> Self {
         Self { id, label: label.into(), selected: selected.min(choices.len().saturating_sub(1)), choices }
     }
 
-    fn action(id: &'static str, label: &str) -> Self {
+    pub fn action(id: &'static str, label: &str) -> Self {
         Self { id, label: label.into(), choices: vec![], selected: 0 }
     }
 
@@ -55,6 +55,29 @@ pub struct OptionsScreen {
 }
 
 impl OptionsScreen {
+    /// A panel of ready-made rows (Lean Back's Settings).
+    pub fn from_rows(rows: Vec<OptRow>) -> Self {
+        Self { rows, focus: 0 }
+    }
+
+    /// The Lean Back Settings panel: which server to use (Left/Right choose, nothing happens until `Connect`).
+    /// `names` are the servers found, `current` the one in use. With no servers there is only a plain note row.
+    pub fn settings(names: Vec<String>, current: Option<usize>) -> Self {
+        let mut rows = vec![];
+        if names.is_empty() {
+            rows.push(OptRow::action("none", "No servers found: add one on the desktop (Ctrl+L)"));
+        } else {
+            rows.push(OptRow::choice("server", "Server", names, current.unwrap_or(0)));
+            rows.push(OptRow::action("connect", "Connect to this server"));
+        }
+        Self { rows, focus: 0 }
+    }
+
+    /// The server the row currently shows (an index into the names the panel was built with).
+    pub fn server_index(&self) -> Option<usize> {
+        self.rows.iter().find(|r| r.id == "server").map(|r| r.selected)
+    }
+
     pub fn new(ctx: Context, caps: &OptionsCaps) -> Self {
         let mut rows = vec![];
         if caps.audio.len() > 1 {
@@ -241,5 +264,21 @@ mod tests {
         assert_eq!(s.focused(), Some(2));
         assert_eq!(s.handle(Action::Menu, 0), vec![Effect::Pop]);
     })();
+    }
+
+    #[test]
+    fn the_settings_panel_chooses_a_server_without_connecting_until_connect_is_pressed() {
+        let mut s = OptionsScreen::settings(vec!["Home Jellyfin".into(), "Den".into()], Some(1));
+        // Left/Right only move the choice and report it (the host does nothing with `opt:server:`); nothing connects.
+        assert_eq!(s.handle(Action::Right, 0), vec![Effect::Custom("opt:server:0".into())], "wraps from the 2nd server to the 1st");
+        assert_eq!(s.server_index(), Some(0));
+        // OK on the Connect row runs `opt:connect` and closes the panel.
+        s.handle(Action::Down, 0);
+        assert_eq!(s.handle(Action::Ok, 0), vec![Effect::Custom("opt:connect".into()), Effect::Pop]);
+        let s = OptionsScreen::settings(vec!["A".into(), "B".into()], Some(1));
+        assert_eq!(s.server_index(), Some(1));
+        assert_eq!(OptionsScreen::settings(vec!["A".into()], None).server_index(), Some(0), "no server in use yet shows the first");
+        let none = OptionsScreen::settings(vec![], None);
+        assert_eq!((none.rows().len(), none.server_index()), (1, None), "nothing found: one note row, no server to connect to");
     }
 }

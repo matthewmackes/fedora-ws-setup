@@ -161,6 +161,8 @@ pub struct Lb {
     hub: RefCell<InputHub>,
     volume: RefCell<VolumeGlue<leanback::volume::Wpctl>>,
     pub bookmarks: RefCell<Bookmarks>,
+    /// The servers the Settings panel offered (its `server` row indexes into this).
+    server_choices: RefCell<Vec<nv::places::Candidate>>,
     phone: Phone,
     phone_run: RefCell<Option<Arc2>>,
     items: RefCell<HashMap<String, Item>>,
@@ -242,6 +244,7 @@ impl Lb {
             hub: RefCell::new(InputHub::new(keymap)),
             volume: RefCell::new(VolumeGlue::new(leanback::volume::Wpctl)),
             bookmarks: RefCell::new(Bookmarks::load(&nv::lb::bookmarks::path())),
+            server_choices: RefCell::new(vec![]),
             phone: Phone::default(),
             phone_run: RefCell::new(None),
             items: RefCell::new(HashMap::new()),
@@ -635,9 +638,46 @@ impl Lb {
         self.show_lean_page(app, true);
     }
 
+    /// Lean Back's Settings: the same options panel, with a Server row (the one in use is selected) and Connect.
+    fn open_settings(self: &Rc<Self>, app: &Rc<App>, found: Vec<nv::places::Candidate>) {
+        let current = app.backend().map(|a| a.cand.id.clone()).or_else(|| app.settings.borrow().last_server.clone());
+        let names: Vec<String> = found.iter().map(|c| c.name.clone()).collect();
+        let cur = current.and_then(|id| found.iter().position(|c| c.id == id));
+        *self.server_choices.borrow_mut() = found;
+        let s = Rc::new(RefCell::new(OptionsScreen::settings(names, cur)));
+        let w = Rc::new(OptionsWidgets { root: gtk::Box::new(gtk::Orientation::Vertical, 0), rows: gtk::Box::new(gtk::Orientation::Vertical, 4) });
+        let panel = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        panel.add_css_class("lb-panel");
+        panel.set_halign(gtk::Align::Center);
+        panel.set_valign(gtk::Align::Center);
+        panel.set_vexpand(true);
+        panel.append(&widgets::label("Settings", &["lb-title"]));
+        panel.append(&w.rows);
+        w.root.append(&panel);
+        self.nav.borrow_mut().push(Box::new(Shared(s.clone())));
+        self.views.borrow_mut().push(View::Options(s, w));
+        self.show_lean_page(app, true);
+    }
+
     fn apply_option(self: &Rc<Self>, app: &Rc<App>, rest: &str) {
         let mut it = rest.split(':');
         let (id, idx) = (it.next().unwrap_or(""), it.next().and_then(|n| n.parse::<usize>().ok()));
+        // Lean Back's Settings panel (not playback options): choosing a server changes nothing until Connect.
+        match (id, idx) {
+            ("server", Some(_)) | ("none", None) => return,
+            ("connect", None) => {
+                let pick = self.views.borrow().iter().rev().find_map(|v| match v {
+                    View::Options(o, _) => o.borrow().server_index(),
+                    _ => None,
+                });
+                let cand = pick.and_then(|i| self.server_choices.borrow().get(i).cloned());
+                if let Some(c) = cand {
+                    super::servers::connect_quiet(app, c);
+                }
+                return;
+            }
+            _ => {}
+        }
         let Some(now) = player_page::lb_now(app) else { return };
         match (id, idx) {
             ("audio", Some(i)) => app.player.select_audio(i as i32),
@@ -830,7 +870,17 @@ impl Lb {
             }
             Route::Other(k) if k == "cameras" && allow => self.push_cameras(),
             Route::Search => self.push_search(app, allow),
-            Route::Settings => self.osd.show(OsdModel::Toast("Settings live in the desktop UI (Ctrl+L)".into()), self.now_ms()),
+            Route::Settings => {
+                self.toast("Looking for servers…");
+                let app2 = app.clone();
+                bg(nv::places::discover, move |found| {
+                    if let Some(lb) = app2.lb.borrow().clone() {
+                        lb.open_settings(&app2, found);
+                        lb.render(&app2);
+                    }
+                });
+                return;
+            }
             _ => {}
         }
         self.render(app);
@@ -1759,6 +1809,28 @@ pub fn attach(app: &Rc<App>, outer: &gtk::Overlay) {
 }
 
 /// Switch the window between the desktop UI and Lean Back (W837). Playback is never touched.
+/// A fresh Lean Back Home: restrictions may have changed with the signed-in user, and a server may have been chosen
+/// since Lean Back came up. Does nothing outside Lean Back.
+pub fn rebuild_home(app: &Rc<App>) {
+    let Some(lb) = app.lb.borrow().clone() else { return };
+    if lb.mode.get() != Mode::LeanBack {
+        return;
+    }
+    let allow = app.external_sources_allowed();
+    let h = Rc::new(RefCell::new(HomeScreen::new(&lb.home_inputs.borrow(), allow)));
+    let hw = build_home_widgets(&h.borrow());
+    fill_home(&lb, &h.borrow(), &hw);
+    *lb.nav.borrow_mut() = Navigator::new(Box::new(Shared(h.clone())));
+    *lb.views.borrow_mut() = vec![View::Home(h, hw)];
+    lb.load_home(app);
+    if player_page::lb_player_visible(app) {
+        lb.enter_playback(app);
+    } else {
+        lb.show_lean_page(app, true);
+    }
+    lb.render(app);
+}
+
 pub fn set_mode(app: &Rc<App>, mode: Mode) {
     let Some(lb) = app.lb.borrow().clone() else { return };
     if lb.mode.get() == mode {
@@ -1790,20 +1862,11 @@ pub fn set_mode(app: &Rc<App>, mode: Mode) {
             app.window.add_css_class("lb-window");
             lb.was_fullscreen.set(app.window.is_fullscreen());
             app.window.set_fullscreened(true);
-            // A fresh Home each time: restrictions may have changed with the signed-in user.
-            let allow = app.external_sources_allowed();
-            let h = Rc::new(RefCell::new(HomeScreen::new(&lb.home_inputs.borrow(), allow)));
-            let hw = build_home_widgets(&h.borrow());
-            fill_home(&lb, &h.borrow(), &hw);
-            *lb.nav.borrow_mut() = Navigator::new(Box::new(Shared(h.clone())));
-            *lb.views.borrow_mut() = vec![View::Home(h, hw)];
-            lb.load_home(app);
-            if player_page::lb_player_visible(app) {
-                lb.enter_playback(app);
-            } else {
-                lb.show_lean_page(app, true);
+            rebuild_home(app);
+            // No server chosen yet (Lean Back was opened directly): reconnect to the one used last time, quietly.
+            if app.backend().is_none() {
+                super::servers::auto_connect_last(app);
             }
-            lb.render(app);
         }
         Mode::Desktop => {
             app.window.remove_css_class("lb-window");

@@ -131,15 +131,7 @@ fn try_connect(app: &Rc<App>, c: Candidate, password: Option<String>, anchor: gt
         };
         Ok::<_, anyhow::Error>((r, restrictions))
     }, move |res| match res.map(|(r, rs)| (r, rs)) {
-        Ok((Connect::Ready(be), restrictions)) => {
-            *app2.active.borrow_mut() = Some(Active { cand: c.clone(), be: Arc::new(be), restrictions });
-            app2.settings.borrow_mut().last_server = Some(c.id.clone());
-            app2.save_settings();
-            // Switching user: drop back to the picker first so Home is rebuilt for this user.
-            open_socket(&app2);
-            app2.nav.pop_to_tag("servers");
-            super::home::push_home(&app2);
-        }
+        Ok((Connect::Ready(be), restrictions)) => finish_connect(&app2, c.clone(), be, restrictions),
         Ok((Connect::NeedPassword, _)) => password_dialog(&app2, c, anchor),
         Err(e) => {
             let wrong = matches!(e.downcast_ref::<mde_media_core::jellyfin::Error>(), Some(mde_media_core::jellyfin::Error::Unauthorized));
@@ -149,6 +141,73 @@ fn try_connect(app: &Rc<App>, c: Candidate, password: Option<String>, anchor: gt
             } else {
                 app2.toast(&format!("Could not connect: {e:#}"));
             }
+        }
+    });
+}
+
+/// Make `be` the active server: remember it, open the control socket, and rebuild Home (the desktop's and, when Lean
+/// Back is up, Lean Back's, which was built before any server was chosen).
+fn finish_connect(app: &Rc<App>, c: Candidate, be: nv::backend::JellyfinVideo, restrictions: nv::profiles::Restrictions) {
+    *app.active.borrow_mut() = Some(Active { cand: c.clone(), be: Arc::new(be), restrictions });
+    app.settings.borrow_mut().last_server = Some(c.id.clone());
+    app.save_settings();
+    // Switching user: drop back to the picker first so Home is rebuilt for this user.
+    open_socket(app);
+    app.nav.pop_to_tag("servers");
+    super::home::push_home(app);
+    super::lb::rebuild_home(app);
+}
+
+/// Switch to `c` from Lean Back (no keyboard): a saved session or stored password only, never a dialog. When the server
+/// needs a password it says so instead; success rebuilds Home for the new server.
+pub fn connect_quiet(app: &Rc<App>, c: Candidate) {
+    let store = app.store_clone();
+    let cand = c.clone();
+    app.toast(&format!("Connecting to {}…", c.name));
+    let app2 = app.clone();
+    bg(move || {
+        let r = auth::connect(&cand, None, &store)?;
+        let restrictions = match &r {
+            Connect::Ready(be) => be.client().get(&format!("/Users/{}", be.client().user_id())).ok().map(|u| nv::profiles::Restrictions::from_policy(&u["Policy"])).unwrap_or_default(),
+            _ => Default::default(),
+        };
+        Ok::<_, anyhow::Error>((r, restrictions))
+    }, move |res| match res {
+        Ok((Connect::Ready(be), restrictions)) => finish_connect(&app2, c, be, restrictions),
+        Ok((Connect::NeedPassword, _)) => app2.toast(&format!("{} needs a password: sign in on the desktop first (Ctrl+L)", c.name)),
+        Err(e) => app2.toast(&format!("Could not connect to {}: {e:#}", c.name)),
+    });
+}
+
+static AUTO_IN_FLIGHT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Lean Back with no server chosen (it was opened directly, or by a remote): sign in to the server used last time, quietly.
+/// Only a saved session or stored password is used; there is never a dialog here (a TV has no keyboard), and when it
+/// cannot connect Lean Back says "Sign in on the desktop first" as before. One attempt runs at a time.
+pub fn auto_connect_last(app: &Rc<App>) {
+    if app.backend().is_some() {
+        return;
+    }
+    let Some(last) = app.settings.borrow().last_server.clone() else { return };
+    if AUTO_IN_FLIGHT.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return;
+    }
+    let store = app.store_clone();
+    let app2 = app.clone();
+    bg(move || {
+        let cand = places::discover().into_iter().find(|c| c.id == last)?;
+        match auth::connect(&cand, None, &store).ok()? {
+            Connect::Ready(be) => {
+                let restrictions = be.client().get(&format!("/Users/{}", be.client().user_id())).ok().map(|u| nv::profiles::Restrictions::from_policy(&u["Policy"])).unwrap_or_default();
+                Some((cand, be, restrictions))
+            }
+            Connect::NeedPassword => None,
+        }
+    }, move |res| {
+        AUTO_IN_FLIGHT.store(false, std::sync::atomic::Ordering::SeqCst);
+        // Someone may have signed in by hand while this ran: never replace their choice.
+        if let (Some((cand, be, restrictions)), true) = (res, app2.backend().is_none()) {
+            finish_connect(&app2, cand, be, restrictions);
         }
     });
 }
