@@ -26,10 +26,14 @@ pub enum Section {
     Albums,
     Playlists,
     Genres,
+    /// Tracks you liked (the taste profile), newest first (W1004).
+    Liked,
+    /// Tracks played lately on this server (the history), newest first (W1004).
+    Recent,
 }
 
 impl Section {
-    pub const ALL: [Section; 4] = [Section::Artists, Section::Albums, Section::Playlists, Section::Genres];
+    pub const ALL: [Section; 6] = [Section::Artists, Section::Albums, Section::Playlists, Section::Genres, Section::Liked, Section::Recent];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -37,6 +41,8 @@ impl Section {
             Section::Albums => "Albums",
             Section::Playlists => "Playlists",
             Section::Genres => "Genres",
+            Section::Liked => "Liked Songs",
+            Section::Recent => "Recently played",
         }
     }
 
@@ -47,6 +53,8 @@ impl Section {
             Section::Albums => "album",
             Section::Playlists => "playlist",
             Section::Genres => "genre",
+            Section::Liked => "liked",
+            Section::Recent => "recent",
         }
     }
 
@@ -61,6 +69,8 @@ pub struct HomeData {
     pub albums: Vec<Tile>,
     pub playlists: Vec<Tile>,
     pub genres: Vec<Tile>,
+    pub liked: Vec<Tile>,
+    pub recent: Vec<Tile>,
 }
 
 impl HomeData {
@@ -70,6 +80,8 @@ impl HomeData {
             Section::Albums => &self.albums,
             Section::Playlists => &self.playlists,
             Section::Genres => &self.genres,
+            Section::Liked => &self.liked,
+            Section::Recent => &self.recent,
         }
     }
 }
@@ -79,7 +91,7 @@ pub struct MusicHome {
     section: Section,
     graph: FocusGraph,
     cols: usize,
-    remembered: [u32; 4],
+    remembered: [u32; Section::ALL.len()],
     jump: NumberJump,
     keys: ColourKeys,
 }
@@ -93,14 +105,14 @@ impl MusicHome {
             yellow: Some(OptionItem::new("Now Playing", Effect::Push(Route::NowPlaying))),
             blue: Some(OptionItem::new("Refresh", Effect::Custom("refresh".into()))),
         };
-        let mut h = Self { data: HomeData::default(), section: Section::Artists, graph: FocusGraph::new(), cols: cols.max(1), remembered: [0; 4], jump: NumberJump::default(), keys };
+        let mut h = Self { data: HomeData::default(), section: Section::Artists, graph: FocusGraph::new(), cols: cols.max(1), remembered: [0; Section::ALL.len()], jump: NumberJump::default(), keys };
         h.rebuild(Some(MENU_BASE));
         h
     }
 
     pub fn set_data(&mut self, data: HomeData) {
         self.data = data;
-        self.remembered = [0; 4];
+        self.remembered = [0; Section::ALL.len()];
         let f = self.graph.focused().filter(|f| *f >= MENU_BASE);
         self.rebuild(f.or(Some(MENU_BASE + self.section.index() as u32)));
     }
@@ -284,7 +296,7 @@ mod tests {
     }
 
     fn data() -> HomeData {
-        HomeData { artists: tiles("ar", 12), albums: tiles("al", 7), playlists: tiles("pl", 3), genres: vec![] }
+        HomeData { artists: tiles("ar", 12), albums: tiles("al", 7), playlists: tiles("pl", 3), genres: vec![], liked: vec![], recent: vec![] }
     }
 
     fn home() -> (Harness, Rc<RefCell<MusicHome>>) {
@@ -336,9 +348,10 @@ mod tests {
         assert!(h.borrow().in_menu());
         hn.run("Right Up");
         assert_eq!(hn.focused(), Some(0), "Up from the top tile row stays put");
-        hn.run("Left Down Down Down Down");
-        assert_eq!(hn.focused(), Some(MENU_BASE + 3), "Genres is the last menu item");
+        hn.run("Left Down Down Down Down Down Down");
+        assert_eq!(hn.focused(), Some(MENU_BASE + 5), "Recently played is the last menu item (after Genres, Liked Songs)");
         hn.run("Down");
+        assert_eq!(hn.focused(), Some(MENU_BASE + 5), "Down at the end of the menu stays put");
         assert!(h.borrow().in_menu());
     })();
     })();
@@ -465,5 +478,20 @@ mod tests {
         assert!(pos("Server…") < pos("Open Neighbourhood Video") && pos("Open Neighbourhood Video") < pos("Back to the desktop"));
         let server = MusicHome::new(5).options().into_iter().find(|o| o.label == "Server…").unwrap();
         assert_eq!(server.effect, Effect::Custom("settings:servers".into()), "the host lists the servers on this key");
+    }
+
+    #[test]
+    fn liked_and_recent_are_menu_sections_whose_tiles_open_liked_and_recent_keys() {
+        let (mut hn, h) = home();
+        h.borrow_mut().set_data(HomeData { liked: tiles("lk", 3), recent: tiles("rc", 2), ..data() });
+        // Menu: Artists, Albums, Playlists, Genres, Liked Songs, Recently played.
+        hn.run("Left Down Down Down Down");
+        assert_eq!(h.borrow().section(), Section::Liked);
+        assert_eq!(h.borrow().section().label(), "Liked Songs");
+        hn.run("Right Ok");
+        assert!(hn.took(&Effect::Push(Route::Other("liked:lk0".into()))));
+        hn.run("Left Down");
+        assert_eq!(h.borrow().section(), Section::Recent);
+        assert_eq!(h.borrow().tiles().len(), 2);
     }
 }

@@ -16,6 +16,7 @@ pub mod list;
 pub mod lyrics;
 pub mod now_playing;
 pub mod options;
+mod personal;
 mod servers;
 pub mod spectrum;
 pub mod view;

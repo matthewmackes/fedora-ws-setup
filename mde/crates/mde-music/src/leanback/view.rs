@@ -262,6 +262,8 @@ struct Inner {
     waiting_for_server: ServerWait,
     /// The servers offered by the menu (`server:use:<index>` indexes into this).
     server_choices: RefCell<Vec<crate::model::ServerTarget>>,
+    /// The tracks behind the Liked / Recently played tiles on Home, by section key (`liked`, `recent`), so OK can play from one.
+    personal_tracks: RefCell<HashMap<&'static str, Vec<Track>>>,
     viz_timer: RefCell<Option<gtk::glib::SourceId>>,
     tick_timer: RefCell<Option<gtk::glib::SourceId>>,
     shown_osd: RefCell<Option<::leanback::osd::OsdModel>>,
@@ -363,6 +365,7 @@ impl LeanbackUi {
             active: Cell::new(false),
             waiting_for_server: ServerWait::default(),
             server_choices: RefCell::default(),
+            personal_tracks: RefCell::default(),
             viz_timer: RefCell::default(),
             tick_timer: RefCell::default(),
             shown_osd: RefCell::default(),
@@ -559,17 +562,32 @@ impl Inner {
             return;
         };
         self.waiting_for_server.done();
+        // Your own lists are local reads: cheap, so they are built here and handed to the tile data with the rest.
+        let server_id = self.state.server.read().as_ref().map(|s| s.id.clone()).unwrap_or_default();
+        let liked = super::personal::liked(&self.state.taste);
+        let recent = super::personal::recent(&self.state.history, &server_id);
+        let (liked_tiles, recent_tiles): (Vec<Tile>, Vec<Tile>) = (liked.iter().map(super::personal::tile).collect(), recent.iter().map(super::personal::tile).collect());
+        self.personal_tracks.borrow_mut().insert("liked", liked);
+        self.personal_tracks.borrow_mut().insert("recent", recent);
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             let artists = be.artists().unwrap_or_default().into_iter().map(|a| Tile { id: a.id, title: a.name, subtitle: a.album_count.map(|n| format!("{n} albums")).unwrap_or_default(), art_url: a.cover_url, badge: None }).collect();
             let albums = be.albums().unwrap_or_default().into_iter().map(|a| Tile { id: a.id, title: a.name, subtitle: a.artist, art_url: a.cover_url, badge: Some(a.source.badge().into()) }).collect();
             let playlists = be.playlists().unwrap_or_default().into_iter().map(|p| Tile { id: p.id, title: p.name, subtitle: p.song_count.map(|n| format!("{n} songs")).unwrap_or_default(), art_url: p.cover_url, badge: None }).collect();
             let genres = be.genres().unwrap_or_default().into_iter().map(|g| Tile { id: g.id, title: g.name, subtitle: genre_subtitle(g.album_count, g.song_count), art_url: g.cover_url, badge: None }).collect();
-            let _ = tx.send(Msg::Home(HomeData { artists, albums, playlists, genres }));
+            let _ = tx.send(Msg::Home(HomeData { artists, albums, playlists, genres, liked: liked_tiles, recent: recent_tiles }));
         });
     }
 
     fn open_route(&self, key: &str) {
+        // A tile of Liked Songs / Recently played: play that list from the chosen track (no server round trip).
+        if let Some((section, id)) = key.split_once(':').filter(|(s, _)| matches!(*s, "liked" | "recent")) {
+            let list = self.personal_tracks.borrow().get(section).cloned().unwrap_or_default();
+            if let Some(i) = list.iter().position(|t| t.id == id) {
+                self.play_queue(list, i);
+            }
+            return;
+        }
         let Some(be) = self.backend() else { return };
         let (kind, id) = key.split_once(':').unwrap_or((key, ""));
         let (kind, id, key) = (kind.to_string(), id.to_string(), key.to_string());
