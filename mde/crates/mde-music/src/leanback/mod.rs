@@ -17,6 +17,7 @@ pub mod lyrics;
 pub mod now_playing;
 pub mod options;
 mod personal;
+mod radio;
 mod servers;
 pub mod spectrum;
 pub mod view;

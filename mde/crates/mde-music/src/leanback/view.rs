@@ -66,6 +66,8 @@ pub fn key_to_action(key: gdk::Key, ctrl: bool) -> Option<Action> {
 /// Messages from worker threads (network) to the UI thread.
 enum Msg {
     Home(HomeData),
+    /// The tracks behind a Home section's tiles (the radio list), so OK can play from a tile.
+    SectionTracks(&'static str, Vec<Track>),
     /// The servers found for the Lean Back server menu.
     Servers(Vec<crate::model::ServerTarget>),
     /// A server the user chose connected (or not): adopt it and reload the library.
@@ -575,13 +577,18 @@ impl Inner {
             let albums = be.albums().unwrap_or_default().into_iter().map(|a| Tile { id: a.id, title: a.name, subtitle: a.artist, art_url: a.cover_url, badge: Some(a.source.badge().into()) }).collect();
             let playlists = be.playlists().unwrap_or_default().into_iter().map(|p| Tile { id: p.id, title: p.name, subtitle: p.song_count.map(|n| format!("{n} songs")).unwrap_or_default(), art_url: p.cover_url, badge: None }).collect();
             let genres = be.genres().unwrap_or_default().into_iter().map(|g| Tile { id: g.id, title: g.name, subtitle: genre_subtitle(g.album_count, g.song_count), art_url: g.cover_url, badge: None }).collect();
-            let _ = tx.send(Msg::Home(HomeData { artists, albums, playlists, genres, liked: liked_tiles, recent: recent_tiles }));
+            // Radio: your server's own stations plus favourites and the web's most-voted (network calls; failures leave what is there).
+            let server_stations: Vec<crate::radio::Station> = be.radio_stations().unwrap_or_default().iter().filter_map(crate::radio::Station::from_server).collect();
+            let stations = super::radio::stations(server_stations);
+            let radio_tiles = stations.iter().map(super::radio::tile).collect();
+            let _ = tx.send(Msg::SectionTracks("radio", super::radio::tracks(&stations)));
+            let _ = tx.send(Msg::Home(HomeData { artists, albums, playlists, genres, liked: liked_tiles, recent: recent_tiles, radio: radio_tiles }));
         });
     }
 
     fn open_route(&self, key: &str) {
-        // A tile of Liked Songs / Recently played: play that list from the chosen track (no server round trip).
-        if let Some((section, id)) = key.split_once(':').filter(|(s, _)| matches!(*s, "liked" | "recent")) {
+        // A tile of Liked Songs / Recently played / Radio: play that list from the chosen track (no server round trip).
+        if let Some((section, id)) = key.split_once(':').filter(|(s, _)| matches!(*s, "liked" | "recent" | "radio")) {
             let list = self.personal_tracks.borrow().get(section).cloned().unwrap_or_default();
             if let Some(i) = list.iter().position(|t| t.id == id) {
                 self.play_queue(list, i);
@@ -765,6 +772,9 @@ impl Inner {
         while let Ok(m) = self.rx.try_recv() {
             match m {
                 Msg::Home(d) => self.core.borrow_mut().set_home_data(d),
+                Msg::SectionTracks(key, tracks) => {
+                    self.personal_tracks.borrow_mut().insert(key, tracks);
+                }
                 Msg::Servers(list) => {
                     let current = self.state.server.read().clone();
                     let (servers, labels) = super::servers::menu(list, current.as_ref());

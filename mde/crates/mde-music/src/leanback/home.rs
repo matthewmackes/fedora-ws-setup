@@ -30,10 +30,12 @@ pub enum Section {
     Liked,
     /// Tracks played lately on this server (the history), newest first (W1004).
     Recent,
+    /// Internet and server radio stations as a tuner list (W1006).
+    Radio,
 }
 
 impl Section {
-    pub const ALL: [Section; 6] = [Section::Artists, Section::Albums, Section::Playlists, Section::Genres, Section::Liked, Section::Recent];
+    pub const ALL: [Section; 7] = [Section::Artists, Section::Albums, Section::Playlists, Section::Genres, Section::Liked, Section::Recent, Section::Radio];
 
     pub fn label(self) -> &'static str {
         match self {
@@ -43,6 +45,7 @@ impl Section {
             Section::Genres => "Genres",
             Section::Liked => "Liked Songs",
             Section::Recent => "Recently played",
+            Section::Radio => "Radio",
         }
     }
 
@@ -55,6 +58,7 @@ impl Section {
             Section::Genres => "genre",
             Section::Liked => "liked",
             Section::Recent => "recent",
+            Section::Radio => "radio",
         }
     }
 
@@ -71,6 +75,7 @@ pub struct HomeData {
     pub genres: Vec<Tile>,
     pub liked: Vec<Tile>,
     pub recent: Vec<Tile>,
+    pub radio: Vec<Tile>,
 }
 
 impl HomeData {
@@ -82,6 +87,7 @@ impl HomeData {
             Section::Genres => &self.genres,
             Section::Liked => &self.liked,
             Section::Recent => &self.recent,
+            Section::Radio => &self.radio,
         }
     }
 }
@@ -296,7 +302,7 @@ mod tests {
     }
 
     fn data() -> HomeData {
-        HomeData { artists: tiles("ar", 12), albums: tiles("al", 7), playlists: tiles("pl", 3), genres: vec![], liked: vec![], recent: vec![] }
+        HomeData { artists: tiles("ar", 12), albums: tiles("al", 7), playlists: tiles("pl", 3), genres: vec![], liked: vec![], recent: vec![], radio: vec![] }
     }
 
     fn home() -> (Harness, Rc<RefCell<MusicHome>>) {
@@ -348,10 +354,12 @@ mod tests {
         assert!(h.borrow().in_menu());
         hn.run("Right Up");
         assert_eq!(hn.focused(), Some(0), "Up from the top tile row stays put");
-        hn.run("Left Down Down Down Down Down Down");
-        assert_eq!(hn.focused(), Some(MENU_BASE + 5), "Recently played is the last menu item (after Genres, Liked Songs)");
-        hn.run("Down");
-        assert_eq!(hn.focused(), Some(MENU_BASE + 5), "Down at the end of the menu stays put");
+        hn.run("Left");
+        for _ in 0..Section::ALL.len() + 2 {
+            hn.run("Down");
+        }
+        assert_eq!(hn.focused(), Some(MENU_BASE + Section::ALL.len() as u32 - 1), "Radio is the last menu item and Down at the end stays put");
+        assert_eq!(Section::ALL[Section::ALL.len() - 1], Section::Radio);
         assert!(h.borrow().in_menu());
     })();
     })();
