@@ -41,8 +41,24 @@ pub struct Frame {
     pub trail: Vec<Vec<f32>>,
     /// Aircraft for the Radar scene, as miles east/south of Buffalo (W1047); empty when none.
     pub planes: Vec<Plane>,
+    /// Shorelines, rivers and highways for the Radar scene (W1047), in miles east/south of Buffalo; shared, built once.
+    pub map: std::sync::Arc<Vec<MapLine>>,
     /// The picture's width over its height (the Radar scene needs it to lay the map over the picture).
     pub aspect: f32,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MapKind {
+    Shore,
+    River,
+    Road,
+}
+
+/// One polyline of the map under the radar: miles east and south of Buffalo.
+#[derive(Debug, Clone, PartialEq)]
+pub struct MapLine {
+    pub kind: MapKind,
+    pub pts: Vec<(f32, f32)>,
 }
 
 /// One aircraft on the radar: miles east and south of Buffalo, heading in degrees clockwise from north, and whether it squawks an emergency.
@@ -205,6 +221,22 @@ fn radar(f: &Frame) -> Vec<Prim> {
     let mut out = vec![background(f), Prim::Radar { alpha: 0.92 }];
     let a = if f.aspect > 0.2 { f.aspect } else { 2.0 };
     let ms = radar_miles_scale(a);
+    // The map under the echoes' rings: shorelines and rivers in blue-grey, highways faint (segments off the picture are skipped).
+    for line in f.map.iter() {
+        let (col, w) = match line.kind {
+            MapKind::Shore => ([0.55, 0.75, 0.95, 0.55], 0.0018),
+            MapKind::River => ([0.45, 0.65, 0.9, 0.45], 0.0014),
+            MapKind::Road => ([0.85, 0.8, 0.65, 0.22], 0.001),
+        };
+        for pair in line.pts.windows(2) {
+            let (a0, a1) = (radar_point(pair[0].0, pair[0].1, a), radar_point(pair[1].0, pair[1].1, a));
+            let off = |p: (f32, f32)| !(-0.05..=1.05).contains(&p.0) || !(-0.05..=1.05).contains(&p.1);
+            if off(a0) && off(a1) {
+                continue;
+            }
+            out.push(Prim::Line { x0: a0.0, y0: a0.1, x1: a1.0, y1: a1.1, w, c: col });
+        }
+    }
     for (i, miles) in [10.0f32, 25.0, 50.0].iter().enumerate() {
         out.push(Prim::Ring { x: 0.5, y: 0.5, r: miles * ms * (1.0 + 0.004 * f.beat * (i as f32 + 1.0)), w: 0.002, c: rgba(p.accent, 0.35) });
     }
@@ -610,7 +642,7 @@ mod tests {
     use super::*;
 
     pub fn frame(bands: &[f32], t: f64, beat: f32, sky: Sky) -> Frame {
-        Frame { bands: bands.to_vec(), t, beat, mood: Mood::Upbeat, tempo: Tempo::Medium, sky, night: false, temp_f: Some(60.0), art: None, high_contrast: false, trail: vec![], planes: vec![], aspect: 2.0 }
+        Frame { bands: bands.to_vec(), t, beat, mood: Mood::Upbeat, tempo: Tempo::Medium, sky, night: false, temp_f: Some(60.0), art: None, high_contrast: false, trail: vec![], planes: vec![], map: Default::default(), aspect: 2.0 }
     }
 
     fn in_range(p: &Prim) -> bool {
@@ -795,5 +827,17 @@ mod tests {
         assert_eq!(tail, 2, "two trail points then the aircraft make two segments");
         let rings = render(SceneId::Radar, &f).iter().filter(|p| matches!(p, Prim::Ring { .. })).count();
         assert_eq!(rings, 4, "three distance rings and one emergency ring");
+    }
+
+    #[test]
+    fn the_radar_scene_draws_the_map_lines_it_is_given_and_skips_segments_off_the_picture() {
+        let mut f = frame(&[0.5; 8], 1.0, 0.0, Sky::Clear);
+        f.aspect = 2.0;
+        let base = render(SceneId::Radar, &f).len();
+        f.map = std::sync::Arc::new(vec![
+            MapLine { kind: MapKind::Shore, pts: vec![(-10.0, 0.0), (0.0, 0.0), (10.0, 0.0)] },
+            MapLine { kind: MapKind::Road, pts: vec![(900.0, 900.0), (950.0, 900.0)] },
+        ]);
+        assert_eq!(render(SceneId::Radar, &f).len(), base + 2, "two shore segments drawn, the far-away road skipped");
     }
 }

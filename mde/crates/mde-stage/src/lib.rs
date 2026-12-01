@@ -13,7 +13,7 @@ pub mod weather;
 pub use beat::BeatTracker;
 pub use chooser::pick;
 pub use plugin::PluginScene;
-pub use scene::Plane;
+pub use scene::{MapKind, MapLine, Plane};
 pub use mood::{Mood, Tempo};
 pub use scene::{render, Frame, Prim, SceneId};
 pub use weather::{Palette, Sky};

@@ -29,6 +29,41 @@ pub fn to_cairo(premultiplied_rgba: &[u8]) -> Vec<u8> {
     premultiplied_rgba.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0], p[3]]).collect()
 }
 
+/// Drop points closer than `min_miles` to the previous kept one (always keeping the last), so a long road is a few hundred segments.
+pub fn simplify(pts: &[(f32, f32)], min_miles: f32) -> Vec<(f32, f32)> {
+    let mut out: Vec<(f32, f32)> = Vec::new();
+    for (i, p) in pts.iter().enumerate() {
+        let last = i + 1 == pts.len();
+        if out.last().map(|q| (q.0 - p.0).hypot(q.1 - p.1) >= min_miles).unwrap_or(true) || last {
+            out.push(*p);
+        }
+    }
+    out
+}
+
+/// The bundled public-domain map (lakes, the Niagara River, named highways) as polylines in miles east/south of Buffalo.
+pub fn map_lines() -> Vec<stage::MapLine> {
+    use nv::cameras::{geo::{project, LatLon}, mapdata};
+    let proj = |p: &[f64; 2]| {
+        let (e, s) = project(LatLon { lat: p[1], lon: p[0] });
+        (e as f32, s as f32)
+    };
+    let mut out = Vec::new();
+    let w = mapdata::water();
+    for lake in &w.lakes {
+        out.push(stage::MapLine { kind: stage::MapKind::Shore, pts: simplify(&lake.ring.iter().map(proj).collect::<Vec<_>>(), 0.4) });
+    }
+    for river in &w.rivers {
+        out.push(stage::MapLine { kind: stage::MapKind::River, pts: simplify(&river.line.iter().map(proj).collect::<Vec<_>>(), 0.4) });
+    }
+    for road in mapdata::roads() {
+        for line in &road.lines {
+            out.push(stage::MapLine { kind: stage::MapKind::Road, pts: simplify(&line.iter().map(proj).collect::<Vec<_>>(), 0.4) });
+        }
+    }
+    out
+}
+
 /// Recent positions of each aircraft (miles east and south of Buffalo), kept across the 30-second refreshes so the radar scene can
 /// draw tails.
 #[derive(Debug, Default)]
@@ -68,6 +103,16 @@ pub fn cover_fit(iw: f64, ih: f64, w: f64, h: f64) -> (f64, f64, f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn simplify_keeps_the_ends_and_drops_close_points_and_the_bundled_map_is_around_buffalo() {
+        let pts = [(0.0, 0.0), (0.1, 0.0), (0.2, 0.0), (1.0, 0.0), (1.1, 0.0)];
+        assert_eq!(simplify(&pts, 0.4), vec![(0.0, 0.0), (1.0, 0.0), (1.1, 0.0)]);
+        let m = map_lines();
+        assert!(m.iter().any(|l| l.kind == stage::MapKind::Shore) && m.iter().any(|l| l.kind == stage::MapKind::Road));
+        assert!(m.iter().flat_map(|l| &l.pts).all(|(e, s)| e.abs() < 120.0 && s.abs() < 120.0), "clipped to the 50-mile area (with some slack)");
+        println!("map: {} lines, {} points", m.len(), m.iter().map(|l| l.pts.len()).sum::<usize>());
+    }
 
     #[test]
     fn trails_grow_when_an_aircraft_moves_stay_when_it_does_not_drop_when_it_leaves_and_are_capped() {

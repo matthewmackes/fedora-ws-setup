@@ -164,7 +164,7 @@ mod tests {
     use crate::weather::Sky;
 
     fn frame(energy: f32, beat: f32) -> Frame {
-        Frame { bands: vec![energy; 8], t: 3.0, beat, mood: Mood::Warm, tempo: Tempo::Medium, sky: Sky::Clear, night: false, temp_f: None, art: None, high_contrast: false, trail: vec![], planes: vec![], aspect: 2.0 }
+        Frame { bands: vec![energy; 8], t: 3.0, beat, mood: Mood::Warm, tempo: Tempo::Medium, sky: Sky::Clear, night: false, temp_f: None, art: None, high_contrast: false, trail: vec![], planes: vec![], map: Default::default(), aspect: 2.0 }
     }
 
     const PULSE: &str = r#"{"name":"Pulse","layers":[{"shape":"circle","x":0.5,"y":0.5,"size":{"base":0.1,"energy":0.3,"beat":0.05},"alpha":{"base":0.2,"energy":0.5},"color":"accent"},{"shape":"bars","size":0.1},{"shape":"dots","size":0.2,"color":[1,0.5,0]}]}"#;

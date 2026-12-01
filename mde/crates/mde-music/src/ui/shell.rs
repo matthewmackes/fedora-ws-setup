@@ -5412,7 +5412,7 @@ fn build_stage(state: Rc<AppState>) -> GtkBox {
         });
         let scene = stage::SceneId::ALL[DESK_SCENE.with(|c| c.get()) % stage::SceneId::ALL.len()];
         let t = glib::monotonic_time() as f64 / 1_000_000.0 * 0.5;
-        let f = stage::Frame { bands, t, beat: 0.0, mood: stage::Mood::Warm, tempo: stage::Tempo::Medium, sky: stage::Sky::Cloudy, night: false, temp_f: None, art: None, high_contrast: false, trail, planes: vec![], aspect: 2.0 };
+        let f = stage::Frame { bands, t, beat: 0.0, mood: stage::Mood::Warm, tempo: stage::Tempo::Medium, sky: stage::Sky::Cloudy, night: false, temp_f: None, art: None, high_contrast: false, trail, planes: vec![], map: Default::default(), aspect: 2.0 };
         let prims = stage::render(scene, &f);
         crate::leanback::view::draw_prims(cr, w as f64, h as f64, &prims, None);
     });
