@@ -136,7 +136,8 @@ impl Station {
             artist: "Radio".into(),
             album: self.subtitle(),
             stream_url: self.stream_url.clone(),
-            cover_url: raster_cover(self.favicon.as_deref()),
+            // The station's own logo, else the icon its own site publishes (owner's choice, W1006).
+            cover_url: raster_cover(self.favicon.as_deref()).or_else(|| raster_cover(site_icon(self.homepage.as_deref()).as_deref())),
             // The station's own codec and bit rate (radio-browser), so the format badge shows (MP3, AAC...).
             format: Some(self.codec.trim().to_string()).filter(|c| !c.is_empty()),
             bit_rate: Some(self.bitrate).filter(|b| *b > 0),
@@ -352,7 +353,19 @@ fn number_i64(value: Option<&Value>) -> i64 {
     }
 }
 
-fn raster_cover(url: Option<&str>) -> Option<String> {
+/// The icon a station's own site publishes: `scheme://host/favicon.ico` for its homepage (None for anything that is not an
+/// http(s) address).
+fn site_icon(homepage: Option<&str>) -> Option<String> {
+    let h = homepage?.trim();
+    let (scheme, rest) = h.split_once("://")?;
+    if !matches!(scheme.to_ascii_lowercase().as_str(), "http" | "https") {
+        return None;
+    }
+    let host = rest.split(['/', '?', '#']).next().filter(|h| !h.is_empty() && !h.contains('@'))?;
+    Some(format!("{}://{host}/favicon.ico", scheme.to_ascii_lowercase()))
+}
+
+pub(crate) fn raster_cover(url: Option<&str>) -> Option<String> {
     let url = url?.trim();
     if url.is_empty() {
         return None;
@@ -491,7 +504,8 @@ mod tests {
         assert_eq!(stations[0].stream_url, "https://example/live");
         assert_eq!(stations[0].bitrate, 128);
         assert_eq!(stations[0].track_id(), "rb:abc");
-        assert!(stations[0].to_track().cover_url.is_none());
+        // The station's own logo is an SVG (not drawn), so its site's icon stands in.
+        assert_eq!(stations[0].to_track().cover_url.as_deref(), Some("https://example/favicon.ico"));
         assert!(stations[0].subtitle().contains("Germany"));
         assert!(stations[0].subtitle().contains("128 kbps"));
     })();
@@ -545,5 +559,19 @@ mod tests {
         assert!(!jazz.is_empty());
     })();
     })();
+    }
+
+    #[test]
+    fn a_station_without_a_logo_uses_the_icon_its_own_site_publishes() {
+        assert_eq!(site_icon(Some("https://www.bbc.co.uk/radio?x=1")).as_deref(), Some("https://www.bbc.co.uk/favicon.ico"));
+        assert_eq!(site_icon(Some("HTTP://wbfo.org")).as_deref(), Some("http://wbfo.org/favicon.ico"));
+        assert_eq!(site_icon(Some("ftp://x/y")), None);
+        assert_eq!(site_icon(Some("not a url")), None);
+        assert_eq!(site_icon(Some("https://user@host/")), None);
+        assert_eq!(site_icon(None), None);
+        let s = Station { name: "X".into(), stream_url: "http://s/1".into(), homepage: Some("https://example.org/live".into()), ..Default::default() };
+        assert_eq!(s.to_track().cover_url.as_deref(), Some("https://example.org/favicon.ico"));
+        let with_logo = Station { favicon: Some("https://example.org/logo.png".into()), ..s };
+        assert_eq!(with_logo.to_track().cover_url.as_deref(), Some("https://example.org/logo.png"));
     }
 }
