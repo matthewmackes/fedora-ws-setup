@@ -27,6 +27,9 @@ pub struct Focus {
     pub emergency: bool,
 }
 
+/// The hologram's colour under the high-contrast look.
+pub const HIGH_CONTRAST_RGB: [f32; 3] = [1.0, 0.83, 0.0];
+
 /// True when the desktop's animations are switched off (reduced motion): the hologram is then a still picture at its real heading.
 fn reduced_motion() -> bool {
     !gtk::Settings::default().map(|s| s.is_gtk_enable_animations()).unwrap_or(true)
@@ -61,6 +64,8 @@ struct St {
     /// Dropped to a still picture because frames were too slow (the guard); the sway stops.
     frozen: bool,
     guard: LoadGuard,
+    /// The high-contrast look: the hologram is drawn in bright yellow (an emergency stays red).
+    high_contrast: bool,
     /// Logos being downloaded in the background (carrier, maker), each with the owner's name for the credit line.
     logo_rx: Vec<(String, mpsc::Receiver<Result<logos::Logo, String>>)>,
     /// The credit lines of the logos on show.
@@ -254,7 +259,8 @@ impl ModelPanel {
         let sway = if st.frozen || reduced_motion() { 0.0 } else { (self.t0.elapsed().as_secs_f32() * 0.5).sin() * 25.0 };
         let m = pose::orientation(pose_.heading + sway, pose_.climb, 0.0) * crate::glam::Mat4::from_translation(-mesh.centre);
         if let Some((hg, _)) = st.holo.as_ref() {
-            hg.draw(pose::camera(w as f32 / h.max(1) as f32, mesh.radius) * m, pose_.rgb, w, h);
+            let rgb = if st.high_contrast && pose_.rgb != tint::EMERGENCY_RGB { HIGH_CONTRAST_RGB } else { pose_.rgb };
+            hg.draw(pose::camera(w as f32 / h.max(1) as f32, mesh.radius) * m, rgb, w, h);
         }
     }
 
@@ -420,6 +426,12 @@ impl ModelPanel {
                 self.note.set_visible(true);
             }
         }
+    }
+
+    /// Switch the high-contrast look on or off (the hologram turns bright yellow; an emergency stays red).
+    pub fn set_high_contrast(&self, on: bool) {
+        self.st.borrow_mut().high_contrast = on;
+        self.area.queue_render();
     }
 
     pub fn hide(&self) {

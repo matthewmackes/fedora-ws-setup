@@ -229,6 +229,8 @@ struct NowWidgets {
     viz: gtk::DrawingArea,
     /// The aircraft hologram laid over the stage when the Aircraft overhead scene is showing.
     aircraft: Rc<aircraft3d::panel::ModelPanel>,
+    /// A GLSL scene from the scenes folder, drawn by the GPU over the stage picture when chosen.
+    shader: Rc<aircraft3d::shader_panel::ShaderPanel>,
     /// Everything that fades after 5 s of quiet (R10 / Q33).
     fading: Vec<gtk::Widget>,
 }
@@ -249,6 +251,9 @@ struct StageState {
     /// Scenes dropped into the scenes folder (W1044), and the one chosen by hand (None = a built-in or automatic).
     plugins: Vec<stage::PluginScene>,
     manual_plugin: Option<usize>,
+    /// GLSL scenes from the scenes folder (name, source) and the one chosen by hand.
+    shaders: Vec<(String, String)>,
+    manual_shader: Option<usize>,
     /// The cover as a tiny picture; drawn scaled up with smoothing it is a blur (Album wash).
     cover: Option<gtk::gdk_pixbuf::Pixbuf>,
     /// The live aircraft near Buffalo (filled by a worker while the visualiser runs), and the one the scene shows.
@@ -261,7 +266,7 @@ struct StageState {
 
 impl StageState {
     fn new() -> Self {
-        Self { beat: stage::BeatTracker::new(), started: std::time::Instant::now(), track: String::new(), picked: None, manual: None, sky: stage::Sky::Cloudy, temp_f: None, art: None, plugins: Vec::new(), manual_plugin: None, cover: None, aircraft: Default::default(), aircraft_on: Default::default(), nearest: None, current_scene: None }
+        Self { beat: stage::BeatTracker::new(), started: std::time::Instant::now(), track: String::new(), picked: None, manual: None, sky: stage::Sky::Cloudy, temp_f: None, art: None, plugins: Vec::new(), manual_plugin: None, shaders: Vec::new(), manual_shader: None, cover: None, aircraft: Default::default(), aircraft_on: Default::default(), nearest: None, current_scene: None }
     }
 }
 
@@ -328,6 +333,8 @@ struct Inner {
     stage_full: Cell<bool>,
     /// Flash limit (W1070): on by default; beats brighten scenes by at most half as much.
     flash_cap: Cell<bool>,
+    /// The last GLSL compile error that was shown, so each is reported once.
+    last_shader_error: RefCell<String>,
     /// The headline ticker over the stage (W1062), off until you switch it on.
     ticker: Cell<bool>,
     /// Large text / high contrast (W1070), installed as a second style layer over the theme.
@@ -470,6 +477,7 @@ impl LeanbackUi {
             stage: Rc::new(RefCell::new(StageState::new())),
             stage_full: Cell::new(false),
             flash_cap: Cell::new(true),
+            last_shader_error: RefCell::default(),
             ticker: Cell::new(false),
             look: Cell::new(super::access::Look::Normal),
             look_provider: RefCell::new(None),
@@ -501,6 +509,20 @@ impl LeanbackUi {
         inner.now.viz.set_draw_func(move |_, cr, w, h| {
             let Some(i) = weak.upgrade() else { return };
             let frame_and_scene = i.stage_frame();
+            // A GLSL scene chosen by hand: the GPU draws it over this picture with the music and the palette as inputs.
+            let shader_src = {
+                let st = i.stage.borrow();
+                st.manual_shader.and_then(|n| st.shaders.get(n).map(|s| s.1.clone()))
+            };
+            match shader_src {
+                Some(src) => {
+                    let f = &frame_and_scene.0;
+                    let p = f.palette();
+                    i.now.shader.set_scene(&src);
+                    i.now.shader.set_inputs(aircraft3d::shader::Inputs { width: w as f32, height: h as f32, time: f.t as f32, beat: f.beat, energy: f.energy(), bands: aircraft3d::shader::resample_bands(&f.bands), accent: p.accent, sky_top: p.top, sky_bottom: p.bottom });
+                }
+                None => i.now.shader.hide(),
+            }
             let prims = match i.stage.borrow().manual_plugin.and_then(|n| i.stage.borrow().plugins.get(n).cloned()) {
                 Some(p) => p.render(&frame_and_scene.0),
                 None => stage::render(frame_and_scene.1, &frame_and_scene.0),
@@ -606,6 +628,15 @@ impl LeanbackUi {
                     inner.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(format!("Scene {file}: {why}")), now_ms());
                 }
                 inner.stage.borrow_mut().plugins = ok;
+                // GLSL scenes (*.frag): Shadertoy-style, drawn by the GPU.
+                let (shaders, bad) = aircraft3d::shader::load_dir(&dir);
+                for (file, why) in &bad {
+                    tracing::warn!("scene {file}: {why}");
+                }
+                if let Some((file, why)) = bad.first() {
+                    inner.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(format!("Scene {file}: {why}")), now_ms());
+                }
+                inner.stage.borrow_mut().shaders = shaders;
             }
         }
         inner.ticker.set(inner.state.history.get_setting("lb_ticker").as_deref() == Some("on"));
@@ -692,6 +723,8 @@ impl LeanbackUi {
         let stage_box = gtk::Overlay::new();
         stage_box.set_child(Some(&viz));
         stage_box.add_overlay(&aircraft.widget);
+        let shader = aircraft3d::shader_panel::ShaderPanel::new();
+        stage_box.add_overlay(&shader.widget);
         right.append(&stage_box);
         right.append(&progress);
         right.append(&time);
@@ -700,7 +733,7 @@ impl LeanbackUi {
         root.append(&art);
         root.append(&right);
         let fading = vec![next.clone().upcast(), queue.clone().upcast(), progress.clone().upcast(), time.clone().upcast(), state.clone().upcast()];
-        NowWidgets { root, art, title, artist, state, formats, path, lyrics, queue, next, progress, time, viz, aircraft, fading }
+        NowWidgets { root, art, title, artist, state, formats, path, lyrics, queue, next, progress, time, viz, aircraft, shader, fading }
     }
 
     pub fn widget(&self) -> &gtk::Overlay {
@@ -729,6 +762,8 @@ impl LeanbackUi {
             });
         }
         i.apply_look();
+        i.now.aircraft.set_high_contrast(i.look.get().contrast());
+        i.card_panel.set_high_contrast(i.look.get().contrast());
         i.refresh_data();
         i.render();
         // One 250 ms tick while Lean Back is on (idle fade, long press, workers, position).
@@ -1137,6 +1172,8 @@ impl Inner {
             self.look.set(next);
             let _ = self.state.history.set_setting("lb_look", next.key());
             self.apply_look();
+            self.now.aircraft.set_high_contrast(next.contrast());
+            self.card_panel.set_high_contrast(next.contrast());
             self.now.viz.queue_draw();
             self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(format!("Look: {}", next.label())), now_ms());
         } else if c == "sleep" {
@@ -1173,22 +1210,28 @@ impl Inner {
             let text = {
                 let mut st = self.stage.borrow_mut();
                 let n = stage::SceneId::ALL.len();
-                let pos = match (st.manual_plugin, st.manual) {
-                    (Some(i), _) => 1 + n + i,
-                    (None, Some(s)) => 1 + stage::SceneId::ALL.iter().position(|x| *x == s).unwrap_or(0),
-                    (None, None) => 0,
+                let p = st.plugins.len();
+                let pos = match (st.manual_shader, st.manual_plugin, st.manual) {
+                    (Some(i), _, _) => 1 + n + p + i,
+                    (None, Some(i), _) => 1 + n + i,
+                    (None, None, Some(s)) => 1 + stage::SceneId::ALL.iter().position(|x| *x == s).unwrap_or(0),
+                    (None, None, None) => 0,
                 };
-                let next = (pos + 1) % (1 + n + st.plugins.len());
+                let next = (pos + 1) % (1 + n + p + st.shaders.len());
                 st.manual = None;
                 st.manual_plugin = None;
+                st.manual_shader = None;
                 if next == 0 {
                     "Visual scene: automatic (by the music and the weather)".to_string()
                 } else if next <= n {
                     st.manual = Some(stage::SceneId::ALL[next - 1]);
                     format!("Visual scene: {}", stage::SceneId::ALL[next - 1].name())
-                } else {
+                } else if next <= n + p {
                     st.manual_plugin = Some(next - 1 - n);
                     format!("Visual scene: {} (from your scenes folder)", st.plugins[next - 1 - n].name)
+                } else {
+                    st.manual_shader = Some(next - 1 - n - p);
+                    format!("Visual scene: {} (GLSL, from your scenes folder)", st.shaders[next - 1 - n - p].0)
                 }
             };
             self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(text), now_ms());
@@ -1372,6 +1415,15 @@ impl Inner {
         let now = now_ms();
         if let Some(a) = self.long.borrow_mut().tick(now) {
             self.press(a, leave);
+        }
+        // A GLSL scene that did not compile: say so once, with the compiler's message.
+        if let Some(e) = self.now.shader.error() {
+            if *self.last_shader_error.borrow() != e {
+                *self.last_shader_error.borrow_mut() = e.clone();
+                tracing::warn!("GLSL scene: {e}");
+                let first = e.lines().find(|l| !l.trim().is_empty() && !l.contains("did not compile")).unwrap_or("it did not compile");
+                self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(format!("GLSL scene: {first}")), now_ms());
+            }
         }
         // The aircraft scene: pick the aircraft overhead and show or hide its hologram (only while that scene is the one drawn).
         {

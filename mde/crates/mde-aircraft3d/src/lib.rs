@@ -8,6 +8,7 @@ pub mod gltf1;
 pub mod guard;
 pub mod logos;
 pub mod pose;
+pub mod shader;
 pub mod specs;
 pub mod tint;
 
@@ -19,3 +20,6 @@ pub mod render;
 
 #[cfg(all(feature = "gtk", feature = "net"))]
 pub mod panel;
+
+#[cfg(feature = "gtk")]
+pub mod shader_panel;

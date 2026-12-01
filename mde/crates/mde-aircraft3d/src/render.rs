@@ -129,3 +129,90 @@ impl Drop for Hologram {
         }
     }
 }
+
+/// Clear the framebuffer GTK has bound to fully transparent (an alpha GLArea then shows what is behind it).
+pub fn clear_transparent(w: i32, h: i32) {
+    if let Ok(gl) = context_from_epoxy() {
+        unsafe {
+            gl.viewport(0, 0, w, h);
+            gl.clear_color(0.0, 0.0, 0.0, 0.0);
+            gl.clear(glow::COLOR_BUFFER_BIT);
+        }
+    }
+}
+
+/// A GLSL stage scene compiled and ready to draw (see `shader`): a full-screen triangle with the user's fragment shader.
+pub struct ShaderScene {
+    gl: glow::Context,
+    program: glow::Program,
+    vao: glow::VertexArray,
+    u_res: Option<glow::UniformLocation>,
+    u_time: Option<glow::UniformLocation>,
+    u_beat: Option<glow::UniformLocation>,
+    u_energy: Option<glow::UniformLocation>,
+    u_bands: Option<glow::UniformLocation>,
+    u_accent: Option<glow::UniformLocation>,
+    u_top: Option<glow::UniformLocation>,
+    u_bottom: Option<glow::UniformLocation>,
+}
+
+const SCENE_VERT: &str = "#version 330 core\nvoid main(){ vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)); gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }\n";
+
+impl ShaderScene {
+    /// Compile `user` (the body with `mainImage`). Compiler messages come back as the error, with line numbers that match the file.
+    pub fn new(gl: glow::Context, user: &str) -> Result<Self, String> {
+        let frag_src = crate::shader::wrap_fragment(user)?;
+        unsafe {
+            let compile = |kind, src: &str| -> Result<glow::Shader, String> {
+                let s = gl.create_shader(kind)?;
+                gl.shader_source(s, src);
+                gl.compile_shader(s);
+                if gl.get_shader_compile_status(s) { Ok(s) } else { Err(gl.get_shader_info_log(s)) }
+            };
+            let v = compile(glow::VERTEX_SHADER, SCENE_VERT)?;
+            let f = compile(glow::FRAGMENT_SHADER, &frag_src).map_err(|log| format!("the shader did not compile:\n{}", log.trim()))?;
+            let program = gl.create_program()?;
+            gl.attach_shader(program, v);
+            gl.attach_shader(program, f);
+            gl.link_program(program);
+            if !gl.get_program_link_status(program) {
+                return Err(format!("link: {}", gl.get_program_info_log(program)));
+            }
+            gl.delete_shader(v);
+            gl.delete_shader(f);
+            let vao = gl.create_vertex_array()?;
+            let loc = |n: &str| gl.get_uniform_location(program, n);
+            Ok(Self { u_res: loc("iResolution"), u_time: loc("iTime"), u_beat: loc("iBeat"), u_energy: loc("iEnergy"), u_bands: loc("iBands"), u_accent: loc("iAccent"), u_top: loc("iSkyTop"), u_bottom: loc("iSkyBottom"), gl, program, vao })
+        }
+    }
+
+    pub fn draw(&self, i: &crate::shader::Inputs) {
+        unsafe {
+            let gl = &self.gl;
+            gl.viewport(0, 0, i.width as i32, i.height as i32);
+            gl.disable(glow::DEPTH_TEST);
+            gl.disable(glow::BLEND);
+            gl.use_program(Some(self.program));
+            gl.bind_vertex_array(Some(self.vao));
+            gl.uniform_3_f32(self.u_res.as_ref(), i.width, i.height, 1.0);
+            gl.uniform_1_f32(self.u_time.as_ref(), i.time);
+            gl.uniform_1_f32(self.u_beat.as_ref(), i.beat);
+            gl.uniform_1_f32(self.u_energy.as_ref(), i.energy);
+            gl.uniform_1_f32_slice(self.u_bands.as_ref(), &i.bands);
+            gl.uniform_3_f32(self.u_accent.as_ref(), i.accent[0], i.accent[1], i.accent[2]);
+            gl.uniform_3_f32(self.u_top.as_ref(), i.sky_top[0], i.sky_top[1], i.sky_top[2]);
+            gl.uniform_3_f32(self.u_bottom.as_ref(), i.sky_bottom[0], i.sky_bottom[1], i.sky_bottom[2]);
+            gl.draw_arrays(glow::TRIANGLES, 0, 3);
+            gl.bind_vertex_array(None);
+        }
+    }
+}
+
+impl Drop for ShaderScene {
+    fn drop(&mut self) {
+        unsafe {
+            self.gl.delete_program(self.program);
+            self.gl.delete_vertex_array(self.vao);
+        }
+    }
+}
