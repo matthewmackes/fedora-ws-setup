@@ -787,6 +787,8 @@ impl Lb {
             slot.as_ref().unwrap().clone()
         };
         tab.ensure_loaded();
+        // Opening the map starts the tour (a key on a past visit may have paused it).
+        tab.canvas().tour_restart();
         let screen = Rc::new(RefCell::new(WnyScreen { canvas: tab.canvas().clone() }));
         self.push_screen(screen.clone(), View::Cameras(screen, tab));
     }

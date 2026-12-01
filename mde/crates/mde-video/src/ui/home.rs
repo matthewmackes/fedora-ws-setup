@@ -76,7 +76,11 @@ pub fn push_home(app: &Rc<App>) {
     stack.connect_visible_child_name_notify(move |st| match st.visible_child_name().as_deref() {
         Some("live") => l2.ensure_loaded(),
         Some("youtube") => y2.ensure_loaded(),
-        Some("cameras") => c2.ensure_loaded(),
+        // Opening the map starts the tour afresh (a key on a past visit may have paused it).
+        Some("cameras") => {
+            c2.ensure_loaded();
+            c2.canvas().tour_restart();
+        }
         _ => {}
     });
     // Developer hook (debug builds only): NV_DEV_DLNA=1 opens the DLNA server list.

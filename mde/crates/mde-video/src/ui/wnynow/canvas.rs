@@ -1052,6 +1052,18 @@ impl Canvas {
         self.queue_draw();
     }
 
+    /// The map was opened: the tour starts again from its first stop (unless it was switched off).
+    pub fn tour_restart(&self) {
+        {
+            let mut st = self.imp().state.borrow_mut();
+            st.tour.restart();
+            st.tour_on = !st.tour.is_off();
+            st.card = None;
+        }
+        self.ensure_tick();
+        self.queue_draw();
+    }
+
     pub fn is_touring(&self) -> bool {
         self.imp().state.borrow().tour.is_touring()
     }

@@ -210,6 +210,14 @@ impl Tour {
         self.mode == Mode::Off
     }
 
+    /// The map was opened: start the tour afresh from its first stop, whatever state a past visit left it in (paused by a key,
+    /// part-way through a cycle). A tour the user switched off stays off.
+    pub fn restart(&mut self) {
+        if self.mode != Mode::Off {
+            *self = Tour::new();
+        }
+    }
+
     pub fn cycle(&self) -> u32 {
         self.cycle
     }
@@ -598,5 +606,18 @@ mod tests {
         t.toggle(23_000);
         t.interrupt(Stop::Alert("w-3".into()), 18_000, 24_000);
         assert!(t.is_off());
+    }
+
+    #[test]
+    fn opening_the_map_restarts_a_paused_tour_but_never_turns_an_off_tour_on() {
+        let mut t = Tour::new();
+        t.input(1_000);
+        assert!(!t.is_touring(), "a key paused it");
+        t.restart();
+        assert!(t.is_touring(), "reopening starts it again");
+        t.toggle(2_000);
+        assert!(t.is_off());
+        t.restart();
+        assert!(t.is_off(), "the owner's off switch is respected");
     }
 }
