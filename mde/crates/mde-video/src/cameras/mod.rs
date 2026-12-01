@@ -45,6 +45,7 @@ pub mod perf;
 pub mod peacebridge;
 pub mod pins;
 pub mod placer;
+pub mod precip;
 pub mod radar;
 pub mod radar_palette;
 pub mod refresh;

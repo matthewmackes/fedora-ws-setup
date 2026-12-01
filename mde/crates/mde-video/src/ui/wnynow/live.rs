@@ -377,6 +377,10 @@ impl WnyTab {
                 let mut w = t.world.borrow_mut();
                 if wx.is_some() {
                     w.conditions = wx;
+                    let lake = w.lake_band.is_some();
+                    if let Some(c) = w.conditions.as_ref() {
+                        t.canvas.set_sky(nv::cameras::precip::infer(c, lake), c.temp_f);
+                    }
                 }
                 if !crossings.is_empty() {
                     w.crossings = crossings;

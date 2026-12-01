@@ -1223,13 +1223,7 @@ impl Lb {
         *self.last_item.borrow_mut() = String::new();
         self.show_lean_page(app, false);
         self.render(app);
-        // First few playbacks: say which keys do what.
-        let seen = app.settings.borrow().leanback_hints_seen;
-        if let Some(h) = nv::lb::hints::playback_hint(n.live, seen) {
-            self.toast(h);
-            app.settings.borrow_mut().leanback_hints_seen = seen + 1;
-            app.save_settings();
-        }
+        // No popup when playback opens (the owner asked for none): the key hints that used to show here are gone.
     }
 
     /// Toasts in Lean Back are drawn by the OSD, large and at the bottom.

@@ -53,10 +53,11 @@ pub fn shades(alerts: &[Alert], terrain: &Terrain) -> Vec<Shade> {
 /// Fill opacity for a shade: stronger for worse alerts, but always a veil, never a block.
 pub fn fill_alpha(severity: Severity) -> f64 {
     match severity {
-        Severity::Extreme => 0.26,
-        Severity::Severe => 0.22,
-        Severity::Moderate => 0.18,
-        Severity::Minor | Severity::Unknown => 0.13,
+        // A faint tint inside the weather opacity budget (`precip::ALERT_FILL_MAX`); the outline carries the severity.
+        Severity::Extreme => 0.10,
+        Severity::Severe => 0.09,
+        Severity::Moderate => 0.08,
+        Severity::Minor | Severity::Unknown => 0.06,
     }
 }
 
@@ -162,7 +163,7 @@ mod tests {
         assert!(fill_alpha(Severity::Extreme) > fill_alpha(Severity::Severe));
         assert!(fill_alpha(Severity::Severe) > fill_alpha(Severity::Moderate));
         assert!(fill_alpha(Severity::Moderate) > fill_alpha(Severity::Minor));
-        assert!(fill_alpha(Severity::Extreme) < 0.4, "a veil, never a block");
+        assert!(fill_alpha(Severity::Extreme) <= crate::cameras::precip::ALERT_FILL_MAX, "a veil, never a block");
         assert_eq!(hatch_offset(0, 1.0), 0.0, "at rest when frozen");
         assert!((hatch_offset(1000, 1.0) - 6.0).abs() < 1e-9);
         assert!(hatch_offset(10_000, 1.0) < HATCH_GAP && hatch_offset(10_000, 1.0) >= 0.0, "wraps within one gap");

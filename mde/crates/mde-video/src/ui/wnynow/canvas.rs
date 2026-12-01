@@ -14,6 +14,8 @@ use super::camview as camviewdraw;
 use super::sheet as sheetview;
 use super::takeover as takeoverview;
 use super::ticker::{self, TickerView};
+use super::weatherlayer::{self, RadarLayer, Tiles};
+use nv::cameras::precip::Sky;
 use super::{icons, rgba};
 use gtk4 as gtk;
 use gtk::subclass::prelude::*;
@@ -84,6 +86,10 @@ struct State {
     cache: StaticCache<StaticKey, (Layer, Layer, Layer)>,
     /// The radar loop, drawn between the two static nodes.
     radar: Option<RadarLayer>,
+    /// What the weather marks show now (the kind of precipitation, the fog), the temperature for the faint wash, and the mark tiles.
+    sky: Sky,
+    temp_f: Option<f64>,
+    tiles: Option<Tiles>,
     /// Layers to leave out, from NV_WNY_SKIP (profiling only): static, labels, radar, flow, hatch, trails, sweep, pins, planes, ticker, hud.
     skip: Vec<String>,
     /// Where the view is centred, in miles east and south of Buffalo: the tour flies the map by easing these.
@@ -181,6 +187,9 @@ impl Default for State {
             tint: Tint { night: 0.0 },
             cache: StaticCache::new(),
             radar: None,
+            sky: env_sky().unwrap_or_default(),
+            temp_f: None,
+            tiles: None,
             skip: std::env::var("NV_WNY_SKIP").map(|v| v.split(',').map(|x| x.trim().to_string()).collect()).unwrap_or_default(),
             pan: (Tween::at_rest(0.0), Tween::at_rest(0.0)),
             pan_now: (0.0, 0.0),
@@ -387,9 +396,18 @@ mod imp {
                 draw_layer(&node.2);
                 snapshot.pop();
             }
-            if let Some(radar) = st.radar.as_ref().filter(|_| !sk("radar")) {
+            // The weather, under the roads, towns, pins and aircraft: a faint temperature wash, the radar as the kind's own marks, fog.
+            if !sk("radar") {
                 let now = if self.frozen.get() { u64::MAX / 2 } else { now_ms() };
-                radar.draw(snapshot, &scope, now);
+                let tiles = Tiles::for_scale(st.tiles.take(), ty.scale);
+                weatherlayer::draw_tint(snapshot, w as f64, h as f64, st.temp_f);
+                if let Some(radar) = st.radar.as_ref() {
+                    // The sweep lights the weather it has just passed (at rest, frozen, there is no sweep to light it).
+                    let sweep_now = (!self.frozen.get()).then(|| motion::sweep_deg(now_ms(), (theme::SWEEP_SECS * 1000.0) as u64));
+                    radar.draw(snapshot, &scope, now, st.sky, &tiles, sweep_now);
+                }
+                weatherlayer::draw_fog(snapshot, w as f64, h as f64, st.sky.fog, if self.frozen.get() { 0 } else { now_ms() }, &tiles);
+                st.tiles = Some(tiles);
             }
             // The wind: particles drift with the observed wind, between the radar and the scope furniture.
             {
@@ -470,6 +488,11 @@ mod imp {
             st.measure = Some(measure);
             if let Some(labels) = labels {
                 snapshot.append_node(&labels);
+            }
+            if !sk("radar") {
+                if let Some(tiles) = st.tiles.as_ref() {
+                    weatherlayer::draw_legend(snapshot, &ctx, w as f64, h as f64, ty, tint, st.sky, tiles);
+                }
             }
             // Dynamic layers go here as their items land (radar, trails, sweep, pins, aircraft, labels).
             // The bottom sheet slides up over the map, above the ticker.
@@ -1472,9 +1495,19 @@ impl Canvas {
         self.queue_draw();
     }
 
+    /// What the weather marks show: the kind of precipitation and the fog from the station's report, and its temperature.
+    pub fn set_sky(&self, sky: Sky, temp_f: Option<f64>) {
+        {
+            let mut st = self.imp().state.borrow_mut();
+            st.sky = env_sky().unwrap_or(sky);
+            st.temp_f = temp_f;
+        }
+        self.queue_draw();
+    }
+
     /// How many radar frames are loaded.
     pub fn radar_frames(&self) -> usize {
-        self.imp().state.borrow().radar.as_ref().map(|r| r.frames.len()).unwrap_or(0)
+        self.imp().state.borrow().radar.as_ref().map(|r| r.frames()).unwrap_or(0)
     }
 
     /// Freeze every animation at its rest state (screenshots, rule R-W2).
@@ -1650,6 +1683,11 @@ fn build_static(scope: &Scope, ty: Type, tint: Tint, ctx: &gtk::pango::Context, 
             }
         }
     }
+    // Everything above is the base: the weather is drawn over it, then the rest (the roads, the veil, the rings and
+    // the scope furniture) on top, so the radar is dimmed outside the scope like everything else.
+    let base = snap.to_node().expect("the base layer draws something");
+    let snap = gtk::Snapshot::new();
+    // Roads go on the top layer, over the weather.
     // The highway skeleton: motorways at every zoom, trunk routes only once zoomed in to 25 miles or closer.
     for road in highways::all() {
         if !road.is_motorway() && scope.miles > 25.0 {
@@ -1670,10 +1708,6 @@ fn build_static(scope: &Scope, ty: Type, tint: Tint, ctx: &gtk::pango::Context, 
         let col = tint.apply(c(if road.is_motorway() { theme::ROAD_HWY } else { theme::ROAD_MINOR }));
         snap.append_stroke(&b.to_path(), &round_stroke(width * ty.scale), &rgba(col, alpha));
     }
-    // Everything above is the base: the radar loop is drawn over it, then the rest (the veil, the rings and
-    // the scope furniture) on top, so the radar is dimmed outside the scope like everything else.
-    let base = snap.to_node().expect("the base layer draws something");
-    let snap = gtk::Snapshot::new();
     // Outside the 50-mile scope everything is dimmed to 45 %, then fades into the page by 60 miles: that
     // hides where the bundled data ends (about 60 miles out), which a wide window shows at the widest zoom.
     {
@@ -1866,43 +1900,17 @@ fn build_labels(scope: &Scope, ty: Type, tint: Tint, ctx: &gtk::pango::Context, 
     snap.to_node().unwrap_or_else(|| gsk::ContainerNode::new(&[]).upcast())
 }
 
-// ---- radar layer -------------------------------------------------------------------------------
-
-/// The decoded, recoloured radar frames as textures, with the box they cover.
-struct RadarLayer {
-    frames: Vec<gdk::Texture>,
-    bbox: (f64, f64, f64, f64),
-    clock: LoopClock,
-}
-
-impl RadarLayer {
-    fn new(frames: &[radar::Frame], bbox: (f64, f64, f64, f64)) -> Option<Self> {
-        let textures: Vec<gdk::Texture> = frames
-            .iter()
-            .filter(|f| f.w > 0 && f.h > 0 && f.rgba.len() == (f.w * f.h * 4) as usize)
-            .map(|f| {
-                let px = radar::recolour(&f.rgba);
-                let bytes = glib::Bytes::from_owned(px);
-                gdk::MemoryTexture::new(f.w as i32, f.h as i32, gdk::MemoryFormat::R8g8b8a8Premultiplied, &bytes, f.w as usize * 4).upcast()
-            })
-            .collect();
-        (!textures.is_empty()).then(|| RadarLayer { clock: LoopClock::new(textures.len()), frames: textures, bbox })
-    }
-
-    /// Draw the current frame (and the next, fading in) over the window. `now_ms` far in the future
-    /// (frozen) lands on the hold, which is the latest frame.
-    fn draw(&self, snap: &gtk::Snapshot, scope: &Scope, now_ms: u64) {
-        let pos = self.clock.at(now_ms);
-        let (x, y, w, h) = radar::bbox_rect(scope, self.bbox);
-        let rect = graphene::Rect::new(x as f32, y as f32, w as f32, h as f32);
-        // Linear filtering: the radar is 1 km pixels, which would show as squares when magnified.
-        snap.append_scaled_texture(&self.frames[pos.from], gsk::ScalingFilter::Linear, &rect);
-        if pos.to != pos.from && pos.blend > 0.0 {
-            snap.push_opacity(pos.blend);
-            snap.append_scaled_texture(&self.frames[pos.to], gsk::ScalingFilter::Linear, &rect);
-            snap.pop();
-        }
-    }
+/// NV_WNY_SKY=rain|snow|ice|fog forces the kind of weather drawn (to see each look without waiting for it).
+fn env_sky() -> Option<Sky> {
+    use nv::cameras::precip::Precip;
+    let v = std::env::var("NV_WNY_SKY").ok()?;
+    Some(match v.as_str() {
+        "rain" => Sky { precip: Precip::Rain, fog: 0.0 },
+        "snow" => Sky { precip: Precip::Snow, fog: 0.0 },
+        "ice" => Sky { precip: Precip::Ice, fog: 0.0 },
+        "fog" => Sky { precip: Precip::Rain, fog: 0.9 },
+        _ => return None,
+    })
 }
 
 impl State {
@@ -2206,7 +2214,7 @@ fn build_alerts(scope: &Scope, ty: Type, tint: Tint, shades: &[Shade]) -> gsk::R
         let path = rings_path(scope, shade.rings.iter());
         let col = tint.apply(shade.colour);
         snap.append_fill(&path, gsk::FillRule::Winding, &rgba(col, alert_areas::fill_alpha(shade.severity)));
-        snap.append_stroke(&path, &gsk::Stroke::new((1.5 * ty.scale).max(1.0) as f32), &rgba(col, 0.55));
+        snap.append_stroke(&path, &gsk::Stroke::new((2.0 * ty.scale).max(2.0) as f32), &rgba(col, 0.85));
         // The hatch, clipped to the area.
         let (mut x0, mut y0, mut x1, mut y1) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
         for p in shade.rings.iter().flatten() {
@@ -2229,7 +2237,7 @@ fn build_alerts(scope: &Scope, ty: Type, tint: Tint, shades: &[Shade]) -> gsk::R
             t += gap;
         }
         snap.push_fill(&path, gsk::FillRule::Winding);
-        snap.append_stroke(&b.to_path(), &hatch, &rgba(col, 0.28));
+        snap.append_stroke(&b.to_path(), &hatch, &rgba(col, 0.14));
         snap.pop();
     }
     snap.to_node().unwrap_or_else(|| gsk::ContainerNode::new(&[]).upcast())

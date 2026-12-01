@@ -13,6 +13,7 @@ pub mod model3d;
 pub mod sheet;
 pub mod takeover;
 pub mod ticker;
+pub mod weatherlayer;
 
 use gtk4 as gtk;
 use gtk::gdk;

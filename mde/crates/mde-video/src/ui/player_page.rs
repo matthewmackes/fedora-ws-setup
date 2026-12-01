@@ -570,7 +570,6 @@ fn start_inner(app: &Rc<App>, item: &Item, start_secs: u64, force_transcode: boo
         subtitle_index: None,
     };
     let (be, profile, id) = (a.be.clone(), app.profile.clone(), item.id.clone());
-    app.toast(&format!("Starting {}…", item.display_title()));
     let (app2, item2) = (app.clone(), item.clone());
     bg(move || {
         let plan = be.playback_info(&id, &profile, &opts).map_err(|e| format!("{e:#}"))?;
@@ -2069,11 +2068,6 @@ pub fn start_youtube(app: &Rc<App>, item: &Item) {
     let sponsorblock = app.settings.borrow().sponsorblock;
     // Local resume: pick up where this video was left.
     let resume = nv::youtube::video_id(&item.id).and_then(|id| nv::ytresume::Store::load(&nv::ytresume::path()).resume_at(id)).unwrap_or(0);
-    if resume > 0 {
-        app.toast(&format!("Resuming at {}", session::format_clock(resume)));
-    } else {
-        app.toast("Getting the video from YouTube…");
-    }
     let (app2, item2) = (app.clone(), item.clone());
     bg(move || {
         let plan = nv::youtube::plan(&cache, &it, &PlayOpts::default(), &policy).map_err(|e| format!("{e:#}"))?;
