@@ -1137,6 +1137,7 @@ impl Inner {
             self.look.set(next);
             let _ = self.state.history.set_setting("lb_look", next.key());
             self.apply_look();
+            self.now.viz.queue_draw();
             self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(format!("Look: {}", next.label())), now_ms());
         } else if c == "sleep" {
             self.sleep_fade();
@@ -1596,7 +1597,7 @@ impl Inner {
         st.current_scene = Some(scene);
         let night = chrono::Timelike::hour(&chrono::Local::now()) < 6 || chrono::Timelike::hour(&chrono::Local::now()) >= 20;
         let calm = !gtk::Settings::default().map(|s| s.is_gtk_enable_animations()).unwrap_or(true);
-        let mut frame = (stage::Frame { bands, t, beat: if self.flash_cap.get() { st.beat.pulse().min(0.5) } else { st.beat.pulse() }, mood, tempo, sky: st.sky, night, temp_f: st.temp_f, art: st.art }, scene);
+        let mut frame = (stage::Frame { bands, t, beat: if self.flash_cap.get() { st.beat.pulse().min(0.5) } else { st.beat.pulse() }, mood, tempo, sky: st.sky, night, temp_f: st.temp_f, art: st.art, high_contrast: self.look.get().contrast() }, scene);
         // Reduced motion: the same scene as one still picture, nothing moving or flashing.
         if calm {
             frame.0.calm();
@@ -2481,7 +2482,7 @@ mod stage_gallery {
         let bands: Vec<f32> = (0..32).map(|i| { let x = i as f32 / 31.0; (0.85 * (1.0 - x).powf(1.6) + 0.1 * (x * 9.0).sin().abs()).clamp(0.0, 1.0) }).collect();
         for (sky, name) in [(stage::Sky::Clear, "clear"), (stage::Sky::Rain, "rain"), (stage::Sky::Snow, "snow"), (stage::Sky::Storm, "storm"), (stage::Sky::Clear, "art")] {
             for scene in stage::SceneId::ALL {
-                let f = stage::Frame { bands: bands.clone(), t: 7.3, beat: 0.6, mood: stage::Mood::Upbeat, tempo: stage::Tempo::Medium, sky, night: false, temp_f: Some(48.0), art: if name == "art" { Some([0.8, 0.12, 0.15]) } else { None } };
+                let f = stage::Frame { bands: bands.clone(), t: 7.3, beat: 0.6, mood: stage::Mood::Upbeat, tempo: stage::Tempo::Medium, sky, night: false, temp_f: Some(48.0), art: if name == "art" { Some([0.8, 0.12, 0.15]) } else { None }, high_contrast: false };
                 let mut surface = gtk::cairo::ImageSurface::create(gtk::cairo::Format::ARgb32, 640, 360).unwrap();
                 let cr = gtk::cairo::Context::new(&surface).unwrap();
                 draw_prims(&cr, 640.0, 360.0, &stage::render(scene, &f), None);
@@ -2533,7 +2534,7 @@ mod stage_gallery {
     #[test]
     fn the_stage_draws_the_same_picture_at_720p_1080p_and_4k_and_the_theme_scales_with_the_output() {
         let bands: Vec<f32> = (0..32).map(|i| 1.0 - i as f32 / 40.0).collect();
-        let f = stage::Frame { bands, t: 4.0, beat: 0.4, mood: stage::Mood::Upbeat, tempo: stage::Tempo::Medium, sky: stage::Sky::Clear, night: false, temp_f: Some(55.0), art: None };
+        let f = stage::Frame { bands, t: 4.0, beat: 0.4, mood: stage::Mood::Upbeat, tempo: stage::Tempo::Medium, sky: stage::Sky::Clear, night: false, temp_f: Some(55.0), art: None, high_contrast: false };
         let mut lit = vec![];
         for (w, h) in [(1280, 720), (1920, 1080), (3840, 2160)] {
             let mut surface = gtk::cairo::ImageSurface::create(gtk::cairo::Format::ARgb32, w, h).unwrap();

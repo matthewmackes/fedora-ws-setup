@@ -33,6 +33,8 @@ pub struct Frame {
     pub temp_f: Option<f64>,
     /// The album cover's main colour, when known: scenes take their accent from it.
     pub art: Option<[f32; 3]>,
+    /// The high-contrast look: pure black with a bright yellow accent, whatever the weather or the cover.
+    pub high_contrast: bool,
 }
 
 impl Frame {
@@ -47,6 +49,9 @@ impl Frame {
 
     /// The palette every scene draws with: the weather's, tinted by the cover when there is one.
     pub fn palette(&self) -> weather::Palette {
+        if self.high_contrast {
+            return weather::Palette { top: [0.0, 0.0, 0.0], bottom: [0.04, 0.04, 0.04], accent: [1.0, 0.83, 0.0] };
+        }
         let p = weather::palette(self.sky, self.night, self.temp_f);
         match self.art {
             Some(a) => weather::with_art(p, a),
@@ -463,7 +468,7 @@ mod tests {
     use super::*;
 
     pub fn frame(bands: &[f32], t: f64, beat: f32, sky: Sky) -> Frame {
-        Frame { bands: bands.to_vec(), t, beat, mood: Mood::Upbeat, tempo: Tempo::Medium, sky, night: false, temp_f: Some(60.0), art: None }
+        Frame { bands: bands.to_vec(), t, beat, mood: Mood::Upbeat, tempo: Tempo::Medium, sky, night: false, temp_f: Some(60.0), art: None, high_contrast: false }
     }
 
     fn in_range(p: &Prim) -> bool {
@@ -569,5 +574,27 @@ mod tests {
             // Whatever the music did before, the calm picture is the same (apart from the number of bands it was handed).
             let _ = render(s, &b);
         }
+    }
+
+    #[test]
+    fn high_contrast_draws_every_scene_in_black_and_yellow_whatever_the_weather_or_cover() {
+        for sky in [Sky::Clear, Sky::Rain, Sky::Snow, Sky::Storm] {
+            let mut f = frame(&[0.6; 24], 5.0, 0.5, sky);
+            f.art = Some([0.1, 0.2, 0.9]);
+            f.high_contrast = true;
+            let p = f.palette();
+            assert_eq!((p.top, p.accent), ([0.0, 0.0, 0.0], [1.0, 0.83, 0.0]), "{sky:?}");
+            for s in SceneId::ALL {
+                let prims = render(s, &f);
+                assert!(prims.iter().all(in_range), "{s:?}");
+                if let Prim::Fill { top, bottom } = &prims[0] {
+                    assert!(top[..3].iter().all(|v| *v == 0.0) && bottom[..3].iter().all(|v| *v <= 0.05), "{s:?} sits on black");
+                }
+            }
+        }
+        // Off, the weather and the cover decide as before.
+        let mut off = frame(&[0.6; 24], 5.0, 0.5, Sky::Clear);
+        off.art = Some([0.1, 0.2, 0.9]);
+        assert_ne!(off.palette().accent, [1.0, 0.83, 0.0]);
     }
 }
