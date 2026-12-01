@@ -869,7 +869,7 @@ impl LeanbackUi {
         if let Some(d) = gtk::gdk::Display::default() {
             let amber = gtk::CssProvider::new();
             amber.load_from_string(".lb-progress progress { background: #ff9a1f; }");
-            gtk::style_context_add_provider_for_display(&d, &amber, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
+            gtk::style_context_add_provider_for_display(&d, &amber, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 20);
         }
         i.apply_look();
         i.now.aircraft.set_high_contrast(i.look.get().contrast());

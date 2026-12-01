@@ -105,6 +105,8 @@ pub enum BufferAction {
 pub struct BufferWatch {
     paused_by_us: bool,
     underruns: u64,
+    /// True once the current track has filled its buffer to 100 %; the initial fill of a new track is not an underrun.
+    primed: bool,
 }
 
 impl BufferWatch {
@@ -116,6 +118,12 @@ impl BufferWatch {
         *self = Self::default();
     }
 
+    /// A new track is loading: its first fill does not count as an underrun (the count so far is kept).
+    pub fn new_track(&mut self) {
+        self.primed = false;
+        self.paused_by_us = false;
+    }
+
     /// Feed a buffering percentage (0-100) and whether the player is meant to be playing. Below 100 while playing: pause and count
     /// one underrun (once per stall, however many messages the stall brings). At 100 after our pause: resume. Pausing the user did
     /// themselves is never undone, and nothing happens when not meant to be playing.
@@ -123,12 +131,18 @@ impl BufferWatch {
         if percent < 100 {
             if playing && !self.paused_by_us {
                 self.paused_by_us = true;
-                self.underruns += 1;
+                if self.primed {
+                    self.underruns += 1;
+                }
                 return BufferAction::Pause;
             }
             BufferAction::None
+        } else if percent >= 100 && !self.primed && !self.paused_by_us {
+            self.primed = true;
+            BufferAction::None
         } else if self.paused_by_us {
             self.paused_by_us = false;
+            self.primed = true;
             BufferAction::Resume
         } else {
             BufferAction::None
@@ -554,6 +568,7 @@ impl Player {
             g.gapless_pending = None;
             g.planned = None;
             g.prepared = None;
+            g.buffer.new_track();
             (g.pipeline.clone(), g.volume, g.play_gen)
         };
         let this = self.clone();
@@ -1087,6 +1102,10 @@ mod tests {
     #[test]
     fn a_stall_pauses_once_counts_one_underrun_and_resumes_at_full_and_never_undoes_your_own_pause() {
         let mut w = BufferWatch::default();
+        // The first fill of a track pauses but is not an underrun.
+        assert_eq!(w.update(10, true), BufferAction::Pause);
+        assert_eq!(w.underruns(), 0);
+        assert_eq!(w.update(100, true), BufferAction::Resume);
         assert_eq!(w.update(100, true), BufferAction::None);
         assert_eq!(w.update(40, true), BufferAction::Pause);
         assert_eq!(w.update(55, true), BufferAction::None, "more messages in the same stall change nothing");
