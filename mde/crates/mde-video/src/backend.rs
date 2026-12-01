@@ -425,6 +425,12 @@ impl JellyfinVideo {
     }
 }
 
+/// `first` keeps its order (most recently played first); anything in `extra` that is not already there follows; each item once.
+pub(crate) fn merge_resume(first: Vec<Item>, extra: Vec<Item>, limit: usize) -> Vec<Item> {
+    let mut seen = std::collections::HashSet::new();
+    first.into_iter().chain(extra).filter(|i| seen.insert(i.id.clone())).take(limit).collect()
+}
+
 impl VideoBackend for JellyfinVideo {
     fn id(&self) -> &str {
         &self.id
@@ -469,7 +475,19 @@ impl VideoBackend for JellyfinVideo {
     }
 
     fn resume(&self, limit: u64) -> Result<Vec<Item>> {
-        self.list(&format!("/Users/{}/Items/Resume?MediaTypes=Video&Limit={limit}&Fields={FIELDS}", self.uid()))
+        // Some servers' Resume endpoint returns episodes only and never a movie you stopped part-way through, so the movies and
+        // episodes that are resumable are also asked for directly, most recently played first, and the two lists are merged.
+        let resume = self.list(&format!("/Users/{}/Items/Resume?MediaTypes=Video&Limit={limit}&Fields={FIELDS}", self.uid()));
+        let resumable = self.list(&format!(
+            "/Users/{}/Items?Filters=IsResumable&MediaTypes=Video&Recursive=true&SortBy=DatePlayed&SortOrder=Descending&Limit={limit}&Fields={FIELDS}",
+            self.uid()
+        ));
+        match (resume, resumable) {
+            (Ok(a), Ok(b)) => Ok(merge_resume(b, a, limit as usize)),
+            (Ok(a), Err(_)) => Ok(a),
+            (Err(_), Ok(b)) => Ok(b),
+            (Err(e), Err(_)) => Err(e),
+        }
     }
 
     fn latest(&self, library_id: &str, limit: u64) -> Result<Vec<Item>> {
@@ -795,5 +813,13 @@ mod tests {
         assert_eq!(s.len(), 2);
         assert_eq!((s[0].kind, s[0].start_secs, s[0].end_secs), (SegmentKind::Intro, 10.0, 60.0));
         assert!(segments_from_json(&json!(null)).is_empty());
+    }
+
+    #[test]
+    fn resume_merges_the_movie_list_with_the_servers_own_each_item_once_in_order() {
+        let it = |id: &str| Item { id: id.into(), ..Default::default() };
+        let m = merge_resume(vec![it("film"), it("ep1")], vec![it("ep1"), it("ep2"), it("ep3")], 3);
+        assert_eq!(m.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), ["film", "ep1", "ep2"]);
+        assert!(merge_resume(vec![], vec![], 5).is_empty());
     }
 }
