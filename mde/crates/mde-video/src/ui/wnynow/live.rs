@@ -272,8 +272,19 @@ impl WnyTab {
         type Wx = (Option<Conditions>, Vec<Crossing>);
         let (wtx, wrx) = mpsc::channel::<Wx>();
         worker(visible.clone(), wtx, Duration::from_secs(600), fails("weather"), || {
-            let stations = live::stations_near(42.8864, -78.8784);
-            let wx = weather::nearest_station(&stations, geo::BUFFALO).and_then(|(st, _)| live::conditions(&st.id));
+            // api.weather.gov drops requests now and then and some stations report nothing: try again, and the next-nearest
+            // stations, so the tour's weather stop is not missing for the next ten minutes after one bad answer.
+            let mut wx = None;
+            for attempt in 0..3 {
+                if attempt > 0 {
+                    std::thread::sleep(Duration::from_secs(4));
+                }
+                let stations = live::stations_near(42.8864, -78.8784);
+                wx = weather::nearest_stations(&stations, geo::BUFFALO, 3).into_iter().find_map(|st| live::conditions(&st.id).filter(|c| c.temp_f.is_some() || !c.summary.is_empty()));
+                if wx.is_some() {
+                    break;
+                }
+            }
             let crossings: Vec<Crossing> = live::border_waits().into_iter().map(|(_, c)| c).collect();
             if wx.is_none() && crossings.is_empty() { None } else { Some((wx, crossings)) }
         });
@@ -914,7 +925,8 @@ pub(crate) fn worker<T: Send + 'static>(visible: std::sync::Arc<std::sync::atomi
                     fails.fetch_add(1, Ordering::Relaxed);
                 }
             }
-            std::thread::sleep(every);
+            // A failed fetch is tried again in a minute, not after a whole interval.
+            std::thread::sleep(if fails.load(Ordering::Relaxed) > 0 { every.min(std::time::Duration::from_secs(60)) } else { every });
         } else {
             std::thread::sleep(std::time::Duration::from_secs(2));
         }

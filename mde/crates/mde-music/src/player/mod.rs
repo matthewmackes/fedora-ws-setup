@@ -1279,11 +1279,18 @@ mod tests {
         let (f1, f2) = (long("a", 440), long("b", 660));
         let mk = |id: &str, album: &str, f: &std::path::Path| Track { id: id.into(), title: id.into(), album_id: Some(album.into()), album: album.into(), format: Some("wav".into()), stream_url: format!("file://{}", f.display()), ..Default::default() };
         let (t1, t2) = (mk("x1", "A", &f1), mk("x2", "B", &f2));
-        p.inner.lock().pipeline.set_property("audio-sink", &gst::ElementFactory::make("fakesink").property("sync", true).build().unwrap());
-        p.inner.lock().xfade_sink = Some("fakesink sync=true");
+        // NM_XFADE_AUDIBLE=1 plays the two tones through the real output at 10 % so the crossfade can be heard.
+        let audible = std::env::var("NM_XFADE_AUDIBLE").is_ok();
+        if !audible {
+            p.inner.lock().pipeline.set_property("audio-sink", &gst::ElementFactory::make("fakesink").property("sync", true).build().unwrap());
+            p.inner.lock().xfade_sink = Some("fakesink sync=true");
+        } else {
+            p.set_volume(0.10);
+        }
         p.set_fade_secs(3);
         p.set_queue(vec![t1.clone(), t2.clone()], 0);
         p.play_uri(&t1.stream_url).unwrap();
+        eprintln!("xf: playing");
         let bus = p.bus();
         let (mut starts, mut committed, mut overlapped, mut min_out) = (0, None, false, 1.0f64);
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(25);
@@ -1309,18 +1316,29 @@ mod tests {
                 }
             }
         }
+        eprintln!("xf: loop done committed={:?} overlapped={overlapped}", committed.as_ref().map(|t| t.id.clone()));
         let committed = committed.expect("the crossfade never moved the main pipeline onto the next track");
-        std::thread::sleep(std::time::Duration::from_millis(1500));
+        // The hand-off runs on its own thread (seek, line up, 200 ms blend): wait for it to finish before looking.
+        let settle = std::time::Instant::now();
+        while p.inner.lock().xfade.is_some() && settle.elapsed().as_secs() < 10 {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        eprintln!("xf: pausing");
         let _ = p.pause();
+        eprintln!("xf: paused");
         assert_eq!(committed.id, "x2");
         assert!(overlapped, "a second pipeline played the next track under the first");
         assert!(min_out < 0.3, "the outgoing track faded down: {min_out:.2}");
-        assert_eq!(p.inner.lock().pipeline.property::<f64>("volume"), 1.0, "volume back at full on the new track");
+        let (set, now) = (p.volume(), p.inner.lock().pipeline.property::<f64>("volume"));
+        assert!((now - set).abs() < 1e-3, "volume back at the set level on the new track: {now} vs {set}");
         assert!(p.inner.lock().xfade.is_none(), "the second pipeline is gone");
         // Within one album there is never a crossfade.
         let g = p.inner.lock();
         drop(g);
         eprintln!("crossfade: overlapped, outgoing volume fell to {min_out:.2}");
+        let _ = p.stop();
+        eprintln!("xf: stopped");
         let _ = std::fs::remove_file(f1);
         let _ = std::fs::remove_file(f2);
     }

@@ -44,6 +44,13 @@ pub fn nearest_station(stations: &[Station], at: LatLon) -> Option<(&Station, f6
         .min_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal))
 }
 
+/// The `n` stations nearest `at`, nearest first.
+pub fn nearest_stations(stations: &[Station], at: LatLon, n: usize) -> Vec<&Station> {
+    let mut v: Vec<(&Station, f64)> = stations.iter().map(|s| (s, miles_between(s.pos, at))).collect();
+    v.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+    v.into_iter().take(n).map(|(s, _)| s).collect()
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Conditions {
     pub station: String,

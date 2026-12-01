@@ -13,14 +13,22 @@ const UA: &str = "neighbourhood-video news";
 
 /// Public feeds, headline use only. Verified answering with curl on 2026-11-28; the Buffalo News and
 /// WGRZ may refuse some clients, which back-off handles.
-pub const NEWS_FEEDS: [(&str, &str); 6] = [
+pub const NEWS_FEEDS: [(&str, &str); 7] = [
     ("WIVB", "https://www.wivb.com/feed/"),
     ("WKBW", "https://www.wkbw.com/index.rss"),
     ("WGRZ", "https://www.wgrz.com/feeds/syndication/rss/news/local"),
     ("Buffalo News", "https://buffalonews.com/search/?f=rss&t=article&c=news/local&l=10&s=start_time&sd=desc"),
     ("Buffalo Rising", "https://www.buffalorising.com/feed/"),
     ("NPR", "https://feeds.npr.org/1001/rss.xml"),
+    // AP (W1061): the owner confirmed AP's terms for this personal, non-commercial use on 2026-12-01. AP publishes no RSS of its
+    // own any more, so this is Google News' feed of apnews.com stories (headlines and links only, for personal use).
+    ("AP", "https://news.google.com/rss/search?q=site:apnews.com+when:1d&hl=en-US&gl=US&ceid=US:en"),
 ];
+
+/// Google News appends the publisher to every headline ("Title - AP News"); the source label already says it.
+pub fn strip_publisher(text: &str) -> &str {
+    text.strip_suffix(" - AP News").unwrap_or(text)
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum FetchError {
@@ -89,10 +97,17 @@ pub fn fetch_news(backoff: &mut Backoff, now: u64) -> NewsRound {
         match get(url) {
             Ok(body) => {
                 backoff.ok(name);
-                if let Some(l) = chyron::parse_channel_logo(&body) {
+                // AP's channel image would be Google's logo, and no AP logo is licensed here: AP shows as text only.
+                if let Some(l) = chyron::parse_channel_logo(&body).filter(|_| name != "AP") {
                     logos.push((name.to_string(), l));
                 }
-                items.extend(chyron::parse_rss(&body, name));
+                let mut got = chyron::parse_rss(&body, name);
+                if name == "AP" {
+                    for i in &mut got {
+                        i.text = strip_publisher(&i.text).to_string();
+                    }
+                }
+                items.extend(got);
             }
             Err(e) => {
                 backoff.failed(name, &e, now);
@@ -148,6 +163,13 @@ mod tests {
         b.failed("WKBW", &FetchError::Refused(429), 0);
         assert!(b.allowed("WIVB", 1) && !b.allowed("WKBW", 1));
     })();
+    }
+
+    #[test]
+    fn ap_headlines_lose_the_publisher_suffix_google_adds() {
+        assert_eq!(strip_publisher("Spain's far right will play kingmaker - AP News"), "Spain's far right will play kingmaker");
+        assert_eq!(strip_publisher("No suffix here"), "No suffix here");
+        assert!(NEWS_FEEDS.iter().any(|(n, _)| *n == "AP"));
     }
 
     #[test]
