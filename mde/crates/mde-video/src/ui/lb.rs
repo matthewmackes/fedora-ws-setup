@@ -182,6 +182,7 @@ pub struct Lb {
     /// Guide live preview (W853): a muted corner player, started only after focus has rested.
     preview: RefCell<leanback::preview::PreviewController>,
     preview_pic: gtk::Picture,
+    preview_box: gtk::ScrolledWindow,
     preview_player: RefCell<Option<Rc<nv::player::Player>>>,
 }
 
@@ -216,12 +217,23 @@ impl Lb {
         preview_pic.add_css_class("lb-preview");
         preview_pic.set_halign(gtk::Align::End);
         preview_pic.set_valign(gtk::Align::Start);
-        preview_pic.set_size_request(384, 216);
-        preview_pic.set_margin_top(54);
-        preview_pic.set_margin_end(96);
+        preview_pic.set_can_shrink(true);
+        preview_pic.set_content_fit(gtk::ContentFit::Cover);
+        preview_pic.set_halign(gtk::Align::Start);
+        preview_pic.set_margin_top(0);
         preview_pic.set_can_target(false);
         preview_pic.set_visible(false);
-        root.add_overlay(&preview_pic);
+        // A scroller that does not propagate the picture's natural size pins the pane to the slot the guide reserves.
+        let preview_box = gtk::ScrolledWindow::new();
+        preview_box.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Never);
+        preview_box.set_propagate_natural_width(false);
+        preview_box.set_propagate_natural_height(false);
+        preview_box.set_halign(gtk::Align::Start);
+        preview_box.set_valign(gtk::Align::Start);
+        preview_box.set_size_request(384, 216);
+        preview_box.set_can_target(false);
+        preview_box.set_child(Some(&preview_pic));
+        root.add_overlay(&preview_box);
 
         let allow = app.external_sources_allowed();
         let home_rc = Rc::new(RefCell::new(HomeScreen::new(&HomeInputs::default(), allow)));
@@ -261,6 +273,7 @@ impl Lb {
             tile_size: Cell::new((200, 300)),
             preview: RefCell::new(leanback::preview::PreviewController::new(app.settings.borrow().lean_preview)),
             preview_pic,
+            preview_box,
             preview_player: RefCell::new(None),
         });
         // Timer: held-OK detection, digit commit, OSD expiry, phone text, playback clock.
@@ -755,6 +768,12 @@ impl Lb {
         let g = Rc::new(RefCell::new(guide));
         let Some(display) = gdk::Display::default() else { return false };
         let view = Rc::new(RefCell::new(leanback::guide_view::TimelineView::new(&metrics_for_display(&display))));
+        let m = metrics_for_display(&display);
+        let (pw, ph) = view.borrow().preview_size();
+        g.borrow_mut().set_viewport(view.borrow().rows_fit(), 6);
+        self.preview_box.set_size_request(pw, ph);
+        self.preview_box.set_margin_start(m.margin_x);
+        self.preview_box.set_margin_top(m.margin_y);
         self.push_screen(g.clone(), View::Timeline(g, view));
         true
     }
@@ -822,17 +841,18 @@ impl Lb {
                 });
             }
             Route::LiveGuide if allow && self.guide_needs_extending(app) => {
-                // Fetch the next 8 hours once (off the UI thread), then open the guide with them.
+                // Fetch the next 24 hours from now once (off the UI thread), then open the guide with them. Starting at now (not
+                // after the cached hours) leaves no gap between the cached part and the new part.
                 self.toast("Loading the guide…");
                 let session = app.live.borrow().session.clone();
                 let ids: Vec<String> = app.live.borrow().channels.iter().filter(|c| c.stitched).map(|c| c.id.clone()).collect();
-                let (app2, from) = (app.clone(), chrono::Utc::now() + chrono::Duration::minutes(240));
-                bg(move || session.map(|s| s.guide(&ids, from, 480)).unwrap_or_default(), move |extra| {
+                let (app2, from) = (app.clone(), chrono::Utc::now() - chrono::Duration::minutes(30));
+                bg(move || session.map(|s| s.guide(&ids, from, GUIDE_AHEAD_MIN)).unwrap_or_default(), move |extra| {
                     if let Some(lb) = app2.lb.borrow().clone() {
                         {
                             let mut l = app2.live.borrow_mut();
                             nv::lb::guide_src::merge_guides(&mut l.guide, extra);
-                            l.guide_until = from.timestamp() + 480 * 60; // also set when the fetch failed: do not retry on every open
+                            l.guide_until = from.timestamp() + GUIDE_AHEAD_MIN as i64 * 60; // also set when the fetch failed: do not retry on every open
                         }
                         lb.push_route(&app2, Route::LiveGuide);
                     }
@@ -1404,6 +1424,9 @@ impl Lb {
         }
     }
 }
+
+/// How far ahead the Live TV guide is loaded (minutes): 24 hours.
+const GUIDE_AHEAD_MIN: u32 = 24 * 60;
 
 // ---------------------------------------------------------------- widgets ---
 

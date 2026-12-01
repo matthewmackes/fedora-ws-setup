@@ -91,6 +91,10 @@ fn signature(parts: &[&dyn std::fmt::Debug]) -> u64 {
 
 pub struct TimelineView {
     root: gtk::Box,
+    /// Top band: an empty slot for the live preview (the host floats the picture over it) and the focus panel.
+    panel: FocusPanelView,
+    preview: (i32, i32),
+    rows_fit: usize,
     chips: gtk::Box,
     header: gtk::Fixed,
     body: gtk::Box,
@@ -111,10 +115,42 @@ impl TimelineView {
         let header = gtk::Fixed::new();
         header.add_css_class("lb-guide-header");
         let body = gtk::Box::new(gtk::Orientation::Vertical, (m.gap / 4).max(2));
+        // Screen size from the safe margins (5 % of each side).
+        let (sw, sh) = (m.margin_x * 20, m.margin_y * 20);
+        let (inner_w, inner_h) = (sw - 2 * m.margin_x, sh - 2 * m.margin_y);
+        // Top band: a 16:9 preview slot on the left (about a third of the width), the focus panel beside it.
+        let pw = inner_w * 3 / 10;
+        let preview = (pw, pw * 9 / 16);
+        let band = gtk::Box::new(gtk::Orientation::Horizontal, m.gap);
+        let slot = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        slot.set_size_request(preview.0, preview.1);
+        slot.set_hexpand(false);
+        let panel = FocusPanelView::new(m);
+        panel.widget().set_hexpand(true);
+        panel.widget().set_valign(gtk::Align::Fill);
+        band.append(&slot);
+        band.append(panel.widget());
+        root.append(&band);
         root.append(&chips);
         root.append(&header);
         root.append(&body);
-        Self { root, chips, header, body, rows: Vec::new(), col_px: m.tile_w, chan_px: m.menu_w * 7 / 10, row_px: m.row_h, last_sig: Default::default(), row_sigs: Default::default() }
+        // Grid: 6 half-hour columns (3 h) share the width left of the channel column; rows fill what the band leaves.
+        let chan_px = m.menu_w * 7 / 10 + m.gap * 2;
+        let col_px = ((inner_w - chan_px) / 6).max(40);
+        let gap = (m.gap / 4).max(2);
+        let used = preview.1 + m.row_h + m.row_h + 3 * (m.gap / 3).max(2);
+        let rows_fit = (((inner_h - used) / (m.row_h + gap)).max(3)) as usize;
+        Self { root, panel, preview, rows_fit, chips, header, body, rows: Vec::new(), col_px, chan_px, row_px: m.row_h, last_sig: Default::default(), row_sigs: Default::default() }
+    }
+
+    /// Size of the preview slot (px), top-left of the safe area, that the host floats the live picture over.
+    pub fn preview_size(&self) -> (i32, i32) {
+        self.preview
+    }
+
+    /// How many channel rows fit under the top band.
+    pub fn rows_fit(&self) -> usize {
+        self.rows_fit
     }
 
     pub fn widget(&self) -> &gtk::Box {
@@ -155,11 +191,15 @@ impl TimelineView {
 
     pub fn update(&mut self, g: &TimelineGuide) {
         let (vis, chips, header, cols) = (g.visible_rows(), g.chips(), g.header(), g.cols());
-        let sig = signature(&[&vis, &chips, &header, &cols]);
+        let panel = g.panel(u64::MAX);
+        let sig = signature(&[&vis, &chips, &header, &cols, &panel]);
         if self.last_sig.get() == Some(sig) {
             return;
         }
         self.last_sig.set(Some(sig));
+        if let Some(p) = &panel {
+            self.panel.update(p);
+        }
         let cols = g.cols();
         self.ensure_rows(g.viewport_rows(), cols);
 
@@ -233,6 +273,9 @@ impl TimelineView {
             cw.cell.set_visible(true);
             let w = ((c.col_span * self.col_px as f32) as i32 - 4).max(8);
             cw.cell.set_size_request(w, self.row_px);
+            // A short programme cannot fit its badges: drop them and clip, so the cell never outgrows its time slot.
+            cw.cell.set_overflow(gtk::Overflow::Hidden);
+            cw.badges.set_visible(w >= 170);
             for k in CELL_STATE_CLASSES {
                 cw.cell.remove_css_class(k);
             }
@@ -259,7 +302,7 @@ impl TimelineView {
                 }
                 *cw.badge_key.borrow_mut() = badges;
             }
-            cw.progress.set_visible(c.airing);
+            cw.progress.set_visible(c.airing && w >= 170);
             if c.airing {
                 cw.progress.set_fraction(c.progress as f64);
             }
@@ -433,7 +476,8 @@ impl FocusPanelView {
         for w in [self.title.upcast_ref::<gtk::Widget>(), self.line.upcast_ref(), self.desc.upcast_ref(), self.extra.upcast_ref(), self.badges.upcast_ref()] {
             w.set_visible(!p.loading);
         }
-        self.poster.set_visible(!p.loading && p.poster_url.is_some());
+        // Posters are not decoded yet (W848, stage 2): no empty placeholder block meanwhile.
+        self.poster.set_visible(false);
         if p.loading {
             self.progress.set_visible(false);
             self.web.set_visible(false);
