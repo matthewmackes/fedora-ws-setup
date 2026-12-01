@@ -333,6 +333,8 @@ struct Inner {
     top_row: Cell<usize>,
     /// The first library data has arrived (until then an empty Home means "still loading", not "nothing here").
     data_loaded: Cell<bool>,
+    /// When a tile was opened and its list is still being fetched (a spinner shows after a moment, so a quick answer never flashes it).
+    opening: Cell<Option<std::time::Instant>>,
     list_tracks: RefCell<HashMap<String, Vec<Track>>>,
     rx: mpsc::Receiver<Msg>,
     tx: mpsc::Sender<Msg>,
@@ -503,6 +505,7 @@ impl LeanbackUi {
             bars: RefCell::new(Bars::new(BANDS)),
             top_row: Cell::new(0),
             data_loaded: Cell::new(false),
+            opening: Cell::new(None),
             list_tracks: RefCell::default(),
             rx,
             tx,
@@ -1071,6 +1074,7 @@ impl Inner {
             let Some(yt) = self.state.ytm.read().clone() else { return };
             let (id, key, tx) = (id.to_string(), key.to_string(), self.tx.clone());
             let name = self.yt_albums.borrow().iter().find(|a| a.id == id).map(|a| a.name.clone()).unwrap_or_else(|| "YouTube Music".into());
+            self.opening.set(Some(std::time::Instant::now()));
             std::thread::spawn(move || {
                 let msg = yt.album_tracks(&id).map(|t| Msg::List { key, title: name, kind: ListKind::Tracks, tiles: t.iter().map(tile_of_track).collect(), tracks: t });
                 let _ = tx.send(msg.unwrap_or_else(|e| Msg::Toast(format!("Could not open: {e:#}"))));
@@ -1091,6 +1095,7 @@ impl Inner {
         let (kind, id, key) = (kind.to_string(), id.to_string(), key.to_string());
         let show = if kind == "podcast" { self.shows.borrow().iter().find(|s| s.id == id).cloned() } else { None };
         let tx = self.tx.clone();
+        self.opening.set(Some(std::time::Instant::now()));
         std::thread::spawn(move || {
             let msg = match kind.as_str() {
                 "podcast" => match &show {
@@ -1702,6 +1707,11 @@ impl Inner {
 
     fn tick(self: &Rc<Self>, leave: &Rc<dyn Fn()>) {
         let now = now_ms();
+        if self.opening.get().is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(30)) {
+            self.render();
+        } else if self.opening.get().is_some() {
+            self.opening.set(None);
+        }
         if let Some(a) = self.long.borrow_mut().tick(now) {
             self.press(a, leave);
         }
@@ -1826,6 +1836,7 @@ impl Inner {
                     self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(format!("Connected to {name}")), now);
                 }
                 Msg::List { key, title, kind, tiles, tracks } => {
+                    self.opening.set(None);
                     if !tracks.is_empty() {
                         self.list_tracks.borrow_mut().insert(key.clone(), tracks);
                     }
@@ -1857,7 +1868,10 @@ impl Inner {
                     self.play_queue(tracks, 0);
                     self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(format!("Instant Mix: {n} tracks")), now);
                 }
-                Msg::Toast(t) => self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(t), now),
+                Msg::Toast(t) => {
+                    self.opening.set(None);
+                    self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(t), now)
+                }
             }
         }
         self.core.borrow_mut().set_snapshot(self.snapshot(), now);
@@ -2248,6 +2262,13 @@ impl Inner {
                 l.set_halign(gtk::Align::Start);
                 self.home_rows.append(&l);
             }
+        }
+        // A tile was opened and the server is still answering: the amber spinner replaces the tiles (after a moment, so a quick answer
+        // does not flash it).
+        if self.opening.get().is_some_and(|t| t.elapsed() > std::time::Duration::from_millis(350)) {
+            Self::clear(&self.home_rows);
+            self.home_rows.append(&waiting_block("Opening\u{2026}", true));
+            return;
         }
         let rows = h.rows();
         if rows.is_empty() {
