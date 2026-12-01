@@ -2207,7 +2207,14 @@ impl Inner {
         let m = self.metrics.get();
         Self::clear(&self.home_menu);
         self.home_menu.set_halign(gtk::Align::Start);
-        for (i, s) in Section::ALL.iter().enumerate() {
+        // Only the tabs that fit across the window are shown; the strip scrolls to keep the focused (or chosen) tab in view.
+        let current = (0..Section::ALL.len()).find(|i| h.graph().focused() == Some(MENU_BASE + *i as u32)).or_else(|| Section::ALL.iter().position(|s| *s == h.section())).unwrap_or(0);
+        let fit = ((self.root.width() - 2 * m.margin_x).max(0) / 190).max(3) as usize;
+        let shown = super::home::tab_window(current, Section::ALL.len(), if self.root.width() <= 0 { Section::ALL.len() } else { fit });
+        if shown.start > 0 {
+            self.home_menu.append(&label("‹", "lb-dim"));
+        }
+        for (i, s) in Section::ALL.iter().enumerate().filter(|(i, _)| shown.contains(i)) {
             let l = label(s.tab_label(), "lb-menu-item");
             l.set_valign(gtk::Align::Center);
             if h.graph().focused() == Some(MENU_BASE + i as u32) {
@@ -2217,6 +2224,9 @@ impl Inner {
             }
             l.update_property(&[gtk::accessible::Property::Label(s.label())]);
             self.home_menu.append(&l);
+        }
+        if shown.end < Section::ALL.len() {
+            self.home_menu.append(&label("›", "lb-dim"));
         }
         Self::clear(&self.home_rows);
         if let Some(t) = self.state.player.current() {

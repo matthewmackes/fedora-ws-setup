@@ -21,6 +21,17 @@ const TILES_Y: i32 = 120;
 /// Rows a Page Up/Down press moves.
 const PAGE_ROWS: usize = 3;
 
+/// Which tabs of `total` to show when only `fit` of them fit across the window: the range that keeps `current` on screen (in the
+/// middle when it can be), so a narrow window scrolls the tab strip instead of cutting tabs off.
+pub fn tab_window(current: usize, total: usize, fit: usize) -> std::ops::Range<usize> {
+    let fit = fit.clamp(1, total.max(1));
+    if total <= fit {
+        return 0..total;
+    }
+    let start = current.saturating_sub(fit / 2).min(total - fit);
+    start..start + fit
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Section {
     Artists,
@@ -366,6 +377,18 @@ impl Screen for MusicHome {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_narrow_window_scrolls_the_tab_strip_and_keeps_the_current_tab_in_view() {
+        assert_eq!(super::tab_window(0, 11, 11), 0..11, "everything fits");
+        assert_eq!(super::tab_window(0, 11, 5), 0..5);
+        assert_eq!(super::tab_window(5, 11, 5), 3..8, "centred");
+        assert_eq!(super::tab_window(10, 11, 5), 6..11, "the end stops at the last tab");
+        for cur in 0..11 {
+            let w = super::tab_window(cur, 11, 4);
+            assert!(w.contains(&cur) && w.len() == 4, "{cur}: {w:?}");
+        }
+    }
+
     use super::*;
     use ::leanback::testkit::{dpad_reachability_failures, Harness};
     use std::cell::RefCell;
