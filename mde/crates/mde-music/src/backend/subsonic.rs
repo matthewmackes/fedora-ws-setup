@@ -557,10 +557,15 @@ impl MediaBackend for SubsonicBackend {
     }
 
     fn similar_tracks(&self, track_id: &str) -> Result<Vec<Track>> {
-        let v = self.get(
-            "getSimilarSongs2.view",
-            &format!("id={}&count=50", urlencoding::encode(track_id)),
-        )?;
+        // `getSimilarSongs` takes a song id (what a playing track has); `getSimilarSongs2` takes an artist id, so it is the fallback.
+        let q = format!("id={}&count=50", urlencoding::encode(track_id));
+        if let Ok(v) = self.get("getSimilarSongs.view", &q) {
+            let tracks: Vec<Track> = json_vec(v.pointer("/subsonic-response/similarSongs/song")).iter().map(|t| self.parse_track(t)).collect();
+            if !tracks.is_empty() {
+                return Ok(tracks);
+            }
+        }
+        let v = self.get("getSimilarSongs2.view", &q)?;
         Ok(json_vec(v.pointer("/subsonic-response/similarSongs2/song"))
             .iter()
             .map(|t| self.parse_track(t))
