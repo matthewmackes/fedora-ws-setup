@@ -66,7 +66,7 @@ pub fn key_to_action(key: gdk::Key, ctrl: bool) -> Option<Action> {
 /// Messages from worker threads (network) to the UI thread.
 enum Msg {
     /// The latest radar frame for the Radar scene: width, height, premultiplied BGRA bytes (W1047).
-    Radar(u32, u32, Vec<u8>),
+    Radar(Vec<super::radar_view::Picture>),
     /// An Instant Mix built from the playing track (W1005): played as a new queue.
     Mix(Vec<Track>),
     Home(HomeData),
@@ -689,8 +689,8 @@ impl LeanbackUi {
         {
             let tx = inner.tx.clone();
             std::thread::spawn(move || loop {
-                if let Some((w, h, px)) = super::radar_view::fetch() {
-                    if tx.send(Msg::Radar(w, h, px)).is_err() {
+                if let Some(frames) = super::radar_view::fetch_loop() {
+                    if tx.send(Msg::Radar(frames)).is_err() {
                         return;
                     }
                 }
@@ -1715,9 +1715,13 @@ impl Inner {
                     };
                     self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(text), now_ms());
                 }
-                Msg::Radar(w, h, px) => {
-                    if let Ok(surface) = gtk::cairo::ImageSurface::create_for_data(px, gtk::cairo::Format::ARgb32, w as i32, h as i32, (w * 4) as i32) {
-                        RADAR_PICTURE.with(|r| *r.borrow_mut() = Some(surface));
+                Msg::Radar(frames) => {
+                    let surfaces: Vec<gtk::cairo::ImageSurface> = frames
+                        .into_iter()
+                        .filter_map(|(w, h, px)| gtk::cairo::ImageSurface::create_for_data(px, gtk::cairo::Format::ARgb32, w as i32, h as i32, (w * 4) as i32).ok())
+                        .collect();
+                    if !surfaces.is_empty() {
+                        RADAR_PICTURE.with(|r| *r.borrow_mut() = surfaces);
                     }
                 }
                 Msg::Weather(sky, temp) => {
@@ -2477,8 +2481,9 @@ impl Inner {
 }
 
 thread_local! {
-    /// The latest radar frame, drawn by the Radar scene (set on the UI thread).
-    static RADAR_PICTURE: RefCell<Option<gtk::cairo::ImageSurface>> = const { RefCell::new(None) };
+    /// The radar loop, oldest first, drawn by the Radar scene (set on the UI thread).
+    static RADAR_PICTURE: RefCell<Vec<gtk::cairo::ImageSurface>> = const { RefCell::new(Vec::new()) };
+    static RADAR_STARTED: std::time::Instant = std::time::Instant::now();
 }
 
 /// Draw the stage's primitives with cairo at the area's size.
@@ -2538,15 +2543,32 @@ pub(crate) fn draw_prims(cr: &gtk::cairo::Context, w: f64, h: f64, prims: &[stag
                 }
             }
             Prim::Radar { alpha } => RADAR_PICTURE.with(|r| {
-                if let Some(img) = r.borrow().as_ref() {
-                    let (s, ox, oy) = super::radar_view::cover_fit(img.width() as f64, img.height() as f64, w, h);
+                let frames = r.borrow();
+                let Some(last) = frames.last() else { return };
+                // The loop steps through the frames, holds on the latest and crossfades between neighbours; with reduced motion
+                // (animations off) it stays on the latest frame.
+                let still = !gtk::Settings::default().map(|s| s.is_gtk_enable_animations()).unwrap_or(true);
+                let pos = if still || frames.len() < 2 {
+                    nv::cameras::radar::LoopPos { from: frames.len() - 1, to: frames.len() - 1, blend: 0.0 }
+                } else {
+                    nv::cameras::radar::LoopClock::new(frames.len()).at(RADAR_STARTED.with(|t| t.elapsed().as_millis() as u64))
+                };
+                let (s, ox, oy) = super::radar_view::cover_fit(last.width() as f64, last.height() as f64, w, h);
+                let mut paint = |img: &gtk::cairo::ImageSurface, a: f64| {
+                    if a <= 0.0 {
+                        return;
+                    }
                     let _ = cr.save();
                     cr.translate(ox, oy);
                     cr.scale(s, s);
                     let _ = cr.set_source_surface(img, 0.0, 0.0);
                     cr.source().set_filter(gtk::cairo::Filter::Bilinear);
-                    let _ = cr.paint_with_alpha(*alpha as f64);
+                    let _ = cr.paint_with_alpha(a);
                     let _ = cr.restore();
+                };
+                paint(&frames[pos.from.min(frames.len() - 1)], *alpha as f64 * (1.0 - pos.blend));
+                if pos.to != pos.from {
+                    paint(&frames[pos.to.min(frames.len() - 1)], *alpha as f64 * pos.blend);
                 }
             }),
             Prim::Line { x0, y0, x1, y1, w: lw, c } => {

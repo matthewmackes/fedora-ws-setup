@@ -7,21 +7,26 @@ use nv::cameras::scope::Scope;
 /// A 50-mile view centred on Buffalo, 16:9.
 pub const VIEW: (f64, f64, f64) = (800.0, 450.0, 50.0);
 
-/// Fetch the latest frame: `(width, height, premultiplied BGRA bytes)` ready for a cairo ARGB32 surface, or `None` when NOAA did not
-/// answer (the scene then simply shows the background and rings).
-pub fn fetch() -> Option<(u32, u32, Vec<u8>)> {
+/// One picture: width, height, premultiplied BGRA bytes for a cairo ARGB32 surface.
+pub type Picture = (u32, u32, Vec<u8>);
+
+/// Fetch the radar loop (the last hour or so in five-minute steps, oldest first, ending on the latest), or `None` when NOAA did not
+/// answer at all; frames that fail are left out. NV_RADAR_DEMO=1 gives synthetic storm cells drifting east instead.
+pub fn fetch_loop() -> Option<Vec<Picture>> {
     let scope = Scope::new(VIEW.0, VIEW.1, VIEW.2);
-    // NV_RADAR_DEMO=1: synthetic storm cells instead of the live picture, to see the scene when the sky is clear.
+    let (w, h) = radar::request_size(&scope);
     if std::env::var("NV_RADAR_DEMO").is_ok() {
-        let (w, h) = radar::request_size(&scope);
-        let f = radar::synthetic_frames(w, h, &[(0.3, 0.4, 0.25, 50.0), (0.65, 0.6, 0.2, 38.0), (0.8, 0.3, 0.12, 28.0)], 0.02, 3, 0).pop()?;
-        return Some((f.w, f.h, to_cairo(&radar::recolour(&f.rgba))));
+        let cells = [(0.3, 0.4, 0.25, 50.0), (0.65, 0.6, 0.2, 38.0), (0.8, 0.3, 0.12, 28.0)];
+        return Some(radar::synthetic_frames(w, h, &cells, 0.04, 8, 0).into_iter().map(|f| (f.w, f.h, to_cairo(&radar::recolour(&f.rgba)))).collect());
     }
     let bbox = radar::view_bbox(&scope, 0.0);
-    let (w, h) = radar::request_size(&scope);
     let times = radar::fetch_times()?;
-    let frame = radar::fetch_frame(bbox, w, h, *times.last()?)?;
-    Some((frame.w, frame.h, to_cairo(&radar::recolour(&frame.rgba))))
+    let frames: Vec<Picture> = radar::frame_times(&times)
+        .into_iter()
+        .filter_map(|t| radar::fetch_frame(bbox, w, h, t))
+        .map(|f| (f.w, f.h, to_cairo(&radar::recolour(&f.rgba))))
+        .collect();
+    (!frames.is_empty()).then_some(frames)
 }
 
 /// Premultiplied RGBA bytes to cairo's ARGB32 byte order on a little-endian machine (B, G, R, A).
@@ -148,9 +153,12 @@ mod tests {
     #[test]
     #[ignore]
     fn live_fetch_returns_a_picture_and_reports_how_much_of_it_has_echoes() {
-        let (w, h, px) = fetch().expect("NOAA did not answer");
-        let echo = px.chunks_exact(4).filter(|p| p[3] > 0).count();
-        println!("radar {w}x{h}, {echo} of {} pixels have echoes", (w * h) as usize);
-        assert_eq!(px.len(), (w * h * 4) as usize);
+        let frames = fetch_loop().expect("NOAA did not answer");
+        for (w, h, px) in &frames {
+            let echo = px.chunks_exact(4).filter(|p| p[3] > 0).count();
+            println!("radar frame {w}x{h}, {echo} of {} pixels have echoes", (*w * *h) as usize);
+            assert_eq!(px.len(), (*w * *h * 4) as usize);
+        }
+        println!("{} frames in the loop", frames.len());
     }
 }
