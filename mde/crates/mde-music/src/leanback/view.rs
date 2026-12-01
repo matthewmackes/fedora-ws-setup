@@ -65,6 +65,10 @@ pub fn key_to_action(key: gdk::Key, ctrl: bool) -> Option<Action> {
 
 /// Messages from worker threads (network) to the UI thread.
 enum Msg {
+    /// Cast devices found on the network (W1015); shown as a list to pick from.
+    CastDevices(Vec<mde_media_core::cast::CastDevice>),
+    /// The device now playing this (or none after a stop).
+    CastActive(Option<mde_media_core::cast::CastDevice>),
     /// An Instant Mix built from the playing track (W1005): played as a new queue.
     Mix(Vec<Track>),
     Home(HomeData),
@@ -370,6 +374,8 @@ struct Inner {
     /// The aircraft behind the 'Overhead' items (looked up by their `aircraft:<hex>` key), the hologram panel on a flight card, and
     /// the aircraft the open card shows.
     flights: RefCell<Vec<aircraft3d::panel::Focus>>,
+    cast_devices: RefCell<Vec<mde_media_core::cast::CastDevice>>,
+    cast_active: RefCell<Option<mde_media_core::cast::CastDevice>>,
     card_panel: Rc<aircraft3d::panel::ModelPanel>,
     card_focus: RefCell<Option<aircraft3d::panel::Focus>>,
     alerts: RefCell<super::alerting::Watcher>,
@@ -520,6 +526,8 @@ impl LeanbackUi {
             sleep_gen: Cell::new(0),
             news_items: RefCell::default(),
             flights: RefCell::default(),
+            cast_devices: RefCell::default(),
+            cast_active: RefCell::default(),
             card_panel: aircraft3d::panel::ModelPanel::new_compact(),
             card_focus: RefCell::default(),
             alerts: RefCell::default(),
@@ -1495,6 +1503,53 @@ impl Inner {
                     let _ = be.set_favorite(&t.id, liked);
                 });
             }
+        } else if c == "cast-devices" {
+            self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast("Looking for devices\u{2026}".into()), now_ms());
+            let tx = self.tx.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(Msg::CastDevices(mde_media_core::cast::discover(std::time::Duration::from_secs(4))));
+            });
+        } else if let Some(i) = c.strip_prefix("cast-to:").and_then(|n| n.parse::<usize>().ok()) {
+            let (Some(dev), Some(track)) = (self.cast_devices.borrow().get(i).cloned(), p.current()) else {
+                self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast("Play a track first".into()), now_ms());
+                return;
+            };
+            let previous = self.cast_active.borrow().clone();
+            let (be, ytm, transcode) = (self.backend(), self.state.ytm.read().clone(), p.transcode());
+            let tx = self.tx.clone();
+            self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(format!("Sending to {}\u{2026}", dev.name)), now_ms());
+            std::thread::spawn(move || {
+                let url = if track.source == crate::model::SourceKind::YoutubeMusic { ytm.as_ref().and_then(|b| b.stream_url(&track, transcode).ok()) } else { be.as_ref().and_then(|b| b.stream_url(&track, transcode).ok()) }.unwrap_or_else(|| track.stream_url.clone());
+                if url.is_empty() {
+                    let _ = tx.send(Msg::Toast(format!("{}: no stream address for this track", dev.name)));
+                    return;
+                }
+                if let Some(prev) = previous.filter(|d| d.id != dev.id) {
+                    let _ = mde_media_core::cast::cast_stop(&prev);
+                }
+                match mde_media_core::cast::cast_url(&dev, &url, &track.title) {
+                    Ok(()) => {
+                        let _ = tx.send(Msg::Toast(format!("Playing on {}", dev.name)));
+                        let _ = tx.send(Msg::CastActive(Some(dev)));
+                    }
+                    Err(e) => {
+                        let _ = tx.send(Msg::Toast(format!("{} \u{2014} failed: {e:#}", dev.name)));
+                    }
+                }
+            });
+        } else if c == "cast-stop" {
+            if let Some(dev) = self.cast_active.borrow().clone() {
+                let tx = self.tx.clone();
+                std::thread::spawn(move || match mde_media_core::cast::cast_stop(&dev) {
+                    Ok(()) => {
+                        let _ = tx.send(Msg::Toast(format!("Stopped {}", dev.name)));
+                        let _ = tx.send(Msg::CastActive(None));
+                    }
+                    Err(e) => {
+                        let _ = tx.send(Msg::Toast(format!("{} did not stop: {e:#}", dev.name)));
+                    }
+                });
+            }
         } else if c == "saver-delay" {
             let cur = self.state.history.get_setting("lb_saver_min").and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
             let next = ::leanback::idle::next_saver_minutes(cur);
@@ -1753,6 +1808,25 @@ impl Inner {
                 }
                 Msg::Lyrics(id, raw) => self.core.borrow().now().borrow_mut().set_lyrics(&id, raw.as_deref()),
                 Msg::Play(t, i) => self.play_queue(t, i),
+                Msg::CastDevices(list) => {
+                    if list.is_empty() {
+                        self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast("No cast devices found on this network".into()), now);
+                    } else {
+                        let mut items: Vec<super::options::OptionItem> = list.iter().enumerate().map(|(i, d)| super::options::OptionItem::new(&format!("{} ({})", d.name, d.protocol.label()), Effect::Custom(format!("cast-to:{i}")))).collect();
+                        if let Some(a) = self.cast_active.borrow().as_ref() {
+                            items.push(super::options::OptionItem::new(&format!("Stop casting to {}", a.name), Effect::Custom("cast-stop".into())));
+                        }
+                        *self.cast_devices.borrow_mut() = list;
+                        self.core.borrow_mut().push_options(items);
+                    }
+                }
+                Msg::CastActive(dev) => {
+                    // The sound now comes from the other device: pause this one so it is not played twice.
+                    if dev.is_some() {
+                        let _ = self.state.player.pause();
+                    }
+                    *self.cast_active.borrow_mut() = dev;
+                }
                 Msg::Mix(tracks) => {
                     let n = tracks.len();
                     self.play_queue(tracks, 0);

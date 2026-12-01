@@ -184,6 +184,7 @@ impl NowPlaying {
         v.push(OptionItem::new("Headphone crossfeed (off / light / medium / strong)", Effect::Custom("cycle-crossfeed".into())));
         v.push(OptionItem::new("ReplayGain (off / track / album)", Effect::Custom("cycle-replaygain".into())));
         v.push(OptionItem::new("Screensaver delay (5 / 10 / 30 / 60 minutes / off)", Effect::Custom("saver-delay".into())));
+        v.push(OptionItem::new("Play on another device… (Chromecast / DLNA / AirPlay)", Effect::Custom("cast-devices".into())));
         v.push(OptionItem::new("Credits for this track", Effect::Custom("credits".into())));
         v.push(OptionItem::new("Cover and stage (cycle: both / cover only / stage only)", Effect::Custom("cover-mode".into())));
         v.push(OptionItem::new("Start an Instant Mix from this track", Effect::Custom("instant-mix".into())));
