@@ -67,6 +67,39 @@ pub fn wind_at(samples: &[Sample], p: LatLon) -> Option<(f64, f64)> {
     Some((sx / sw, sy / sw))
 }
 
+/// One wind arrow at (`x`, `y`) on screen (y runs down) for a wind of (`east`, `north`) mph: the shaft's tail, its tip, and the two
+/// barbs of the head. The arrow points the way the wind BLOWS, and a stronger wind makes a longer one (between `min_len` and
+/// `max_len`). `None` for a calm.
+pub fn arrow(x: f64, y: f64, east: f64, north: f64, min_len: f64, max_len: f64) -> Option<[(f64, f64); 4]> {
+    let mph = east.hypot(north);
+    if mph < 1.0 {
+        return None;
+    }
+    let (ux, uy) = (east / mph, -north / mph);
+    let len = (min_len + mph * 1.1).min(max_len);
+    let (tx, ty) = (x - ux * len / 2.0, y - uy * len / 2.0);
+    let (hx, hy) = (x + ux * len / 2.0, y + uy * len / 2.0);
+    let barb = len * 0.32;
+    let (nx, ny) = (-uy, ux);
+    let back = (hx - ux * barb, hy - uy * barb);
+    Some([(tx, ty), (hx, hy), (back.0 + nx * barb * 0.6, back.1 + ny * barb * 0.6), (back.0 - nx * barb * 0.6, back.1 - ny * barb * 0.6)])
+}
+
+/// Grid points for the arrows: every `spacing` px, offset so the pattern sits the same however the window is sized.
+pub fn arrow_grid(w: f64, h: f64, spacing: f64) -> Vec<(f64, f64)> {
+    let mut v = Vec::new();
+    let mut y = spacing / 2.0;
+    while y < h {
+        let mut x = spacing / 2.0;
+        while x < w {
+            v.push((x, y));
+            x += spacing;
+        }
+        y += spacing;
+    }
+    v
+}
+
 /// Visual speed-up: a particle moves this many times faster than the wind, so a 15 mph breeze crosses the
 /// scope in about 20 seconds.
 pub const TIME_SCALE: f64 = 480.0;
@@ -177,6 +210,25 @@ pub fn unproject(x: f64, y: f64) -> LatLon {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_arrow_points_the_way_the_wind_blows_and_calm_has_none() {
+        // A west wind (from the west) blows east: the tip is to the right of the tail, level.
+        let a = super::arrow(100.0, 100.0, 10.0, 0.0, 12.0, 30.0).unwrap();
+        assert!(a[1].0 > a[0].0 && (a[1].1 - a[0].1).abs() < 1e-9);
+        // A north wind blows south: down the screen.
+        let b = super::arrow(100.0, 100.0, 0.0, -10.0, 12.0, 30.0).unwrap();
+        assert!(b[1].1 > b[0].1);
+        assert!(super::arrow(0.0, 0.0, 0.2, 0.2, 12.0, 30.0).is_none());
+        let strong = super::arrow(0.0, 0.0, 40.0, 0.0, 12.0, 30.0).unwrap();
+        assert!((strong[1].0 - strong[0].0 - 30.0).abs() < 1e-9, "capped at the longest");
+    }
+
+    #[test]
+    fn the_arrow_grid_covers_the_window() {
+        let g = super::arrow_grid(300.0, 200.0, 100.0);
+        assert_eq!(g.len(), 6);
+    }
+
     use super::*;
     use crate::cameras::scenario::{build, Scenario};
 

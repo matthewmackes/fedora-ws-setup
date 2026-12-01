@@ -424,7 +424,8 @@ mod imp {
                     st.wind = wind;
                 }
                 if !sk("flow") {
-                    draw_flow(snapshot, &scope, ty, st.tint, &st.flow, &st.wind);
+                    // The owner chose wind arrows (not drifting streaks) for the weather layer.
+                    draw_wind_arrows(snapshot, &scope, ty, st.tint, &st.wind);
                 }
             }
             if !sk("static") {
@@ -2171,6 +2172,30 @@ fn draw_sweep(snap: &gtk::Snapshot, scope: &Scope, ty: Type, tint: Tint, deg: f6
 
 /// Faint streaks, one per particle, pointing along the wind there; brightness rises and falls with the
 /// particle's age so they fade in and out. Length grows with the wind speed.
+/// A grid of small faint arrows showing where the wind blows and how hard (longer = stronger), interpolated from the stations.
+fn draw_wind_arrows(snap: &gtk::Snapshot, scope: &Scope, ty: Type, tint: Tint, wind: &[flow::Sample]) {
+    if wind.is_empty() {
+        return;
+    }
+    let col = tint.apply(c(theme::TEXT_SECONDARY));
+    let stroke = round_stroke((1.2 * ty.scale).max(1.0));
+    let b = gsk::PathBuilder::new();
+    for (x, y) in flow::arrow_grid(scope.w, scope.h, 110.0 * ty.scale) {
+        if !scope.inside_scope(x, y) {
+            continue;
+        }
+        let Some((east, north)) = flow::wind_at(wind, scope.from_px(x, y)) else { continue };
+        let Some(a) = flow::arrow(x, y, east, north, 12.0 * ty.scale, 34.0 * ty.scale) else { continue };
+        b.move_to(a[0].0 as f32, a[0].1 as f32);
+        b.line_to(a[1].0 as f32, a[1].1 as f32);
+        b.move_to(a[2].0 as f32, a[2].1 as f32);
+        b.line_to(a[1].0 as f32, a[1].1 as f32);
+        b.line_to(a[3].0 as f32, a[3].1 as f32);
+    }
+    snap.append_stroke(&b.to_path(), &stroke, &rgba(col, 0.32));
+}
+
+#[allow(dead_code)]
 fn draw_flow(snap: &gtk::Snapshot, scope: &Scope, ty: Type, tint: Tint, flow: &Flow, wind: &[flow::Sample]) {
     if wind.is_empty() {
         return;
