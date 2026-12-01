@@ -3916,3 +3916,7 @@ Spec: `mde-music/EPIC-LEANBACK-AUDIO.md` (decisions Q1–Q100, rules, risks). Op
 - Performance Monitor Grafana/Prometheus remote scrape (Q16=B, not C).
 - Dual-approval / break-glass fleet policy (Q20=C, not D).
 - Real Microsoft binary `.msc` interchange with Windows (Q9=B, not C).
+| W1100 | V1 | VIDEO STAGE (owner, 2026-12-01: "Neighbourhood Video", all four areas): Lean Back polish — idle/playing health (CPU, memory, repaint), same fonts, a what-is-playing / continue panel on Home | partial — 2026-12-01. Stage opened. Idle check done on the installed build: Video Lean Back idles at about 13 % CPU and 200 MB with 23 threads, the window shows Home (menu, Continue Watching, Live now) and repaints; PLAYING check not done (needs the owner's OK to play from the Jellyfin server). |
+| W1101 | V1 | WNY Now / cameras (stage area 2): weather map, alerts, camera sources; the Rainbow, Lewiston and Whirlpool bridge cameras stay PARKED unless the owner says otherwise | open |
+| W1102 | V1 | Playback quality (stage area 3): hardware decode, subtitles, audio track choice, resume | open |
+| W1103 | V1 | Library and sources (stage area 4): Jellyfin and other sources, metadata, search | open |
