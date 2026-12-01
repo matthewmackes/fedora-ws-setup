@@ -18,6 +18,7 @@ pub mod home;
 pub mod keys;
 pub mod launcher;
 pub mod list;
+pub mod lyric_wrap;
 pub mod lyrics;
 pub mod now_playing;
 pub mod options;

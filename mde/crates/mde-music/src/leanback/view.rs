@@ -340,6 +340,8 @@ struct Inner {
     /// Flash limit (W1070): on by default; beats brighten scenes by at most half as much.
     flash_cap: Cell<bool>,
     ambient_tick: Cell<u32>,
+    /// Large synced lyrics drawn over the stage (W1048); off until you switch it on.
+    stage_lyrics: Cell<bool>,
     /// The latest level meter reading (W1032), kept while playing.
     level: Cell<Option<(f32, f32)>>,
     /// The last GLSL compile error that was shown, so each is reported once.
@@ -495,6 +497,7 @@ impl LeanbackUi {
             stage_full: Cell::new(false),
             flash_cap: Cell::new(true),
             ambient_tick: Cell::new(0),
+            stage_lyrics: Cell::new(false),
             level: Cell::new(None),
             last_shader_error: RefCell::default(),
             ticker: Cell::new(false),
@@ -547,6 +550,32 @@ impl LeanbackUi {
                 None => stage::render(frame_and_scene.1, &frame_and_scene.0),
             };
             draw_prims(cr, w as f64, h as f64, &prims, i.stage.borrow().cover.as_ref());
+            // Large synced lyrics: the current line, centred in big type with a shadow (follows the playback position).
+            if i.stage_lyrics.get() {
+                let line = i.core.try_borrow().ok().and_then(|c| c.now().borrow().lyric_lines(0, 0).into_iter().find(|l| l.current).map(|l| l.text));
+                if let Some(text) = line.filter(|t| !t.trim().is_empty()) {
+                    let (w, h) = (w as f64, h as f64);
+                    cr.select_font_face("Sans", gtk::cairo::FontSlant::Normal, gtk::cairo::FontWeight::Bold);
+                    let mut px = super::lyric_wrap::font_px(h, 1);
+                    let mut lines = super::lyric_wrap::wrap(&text, super::lyric_wrap::max_chars(w, px));
+                    px = super::lyric_wrap::font_px(h, lines.len());
+                    lines = super::lyric_wrap::wrap(&text, super::lyric_wrap::max_chars(w, px));
+                    cr.set_font_size(px);
+                    let block = lines.len() as f64 * px * 1.25;
+                    let mut y = (h - block) / 2.0 + px;
+                    for l in &lines {
+                        let tw = cr.text_extents(l).map(|e| e.x_advance()).unwrap_or(0.0);
+                        let x = (w - tw) / 2.0;
+                        cr.set_source_rgba(0.0, 0.0, 0.0, 0.7);
+                        cr.move_to(x + px * 0.04, y + px * 0.04);
+                        let _ = cr.show_text(l);
+                        cr.set_source_rgba(1.0, 1.0, 1.0, 0.97);
+                        cr.move_to(x, y);
+                        let _ = cr.show_text(l);
+                        y += px * 1.25;
+                    }
+                }
+            }
             if i.ticker.get() {
                 let text = super::news::ticker_text(&i.news_items.borrow());
                 if !text.is_empty() {
@@ -698,6 +727,7 @@ impl LeanbackUi {
                 inner.stage.borrow_mut().shaders = shaders;
             }
         }
+        inner.stage_lyrics.set(inner.state.history.get_setting("lb_stage_lyrics").as_deref() == Some("on"));
         inner.ticker.set(inner.state.history.get_setting("lb_ticker").as_deref() == Some("on"));
         inner.state.player.set_fade_secs(inner.state.history.get_setting("lb_fade").and_then(|v| v.parse().ok()).filter(|n| [3, 6, 10].contains(n)).unwrap_or(0));
         // Gapless playback is on unless you switched it off (W1024).
@@ -1209,6 +1239,12 @@ impl Inner {
                 m => format!("ReplayGain: {} (from the file's tags, from the next track)", m.label().to_lowercase()),
             };
             self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(text), now_ms());
+        } else if c == "toggle-stage-lyrics" {
+            let on = !self.stage_lyrics.get();
+            self.stage_lyrics.set(on);
+            let _ = self.state.history.set_setting("lb_stage_lyrics", if on { "on" } else { "off" });
+            self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(if on { "Large lyrics over the stage on" } else { "Large lyrics over the stage off" }.into()), now_ms());
+            self.now.viz.queue_draw();
         } else if c == "toggle-ticker" {
             let on = !self.ticker.get();
             self.ticker.set(on);
