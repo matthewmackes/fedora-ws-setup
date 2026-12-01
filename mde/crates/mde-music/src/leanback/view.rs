@@ -268,6 +268,8 @@ struct StageState {
     aircraft: std::sync::Arc<parking_lot::Mutex<Vec<nv::cameras::aircraft::Aircraft>>>,
     aircraft_on: std::sync::Arc<std::sync::atomic::AtomicBool>,
     nearest: Option<aircraft3d::panel::Focus>,
+    /// Recent aircraft positions for the Radar scene's tails (W1047).
+    trails: std::sync::Arc<parking_lot::Mutex<super::radar_view::Trails>>,
     /// Recent spectrum columns (about ten a second, the last 48) for the Spectrogram scene.
     trail: std::collections::VecDeque<Vec<f32>>,
     trail_n: u32,
@@ -277,7 +279,7 @@ struct StageState {
 
 impl StageState {
     fn new() -> Self {
-        Self { beat: stage::BeatTracker::new(), started: std::time::Instant::now(), track: String::new(), picked: None, manual: std::env::var("NV_STAGE_SCENE").ok().and_then(|n| stage::SceneId::ALL.iter().copied().find(|s| s.name().eq_ignore_ascii_case(n.trim()) || format!("{s:?}").eq_ignore_ascii_case(n.trim()))), sky: stage::Sky::Cloudy, temp_f: None, art: None, plugins: Vec::new(), manual_plugin: None, shaders: Vec::new(), manual_shader: None, cover: None, aircraft: Default::default(), aircraft_on: Default::default(), nearest: None, trail: Default::default(), trail_n: 0, current_scene: None }
+        Self { beat: stage::BeatTracker::new(), started: std::time::Instant::now(), track: String::new(), picked: None, manual: std::env::var("NV_STAGE_SCENE").ok().and_then(|n| stage::SceneId::ALL.iter().copied().find(|s| s.name().eq_ignore_ascii_case(n.trim()) || format!("{s:?}").eq_ignore_ascii_case(n.trim()))), sky: stage::Sky::Cloudy, temp_f: None, art: None, plugins: Vec::new(), manual_plugin: None, shaders: Vec::new(), manual_shader: None, cover: None, aircraft: Default::default(), aircraft_on: Default::default(), nearest: None, trails: Default::default(), trail: Default::default(), trail_n: 0, current_scene: None }
     }
 }
 
@@ -698,13 +700,18 @@ impl LeanbackUi {
         // Aircraft near Buffalo for the Visual Stage's aircraft scene (the same feed WNY Now uses): fetched every 30 s, and only while
         // the visualiser is running, so it costs nothing otherwise.
         {
-            let (list, on) = {
+            let (list, on, trails) = {
                 let st = inner.stage.borrow();
-                (st.aircraft.clone(), st.aircraft_on.clone())
+                (st.aircraft.clone(), st.aircraft_on.clone(), st.trails.clone())
             };
             std::thread::spawn(move || loop {
                 if on.load(std::sync::atomic::Ordering::Relaxed) {
                     if let Some(l) = nv::cameras::aircraft::fetch() {
+                        let now: Vec<(String, f32, f32)> = l.iter().filter(|a| !a.on_ground).map(|a| {
+                            let (e, s) = nv::cameras::geo::project(a.pos);
+                            (a.hex.clone(), e as f32, s as f32)
+                        }).collect();
+                        trails.lock().update(&now);
                         *list.lock() = l;
                     }
                 }
@@ -1891,7 +1898,7 @@ impl Inner {
         st.current_scene = Some(scene);
         let night = chrono::Timelike::hour(&chrono::Local::now()) < 6 || chrono::Timelike::hour(&chrono::Local::now()) >= 20;
         let calm = !gtk::Settings::default().map(|s| s.is_gtk_enable_animations()).unwrap_or(true);
-        let mut frame = (stage::Frame { bands, t, beat: if self.flash_cap.get() { st.beat.pulse().min(0.5) } else { st.beat.pulse() }, mood, tempo, sky: st.sky, night, temp_f: st.temp_f, art: st.art, high_contrast: self.look.get().contrast(), trail: st.trail.iter().cloned().collect(), planes: radar_planes(&st.aircraft.lock()), aspect: 2.0 }, scene);
+        let mut frame = (stage::Frame { bands, t, beat: if self.flash_cap.get() { st.beat.pulse().min(0.5) } else { st.beat.pulse() }, mood, tempo, sky: st.sky, night, temp_f: st.temp_f, art: st.art, high_contrast: self.look.get().contrast(), trail: st.trail.iter().cloned().collect(), planes: radar_planes(&st.aircraft.lock(), &st.trails.lock()), aspect: 2.0 }, scene);
         // Reduced motion: the same scene as one still picture, nothing moving or flashing.
         if calm {
             frame.0.calm();
@@ -2476,12 +2483,12 @@ thread_local! {
 
 /// Draw the stage's primitives with cairo at the area's size.
 /// The aircraft near Buffalo as radar markers: miles east and south of Buffalo with their heading (W1047).
-fn radar_planes(list: &[nv::cameras::aircraft::Aircraft]) -> Vec<stage::Plane> {
+fn radar_planes(list: &[nv::cameras::aircraft::Aircraft], trails: &super::radar_view::Trails) -> Vec<stage::Plane> {
     list.iter()
         .filter(|a| !a.on_ground)
         .map(|a| {
             let (east, south) = nv::cameras::geo::project(a.pos);
-            stage::Plane { east: east as f32, south: south as f32, heading: a.track_deg.unwrap_or(0.0) as f32, emergency: a.emergency }
+            stage::Plane { east: east as f32, south: south as f32, heading: a.track_deg.unwrap_or(0.0) as f32, emergency: a.emergency, trail: trails.tail(&a.hex) }
         })
         .collect()
 }

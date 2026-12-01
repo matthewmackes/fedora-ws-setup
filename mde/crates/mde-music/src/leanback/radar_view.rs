@@ -29,6 +29,36 @@ pub fn to_cairo(premultiplied_rgba: &[u8]) -> Vec<u8> {
     premultiplied_rgba.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0], p[3]]).collect()
 }
 
+/// Recent positions of each aircraft (miles east and south of Buffalo), kept across the 30-second refreshes so the radar scene can
+/// draw tails.
+#[derive(Debug, Default)]
+pub struct Trails {
+    map: std::collections::HashMap<String, std::collections::VecDeque<(f32, f32)>>,
+}
+
+impl Trails {
+    pub const KEEP: usize = 12;
+
+    /// Note this refresh's positions: a point is added when the aircraft has moved, aircraft not in the list are forgotten.
+    pub fn update(&mut self, now: &[(String, f32, f32)]) {
+        self.map.retain(|k, _| now.iter().any(|(h, _, _)| h == k));
+        for (hex, e, s) in now {
+            let q = self.map.entry(hex.clone()).or_default();
+            if q.back().map(|(le, ls)| (le - e).abs() + (ls - s).abs() > 0.05).unwrap_or(true) {
+                q.push_back((*e, *s));
+                while q.len() > Self::KEEP {
+                    q.pop_front();
+                }
+            }
+        }
+    }
+
+    /// The earlier positions of `hex`, oldest first, without the latest (that is where the aircraft is now).
+    pub fn tail(&self, hex: &str) -> Vec<(f32, f32)> {
+        self.map.get(hex).map(|q| q.iter().take(q.len().saturating_sub(1)).copied().collect()).unwrap_or_default()
+    }
+}
+
 /// How a picture of `iw` x `ih` pixels is placed to cover a `w` x `h` area, centred and cropped: (scale, x offset, y offset).
 pub fn cover_fit(iw: f64, ih: f64, w: f64, h: f64) -> (f64, f64, f64) {
     let s = (w / iw).max(h / ih);
@@ -38,6 +68,23 @@ pub fn cover_fit(iw: f64, ih: f64, w: f64, h: f64) -> (f64, f64, f64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn trails_grow_when_an_aircraft_moves_stay_when_it_does_not_drop_when_it_leaves_and_are_capped() {
+        let mut t = Trails::default();
+        t.update(&[("a".into(), 0.0, 0.0), ("b".into(), 5.0, 5.0)]);
+        assert!(t.tail("a").is_empty(), "one point: no tail yet");
+        t.update(&[("a".into(), 1.0, 0.0), ("b".into(), 5.0, 5.0)]);
+        assert_eq!(t.tail("a"), vec![(0.0, 0.0)]);
+        assert!(t.tail("b").is_empty(), "b did not move");
+        t.update(&[("a".into(), 2.0, 0.0)]);
+        assert!(t.tail("b").is_empty() && t.map.get("b").is_none(), "b left the list");
+        for i in 0..40 {
+            t.update(&[("a".into(), 3.0 + i as f32, 0.0)]);
+        }
+        assert_eq!(t.map["a"].len(), Trails::KEEP);
+        assert_eq!(t.tail("a").len(), Trails::KEEP - 1);
+    }
 
     #[test]
     fn pixels_swap_red_and_blue_for_cairo_and_keep_alpha() {

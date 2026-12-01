@@ -46,12 +46,14 @@ pub struct Frame {
 }
 
 /// One aircraft on the radar: miles east and south of Buffalo, heading in degrees clockwise from north, and whether it squawks an emergency.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Plane {
     pub east: f32,
     pub south: f32,
     pub heading: f32,
     pub emergency: bool,
+    /// Where it was lately (miles east/south of Buffalo), oldest first; drawn as a fading tail.
+    pub trail: Vec<(f32, f32)>,
 }
 
 impl Frame {
@@ -214,6 +216,12 @@ fn radar(f: &Frame) -> Vec<Prim> {
             continue;
         }
         let col = if pl.emergency { [1.0, 0.15, 0.1, 1.0] } else { [1.0, 1.0, 1.0, 0.95] };
+        // The tail: segments from the oldest point to the current one, fainter the older they are.
+        let pts: Vec<(f32, f32)> = pl.trail.iter().map(|(e, s)| radar_point(*e, *s, a)).chain(std::iter::once((x, y))).collect();
+        for (k, pair) in pts.windows(2).enumerate() {
+            let fade = (k + 1) as f32 / (pts.len() - 1) as f32;
+            out.push(Prim::Line { x0: pair[0].0, y0: pair[0].1, x1: pair[1].0, y1: pair[1].1, w: 0.0015, c: [col[0], col[1], col[2], 0.15 + 0.6 * fade] });
+        }
         // Work in units of the picture's height so the arrow is not squashed, then back to fractions of the width.
         let hd = pl.heading.to_radians();
         let (dx, dy) = (hd.sin(), -hd.cos());
@@ -780,9 +788,11 @@ mod tests {
         assert!((x - (0.5 + 450.0 / 2.0 / 800.0)).abs() < 1e-3, "50 miles east is a quarter-ish of the width: {x}");
         let mut f = frame(&[0.5; 8], 1.0, 0.0, Sky::Clear);
         f.aspect = 2.0;
-        f.planes = vec![Plane { east: 0.0, south: 0.0, heading: 90.0, emergency: false }, Plane { east: 900.0, south: 0.0, heading: 0.0, emergency: false }, Plane { east: 5.0, south: 5.0, heading: 0.0, emergency: true }];
+        f.planes = vec![Plane { east: 0.0, south: 0.0, heading: 90.0, emergency: false, trail: vec![(-2.0, 0.0), (-1.0, 0.0)] }, Plane { east: 900.0, south: 0.0, heading: 0.0, emergency: false, trail: vec![] }, Plane { east: 5.0, south: 5.0, heading: 0.0, emergency: true, trail: vec![] }];
         let dots = render(SceneId::Radar, &f).iter().filter(|p| matches!(p, Prim::Circle { r, .. } if (*r - 0.004).abs() < 1e-6)).count();
         assert_eq!(dots, 2, "the far-off aircraft is not drawn");
+        let tail = render(SceneId::Radar, &f).iter().filter(|p| matches!(p, Prim::Line { w, .. } if (*w - 0.0015).abs() < 1e-6)).count();
+        assert_eq!(tail, 2, "two trail points then the aircraft make two segments");
         let rings = render(SceneId::Radar, &f).iter().filter(|p| matches!(p, Prim::Ring { .. })).count();
         assert_eq!(rings, 4, "three distance rings and one emergency ring");
     }
