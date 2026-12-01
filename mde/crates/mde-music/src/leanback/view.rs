@@ -2230,6 +2230,9 @@ impl Inner {
         self.options_page.append(&label("EQ", "lb-title"));
         for (i, row) in e.rows().iter().enumerate() {
             let l = label(row, "lb-menu-item");
+            // The gain bar's filled blocks in the amber accent (HF-Player look, W1090).
+            let esc = gtk::glib::markup_escape_text(row);
+            l.set_markup(&esc.replace('\u{2588}', &format!("<span foreground=\"{}\">\u{2588}</span>", ::leanback::material::AMBER)));
             if i == e.cursor() {
                 l.add_css_class("lb-focused");
             }
