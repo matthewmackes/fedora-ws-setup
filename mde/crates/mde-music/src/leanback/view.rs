@@ -1564,6 +1564,19 @@ impl Inner {
             } else {
                 self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast("Play a track first".into()), now_ms());
             }
+        } else if let Some(id) = c.strip_prefix("mix-from:") {
+            if let Some(be) = self.backend() {
+                let id = id.to_string();
+                let tx = self.tx.clone();
+                self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast("Building an Instant Mix\u{2026}".into()), now_ms());
+                std::thread::spawn(move || {
+                    let _ = tx.send(match be.instant_mix(&id) {
+                        Ok(m) if !m.is_empty() => Msg::Mix(m),
+                        Ok(_) => Msg::Toast("The server has no mix for this".into()),
+                        Err(e) => Msg::Toast(format!("Could not build a mix: {e:#}")),
+                    });
+                });
+            }
         } else if c == "instant-mix" {
             if let (Some(t), Some(be)) = (p.current(), self.backend()) {
                 self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast("Building an Instant Mix...".into()), now_ms());

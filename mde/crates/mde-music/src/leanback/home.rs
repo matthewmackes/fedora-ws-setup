@@ -228,6 +228,10 @@ impl MusicHome {
 
     pub fn options(&self) -> Vec<OptionItem> {
         let mut v = self.keys.all();
+        // An Instant Mix from the focused artist or album (W1005): the server picks similar songs; it plays as a new queue.
+        if let (Some(t), true) = (self.focused_tile(), matches!(self.section, Section::Artists | Section::Albums | Section::ForYou)) {
+            v.push(OptionItem::new(&format!("Instant Mix from {}", t.title), Effect::Custom(format!("mix-from:{}", t.id))));
+        }
         if self.tiles().len() >= 30 {
             v.push(OptionItem::new("Jump to the next letter", Effect::Custom("home-letter:1".into())));
             v.push(OptionItem::new("Jump to the previous letter", Effect::Custom("home-letter:-1".into())));
@@ -597,5 +601,15 @@ mod tests {
         assert!(Section::ALL.contains(&Section::ForYou));
         let d = HomeData { for_you: vec![Tile { id: "a1".into(), title: "T".into(), subtitle: String::new(), art_url: None, badge: None }], ..Default::default() };
         assert_eq!(d.tiles(Section::ForYou).len(), 1);
+    }
+
+    #[test]
+    fn an_artist_or_album_tile_offers_an_instant_mix_and_other_sections_do_not() {
+        let (mut hn, h) = home();
+        hn.run("Down");
+        let labels = |h: &Rc<RefCell<MusicHome>>| h.borrow().options().into_iter().map(|o| (o.label, o.effect)).collect::<Vec<_>>();
+        assert!(labels(&h).contains(&("Instant Mix from ar 0".to_string(), Effect::Custom("mix-from:ar0".into()))));
+        hn.run("Up Right Right");
+        assert!(!labels(&h).iter().any(|(l, _)| l.starts_with("Instant Mix")), "Playlists have no mix");
     }
 }
