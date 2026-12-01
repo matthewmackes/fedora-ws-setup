@@ -25,6 +25,8 @@ pub struct PathInput {
     /// The playback buffer in seconds (0 = the engine's default) and how many times a stream has run dry this session.
     pub buffer_secs: u64,
     pub underruns: u64,
+    /// The latest level reading while playing: (sample peak dBFS, true peak dBTP).
+    pub level: Option<(f32, f32)>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -113,6 +115,10 @@ pub fn stages(i: &PathInput) -> Vec<Stage> {
     // 4. Volume.
     let unity = (i.volume - 1.0).abs() < 1e-6;
     out.push(Stage { name: "Volume", detail: if unity { "software 100% (unity)".into() } else { format!("software {:.0}% ({:+.1} dB)", i.volume * 100.0, 20.0 * i.volume.max(1e-6).log10()) }, level: if unity { Level::Clean } else { Level::Altered } });
+    if let Some((peak, tp)) = i.level {
+        let fmt = |v: f32| if v <= -119.0 { "silence".to_string() } else { format!("{v:+.1}") };
+        out.push(Stage { name: "Level", detail: format!("peak {} dBFS \u{b7} true peak {} dBTP{}", fmt(peak), fmt(tp), if tp >= 0.0 { " (may clip)" } else { "" }), level: if tp >= 0.0 { Level::Altered } else { Level::Clean } });
+    }
     // Playback safety: the buffer and the underruns, always shown (an underrun is an audible glitch, never hidden).
     out.push(Stage { name: "Buffer", detail: format!("{} \u{b7} {} underrun{}", if i.buffer_secs == 0 { "default".to_string() } else { format!("{} s (large)", i.buffer_secs) }, i.underruns, if i.underruns == 1 { "" } else { "s" }), level: if i.underruns > 0 { Level::Altered } else { Level::Clean } });
     // 5. Output.
@@ -200,7 +206,7 @@ mod tests {
     use super::*;
 
     fn flac_44() -> PathInput {
-        PathInput { source_format: Some("flac".into()), source_bitrate: Some(900), source_rate: Some(44100), decoded: Some(Decoded { rate: 44100, channels: 2, format: "S16LE".into() }), eq_active: false, volume: 1.0, output: Some("PipeWire".into()), transcoded: false, crossfeed: None, replaygain: None, buffer_secs: 0, underruns: 0 }
+        PathInput { source_format: Some("flac".into()), source_bitrate: Some(900), source_rate: Some(44100), decoded: Some(Decoded { rate: 44100, channels: 2, format: "S16LE".into() }), eq_active: false, volume: 1.0, output: Some("PipeWire".into()), transcoded: false, crossfeed: None, replaygain: None, buffer_secs: 0, underruns: 0, level: None }
     }
 
     #[test]
@@ -307,5 +313,19 @@ mod tests {
         assert_eq!(s.level, Level::Altered);
         i.underruns = 3;
         assert!(find(&i).detail.ends_with("3 underruns"));
+    }
+
+    #[test]
+    fn the_level_line_shows_peak_and_true_peak_and_warns_when_the_true_peak_reaches_zero() {
+        let mut i = flac_44();
+        assert!(stages(&i).iter().all(|s| s.name != "Level"), "no reading, no line");
+        i.level = Some((-6.0, -5.9));
+        let s = stages(&i).into_iter().find(|s| s.name == "Level").unwrap();
+        assert_eq!((s.detail.as_str(), s.level), ("peak -6.0 dBFS \u{b7} true peak -5.9 dBTP", Level::Clean));
+        i.level = Some((-3.0, 0.4));
+        let s = stages(&i).into_iter().find(|s| s.name == "Level").unwrap();
+        assert!(s.detail.ends_with("+0.4 dBTP (may clip)") && s.level == Level::Altered, "{}", s.detail);
+        i.level = Some((-120.0, -120.0));
+        assert!(stages(&i).into_iter().find(|s| s.name == "Level").unwrap().detail.starts_with("peak silence dBFS"));
     }
 }

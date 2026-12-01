@@ -260,13 +260,16 @@ struct StageState {
     aircraft: std::sync::Arc<parking_lot::Mutex<Vec<nv::cameras::aircraft::Aircraft>>>,
     aircraft_on: std::sync::Arc<std::sync::atomic::AtomicBool>,
     nearest: Option<aircraft3d::panel::Focus>,
+    /// Recent spectrum columns (about ten a second, the last 48) for the Spectrogram scene.
+    trail: std::collections::VecDeque<Vec<f32>>,
+    trail_n: u32,
     /// The scene actually being drawn right now (after fallbacks).
     current_scene: Option<stage::SceneId>,
 }
 
 impl StageState {
     fn new() -> Self {
-        Self { beat: stage::BeatTracker::new(), started: std::time::Instant::now(), track: String::new(), picked: None, manual: None, sky: stage::Sky::Cloudy, temp_f: None, art: None, plugins: Vec::new(), manual_plugin: None, shaders: Vec::new(), manual_shader: None, cover: None, aircraft: Default::default(), aircraft_on: Default::default(), nearest: None, current_scene: None }
+        Self { beat: stage::BeatTracker::new(), started: std::time::Instant::now(), track: String::new(), picked: None, manual: None, sky: stage::Sky::Cloudy, temp_f: None, art: None, plugins: Vec::new(), manual_plugin: None, shaders: Vec::new(), manual_shader: None, cover: None, aircraft: Default::default(), aircraft_on: Default::default(), nearest: None, trail: Default::default(), trail_n: 0, current_scene: None }
     }
 }
 
@@ -337,6 +340,8 @@ struct Inner {
     /// Flash limit (W1070): on by default; beats brighten scenes by at most half as much.
     flash_cap: Cell<bool>,
     ambient_tick: Cell<u32>,
+    /// The latest level meter reading (W1032), kept while playing.
+    level: Cell<Option<(f32, f32)>>,
     /// The last GLSL compile error that was shown, so each is reported once.
     last_shader_error: RefCell<String>,
     /// The headline ticker over the stage (W1062), off until you switch it on.
@@ -490,6 +495,7 @@ impl LeanbackUi {
             stage_full: Cell::new(false),
             flash_cap: Cell::new(true),
             ambient_tick: Cell::new(0),
+            level: Cell::new(None),
             last_shader_error: RefCell::default(),
             ticker: Cell::new(false),
             look: Cell::new(super::access::Look::Normal),
@@ -572,7 +578,7 @@ impl LeanbackUi {
                 let (hour, minute) = (chrono::Timelike::hour(&now), chrono::Timelike::minute(&now));
                 let night = super::ambient::is_night(hour);
                 let calm = !gtk::Settings::default().map(|s| s.is_gtk_enable_animations()).unwrap_or(true);
-                let mut f = stage::Frame { bands: vec![], t: i.ambient_started.elapsed().as_secs_f64() * 0.15, beat: 0.0, mood: stage::Mood::Calm, tempo: stage::Tempo::Slow, sky, night, temp_f, art: None, high_contrast: i.look.get().contrast() };
+                let mut f = stage::Frame { bands: vec![], t: i.ambient_started.elapsed().as_secs_f64() * 0.15, beat: 0.0, mood: stage::Mood::Calm, tempo: stage::Tempo::Slow, sky, night, temp_f, art: None, high_contrast: i.look.get().contrast(), trail: vec![] };
                 f.calm();
                 if !calm {
                     f.t = 3.0 + i.ambient_started.elapsed().as_secs_f64() * 0.15;
@@ -1471,6 +1477,15 @@ impl Inner {
         if let Some(a) = self.long.borrow_mut().tick(now) {
             self.press(a, leave);
         }
+        // The level meter: read what has left the DSP chain since the last tick while playing; clear it when not.
+        if self.state.player.is_playing() {
+            if let Some(r) = mde_media_core::eq::shared_meter().lock().take() {
+                self.level.set(Some((r.peak_db, r.true_peak_db)));
+            }
+        } else if self.level.get().is_some() {
+            self.level.set(None);
+            let _ = mde_media_core::eq::shared_meter().lock().take();
+        }
         // Ambient mode: the clock and the slow drift redraw once a second while it is showing.
         if self.ambient.is_visible() {
             let n = self.ambient_tick.get().wrapping_add(1);
@@ -1712,7 +1727,7 @@ impl Inner {
         st.current_scene = Some(scene);
         let night = chrono::Timelike::hour(&chrono::Local::now()) < 6 || chrono::Timelike::hour(&chrono::Local::now()) >= 20;
         let calm = !gtk::Settings::default().map(|s| s.is_gtk_enable_animations()).unwrap_or(true);
-        let mut frame = (stage::Frame { bands, t, beat: if self.flash_cap.get() { st.beat.pulse().min(0.5) } else { st.beat.pulse() }, mood, tempo, sky: st.sky, night, temp_f: st.temp_f, art: st.art, high_contrast: self.look.get().contrast() }, scene);
+        let mut frame = (stage::Frame { bands, t, beat: if self.flash_cap.get() { st.beat.pulse().min(0.5) } else { st.beat.pulse() }, mood, tempo, sky: st.sky, night, temp_f: st.temp_f, art: st.art, high_contrast: self.look.get().contrast(), trail: st.trail.iter().cloned().collect() }, scene);
         // Reduced motion: the same scene as one still picture, nothing moving or flashing.
         if calm {
             frame.0.calm();
@@ -1810,6 +1825,14 @@ impl Inner {
                         let mut st = i.stage.borrow_mut();
                         let t = st.started.elapsed().as_secs_f64();
                         st.beat.update(t, bass);
+                        st.trail_n = st.trail_n.wrapping_add(1);
+                        if st.trail_n % 3 == 0 {
+                            let col: Vec<f32> = (0..24).map(|k| bars.levels().get(k * bars.levels().len().max(1) / 24).copied().unwrap_or(0.0)).collect();
+                            st.trail.push_back(col);
+                            while st.trail.len() > 48 {
+                                st.trail.pop_front();
+                            }
+                        }
                     }
                     i.now.viz.queue_draw();
                 }
@@ -2118,6 +2141,7 @@ impl Inner {
             volume: p.volume(),
             output: self.output_name.borrow().clone(),
             transcoded: p.transcode() == crate::model::TranscodeMode::Transcode,
+            level: self.level.get(),
             buffer_secs: p.buffer_secs(),
             underruns: p.underruns(),
             crossfeed: Some(mde_media_core::eq::shared_crossfeed().lock().profile()).filter(|p| *p != mde_media_core::eq::crossfeed::Profile::Off).map(|p| p.label().to_string()),
@@ -2603,7 +2627,7 @@ mod stage_gallery {
         let bands: Vec<f32> = (0..32).map(|i| { let x = i as f32 / 31.0; (0.85 * (1.0 - x).powf(1.6) + 0.1 * (x * 9.0).sin().abs()).clamp(0.0, 1.0) }).collect();
         for (sky, name) in [(stage::Sky::Clear, "clear"), (stage::Sky::Rain, "rain"), (stage::Sky::Snow, "snow"), (stage::Sky::Storm, "storm"), (stage::Sky::Clear, "art")] {
             for scene in stage::SceneId::ALL {
-                let f = stage::Frame { bands: bands.clone(), t: 7.3, beat: 0.6, mood: stage::Mood::Upbeat, tempo: stage::Tempo::Medium, sky, night: false, temp_f: Some(48.0), art: if name == "art" { Some([0.8, 0.12, 0.15]) } else { None }, high_contrast: false };
+                let f = stage::Frame { bands: bands.clone(), t: 7.3, beat: 0.6, mood: stage::Mood::Upbeat, tempo: stage::Tempo::Medium, sky, night: false, temp_f: Some(48.0), art: if name == "art" { Some([0.8, 0.12, 0.15]) } else { None }, high_contrast: false, trail: vec![] };
                 let mut surface = gtk::cairo::ImageSurface::create(gtk::cairo::Format::ARgb32, 640, 360).unwrap();
                 let cr = gtk::cairo::Context::new(&surface).unwrap();
                 draw_prims(&cr, 640.0, 360.0, &stage::render(scene, &f), None);
@@ -2655,7 +2679,7 @@ mod stage_gallery {
     #[test]
     fn the_stage_draws_the_same_picture_at_720p_1080p_and_4k_and_the_theme_scales_with_the_output() {
         let bands: Vec<f32> = (0..32).map(|i| 1.0 - i as f32 / 40.0).collect();
-        let f = stage::Frame { bands, t: 4.0, beat: 0.4, mood: stage::Mood::Upbeat, tempo: stage::Tempo::Medium, sky: stage::Sky::Clear, night: false, temp_f: Some(55.0), art: None, high_contrast: false };
+        let f = stage::Frame { bands, t: 4.0, beat: 0.4, mood: stage::Mood::Upbeat, tempo: stage::Tempo::Medium, sky: stage::Sky::Clear, night: false, temp_f: Some(55.0), art: None, high_contrast: false, trail: vec![] };
         let mut lit = vec![];
         for (w, h) in [(1280, 720), (1920, 1080), (3840, 2160)] {
             let mut surface = gtk::cairo::ImageSurface::create(gtk::cairo::Format::ARgb32, w, h).unwrap();

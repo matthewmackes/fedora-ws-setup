@@ -35,6 +35,8 @@ pub struct Frame {
     pub art: Option<[f32; 3]>,
     /// The high-contrast look: pure black with a bright yellow accent, whatever the weather or the cover.
     pub high_contrast: bool,
+    /// Recent spectrum columns, oldest first, each low to high (for the spectrogram scene); empty when there is no history.
+    pub trail: Vec<Vec<f32>>,
 }
 
 impl Frame {
@@ -85,10 +87,12 @@ pub enum SceneId {
     Art,
     /// The nearest aircraft overhead as a hologram, drawn by the app over this backdrop (weather and range rings).
     Aircraft,
+    /// Time across, frequency up, level as brightness (W1032).
+    Spectrogram,
 }
 
 impl SceneId {
-    pub const ALL: [SceneId; 18] = [SceneId::Bars, SceneId::Mirror, SceneId::Rings, SceneId::Particles, SceneId::Wash, SceneId::Radial, SceneId::Starfield, SceneId::Tunnel, SceneId::Waves, SceneId::Vu, SceneId::Aurora, SceneId::Scope, SceneId::Tree, SceneId::Spiral, SceneId::Lissajous, SceneId::Dots, SceneId::Art, SceneId::Aircraft];
+    pub const ALL: [SceneId; 19] = [SceneId::Bars, SceneId::Mirror, SceneId::Rings, SceneId::Particles, SceneId::Wash, SceneId::Radial, SceneId::Starfield, SceneId::Tunnel, SceneId::Waves, SceneId::Vu, SceneId::Aurora, SceneId::Scope, SceneId::Tree, SceneId::Spiral, SceneId::Lissajous, SceneId::Dots, SceneId::Art, SceneId::Aircraft, SceneId::Spectrogram];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -110,6 +114,7 @@ impl SceneId {
             SceneId::Dots => "Dot grid",
             SceneId::Art => "Album wash",
             SceneId::Aircraft => "Aircraft overhead",
+            SceneId::Spectrogram => "Spectrogram",
         }
     }
 
@@ -440,6 +445,26 @@ fn aircraft(f: &Frame) -> Vec<Prim> {
     out
 }
 
+/// A scrolling spectrogram from the recent spectrum columns: the newest on the right, each cell as bright as its level.
+fn spectrogram(f: &Frame) -> Vec<Prim> {
+    let p = f.palette();
+    let mut out = vec![background(f)];
+    let cols = f.trail.len();
+    for (x, col) in f.trail.iter().enumerate() {
+        let rows = col.len().max(1);
+        for (y, v) in col.iter().enumerate() {
+            let v = v.clamp(0.0, 1.0);
+            if v < 0.04 {
+                continue;
+            }
+            let (cw, rh) = (1.0 / cols.max(1) as f32, 0.8 / rows as f32);
+            // Low frequencies at the bottom.
+            out.push(Prim::Rect { x: x as f32 * cw, y: 0.9 - (y + 1) as f32 * rh, w: cw * 1.02, h: rh * 1.02, c: rgba(p.accent, 0.1 + 0.85 * v) });
+        }
+    }
+    out
+}
+
 pub fn render(scene: SceneId, f: &Frame) -> Vec<Prim> {
     match scene {
         SceneId::Bars => bars(f),
@@ -460,6 +485,7 @@ pub fn render(scene: SceneId, f: &Frame) -> Vec<Prim> {
         SceneId::Dots => dots(f),
         SceneId::Art => art(f),
         SceneId::Aircraft => aircraft(f),
+        SceneId::Spectrogram => spectrogram(f),
     }
 }
 
@@ -468,7 +494,7 @@ mod tests {
     use super::*;
 
     pub fn frame(bands: &[f32], t: f64, beat: f32, sky: Sky) -> Frame {
-        Frame { bands: bands.to_vec(), t, beat, mood: Mood::Upbeat, tempo: Tempo::Medium, sky, night: false, temp_f: Some(60.0), art: None, high_contrast: false }
+        Frame { bands: bands.to_vec(), t, beat, mood: Mood::Upbeat, tempo: Tempo::Medium, sky, night: false, temp_f: Some(60.0), art: None, high_contrast: false, trail: vec![] }
     }
 
     fn in_range(p: &Prim) -> bool {
@@ -596,5 +622,18 @@ mod tests {
         let mut off = frame(&[0.6; 24], 5.0, 0.5, Sky::Clear);
         off.art = Some([0.1, 0.2, 0.9]);
         assert_ne!(off.palette().accent, [1.0, 0.83, 0.0]);
+    }
+
+    #[test]
+    fn the_spectrogram_puts_the_newest_column_on_the_right_low_notes_at_the_bottom_and_loud_cells_brighter() {
+        let mut f = frame(&[0.5; 8], 1.0, 0.0, Sky::Clear);
+        f.trail = vec![vec![0.0, 0.0, 0.9], vec![0.9, 0.2, 0.0]];
+        let cells: Vec<(f32, f32, f32)> = render(SceneId::Spectrogram, &f).iter().filter_map(|p| if let Prim::Rect { x, y, c, .. } = p { Some((*x, *y, c[3])) } else { None }).collect();
+        assert_eq!(cells.len(), 3, "silent cells are not drawn");
+        let loud_old = cells.iter().find(|c| c.0 < 0.5 && c.2 > 0.8).unwrap();
+        let loud_new = cells.iter().find(|c| c.0 >= 0.5 && c.2 > 0.8).unwrap();
+        assert!(loud_new.1 > loud_old.1, "the new loud cell is a low note, nearer the bottom (larger y) than the old high note: {} vs {}", loud_new.1, loud_old.1);
+        assert!(cells.iter().any(|c| c.2 < 0.4), "a quiet cell is dimmer");
+        assert!(render(SceneId::Spectrogram, &frame(&[0.5; 8], 1.0, 0.0, Sky::Clear)).len() == 1, "no history, just the background");
     }
 }
