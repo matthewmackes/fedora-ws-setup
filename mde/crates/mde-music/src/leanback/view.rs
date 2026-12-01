@@ -667,6 +667,7 @@ impl LeanbackUi {
             inner.state.player.set_eq_bypass(bypass);
             inner.saved_dsp.set(Some(saved));
             inner.bit_perfect.set(true);
+            inner.state.player.set_buffer_secs(10);
         }
         // Scenes dropped into ~/.config/neighbourhood-music/scenes (W1044): loaded now; a file that does not parse is reported.
         {
@@ -1298,6 +1299,8 @@ impl Inner {
                 p.set_eq_bypass(super::signal_path::disable(self.saved_dsp.take()));
             }
             self.bit_perfect.set(on);
+            // Bit-perfect mode asks for a large playback buffer (10 s) so a slow network cannot glitch the audio (W1033).
+            self.state.player.set_buffer_secs(if on { 10 } else { 0 });
             self.apply_crossfeed();
             let _ = self.state.history.set_setting("lb_bit_perfect", if on { "1" } else { "0" });
             self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(if on { "Bit-perfect mode on: EQ and crossfeed bypassed".into() } else { "Bit-perfect mode off".into() }), now_ms());
@@ -2115,6 +2118,8 @@ impl Inner {
             volume: p.volume(),
             output: self.output_name.borrow().clone(),
             transcoded: p.transcode() == crate::model::TranscodeMode::Transcode,
+            buffer_secs: p.buffer_secs(),
+            underruns: p.underruns(),
             crossfeed: Some(mde_media_core::eq::shared_crossfeed().lock().profile()).filter(|p| *p != mde_media_core::eq::crossfeed::Profile::Off).map(|p| p.label().to_string()),
             replaygain: Some(p.replaygain()).filter(|m| *m != crate::player::ReplayGain::Off).map(|m| m.label().to_lowercase()),
         }

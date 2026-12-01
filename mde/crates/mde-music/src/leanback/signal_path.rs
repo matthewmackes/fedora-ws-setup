@@ -22,6 +22,9 @@ pub struct PathInput {
     /// The crossfeed profile when one is on ("Light", ...), and the ReplayGain mode when on ("track", "album").
     pub crossfeed: Option<String>,
     pub replaygain: Option<String>,
+    /// The playback buffer in seconds (0 = the engine's default) and how many times a stream has run dry this session.
+    pub buffer_secs: u64,
+    pub underruns: u64,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -110,6 +113,8 @@ pub fn stages(i: &PathInput) -> Vec<Stage> {
     // 4. Volume.
     let unity = (i.volume - 1.0).abs() < 1e-6;
     out.push(Stage { name: "Volume", detail: if unity { "software 100% (unity)".into() } else { format!("software {:.0}% ({:+.1} dB)", i.volume * 100.0, 20.0 * i.volume.max(1e-6).log10()) }, level: if unity { Level::Clean } else { Level::Altered } });
+    // Playback safety: the buffer and the underruns, always shown (an underrun is an audible glitch, never hidden).
+    out.push(Stage { name: "Buffer", detail: format!("{} \u{b7} {} underrun{}", if i.buffer_secs == 0 { "default".to_string() } else { format!("{} s (large)", i.buffer_secs) }, i.underruns, if i.underruns == 1 { "" } else { "s" }), level: if i.underruns > 0 { Level::Altered } else { Level::Clean } });
     // 5. Output.
     out.push(Stage { name: "Output", detail: i.output.clone().unwrap_or_else(|| "system default (shared)".into()), level: Level::Unknown });
     out
@@ -195,7 +200,7 @@ mod tests {
     use super::*;
 
     fn flac_44() -> PathInput {
-        PathInput { source_format: Some("flac".into()), source_bitrate: Some(900), source_rate: Some(44100), decoded: Some(Decoded { rate: 44100, channels: 2, format: "S16LE".into() }), eq_active: false, volume: 1.0, output: Some("PipeWire".into()), transcoded: false, crossfeed: None, replaygain: None }
+        PathInput { source_format: Some("flac".into()), source_bitrate: Some(900), source_rate: Some(44100), decoded: Some(Decoded { rate: 44100, channels: 2, format: "S16LE".into() }), eq_active: false, volume: 1.0, output: Some("PipeWire".into()), transcoded: false, crossfeed: None, replaygain: None, buffer_secs: 0, underruns: 0 }
     }
 
     #[test]
@@ -205,10 +210,10 @@ mod tests {
         let b = badge(&i);
         assert!(b.starts_with("UNTOUCHED") && b.contains("shared"), "{b}");
         let s = stages(&i);
-        assert_eq!(s.iter().map(|x| x.name).collect::<Vec<_>>(), ["Source", "Decoder", "EQ", "Volume", "Output"]);
+        assert_eq!(s.iter().map(|x| x.name).collect::<Vec<_>>(), ["Source", "Decoder", "EQ", "Volume", "Buffer", "Output"]);
         assert_eq!(s[0].detail, "FLAC \u{b7} 44.1 kHz \u{b7} 900 kbps");
         assert_eq!(s[1].detail, "44.1 kHz \u{b7} 16-bit \u{b7} 2 ch");
-        assert_eq!((s[2].level, s[3].level, s[4].level), (Level::Clean, Level::Clean, Level::Unknown), "the output is never called clean");
+        assert_eq!((s[2].level, s[3].level, s[5].level), (Level::Clean, Level::Clean, Level::Unknown), "the output is never called clean");
     }
 
     #[test]
@@ -287,5 +292,20 @@ mod tests {
         }
         assert!(is_dsd("DFF") && is_dsd("dsf") && !is_dsd("flac"));
         assert!(stages(&flac_44()).iter().all(|s| s.name != "DSD"));
+    }
+
+    #[test]
+    fn the_buffer_and_underruns_are_always_listed_and_an_underrun_marks_the_stage() {
+        let mut i = flac_44();
+        let find = |i: &PathInput| stages(i).into_iter().find(|s| s.name == "Buffer").unwrap();
+        let s = find(&i);
+        assert_eq!((s.detail.as_str(), s.level), ("default \u{b7} 0 underruns", Level::Clean));
+        i.buffer_secs = 10;
+        i.underruns = 1;
+        let s = find(&i);
+        assert_eq!(s.detail, "10 s (large) \u{b7} 1 underrun");
+        assert_eq!(s.level, Level::Altered);
+        i.underruns = 3;
+        assert!(find(&i).detail.ends_with("3 underruns"));
     }
 }

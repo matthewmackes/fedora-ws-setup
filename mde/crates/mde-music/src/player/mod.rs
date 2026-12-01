@@ -92,6 +92,50 @@ impl ReplayGain {
     }
 }
 
+/// What to do about a buffering message (W1033): a network stream that runs low must pause until its buffer refills, then resume, and
+/// each such stall is an underrun that is counted and shown (never hidden).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BufferAction {
+    None,
+    Pause,
+    Resume,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct BufferWatch {
+    paused_by_us: bool,
+    underruns: u64,
+}
+
+impl BufferWatch {
+    pub fn underruns(&self) -> u64 {
+        self.underruns
+    }
+
+    pub fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Feed a buffering percentage (0-100) and whether the player is meant to be playing. Below 100 while playing: pause and count
+    /// one underrun (once per stall, however many messages the stall brings). At 100 after our pause: resume. Pausing the user did
+    /// themselves is never undone, and nothing happens when not meant to be playing.
+    pub fn update(&mut self, percent: i32, playing: bool) -> BufferAction {
+        if percent < 100 {
+            if playing && !self.paused_by_us {
+                self.paused_by_us = true;
+                self.underruns += 1;
+                return BufferAction::Pause;
+            }
+            BufferAction::None
+        } else if self.paused_by_us {
+            self.paused_by_us = false;
+            BufferAction::Resume
+        } else {
+            BufferAction::None
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct Player {
     inner: Arc<Mutex<PlayerInner>>,
@@ -132,6 +176,9 @@ struct PlayerInner {
     fade_half_ms: u64,
     fade_in_since: Option<std::time::Instant>,
     fade_applied: bool,
+    /// Buffering: the stall watcher and the playback buffer length in seconds (0 = the engine's default).
+    buffer: BufferWatch,
+    buffer_secs: u64,
 }
 
 /// The gain of a fade between tracks (W1025): the volume dips to silence over the last `half_ms` of a track that is followed by a
@@ -223,6 +270,8 @@ impl Player {
                 fade_half_ms: 0,
                 fade_in_since: None,
                 fade_applied: false,
+                buffer: BufferWatch::default(),
+                buffer_secs: 0,
             })),
             android_ua,
             spectrum,
@@ -321,6 +370,35 @@ impl Player {
             g.pipeline.set_property("volume", v);
             g.fade_applied = gain < 1.0;
         }
+    }
+
+    /// The playback buffer for network streams, in seconds (0 = the engine's default). Bit-perfect mode asks for a large one so a slow
+    /// network does not glitch the audio.
+    pub fn set_buffer_secs(&self, secs: u64) {
+        let mut g = self.inner.lock();
+        g.buffer_secs = secs;
+        g.pipeline.set_property("buffer-duration", if secs == 0 { -1i64 } else { (secs as i64) * 1_000_000_000 });
+    }
+
+    pub fn buffer_secs(&self) -> u64 {
+        self.inner.lock().buffer_secs
+    }
+
+    /// How many times a stream has run dry (stalled to rebuffer) in this session.
+    pub fn underruns(&self) -> u64 {
+        self.inner.lock().buffer.underruns()
+    }
+
+    /// Call for every buffering message from the bus: pauses while the buffer refills and resumes at 100 %.
+    pub fn on_buffering(&self, percent: i32) {
+        let playing = self.is_playing();
+        let action = self.inner.lock().buffer.update(percent, playing);
+        let state = match action {
+            BufferAction::Pause => gst::State::Paused,
+            BufferAction::Resume => gst::State::Playing,
+            BufferAction::None => return,
+        };
+        let _ = self.inner.lock().pipeline.set_state(state);
     }
 
     pub fn gapless(&self) -> bool {
@@ -1004,5 +1082,41 @@ mod tests {
         p.set_fade_secs(0);
         assert_eq!(p.fade_secs(), 0);
         p.fade_tick();
+    }
+
+    #[test]
+    fn a_stall_pauses_once_counts_one_underrun_and_resumes_at_full_and_never_undoes_your_own_pause() {
+        let mut w = BufferWatch::default();
+        assert_eq!(w.update(100, true), BufferAction::None);
+        assert_eq!(w.update(40, true), BufferAction::Pause);
+        assert_eq!(w.update(55, true), BufferAction::None, "more messages in the same stall change nothing");
+        assert_eq!(w.update(99, true), BufferAction::None);
+        assert_eq!(w.underruns(), 1);
+        assert_eq!(w.update(100, true), BufferAction::Resume);
+        assert_eq!(w.update(100, true), BufferAction::None);
+        // A second stall is a second underrun.
+        assert_eq!(w.update(10, true), BufferAction::Pause);
+        assert_eq!(w.update(100, false), BufferAction::Resume, "it resumes what it paused");
+        assert_eq!(w.underruns(), 2);
+        // Paused by the user: a low buffer does not count as an underrun and nothing is resumed afterwards.
+        let mut p = BufferWatch::default();
+        assert_eq!(p.update(30, false), BufferAction::None);
+        assert_eq!(p.update(100, false), BufferAction::None);
+        assert_eq!(p.underruns(), 0);
+        w.reset();
+        assert_eq!(w.underruns(), 0);
+    }
+
+    #[test]
+    fn the_buffer_length_is_set_in_seconds_and_zero_means_the_default() {
+        let Ok(p) = Player::new() else { return };
+        assert_eq!(p.buffer_secs(), 0);
+        p.set_buffer_secs(10);
+        assert_eq!(p.buffer_secs(), 10);
+        let pipeline = p.inner.lock().pipeline.clone();
+        assert_eq!(pipeline.property::<i64>("buffer-duration"), 10_000_000_000);
+        p.set_buffer_secs(0);
+        assert_eq!(pipeline.property::<i64>("buffer-duration"), -1);
+        assert_eq!(p.underruns(), 0);
     }
 }

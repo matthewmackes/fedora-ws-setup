@@ -269,6 +269,8 @@ fn build(app: &Application) -> Result<()> {
             match msg.view() {
                 MessageView::Eos(_) => ended = true,
                 MessageView::StreamStart(_) => started = true,
+                // A stream that runs low pauses until its buffer refills, and each stall is counted (W1033).
+                MessageView::Buffering(b) => st.player.on_buffering(b.percent()),
                 MessageView::Error(e) => {
                     tracing::warn!("gstreamer: {}", e.error());
                     failed = true;
