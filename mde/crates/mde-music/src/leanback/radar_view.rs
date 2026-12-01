@@ -80,6 +80,15 @@ pub fn town_labels() -> Vec<stage::MapLabel> {
     }).collect()
 }
 
+/// The verified web cameras inside the area (the bundled list), as miles east/south of Buffalo.
+pub fn camera_pins() -> Vec<(f32, f32)> {
+    use nv::cameras::{geo::{project, LatLon}, web};
+    web::cameras().iter().map(|c| {
+        let (e, s) = project(LatLon { lat: c.lat, lon: c.lon });
+        (e as f32, s as f32)
+    }).collect()
+}
+
 /// Recent positions of each aircraft (miles east and south of Buffalo), kept across the 30-second refreshes so the radar scene can
 /// draw tails.
 #[derive(Debug, Default)]
@@ -129,6 +138,8 @@ mod tests {
         assert!(m.iter().flat_map(|l| &l.pts).all(|(e, s)| e.abs() < 120.0 && s.abs() < 120.0), "clipped to the 50-mile area (with some slack)");
         let towns = town_labels();
         assert!(towns.iter().any(|t| t.name == "Buffalo") && towns.iter().all(|t| t.east.abs() < 60.0 && t.south.abs() < 60.0));
+        let pins = camera_pins();
+        assert!(!pins.is_empty() && pins.iter().all(|(e, s)| e.abs() < 60.0 && s.abs() < 60.0));
         println!("map: {} lines, {} points", m.len(), m.iter().map(|l| l.pts.len()).sum::<usize>());
     }
 

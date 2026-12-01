@@ -621,7 +621,7 @@ impl LeanbackUi {
                 let (hour, minute) = (chrono::Timelike::hour(&now), chrono::Timelike::minute(&now));
                 let night = super::ambient::is_night(hour);
                 let calm = !gtk::Settings::default().map(|s| s.is_gtk_enable_animations()).unwrap_or(true);
-                let mut f = stage::Frame { bands: vec![], t: i.ambient_started.elapsed().as_secs_f64() * 0.15, beat: 0.0, mood: stage::Mood::Calm, tempo: stage::Tempo::Slow, sky, night, temp_f, art: None, high_contrast: i.look.get().contrast(), trail: vec![], planes: vec![], map: Default::default(), labels: Default::default(), aspect: 2.0 };
+                let mut f = stage::Frame { bands: vec![], t: i.ambient_started.elapsed().as_secs_f64() * 0.15, beat: 0.0, mood: stage::Mood::Calm, tempo: stage::Tempo::Slow, sky, night, temp_f, art: None, high_contrast: i.look.get().contrast(), trail: vec![], planes: vec![], map: Default::default(), labels: Default::default(), pins: Default::default(), aspect: 2.0 };
                 f.calm();
                 if !calm {
                     f.t = 3.0 + i.ambient_started.elapsed().as_secs_f64() * 0.15;
@@ -1881,7 +1881,7 @@ impl Inner {
         st.current_scene = Some(scene);
         let night = chrono::Timelike::hour(&chrono::Local::now()) < 6 || chrono::Timelike::hour(&chrono::Local::now()) >= 20;
         let calm = !gtk::Settings::default().map(|s| s.is_gtk_enable_animations()).unwrap_or(true);
-        let mut frame = (stage::Frame { bands, t, beat: if self.flash_cap.get() { st.beat.pulse().min(0.5) } else { st.beat.pulse() }, mood, tempo, sky: st.sky, night, temp_f: st.temp_f, art: st.art, high_contrast: self.look.get().contrast(), trail: st.trail.iter().cloned().collect(), planes: radar_planes(&st.aircraft.lock(), &st.trails.lock()), map: radar_map(), labels: radar_labels(), aspect: 2.0 }, scene);
+        let mut frame = (stage::Frame { bands, t, beat: if self.flash_cap.get() { st.beat.pulse().min(0.5) } else { st.beat.pulse() }, mood, tempo, sky: st.sky, night, temp_f: st.temp_f, art: st.art, high_contrast: self.look.get().contrast(), trail: st.trail.iter().cloned().collect(), planes: radar_planes(&st.aircraft.lock(), &st.trails.lock()), map: radar_map(), labels: radar_labels(), pins: radar_pins(), aspect: 2.0 }, scene);
         // Reduced motion: the same scene as one still picture, nothing moving or flashing.
         if calm {
             frame.0.calm();
@@ -2506,6 +2506,12 @@ pub(crate) fn radar_map() -> std::sync::Arc<Vec<stage::MapLine>> {
     MAP.get_or_init(|| std::sync::Arc::new(super::radar_view::map_lines())).clone()
 }
 
+/// The camera pins for the Radar scene, built once.
+pub(crate) fn radar_pins() -> std::sync::Arc<Vec<(f32, f32)>> {
+    static P: std::sync::OnceLock<std::sync::Arc<Vec<(f32, f32)>>> = std::sync::OnceLock::new();
+    P.get_or_init(|| std::sync::Arc::new(super::radar_view::camera_pins())).clone()
+}
+
 /// The town names for the Radar scene, built once.
 pub(crate) fn radar_labels() -> std::sync::Arc<Vec<stage::MapLabel>> {
     static T: std::sync::OnceLock<std::sync::Arc<Vec<stage::MapLabel>>> = std::sync::OnceLock::new();
@@ -2896,7 +2902,7 @@ mod stage_gallery {
         let bands: Vec<f32> = (0..32).map(|i| { let x = i as f32 / 31.0; (0.85 * (1.0 - x).powf(1.6) + 0.1 * (x * 9.0).sin().abs()).clamp(0.0, 1.0) }).collect();
         for (sky, name) in [(stage::Sky::Clear, "clear"), (stage::Sky::Rain, "rain"), (stage::Sky::Snow, "snow"), (stage::Sky::Storm, "storm"), (stage::Sky::Clear, "art")] {
             for scene in stage::SceneId::ALL {
-                let f = stage::Frame { bands: bands.clone(), t: 7.3, beat: 0.6, mood: stage::Mood::Upbeat, tempo: stage::Tempo::Medium, sky, night: false, temp_f: Some(48.0), art: if name == "art" { Some([0.8, 0.12, 0.15]) } else { None }, high_contrast: false, trail: vec![], planes: vec![], map: Default::default(), labels: Default::default(), aspect: 2.0 };
+                let f = stage::Frame { bands: bands.clone(), t: 7.3, beat: 0.6, mood: stage::Mood::Upbeat, tempo: stage::Tempo::Medium, sky, night: false, temp_f: Some(48.0), art: if name == "art" { Some([0.8, 0.12, 0.15]) } else { None }, high_contrast: false, trail: vec![], planes: vec![], map: Default::default(), labels: Default::default(), pins: Default::default(), aspect: 2.0 };
                 let mut surface = gtk::cairo::ImageSurface::create(gtk::cairo::Format::ARgb32, 640, 360).unwrap();
                 let cr = gtk::cairo::Context::new(&surface).unwrap();
                 draw_prims(&cr, 640.0, 360.0, &stage::render(scene, &f), None);
@@ -2948,7 +2954,7 @@ mod stage_gallery {
     #[test]
     fn the_stage_draws_the_same_picture_at_720p_1080p_and_4k_and_the_theme_scales_with_the_output() {
         let bands: Vec<f32> = (0..32).map(|i| 1.0 - i as f32 / 40.0).collect();
-        let f = stage::Frame { bands, t: 4.0, beat: 0.4, mood: stage::Mood::Upbeat, tempo: stage::Tempo::Medium, sky: stage::Sky::Clear, night: false, temp_f: Some(55.0), art: None, high_contrast: false, trail: vec![], planes: vec![], map: Default::default(), labels: Default::default(), aspect: 2.0 };
+        let f = stage::Frame { bands, t: 4.0, beat: 0.4, mood: stage::Mood::Upbeat, tempo: stage::Tempo::Medium, sky: stage::Sky::Clear, night: false, temp_f: Some(55.0), art: None, high_contrast: false, trail: vec![], planes: vec![], map: Default::default(), labels: Default::default(), pins: Default::default(), aspect: 2.0 };
         let mut lit = vec![];
         for (w, h) in [(1280, 720), (1920, 1080), (3840, 2160)] {
             let mut surface = gtk::cairo::ImageSurface::create(gtk::cairo::Format::ARgb32, w, h).unwrap();

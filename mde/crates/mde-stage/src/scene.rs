@@ -47,6 +47,8 @@ pub struct Frame {
     pub map: std::sync::Arc<Vec<MapLine>>,
     /// Town names for the Radar scene, biggest places have the lowest tier (1 to 4).
     pub labels: std::sync::Arc<Vec<MapLabel>>,
+    /// Camera pins for the Radar scene (W1047): miles east and south of Buffalo.
+    pub pins: std::sync::Arc<Vec<(f32, f32)>>,
     /// The picture's width over its height (the Radar scene needs it to lay the map over the picture).
     pub aspect: f32,
 }
@@ -248,6 +250,13 @@ fn radar(f: &Frame) -> Vec<Prim> {
                 continue;
             }
             out.push(Prim::Line { x0: a0.0, y0: a0.1, x1: a1.0, y1: a1.1, w, c: col });
+        }
+    }
+    // Camera pins: small squares in the accent colour, over the map and under the names.
+    for (e, sth) in f.pins.iter() {
+        let (x, y) = radar_point(*e, *sth, a);
+        if (0.0..=1.0).contains(&x) && (0.0..=1.0).contains(&y) {
+            out.push(Prim::Rect { x: x - 0.005 / a * 1.0, y: y - 0.012, w: 0.010 / a, h: 0.024, c: rgba(p.accent, 0.95) });
         }
     }
     // Town names (cities and larger towns), biggest first; a name is skipped if it would sit on one already placed.
@@ -670,7 +679,7 @@ mod tests {
     use super::*;
 
     pub fn frame(bands: &[f32], t: f64, beat: f32, sky: Sky) -> Frame {
-        Frame { bands: bands.to_vec(), t, beat, mood: Mood::Upbeat, tempo: Tempo::Medium, sky, night: false, temp_f: Some(60.0), art: None, high_contrast: false, trail: vec![], planes: vec![], map: Default::default(), labels: Default::default(), aspect: 2.0 }
+        Frame { bands: bands.to_vec(), t, beat, mood: Mood::Upbeat, tempo: Tempo::Medium, sky, night: false, temp_f: Some(60.0), art: None, high_contrast: false, trail: vec![], planes: vec![], map: Default::default(), labels: Default::default(), pins: Default::default(), aspect: 2.0 }
     }
 
     fn in_range(p: &Prim) -> bool {
@@ -875,6 +884,9 @@ mod tests {
         let mut f = frame(&[0.5; 8], 1.0, 0.0, Sky::Clear);
         f.aspect = 2.0;
         let lab = |n: &str, e: f32, s: f32, tier| MapLabel { name: n.into(), east: e, south: s, tier };
+        f.pins = std::sync::Arc::new(vec![(1.0, 1.0), (500.0, 0.0)]);
+        let pins = render(SceneId::Radar, &f).iter().filter(|p| matches!(p, Prim::Rect { w, h, .. } if *w < 0.02 && (*h - 0.024).abs() < 1e-6)).count();
+        assert_eq!(pins, 1, "the pin on the picture is drawn, the far-away one is not");
         f.labels = std::sync::Arc::new(vec![lab("Buffalo", 0.0, 0.0, 1), lab("Cheektowaga", 0.2, 0.1, 1), lab("Lockport", 15.0, -17.0, 2), lab("Tiny", 5.0, 5.0, 4)]);
         let names: Vec<String> = render(SceneId::Radar, &f).iter().filter_map(|p| if let Prim::Label { text, .. } = p { Some(text.clone()) } else { None }).collect();
         assert_eq!(names, ["Buffalo", "Lockport"], "Cheektowaga would sit on Buffalo, Tiny is too small");

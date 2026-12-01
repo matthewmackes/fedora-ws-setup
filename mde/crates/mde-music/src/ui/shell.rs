@@ -5412,7 +5412,7 @@ fn build_stage(state: Rc<AppState>) -> GtkBox {
         });
         let scene = stage::SceneId::ALL[DESK_SCENE.with(|c| c.get()) % stage::SceneId::ALL.len()];
         let t = glib::monotonic_time() as f64 / 1_000_000.0 * 0.5;
-        let f = stage::Frame { bands, t, beat: 0.0, mood: stage::Mood::Warm, tempo: stage::Tempo::Medium, sky: stage::Sky::Cloudy, night: false, temp_f: None, art: None, high_contrast: false, trail, planes: vec![], map: crate::leanback::view::radar_map(), labels: crate::leanback::view::radar_labels(), aspect: w as f32 / (h as f32).max(1.0) };
+        let f = stage::Frame { bands, t, beat: 0.0, mood: stage::Mood::Warm, tempo: stage::Tempo::Medium, sky: stage::Sky::Cloudy, night: false, temp_f: None, art: None, high_contrast: false, trail, planes: vec![], map: crate::leanback::view::radar_map(), labels: crate::leanback::view::radar_labels(), pins: crate::leanback::view::radar_pins(), aspect: w as f32 / (h as f32).max(1.0) };
         if scene == stage::SceneId::Radar {
             crate::leanback::view::start_radar_refresh();
         }
