@@ -2432,7 +2432,7 @@ impl Inner {
 }
 
 /// Draw the stage's primitives with cairo at the area's size.
-fn draw_prims(cr: &gtk::cairo::Context, w: f64, h: f64, prims: &[stage::Prim], cover: Option<&gtk::gdk_pixbuf::Pixbuf>) {
+pub(crate) fn draw_prims(cr: &gtk::cairo::Context, w: f64, h: f64, prims: &[stage::Prim], cover: Option<&gtk::gdk_pixbuf::Pixbuf>) {
     use stage::Prim;
     for p in prims {
         match p {

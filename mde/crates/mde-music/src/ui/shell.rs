@@ -5393,31 +5393,39 @@ fn build_stage(state: Rc<AppState>) -> GtkBox {
     let wave = gtk4::DrawingArea::new();
     wave.set_content_width(360);
     wave.set_content_height(64);
+    // The desktop Stage draws the same scenes as Lean Back (W1050, shared mde-stage engine); click the picture to change scene.
+    wave.set_content_height(150);
+    thread_local! {
+        static DESK_SCENE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+        static DESK_TRAIL: std::cell::RefCell<std::collections::VecDeque<Vec<f32>>> = const { std::cell::RefCell::new(std::collections::VecDeque::new()) };
+    }
     wave.set_draw_func(|_, cr, w, h| {
-        cr.set_source_rgb(0.05, 0.06, 0.08);
-        cr.paint().ok();
-        let samples = crate::eq::shared_eq().lock().waveform(160);
-        cr.set_source_rgb(0.55, 0.82, 1.0);
-        let mid = h as f64 / 2.0;
-        for (i, sample) in samples.iter().enumerate() {
-            let x = i as f64 / samples.len().max(1) as f64 * w as f64;
-            let y = mid - (*sample as f64).clamp(-1.0, 1.0) * mid * 0.9;
-            if i == 0 {
-                cr.move_to(x, y);
-            } else {
-                cr.line_to(x, y);
-            }
-        }
-        cr.stroke().ok();
         let spectrum = crate::eq::shared_eq().lock().spectrum_db();
-        cr.set_source_rgba(0.9, 0.75, 0.4, 0.8);
-        for (i, db) in spectrum.iter().enumerate() {
-            let x = (i as f64 + 0.2) / 10.0 * w as f64;
-            let bar_h = ((db + 80.0) / 80.0).clamp(0.0, 1.0) * (h as f64 * 0.35);
-            cr.rectangle(x, h as f64 - bar_h - 2.0, (w as f64 / 12.0).max(2.0), bar_h);
-        }
-        cr.fill().ok();
+        let bands: Vec<f32> = spectrum.iter().map(|db| ((db + 80.0) / 80.0).clamp(0.0, 1.0) as f32).collect();
+        let trail = DESK_TRAIL.with(|t| {
+            let mut t = t.borrow_mut();
+            t.push_back(bands.clone());
+            while t.len() > 48 {
+                t.pop_front();
+            }
+            t.iter().cloned().collect::<Vec<_>>()
+        });
+        let scene = stage::SceneId::ALL[DESK_SCENE.with(|c| c.get()) % stage::SceneId::ALL.len()];
+        let t = glib::monotonic_time() as f64 / 1_000_000.0 * 0.5;
+        let f = stage::Frame { bands, t, beat: 0.0, mood: stage::Mood::Warm, tempo: stage::Tempo::Medium, sky: stage::Sky::Cloudy, night: false, temp_f: None, art: None, high_contrast: false, trail };
+        let prims = stage::render(scene, &f);
+        crate::leanback::view::draw_prims(cr, w as f64, h as f64, &prims, None);
     });
+    {
+        let click = gtk4::GestureClick::new();
+        let wave_c = wave.clone();
+        click.connect_released(move |_, _, _, _| {
+            DESK_SCENE.with(|c| c.set((c.get() + 1) % stage::SceneId::ALL.len()));
+            wave_c.queue_draw();
+        });
+        wave.add_controller(click);
+        wave.set_tooltip_text(Some("Click to change the visual scene"));
+    }
     art.append(&wave);
     let wave_r = wave.clone();
     glib::timeout_add_local(std::time::Duration::from_millis(80), move || {
