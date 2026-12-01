@@ -89,10 +89,12 @@ pub enum SceneId {
     Aircraft,
     /// Time across, frequency up, level as brightness (W1032).
     Spectrogram,
+    /// 1991 Sony LBT-905 style: segmented LED columns, green to amber to red, with peak-hold caps.
+    LedMeter,
 }
 
 impl SceneId {
-    pub const ALL: [SceneId; 19] = [SceneId::Bars, SceneId::Mirror, SceneId::Rings, SceneId::Particles, SceneId::Wash, SceneId::Radial, SceneId::Starfield, SceneId::Tunnel, SceneId::Waves, SceneId::Vu, SceneId::Aurora, SceneId::Scope, SceneId::Tree, SceneId::Spiral, SceneId::Lissajous, SceneId::Dots, SceneId::Art, SceneId::Aircraft, SceneId::Spectrogram];
+    pub const ALL: [SceneId; 20] = [SceneId::Bars, SceneId::Mirror, SceneId::Rings, SceneId::Particles, SceneId::Wash, SceneId::Radial, SceneId::Starfield, SceneId::Tunnel, SceneId::Waves, SceneId::Vu, SceneId::Aurora, SceneId::Scope, SceneId::Tree, SceneId::Spiral, SceneId::Lissajous, SceneId::Dots, SceneId::Art, SceneId::Aircraft, SceneId::Spectrogram, SceneId::LedMeter];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -115,6 +117,7 @@ impl SceneId {
             SceneId::Art => "Album wash",
             SceneId::Aircraft => "Aircraft overhead",
             SceneId::Spectrogram => "Spectrogram",
+            SceneId::LedMeter => "LED meter (1991 style)",
         }
     }
 
@@ -141,6 +144,34 @@ fn rgba(c: [f32; 3], a: f32) -> Rgba {
 fn background(f: &Frame) -> Prim {
     let p = f.palette();
     Prim::Fill { top: rgba(p.top, 1.0), bottom: rgba(p.bottom, 1.0) }
+}
+
+const LED_SEGMENTS: usize = 20;
+
+/// The colour of segment `k` of `LED_SEGMENTS` on a hi-fi bar graph: green up to 60 %, amber to 85 %, red above.
+fn led_colour(k: usize) -> [f32; 3] {
+    let t = (k + 1) as f32 / LED_SEGMENTS as f32;
+    if t <= 0.6 { [0.15, 0.9, 0.35] } else if t <= 0.85 { [1.0, 0.72, 0.1] } else { [1.0, 0.18, 0.12] }
+}
+
+/// Segmented LED columns with a peak-hold segment taken from the recent spectrum history (the highest level each band reached lately).
+pub fn led_meter(f: &Frame) -> Vec<Prim> {
+    let n = f.bands.len().max(1);
+    let mut out = vec![Prim::Fill { top: [0.0, 0.0, 0.0, 1.0], bottom: [0.03, 0.04, 0.05, 1.0] }];
+    let bw = 1.0 / n as f32;
+    let sh = 0.84 / LED_SEGMENTS as f32;
+    for (i, b) in f.bands.iter().enumerate() {
+        let lit = (b.clamp(0.0, 1.0) * LED_SEGMENTS as f32).round() as usize;
+        let held = f.trail.iter().filter_map(|c| c.get(i * c.len().max(1) / n)).fold(*b, |m, v| m.max(*v));
+        let peak = ((held.clamp(0.0, 1.0) * LED_SEGMENTS as f32).round() as usize).min(LED_SEGMENTS);
+        for k in 0..LED_SEGMENTS {
+            let on = k < lit || (peak > 0 && k + 1 == peak);
+            let c = if f.high_contrast { f.palette().accent } else { led_colour(k) };
+            let a = if on { 1.0 } else { 0.10 };
+            out.push(Prim::Rect { x: i as f32 * bw + bw * 0.1, y: 0.94 - (k + 1) as f32 * sh, w: bw * 0.8, h: sh * 0.78, c: [c[0], c[1], c[2], a] });
+        }
+    }
+    out
 }
 
 fn bars(f: &Frame) -> Vec<Prim> {
@@ -468,6 +499,7 @@ fn spectrogram(f: &Frame) -> Vec<Prim> {
 pub fn render(scene: SceneId, f: &Frame) -> Vec<Prim> {
     match scene {
         SceneId::Bars => bars(f),
+        SceneId::LedMeter => led_meter(f),
         SceneId::Mirror => mirror(f),
         SceneId::Rings => rings(f),
         SceneId::Particles => particles(f),
@@ -635,5 +667,21 @@ mod tests {
         assert!(loud_new.1 > loud_old.1, "the new loud cell is a low note, nearer the bottom (larger y) than the old high note: {} vs {}", loud_new.1, loud_old.1);
         assert!(cells.iter().any(|c| c.2 < 0.4), "a quiet cell is dimmer");
         assert!(render(SceneId::Spectrogram, &frame(&[0.5; 8], 1.0, 0.0, Sky::Clear)).len() == 1, "no history, just the background");
+    }
+
+    #[test]
+    fn the_led_meter_lights_segments_green_amber_red_from_the_bottom_and_holds_the_peak() {
+        let mut f = frame(&[0.5, 1.0], 1.0, 0.0, Sky::Clear);
+        let rects = |f: &Frame| -> Vec<(f32, f32, [f32; 4])> { render(SceneId::LedMeter, f).iter().filter_map(|p| if let Prim::Rect { x, y, c, .. } = p { Some((*x, *y, *c)) } else { None }).collect() };
+        let lit = |f: &Frame, col: usize| rects(f).iter().filter(|r| (r.0 < 0.5) == (col == 0) && r.2[3] > 0.5).count();
+        assert_eq!((lit(&f, 0), lit(&f, 1)), (10, 20));
+        let top = rects(&f).into_iter().filter(|r| r.0 >= 0.5 && r.2[3] > 0.5).min_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
+        assert!(top.2[0] > 0.9 && top.2[1] < 0.3, "the top segment is red");
+        let bottom = rects(&f).into_iter().filter(|r| r.0 >= 0.5 && r.2[3] > 0.5).max_by(|a, b| a.1.total_cmp(&b.1)).unwrap();
+        assert!(bottom.2[1] > 0.8 && bottom.2[0] < 0.3, "the bottom segment is green");
+        // The peak is held: the level fell to 0.2 but 0.9 was reached lately, so a lone cap stays lit above the bar.
+        f.bands = vec![0.2, 0.2];
+        f.trail = vec![vec![0.9, 0.9]];
+        assert_eq!(lit(&f, 0), 4 + 1, "four lit segments plus the held peak cap");
     }
 }

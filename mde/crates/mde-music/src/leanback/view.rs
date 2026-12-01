@@ -65,6 +65,8 @@ pub fn key_to_action(key: gdk::Key, ctrl: bool) -> Option<Action> {
 
 /// Messages from worker threads (network) to the UI thread.
 enum Msg {
+    /// An Instant Mix built from the playing track (W1005): played as a new queue.
+    Mix(Vec<Track>),
     Home(HomeData),
     /// The tracks behind a Home section's tiles (the radio list), so OK can play from a tile.
     SectionTracks(&'static str, Vec<Track>),
@@ -1415,6 +1417,25 @@ impl Inner {
                     let _ = be.set_favorite(&t.id, liked);
                 });
             }
+        } else if c == "instant-mix" {
+            if let (Some(t), Some(be)) = (p.current(), self.backend()) {
+                self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast("Building an Instant Mix...".into()), now_ms());
+                let tx = self.tx.clone();
+                std::thread::spawn(move || {
+                    let msg = match be.instant_mix(&t.id) {
+                        Ok(mut m) if !m.is_empty() => {
+                            m.retain(|x| x.id != t.id);
+                            m.insert(0, t);
+                            Msg::Mix(m)
+                        }
+                        Ok(_) => Msg::Toast("The server has no mix for this track".into()),
+                        Err(e) => Msg::Toast(format!("Could not build a mix: {e:#}")),
+                    };
+                    let _ = tx.send(msg);
+                });
+            } else {
+                self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast("Play a track first".into()), now_ms());
+            }
         } else if c == "refresh" {
             self.refresh_data();
         } else if c == "play" {
@@ -1640,6 +1661,11 @@ impl Inner {
                 }
                 Msg::Lyrics(id, raw) => self.core.borrow().now().borrow_mut().set_lyrics(&id, raw.as_deref()),
                 Msg::Play(t, i) => self.play_queue(t, i),
+                Msg::Mix(tracks) => {
+                    let n = tracks.len();
+                    self.play_queue(tracks, 0);
+                    self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(format!("Instant Mix: {n} tracks")), now);
+                }
                 Msg::Toast(t) => self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(t), now),
             }
         }

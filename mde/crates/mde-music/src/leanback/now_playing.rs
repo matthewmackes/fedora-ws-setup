@@ -183,6 +183,7 @@ impl NowPlaying {
         v.push(OptionItem::new("Output sample rate (automatic / 44.1 / 48 / 96 / 192 kHz)", Effect::Custom("cycle-rate".into())));
         v.push(OptionItem::new("Headphone crossfeed (off / light / medium / strong)", Effect::Custom("cycle-crossfeed".into())));
         v.push(OptionItem::new("ReplayGain (off / track / album)", Effect::Custom("cycle-replaygain".into())));
+        v.push(OptionItem::new("Start an Instant Mix from this track", Effect::Custom("instant-mix".into())));
         v.push(OptionItem::new("Large lyrics over the stage (on / off)", Effect::Custom("toggle-stage-lyrics".into())));
         v.push(OptionItem::new("Headline ticker over the stage (on / off)", Effect::Custom("toggle-ticker".into())));
         v.push(OptionItem::new("Fade between albums (off / 3 / 6 / 10 s)", Effect::Custom("cycle-fade".into())));
