@@ -1016,14 +1016,17 @@ impl Inner {
         let (liked_tiles, recent_tiles): (Vec<Tile>, Vec<Tile>) = (liked.iter().map(super::personal::tile).collect(), recent.iter().map(super::personal::tile).collect());
         self.personal_tracks.borrow_mut().insert("liked", liked);
         self.personal_tracks.borrow_mut().insert("recent", recent);
+        let top_artists = self.state.taste.top_artists(12).unwrap_or_default();
         let yt = self.state.ytm.read().clone();
         let tx = self.tx.clone();
         std::thread::spawn(move || {
             let artists = be.artists().unwrap_or_default().into_iter().map(|a| Tile { id: a.id, title: a.name, subtitle: a.album_count.map(|n| format!("{n} albums")).unwrap_or_default(), art_url: a.cover_url, badge: None }).collect();
-            let albums = be.albums().unwrap_or_default().into_iter().map(|a| Tile { id: a.id, title: a.name, subtitle: a.artist, art_url: a.cover_url, badge: Some(a.source.badge().into()) }).collect();
-            // For You: the server's own picks from what you play (daily mix, recent, frequent), each album once, capped at 24.
-            let mut seen = std::collections::HashSet::new();
-            let for_you: Vec<Tile> = be.made_for_you().unwrap_or_default().into_iter().flat_map(|s| s.albums).filter(|a| seen.insert(a.id.clone())).take(24).map(|a| Tile { id: a.id, title: a.name, subtitle: a.artist, art_url: a.cover_url, badge: Some(a.source.badge().into()) }).collect();
+            let library: Vec<crate::model::Album> = be.albums().unwrap_or_default();
+            let albums = library.iter().cloned().map(|a| Tile { id: a.id, title: a.name, subtitle: a.artist, art_url: a.cover_url, badge: Some(a.source.badge().into()) }).collect();
+            // For You: albums by the artists you play and like most (the local taste profile) first, then the server's own picks
+            // (daily mix, recent, frequent), each album once, capped at 24.
+            let server_picks: Vec<crate::model::Album> = be.made_for_you().unwrap_or_default().into_iter().flat_map(|s| s.albums).collect();
+            let for_you: Vec<Tile> = super::foryou::pick(&library, &top_artists, server_picks).into_iter().map(|a| Tile { id: a.id, title: a.name, subtitle: a.artist, art_url: a.cover_url, badge: Some(a.source.badge().into()) }).collect();
             let playlists = be.playlists().unwrap_or_default().into_iter().map(|p| Tile { id: p.id, title: p.name, subtitle: p.song_count.map(|n| format!("{n} songs")).unwrap_or_default(), art_url: p.cover_url, badge: None }).collect();
             let genres = be.genres().unwrap_or_default().into_iter().map(|g| Tile { id: g.id, title: g.name, subtitle: genre_subtitle(g.album_count, g.song_count), art_url: g.cover_url, badge: None }).collect();
             // Radio: your server's own stations plus favourites and the web's most-voted (network calls; failures leave what is there).

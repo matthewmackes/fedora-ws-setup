@@ -13,6 +13,7 @@ mod alerting;
 mod ambient;
 mod radar_view;
 mod channels;
+mod foryou;
 pub mod core;
 pub mod eq_panel;
 pub mod home;
