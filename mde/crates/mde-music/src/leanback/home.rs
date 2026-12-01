@@ -14,9 +14,10 @@ pub const MENU_BASE: u32 = 1000;
 const TILE_W: i32 = 220;
 const TILE_H: i32 = 330;
 const GAP: i32 = 24;
-const MENU_W: i32 = 280;
-const MENU_ROW: i32 = 100;
-const TILES_X: i32 = 340;
+/// The library tabs run across the top (HF-Player style, W1089); the tiles sit below them.
+const TAB_W: i32 = 200;
+const TAB_H: i32 = 80;
+const TILES_Y: i32 = 120;
 /// Rows a Page Up/Down press moves.
 const PAGE_ROWS: usize = 3;
 
@@ -58,6 +59,17 @@ impl Section {
             Section::Podcasts => "Podcasts",
             Section::YouTube => "YouTube Music",
             Section::News => "Happening Now",
+        }
+    }
+
+    /// The short name on the tab strip (the full label is for speech and menus).
+    pub fn tab_label(self) -> &'static str {
+        match self {
+            Section::Liked => "Liked",
+            Section::Recent => "Recent",
+            Section::YouTube => "YouTube",
+            Section::News => "Happening",
+            other => other.label(),
         }
     }
 
@@ -233,11 +245,11 @@ impl MusicHome {
     fn rebuild(&mut self, focus: Option<u32>) {
         self.graph.clear();
         for (i, _) in Section::ALL.iter().enumerate() {
-            self.graph.add(MENU_BASE + i as u32, Rect::new(0, i as i32 * (MENU_ROW + 20), MENU_W, MENU_ROW));
+            self.graph.add(MENU_BASE + i as u32, Rect::new(i as i32 * (TAB_W + 10), 0, TAB_W, TAB_H));
         }
         for i in 0..self.tiles().len() {
             let (r, c) = (i / self.cols, i % self.cols);
-            self.graph.add(i as u32, Rect::new(TILES_X + c as i32 * (TILE_W + GAP), r as i32 * (TILE_H + GAP), TILE_W, TILE_H));
+            self.graph.add(i as u32, Rect::new(c as i32 * (TILE_W + GAP), TILES_Y + r as i32 * (TILE_H + GAP), TILE_W, TILE_H));
         }
         if let Some(f) = focus {
             self.graph.set_focus(f);
@@ -246,30 +258,34 @@ impl MusicHome {
 
     fn move_dir(&mut self, dir: Dir) {
         let Some(from) = self.graph.focused() else { return };
-        let from_menu = from >= MENU_BASE;
-        if from_menu && dir == Dir::Right {
-            self.enter_tiles();
-            return;
-        }
-        let Some(mut to) = self.graph.neighbour(from, dir) else { return };
-        if !from_menu && to >= MENU_BASE {
-            // Leaving the tiles to the left lands on this section's own menu entry.
-            to = MENU_BASE + self.section.index() as u32;
-        }
-        let to_menu = to >= MENU_BASE;
-        // Vertical moves never cross between the menu and the tiles: Right enters, Left leaves.
-        if matches!(dir, Dir::Up | Dir::Down) && from_menu != to_menu {
-            return;
-        }
-        self.graph.set_focus(to);
-        if to_menu {
-            let s = Section::ALL[(to - MENU_BASE) as usize];
-            if s != self.section {
-                self.section = s;
-                self.rebuild(Some(to));
+        let from_tab = from >= MENU_BASE;
+        if from_tab {
+            // On the tab strip: Left/Right change tab (and section), Down enters the tiles, Up has nowhere to go.
+            match dir {
+                Dir::Down => self.enter_tiles(),
+                Dir::Up => {}
+                Dir::Left | Dir::Right => {
+                    let i = (from - MENU_BASE) as i32 + if dir == Dir::Right { 1 } else { -1 };
+                    if (0..Section::ALL.len() as i32).contains(&i) {
+                        let to = MENU_BASE + i as u32;
+                        self.graph.set_focus(to);
+                        self.section = Section::ALL[i as usize];
+                        self.rebuild(Some(to));
+                    }
+                }
             }
-        } else {
-            self.remembered[self.section.index()] = to;
+            return;
+        }
+        match self.graph.neighbour(from, dir) {
+            Some(to) if to < MENU_BASE => {
+                self.graph.set_focus(to);
+                self.remembered[self.section.index()] = to;
+            }
+            // Up from the top row goes back to this section's tab; Left/Right never leave the tiles.
+            _ if dir == Dir::Up => {
+                self.graph.set_focus(MENU_BASE + self.section.index() as u32);
+            }
+            _ => {}
         }
     }
 
@@ -378,17 +394,19 @@ mod tests {
     })();
         (|| {
         let (mut hn, h) = home();
-        hn.run("Down");
+        hn.run("Right");
         assert_eq!(h.borrow().section(), Section::Albums);
         assert_eq!(h.borrow().tiles().len(), 7);
-        hn.run("Right");
+        hn.run("Down");
         assert_eq!(hn.focused(), Some(0));
         hn.run("Right Right Down");
         assert_eq!(hn.focused(), Some(6));
         hn.run("Left");
         assert_eq!(hn.focused(), Some(5), "row 2 starts at tile 5");
         hn.run("Left");
-        assert!(h.borrow().in_menu(), "Left from the first column goes back to the menu");
+        assert_eq!(hn.focused(), Some(5), "Left never leaves the tiles");
+        hn.run("Up Up");
+        assert!(h.borrow().in_menu(), "Up from the top row goes back to the tab strip");
         assert_eq!(h.borrow().section(), Section::Albums, "and stays on the section");
     })();
     })();
@@ -396,23 +414,23 @@ mod tests {
         // Merged from `the_menu_remembers_the_tile_per_section` and `up_and_down_never_jump_between_menu_and_tiles`; each runs in its own closure.
         (|| {
         let (mut hn, _h) = home();
-        hn.run("Right Right Right Left Left Left Left");
-        hn.run("Right");
-        assert_eq!(hn.focused(), Some(0), "tile 0 after going back through the menu");
-        hn.run("Right Right Left Left Left Down Up Right");
+        hn.run("Down Right Right Left Left Left Left Up Down");
+        assert_eq!(hn.focused(), Some(0), "tile 0 after going back through the tabs");
+        hn.run("Right Right Down Up Up Down");
         assert!(hn.focused().unwrap() < MENU_BASE);
     })();
         (|| {
         let (mut hn, h) = home();
         hn.run("Up");
         assert!(h.borrow().in_menu());
-        hn.run("Right Up");
-        assert_eq!(hn.focused(), Some(0), "Up from the top tile row stays put");
-        hn.run("Left");
+        hn.run("Down");
+        assert_eq!(hn.focused(), Some(0));
+        hn.run("Up");
+        assert!(h.borrow().in_menu(), "Up from the top tile row returns to the tab");
         for _ in 0..Section::ALL.len() + 2 {
-            hn.run("Down");
+            hn.run("Right");
         }
-        assert_eq!(hn.focused(), Some(MENU_BASE + Section::ALL.len() as u32 - 1), "Happening Now is the last menu item and Down at the end stays put");
+        assert_eq!(hn.focused(), Some(MENU_BASE + Section::ALL.len() as u32 - 1), "Happening Now is the last tab and Right at the end stays put");
         assert_eq!(Section::ALL[Section::ALL.len() - 1], Section::News);
         assert!(h.borrow().in_menu());
     })();
@@ -430,14 +448,14 @@ mod tests {
         assert_eq!(hn.focused(), Some(0), "OK on the menu goes into the tiles");
         hn.run("Right Ok");
         assert!(hn.took(&Effect::Push(Route::Other("artist:ar1".into()))));
-        hn.run("Left Left Down Right Ok");
+        hn.run("Left Up Right Down Ok");
         assert!(hn.took(&Effect::Push(Route::Other("album:al0".into()))) || hn.took(&Effect::Push(Route::Other("album:al1".into()))));
     })();
         (|| {
         let (mut hn, h) = home();
-        hn.run("Down Down Down");
+        hn.run("Right Right Right");
         assert_eq!(h.borrow().section(), Section::Genres);
-        hn.run("Right Ok");
+        hn.run("Down Ok");
         assert_eq!(hn.focused(), Some(MENU_BASE + 3));
         assert_eq!(h.borrow().backdrop(), None);
     })();
@@ -447,8 +465,8 @@ mod tests {
         (|| {
         let (mut hn, h) = home();
         assert_eq!(h.borrow().backdrop().as_deref(), Some("http://art/ar0"), "menu shows the section's first art");
-        hn.run("Right Right Right");
-        assert_eq!(h.borrow().backdrop().as_deref(), Some("http://art/ar2"), "the first Right enters tile 0");
+        hn.run("Down Right Right");
+        assert_eq!(h.borrow().backdrop().as_deref(), Some("http://art/ar2"), "the first Down enters tile 0");
     })();
         (|| {
         let (mut hn, h) = home();
@@ -462,7 +480,7 @@ mod tests {
         assert_eq!(h.borrow().focused_tile_index(), Some(8), "99 does not exist, so 9");
         assert!(hn.effects.iter().any(|e| matches!(e, Effect::Osd(OsdModel::ChannelEntry(_)))));
         let (mut hn, _h) = home();
-        hn.run("Down Down Down Digit5");
+        hn.run("Right Right Right Digit5");
         assert!(hn.took(&Effect::Toast("No item 5".into())), "genres are empty");
     })();
     })();
@@ -482,7 +500,7 @@ mod tests {
     })();
         (|| {
         let (mut hn, h) = home();
-        hn.run("Right PageDown");
+        hn.run("Down PageDown");
         assert_eq!(h.borrow().focused_tile_index(), Some(11), "clamped to the last tile");
         hn.run("PageUp");
         assert_eq!(h.borrow().focused_tile_index(), Some(0));
@@ -547,12 +565,12 @@ mod tests {
         let (mut hn, h) = home();
         h.borrow_mut().set_data(HomeData { liked: tiles("lk", 3), recent: tiles("rc", 2), ..data() });
         // Menu: Artists, Albums, Playlists, Genres, Liked Songs, Recently played.
-        hn.run("Left Down Down Down Down");
+        hn.run("Right Right Right Right");
         assert_eq!(h.borrow().section(), Section::Liked);
         assert_eq!(h.borrow().section().label(), "Liked Songs");
-        hn.run("Right Ok");
+        hn.run("Down Ok");
         assert!(hn.took(&Effect::Push(Route::Other("liked:lk0".into()))));
-        hn.run("Left Down");
+        hn.run("Up Right");
         assert_eq!(h.borrow().section(), Section::Recent);
         assert_eq!(h.borrow().tiles().len(), 2);
     }

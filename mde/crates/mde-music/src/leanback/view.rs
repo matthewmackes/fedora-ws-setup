@@ -416,11 +416,11 @@ impl LeanbackUi {
         backdrop.set_opacity(0.45);
 
         // Home: left menu, right rows.
-        let home_menu = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        let home_menu = gtk::Box::new(gtk::Orientation::Horizontal, 6);
         home_menu.add_css_class("lb-menu");
         let home_rows = gtk::Box::new(gtk::Orientation::Vertical, metrics.gap);
         home_rows.set_hexpand(true);
-        let home_page = gtk::Box::new(gtk::Orientation::Horizontal, metrics.gap * 2);
+        let home_page = gtk::Box::new(gtk::Orientation::Vertical, metrics.gap);
         home_page.append(&home_menu);
         home_page.append(&home_rows);
 
@@ -2109,9 +2109,9 @@ impl Inner {
     fn render_home(&self, h: &super::home::MusicHome) {
         let m = self.metrics.get();
         Self::clear(&self.home_menu);
-        self.home_menu.set_size_request(m.menu_w, -1);
+        self.home_menu.set_halign(gtk::Align::Start);
         for (i, s) in Section::ALL.iter().enumerate() {
-            let l = label(s.label(), "lb-menu-item");
+            let l = label(s.tab_label(), "lb-menu-item");
             l.set_valign(gtk::Align::Center);
             if h.graph().focused() == Some(MENU_BASE + i as u32) {
                 l.add_css_class("lb-focused");
