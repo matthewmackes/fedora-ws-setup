@@ -24,6 +24,8 @@ const PAGE_ROWS: usize = 3;
 pub enum Section {
     Artists,
     Albums,
+    /// Albums chosen for you by the server from what you play (W1005); opens like any album.
+    ForYou,
     Playlists,
     Genres,
     /// Tracks you liked (the taste profile), newest first (W1004).
@@ -41,12 +43,13 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [Section; 10] = [Section::Artists, Section::Albums, Section::Playlists, Section::Genres, Section::Liked, Section::Recent, Section::Radio, Section::Podcasts, Section::YouTube, Section::News];
+    pub const ALL: [Section; 11] = [Section::Artists, Section::Albums, Section::Playlists, Section::Genres, Section::Liked, Section::Recent, Section::Radio, Section::Podcasts, Section::YouTube, Section::ForYou, Section::News];
 
     pub fn label(self) -> &'static str {
         match self {
             Section::Artists => "Artists",
             Section::Albums => "Albums",
+            Section::ForYou => "For You",
             Section::Playlists => "Playlists",
             Section::Genres => "Genres",
             Section::Liked => "Liked Songs",
@@ -62,7 +65,7 @@ impl Section {
     pub fn key(self) -> &'static str {
         match self {
             Section::Artists => "artist",
-            Section::Albums => "album",
+            Section::Albums | Section::ForYou => "album",
             Section::Playlists => "playlist",
             Section::Genres => "genre",
             Section::Liked => "liked",
@@ -83,6 +86,7 @@ impl Section {
 pub struct HomeData {
     pub artists: Vec<Tile>,
     pub albums: Vec<Tile>,
+    pub for_you: Vec<Tile>,
     pub playlists: Vec<Tile>,
     pub genres: Vec<Tile>,
     pub liked: Vec<Tile>,
@@ -98,6 +102,7 @@ impl HomeData {
         match s {
             Section::Artists => &self.artists,
             Section::Albums => &self.albums,
+            Section::ForYou => &self.for_you,
             Section::Playlists => &self.playlists,
             Section::Genres => &self.genres,
             Section::Liked => &self.liked,
@@ -351,7 +356,7 @@ mod tests {
     }
 
     fn data() -> HomeData {
-        HomeData { artists: tiles("ar", 12), albums: tiles("al", 7), playlists: tiles("pl", 3), genres: vec![], liked: vec![], recent: vec![], radio: vec![], podcasts: vec![], youtube: vec![], news: vec![] }
+        HomeData { artists: tiles("ar", 12), albums: tiles("al", 7), for_you: vec![], playlists: tiles("pl", 3), genres: vec![], liked: vec![], recent: vec![], radio: vec![], podcasts: vec![], youtube: vec![], news: vec![] }
     }
 
     fn home() -> (Harness, Rc<RefCell<MusicHome>>) {
@@ -566,5 +571,13 @@ mod tests {
         assert_eq!(h.focused_tile_index(), Some(0));
         let short = MusicHome::new(5);
         assert!(!short.options().iter().any(|o| o.label.starts_with("Jump")));
+    }
+
+    #[test]
+    fn for_you_is_a_section_whose_tiles_open_as_albums() {
+        assert_eq!((Section::ForYou.label(), Section::ForYou.key()), ("For You", "album"));
+        assert!(Section::ALL.contains(&Section::ForYou));
+        let d = HomeData { for_you: vec![Tile { id: "a1".into(), title: "T".into(), subtitle: String::new(), art_url: None, badge: None }], ..Default::default() };
+        assert_eq!(d.tiles(Section::ForYou).len(), 1);
     }
 }

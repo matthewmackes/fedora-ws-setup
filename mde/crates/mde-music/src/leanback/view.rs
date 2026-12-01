@@ -992,6 +992,9 @@ impl Inner {
         std::thread::spawn(move || {
             let artists = be.artists().unwrap_or_default().into_iter().map(|a| Tile { id: a.id, title: a.name, subtitle: a.album_count.map(|n| format!("{n} albums")).unwrap_or_default(), art_url: a.cover_url, badge: None }).collect();
             let albums = be.albums().unwrap_or_default().into_iter().map(|a| Tile { id: a.id, title: a.name, subtitle: a.artist, art_url: a.cover_url, badge: Some(a.source.badge().into()) }).collect();
+            // For You: the server's own picks from what you play (daily mix, recent, frequent), each album once, capped at 24.
+            let mut seen = std::collections::HashSet::new();
+            let for_you: Vec<Tile> = be.made_for_you().unwrap_or_default().into_iter().flat_map(|s| s.albums).filter(|a| seen.insert(a.id.clone())).take(24).map(|a| Tile { id: a.id, title: a.name, subtitle: a.artist, art_url: a.cover_url, badge: Some(a.source.badge().into()) }).collect();
             let playlists = be.playlists().unwrap_or_default().into_iter().map(|p| Tile { id: p.id, title: p.name, subtitle: p.song_count.map(|n| format!("{n} songs")).unwrap_or_default(), art_url: p.cover_url, badge: None }).collect();
             let genres = be.genres().unwrap_or_default().into_iter().map(|g| Tile { id: g.id, title: g.name, subtitle: genre_subtitle(g.album_count, g.song_count), art_url: g.cover_url, badge: None }).collect();
             // Radio: your server's own stations plus favourites and the web's most-voted (network calls; failures leave what is there).
@@ -1014,7 +1017,7 @@ impl Inner {
             let yt_albums = super::channels::dedupe(yt_albums);
             let yt_tiles = yt_albums.iter().map(super::channels::tile).collect();
             let _ = tx.send(Msg::YtAlbums(yt_albums));
-            let _ = tx.send(Msg::Home(HomeData { artists, albums, playlists, genres, liked: liked_tiles, recent: recent_tiles, radio: radio_tiles, podcasts: podcast_tiles, youtube: yt_tiles, news: Vec::new() }));
+            let _ = tx.send(Msg::Home(HomeData { artists, albums, for_you, playlists, genres, liked: liked_tiles, recent: recent_tiles, radio: radio_tiles, podcasts: podcast_tiles, youtube: yt_tiles, news: Vec::new() }));
         });
     }
 
