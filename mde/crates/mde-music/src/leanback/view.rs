@@ -230,6 +230,8 @@ struct NowWidgets {
     time: gtk::Label,
     /// HF-Player-style transport row of Material icons (W1087/W1088): shuffle, previous, play/pause, next, repeat, like.
     transport: gtk::Box,
+    /// The overlay holding the stage picture (hidden in cover-only mode).
+    stage_box: gtk::Overlay,
     viz: gtk::DrawingArea,
     /// The aircraft hologram laid over the stage when the Aircraft overhead scene is showing.
     aircraft: Rc<aircraft3d::panel::ModelPanel>,
@@ -347,6 +349,8 @@ struct Inner {
     transport_sig: Cell<i32>,
     /// Large synced lyrics drawn over the stage (W1048); off until you switch it on.
     stage_lyrics: Cell<bool>,
+    /// 0 = cover and stage together, 1 = cover only, 2 = stage only (HF-Player-style art-first screen, W1088).
+    cover_mode: Cell<u8>,
     /// The latest level meter reading (W1032), kept while playing.
     level: Cell<Option<(f32, f32)>>,
     /// The last GLSL compile error that was shown, so each is reported once.
@@ -504,6 +508,7 @@ impl LeanbackUi {
             ambient_tick: Cell::new(0),
             transport_sig: Cell::new(-1),
             stage_lyrics: Cell::new(false),
+            cover_mode: Cell::new(0),
             level: Cell::new(None),
             last_shader_error: RefCell::default(),
             ticker: Cell::new(false),
@@ -733,6 +738,8 @@ impl LeanbackUi {
                 inner.stage.borrow_mut().shaders = shaders;
             }
         }
+        inner.cover_mode.set(inner.state.history.get_setting("lb_cover_mode").and_then(|v| v.parse().ok()).filter(|m| *m < 3).unwrap_or(0));
+        inner.apply_cover_mode();
         inner.stage_lyrics.set(inner.state.history.get_setting("lb_stage_lyrics").as_deref() == Some("on"));
         inner.ticker.set(inner.state.history.get_setting("lb_ticker").as_deref() == Some("on"));
         inner.state.player.set_fade_secs(inner.state.history.get_setting("lb_fade").and_then(|v| v.parse().ok()).filter(|n| [3, 6, 10].contains(n)).unwrap_or(0));
@@ -831,7 +838,7 @@ impl LeanbackUi {
         root.append(&art);
         root.append(&right);
         let fading = vec![next.clone().upcast(), queue.clone().upcast(), progress.clone().upcast(), time.clone().upcast(), state.clone().upcast()];
-        NowWidgets { root, art, title, artist, state, formats, path, lyrics, queue, next, progress, time, transport, viz, aircraft, shader, fading }
+        NowWidgets { root, art, title, artist, state, formats, path, lyrics, queue, next, progress, time, transport, stage_box, viz, aircraft, shader, fading }
     }
 
     pub fn widget(&self) -> &gtk::Overlay {
@@ -1112,6 +1119,14 @@ impl Inner {
         }
     }
 
+    fn apply_cover_mode(&self) {
+        let m = self.cover_mode.get();
+        self.now.art.set_visible(m != 2);
+        self.now.stage_box.set_visible(m != 1);
+        self.now.viz.set_vexpand(m == 2);
+        self.now.stage_box.set_vexpand(m == 2);
+    }
+
     fn play_queue(&self, tracks: Vec<Track>, start: usize) {
         if let Some(t) = tracks.get(start).cloned() {
             self.state.player.set_queue(tracks, start);
@@ -1280,6 +1295,12 @@ impl Inner {
                 m => format!("ReplayGain: {} (from the file's tags, from the next track)", m.label().to_lowercase()),
             };
             self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(text), now_ms());
+        } else if c == "cover-mode" {
+            let m = (self.cover_mode.get() + 1) % 3;
+            self.cover_mode.set(m);
+            let _ = self.state.history.set_setting("lb_cover_mode", &m.to_string());
+            self.apply_cover_mode();
+            self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(["Cover and stage", "Cover only", "Stage only"][m as usize].into()), now_ms());
         } else if c == "toggle-stage-lyrics" {
             let on = !self.stage_lyrics.get();
             self.stage_lyrics.set(on);

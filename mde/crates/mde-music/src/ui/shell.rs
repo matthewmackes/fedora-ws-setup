@@ -159,6 +159,11 @@ fn build(app: &Application) -> Result<()> {
     });
     let win_close = win.clone();
     close_btn.connect_clicked(move |_| win_close.close());
+    // A visible way into Lean Back (the 10-foot TV mode), not just Ctrl+L / Home.
+    let lean_btn = Button::with_label("\u{1F4FA} Lean Back");
+    lean_btn.add_css_class("nm-icon");
+    lean_btn.set_tooltip_text(Some("Lean Back: the TV and remote view (Ctrl+L)"));
+    chrome.append(&lean_btn);
     chrome.append(&min_btn);
     chrome.append(&max_btn);
     chrome.append(&close_btn);
@@ -213,6 +218,10 @@ fn build(app: &Application) -> Result<()> {
             crate::leanback::view::requested_at_start(),
         );
         let mode = Rc::new(mode);
+        {
+            let mode = mode.clone();
+            lean_btn.connect_clicked(move |_| mode.ensure_on());
+        }
         let action = gio::SimpleAction::new("leanback", None);
         action.connect_activate(move |_, _| mode.ensure_on());
         app.add_action(&action);
