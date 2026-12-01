@@ -69,6 +69,17 @@ pub fn map_lines() -> Vec<stage::MapLine> {
     out
 }
 
+/// The town names within 55 miles of Buffalo (the bundled towns list), biggest first.
+pub fn town_labels() -> Vec<stage::MapLabel> {
+    use nv::cameras::{geo::project, towns};
+    let mut v: Vec<&towns::Town> = towns::all().iter().filter(|t| nv::cameras::geo::miles_between(nv::cameras::geo::BUFFALO, t.pos()) <= 55.0).collect();
+    v.sort_by_key(|t| std::cmp::Reverse(towns::rank(t)));
+    v.into_iter().map(|t| {
+        let (e, s) = project(t.pos());
+        stage::MapLabel { name: t.name.clone(), east: e as f32, south: s as f32, tier: t.tier }
+    }).collect()
+}
+
 /// Recent positions of each aircraft (miles east and south of Buffalo), kept across the 30-second refreshes so the radar scene can
 /// draw tails.
 #[derive(Debug, Default)]
@@ -116,6 +127,8 @@ mod tests {
         let m = map_lines();
         assert!(m.iter().any(|l| l.kind == stage::MapKind::Shore) && m.iter().any(|l| l.kind == stage::MapKind::Road));
         assert!(m.iter().flat_map(|l| &l.pts).all(|(e, s)| e.abs() < 120.0 && s.abs() < 120.0), "clipped to the 50-mile area (with some slack)");
+        let towns = town_labels();
+        assert!(towns.iter().any(|t| t.name == "Buffalo") && towns.iter().all(|t| t.east.abs() < 60.0 && t.south.abs() < 60.0));
         println!("map: {} lines, {} points", m.len(), m.iter().map(|l| l.pts.len()).sum::<usize>());
     }
 
