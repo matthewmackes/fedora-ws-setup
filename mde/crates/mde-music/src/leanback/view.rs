@@ -65,8 +65,6 @@ pub fn key_to_action(key: gdk::Key, ctrl: bool) -> Option<Action> {
 
 /// Messages from worker threads (network) to the UI thread.
 enum Msg {
-    /// The latest radar frame for the Radar scene: width, height, premultiplied BGRA bytes (W1047).
-    Radar(Vec<super::radar_view::Picture>),
     /// An Instant Mix built from the playing track (W1005): played as a new queue.
     Mix(Vec<Track>),
     Home(HomeData),
@@ -685,18 +683,8 @@ impl LeanbackUi {
                 std::thread::sleep(std::time::Duration::from_secs(600));
             });
         }
-        // The radar for the Visual Stage's Radar scene: now, then every ten minutes, on its own thread.
-        {
-            let tx = inner.tx.clone();
-            std::thread::spawn(move || loop {
-                if let Some(frames) = super::radar_view::fetch_loop() {
-                    if tx.send(Msg::Radar(frames)).is_err() {
-                        return;
-                    }
-                }
-                std::thread::sleep(std::time::Duration::from_secs(600));
-            });
-        }
+        // The radar for the Visual Stage's Radar scene (shared with the desktop Stage tab).
+        start_radar_refresh();
         // Aircraft near Buffalo for the Visual Stage's aircraft scene (the same feed WNY Now uses): fetched every 30 s, and only while
         // the visualiser is running, so it costs nothing otherwise.
         {
@@ -1715,15 +1703,6 @@ impl Inner {
                     };
                     self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(text), now_ms());
                 }
-                Msg::Radar(frames) => {
-                    let surfaces: Vec<gtk::cairo::ImageSurface> = frames
-                        .into_iter()
-                        .filter_map(|(w, h, px)| gtk::cairo::ImageSurface::create_for_data(px, gtk::cairo::Format::ARgb32, w as i32, h as i32, (w * 4) as i32).ok())
-                        .collect();
-                    if !surfaces.is_empty() {
-                        RADAR_PICTURE.with(|r| *r.borrow_mut() = surfaces);
-                    }
-                }
                 Msg::Weather(sky, temp) => {
                     let mut st = self.stage.borrow_mut();
                     st.sky = sky;
@@ -2487,14 +2466,48 @@ thread_local! {
 }
 
 /// Draw the stage's primitives with cairo at the area's size.
+/// Load a radar loop for the Radar scene (UI thread only).
+fn set_radar_pictures(frames: Vec<super::radar_view::Picture>) {
+    let surfaces: Vec<gtk::cairo::ImageSurface> = frames
+        .into_iter()
+        .filter_map(|(w, h, px)| gtk::cairo::ImageSurface::create_for_data(px, gtk::cairo::Format::ARgb32, w as i32, h as i32, (w * 4) as i32).ok())
+        .collect();
+    if !surfaces.is_empty() {
+        RADAR_PICTURE.with(|r| *r.borrow_mut() = surfaces);
+    }
+}
+
+/// Start fetching the radar loop now and every ten minutes (once; later calls do nothing). The worker thread fetches and a timer
+/// on the UI thread hands the result to the drawing code. Used by Lean Back and by the desktop Stage tab.
+pub(crate) fn start_radar_refresh() {
+    static STARTED: std::sync::Once = std::sync::Once::new();
+    STARTED.call_once(|| {
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || loop {
+            if let Some(frames) = super::radar_view::fetch_loop() {
+                if tx.send(frames).is_err() {
+                    return;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_secs(600));
+        });
+        gtk::glib::timeout_add_local(std::time::Duration::from_secs(1), move || {
+            while let Ok(frames) = rx.try_recv() {
+                set_radar_pictures(frames);
+            }
+            gtk::glib::ControlFlow::Continue
+        });
+    });
+}
+
 /// The bundled map for the Radar scene, built once.
-fn radar_map() -> std::sync::Arc<Vec<stage::MapLine>> {
+pub(crate) fn radar_map() -> std::sync::Arc<Vec<stage::MapLine>> {
     static MAP: std::sync::OnceLock<std::sync::Arc<Vec<stage::MapLine>>> = std::sync::OnceLock::new();
     MAP.get_or_init(|| std::sync::Arc::new(super::radar_view::map_lines())).clone()
 }
 
 /// The town names for the Radar scene, built once.
-fn radar_labels() -> std::sync::Arc<Vec<stage::MapLabel>> {
+pub(crate) fn radar_labels() -> std::sync::Arc<Vec<stage::MapLabel>> {
     static T: std::sync::OnceLock<std::sync::Arc<Vec<stage::MapLabel>>> = std::sync::OnceLock::new();
     T.get_or_init(|| std::sync::Arc::new(super::radar_view::town_labels())).clone()
 }
