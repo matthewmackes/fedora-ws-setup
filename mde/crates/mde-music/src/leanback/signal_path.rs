@@ -117,7 +117,10 @@ pub fn stages(i: &PathInput) -> Vec<Stage> {
     out.push(Stage { name: "Volume", detail: if unity { "software 100% (unity)".into() } else { format!("software {:.0}% ({:+.1} dB)", i.volume * 100.0, 20.0 * i.volume.max(1e-6).log10()) }, level: if unity { Level::Clean } else { Level::Altered } });
     if let Some((peak, tp)) = i.level {
         let fmt = |v: f32| if v <= -119.0 { "silence".to_string() } else { format!("{v:+.1}") };
-        out.push(Stage { name: "Level", detail: format!("peak {} dBFS \u{b7} true peak {} dBTP{}", fmt(peak), fmt(tp), if tp >= 0.0 { " (may clip)" } else { "" }), level: if tp >= 0.0 { Level::Altered } else { Level::Clean } });
+        // A 12-segment LED bar of the peak over a 60 dB range (hi-fi style), then the numbers.
+        let lit = (((peak + 60.0) / 60.0).clamp(0.0, 1.0) * 12.0).round() as usize;
+        let bar: String = (0..12).map(|k| if k < lit { '\u{25AE}' } else { '\u{25AF}' }).collect();
+        out.push(Stage { name: "Level", detail: format!("{bar} peak {} dBFS \u{b7} true peak {} dBTP{}", fmt(peak), fmt(tp), if tp >= 0.0 { " (may clip)" } else { "" }), level: if tp >= 0.0 { Level::Altered } else { Level::Clean } });
     }
     // Playback safety: the buffer and the underruns, always shown (an underrun is an audible glitch, never hidden).
     out.push(Stage { name: "Buffer", detail: format!("{} \u{b7} {} underrun{}", if i.buffer_secs == 0 { "default".to_string() } else { format!("{} s (large)", i.buffer_secs) }, i.underruns, if i.underruns == 1 { "" } else { "s" }), level: if i.underruns > 0 { Level::Altered } else { Level::Clean } });
@@ -321,11 +324,11 @@ mod tests {
         assert!(stages(&i).iter().all(|s| s.name != "Level"), "no reading, no line");
         i.level = Some((-6.0, -5.9));
         let s = stages(&i).into_iter().find(|s| s.name == "Level").unwrap();
-        assert_eq!((s.detail.as_str(), s.level), ("peak -6.0 dBFS \u{b7} true peak -5.9 dBTP", Level::Clean));
+        assert_eq!((s.detail.as_str(), s.level), ("\u{25AE}\u{25AE}\u{25AE}\u{25AE}\u{25AE}\u{25AE}\u{25AE}\u{25AE}\u{25AE}\u{25AE}\u{25AE}\u{25AF} peak -6.0 dBFS \u{b7} true peak -5.9 dBTP", Level::Clean));
         i.level = Some((-3.0, 0.4));
         let s = stages(&i).into_iter().find(|s| s.name == "Level").unwrap();
         assert!(s.detail.ends_with("+0.4 dBTP (may clip)") && s.level == Level::Altered, "{}", s.detail);
         i.level = Some((-120.0, -120.0));
-        assert!(stages(&i).into_iter().find(|s| s.name == "Level").unwrap().detail.starts_with("peak silence dBFS"));
+        assert!(stages(&i).into_iter().find(|s| s.name == "Level").unwrap().detail.contains("peak silence dBFS"));
     }
 }

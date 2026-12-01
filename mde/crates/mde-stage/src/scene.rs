@@ -154,22 +154,26 @@ fn led_colour(k: usize) -> [f32; 3] {
     if t <= 0.6 { [0.15, 0.9, 0.35] } else if t <= 0.85 { [1.0, 0.72, 0.1] } else { [1.0, 0.18, 0.12] }
 }
 
+/// One LED column at `x` (width `w`): segments lit from the bottom to level `v`, plus one held-peak segment at `held`.
+fn led_column(out: &mut Vec<Prim>, x: f32, w: f32, v: f32, held: f32, mono: Option<[f32; 3]>) {
+    let sh = 0.84 / LED_SEGMENTS as f32;
+    let lit = (v.clamp(0.0, 1.0) * LED_SEGMENTS as f32).round() as usize;
+    let peak = ((held.clamp(0.0, 1.0) * LED_SEGMENTS as f32).round() as usize).min(LED_SEGMENTS);
+    for k in 0..LED_SEGMENTS {
+        let on = k < lit || (peak > 0 && k + 1 == peak);
+        let c = mono.unwrap_or_else(|| led_colour(k));
+        out.push(Prim::Rect { x, y: 0.94 - (k + 1) as f32 * sh, w, h: sh * 0.78, c: [c[0], c[1], c[2], if on { 1.0 } else { 0.10 }] });
+    }
+}
+
 /// Segmented LED columns with a peak-hold segment taken from the recent spectrum history (the highest level each band reached lately).
 pub fn led_meter(f: &Frame) -> Vec<Prim> {
     let n = f.bands.len().max(1);
     let mut out = vec![Prim::Fill { top: [0.0, 0.0, 0.0, 1.0], bottom: [0.03, 0.04, 0.05, 1.0] }];
     let bw = 1.0 / n as f32;
-    let sh = 0.84 / LED_SEGMENTS as f32;
     for (i, b) in f.bands.iter().enumerate() {
-        let lit = (b.clamp(0.0, 1.0) * LED_SEGMENTS as f32).round() as usize;
         let held = f.trail.iter().filter_map(|c| c.get(i * c.len().max(1) / n)).fold(*b, |m, v| m.max(*v));
-        let peak = ((held.clamp(0.0, 1.0) * LED_SEGMENTS as f32).round() as usize).min(LED_SEGMENTS);
-        for k in 0..LED_SEGMENTS {
-            let on = k < lit || (peak > 0 && k + 1 == peak);
-            let c = if f.high_contrast { f.palette().accent } else { led_colour(k) };
-            let a = if on { 1.0 } else { 0.10 };
-            out.push(Prim::Rect { x: i as f32 * bw + bw * 0.1, y: 0.94 - (k + 1) as f32 * sh, w: bw * 0.8, h: sh * 0.78, c: [c[0], c[1], c[2], a] });
-        }
+        led_column(&mut out, i as f32 * bw + bw * 0.1, bw * 0.8, *b, held, f.high_contrast.then(|| f.palette().accent));
     }
     out
 }
@@ -320,16 +324,18 @@ fn waves(f: &Frame) -> Vec<Prim> {
 
 /// Two level meters (low and high halves of the spectrum) with a peak line each.
 fn vu(f: &Frame) -> Vec<Prim> {
-    let p = f.palette();
+    // Stereo left and right as two tall LED columns in the 1991 hi-fi style, with a held peak segment from the recent history.
     let n = f.bands.len();
     let avg = |s: &[f32]| if s.is_empty() { 0.0 } else { (s.iter().sum::<f32>() / s.len() as f32 * 1.4).clamp(0.0, 1.0) };
     let (l, r) = (avg(&f.bands[..n / 2]), avg(&f.bands[n / 2..]));
-    let mut out = vec![background(f)];
+    let mut out = vec![Prim::Fill { top: [0.0, 0.0, 0.0, 1.0], bottom: [0.03, 0.04, 0.05, 1.0] }];
     for (i, v) in [l, r].into_iter().enumerate() {
-        let x = 0.2 + 0.35 * i as f32;
-        out.push(Prim::Rect { x, y: 0.2, w: 0.25, h: 0.6, c: [1.0, 1.0, 1.0, 0.06] });
-        out.push(Prim::Rect { x, y: 0.8 - 0.6 * v, w: 0.25, h: 0.6 * v, c: rgba(p.accent, 0.75) });
-        out.push(Prim::Line { x0: x, y0: 0.8 - 0.6 * v, x1: x + 0.25, y1: 0.8 - 0.6 * v, w: 0.004, c: [1.0, 1.0, 1.0, 0.8] });
+        let held = f.trail.iter().map(|c| {
+            let h = c.len() / 2;
+            let part = if i == 0 { &c[..h] } else { &c[h..] };
+            avg(part)
+        }).fold(v, f32::max);
+        led_column(&mut out, 0.22 + 0.32 * i as f32, 0.24, v, held, f.high_contrast.then(|| f.palette().accent));
     }
     out
 }
