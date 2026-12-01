@@ -48,6 +48,17 @@ pub fn weather_line(sky: Sky, temp_f: Option<f64>) -> String {
     }
 }
 
+/// The Home screen's first line (W1003): what is playing, so Home starts with Now Playing ahead of the shelves; `None` when nothing is.
+pub fn home_now_line(title: &str, artist: &str, playing: bool, format: Option<&str>) -> Option<String> {
+    if title.trim().is_empty() {
+        return None;
+    }
+    let state = if playing { "Now playing" } else { "Paused" };
+    let by = if artist.trim().is_empty() { String::new() } else { format!(" \u{2014} {artist}") };
+    let fmt = format.map(|f| format!(" \u{b7} {f}")).unwrap_or_default();
+    Some(format!("{state}: {title}{by}{fmt}  (yellow key: open)"))
+}
+
 /// Between 8 pm and 6 am counts as night (the same rule the stage uses).
 pub fn is_night(hour: u32) -> bool {
     !(6..20).contains(&hour)
@@ -88,5 +99,12 @@ mod tests {
         assert_eq!(weather_line(Sky::Snow, None), "Snow in Buffalo");
         assert_eq!(weather_line(Sky::Storm, Some(-3.0)), "-3\u{b0}F and storms in Buffalo");
         assert!(is_night(21) && is_night(3) && !is_night(12) && is_night(6) == false);
+    }
+
+    #[test]
+    fn home_starts_with_what_is_playing_or_nothing() {
+        assert_eq!(home_now_line("", "x", true, None), None);
+        assert_eq!(home_now_line("Song", "Band", true, Some("FLAC")).as_deref(), Some("Now playing: Song \u{2014} Band \u{b7} FLAC  (yellow key: open)"));
+        assert!(home_now_line("Song", "", false, None).unwrap().starts_with("Paused: Song  "));
     }
 }

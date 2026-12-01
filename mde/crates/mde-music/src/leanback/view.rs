@@ -2103,6 +2103,14 @@ impl Inner {
             self.home_menu.append(&l);
         }
         Self::clear(&self.home_rows);
+        if let Some(t) = self.state.player.current() {
+            let fmt = super::quality::brands(&t).first().map(|b| b.label);
+            if let Some(line) = super::ambient::home_now_line(&t.title, &t.artist, self.state.player.is_playing(), fmt) {
+                let l = label(&line, "lb-heading");
+                l.set_halign(gtk::Align::Start);
+                self.home_rows.append(&l);
+            }
+        }
         let rows = h.rows();
         if rows.is_empty() {
             let msg = if h.section() == Section::Genres { "Genres are not available from your sources yet" } else { "Nothing here yet" };
