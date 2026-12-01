@@ -868,7 +868,11 @@ impl LeanbackUi {
         }
         if let Some(d) = gtk::gdk::Display::default() {
             let amber = gtk::CssProvider::new();
-            amber.load_from_string(".lb-progress progress { background: #ff9a1f; }");
+            let ring = i.metrics.get().ring_px;
+            amber.load_from_string(&format!(
+                ".lb-progress progress {{ background: {a}; }} .lb-menu-item:selected, .lb-menu-item.lb-focused {{ background: alpha({a}, 0.28); }} .lb-focusable:focus, .lb-focusable.lb-focused, .lb-tile:focus, .lb-menu-item:focus {{ outline: {ring}px solid {a}; }} .lb-key-cap.lb-focused {{ background: alpha({a}, 0.5); outline: {ring}px solid {a}; }}",
+                a = ::leanback::material::AMBER
+            ));
             gtk::style_context_add_provider_for_display(&d, &amber, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 20);
         }
         i.apply_look();
