@@ -5,6 +5,7 @@
 //! skips the biquads and leaves the dry samples untouched.
 
 pub mod crossfeed;
+pub mod meter;
 mod filter;
 
 pub use filter::ensure_registered;
@@ -645,6 +646,12 @@ impl GraphicEq {
 pub fn shared_crossfeed() -> &'static Mutex<crossfeed::Crossfeed> {
     static CF: OnceLock<Mutex<crossfeed::Crossfeed>> = OnceLock::new();
     CF.get_or_init(|| Mutex::new(crossfeed::Crossfeed::new(48000.0)))
+}
+
+/// The level meter on what leaves the DSP chain (W1032): the filter feeds it every buffer, the app reads it a few times a second.
+pub fn shared_meter() -> &'static Mutex<meter::Meter> {
+    static M: OnceLock<Mutex<meter::Meter>> = OnceLock::new();
+    M.get_or_init(|| Mutex::new(meter::Meter::new()))
 }
 
 pub fn shared_eq() -> &'static Mutex<GraphicEq> {

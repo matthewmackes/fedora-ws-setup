@@ -88,6 +88,7 @@ mod imp {
                 drop(eq);
                 crate::eq::shared_crossfeed().lock().process_interleaved(samples);
             }
+            crate::eq::shared_meter().lock().process_interleaved(samples, channels as usize);
             Ok(gst::FlowSuccess::Ok)
         }
     }
