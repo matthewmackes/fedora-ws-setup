@@ -190,7 +190,7 @@ impl NowPlaying {
         v.push(OptionItem::new("Start an Instant Mix from this track", Effect::Custom("instant-mix".into())));
         v.push(OptionItem::new("Large lyrics over the stage (on / off)", Effect::Custom("toggle-stage-lyrics".into())));
         v.push(OptionItem::new("Headline ticker over the stage (on / off)", Effect::Custom("toggle-ticker".into())));
-        v.push(OptionItem::new("Fade between albums (off / 3 / 6 / 10 s)", Effect::Custom("cycle-fade".into())));
+        v.push(OptionItem::new("Crossfade between albums (off / 3 / 6 / 10 s)", Effect::Custom("cycle-fade".into())));
         v.push(OptionItem::new("Gapless playback (on / off)", Effect::Custom("toggle-gapless".into())));
         v.push(OptionItem::new("Large text / high contrast (cycle)", Effect::Custom("cycle-look".into())));
         v.push(OptionItem::new("Sleep now (fade out and pause)", Effect::Custom("sleep".into())));

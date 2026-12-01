@@ -1343,7 +1343,7 @@ impl Inner {
             let next = match self.state.player.fade_secs() { 0 => 3, 3 => 6, 6 => 10, _ => 0 };
             self.state.player.set_fade_secs(next);
             let _ = self.state.history.set_setting("lb_fade", &next.to_string());
-            let text = if next == 0 { "Fade between albums: off".to_string() } else { format!("Fade between albums: {next} s dip when the next track is from another album (never within an album)") };
+            let text = if next == 0 { "Crossfade between albums: off".to_string() } else { format!("Crossfade between albums: {next} s overlap when the next track is from another album (never within an album)") };
             self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(text), now_ms());
         } else if c == "toggle-gapless" {
             let on = !self.state.player.gapless();

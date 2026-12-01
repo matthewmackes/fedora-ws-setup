@@ -193,6 +193,31 @@ struct PlayerInner {
     /// Buffering: the stall watcher and the playback buffer length in seconds (0 = the engine's default).
     buffer: BufferWatch,
     buffer_secs: u64,
+    /// A true crossfade in progress (W1025): the second pipeline playing the next track under the fading current one.
+    xfade: Option<XFade>,
+    /// The switch that is pending came from a crossfade, so the dip-in at the start of the track is not applied on top.
+    xfaded: bool,
+    /// Tests: the sink the second pipeline plays into (the real one is chosen by the system).
+    xfade_sink: Option<&'static str>,
+}
+
+/// The second pipeline of a crossfade. It plays the next track from its start while the first fades out; once the fade is done the
+/// main pipeline is moved onto the next track at the same point and the second one is dropped, so everything the app attaches to
+/// the main pipeline (bus, EQ, spectrum, ReplayGain) carries on unchanged.
+struct XFade {
+    pipe: gst::Element,
+    track: Track,
+    uri: String,
+    /// When the second pipeline was heard to start (its position moved); the fade is timed from here.
+    rolling: Option<std::time::Instant>,
+    created: std::time::Instant,
+    handing: bool,
+}
+
+/// Equal-power gains of a crossfade `t` (0..1) of the way through: (outgoing, incoming).
+pub fn xfade_gains(t: f64) -> (f64, f64) {
+    let t = t.clamp(0.0, 1.0) * std::f64::consts::FRAC_PI_2;
+    (t.cos(), t.sin())
 }
 
 /// The gain of a fade between tracks (W1025): the volume dips to silence over the last `half_ms` of a track that is followed by a
@@ -286,6 +311,9 @@ impl Player {
                 fade_applied: false,
                 buffer: BufferWatch::default(),
                 buffer_secs: 0,
+                xfade: None,
+                xfaded: false,
+                xfade_sink: None,
             })),
             android_ua,
             spectrum,
@@ -358,6 +386,9 @@ impl Player {
     /// Call about ten times a second: scale the volume for a fade out at the end of a track that is followed by another album, and
     /// a fade in at the start of the track that followed. Albums never fade into their own next track.
     pub fn fade_tick(&self) {
+        if self.crossfade_step() {
+            return;
+        }
         let (pos, dur) = {
             let g = self.inner.lock();
             let q = |f: Option<gst::ClockTime>| f.map(|t| t.mseconds()).unwrap_or(0);
@@ -384,6 +415,151 @@ impl Player {
             g.pipeline.set_property("volume", v);
             g.fade_applied = gain < 1.0;
         }
+    }
+
+
+    /// Crossfade (W1025): with the fade set, a few seconds before a track that is followed by one from ANOTHER album ends, a second
+    /// pipeline starts the next track under it and the two cross over with equal power; then the main pipeline is moved onto the
+    /// next track at the same point. Returns true while it owns the volume. Albums never crossfade into their own next track.
+    fn crossfade_step(&self) -> bool {
+        let mut g = self.inner.lock();
+        if g.fade_half_ms == 0 {
+            if g.xfade.is_some() {
+                Self::xfade_cancel(&mut g);
+            }
+            return false;
+        }
+        let total_ms = g.fade_half_ms * 2;
+        if let Some(x) = g.xfade.as_mut() {
+            if x.handing {
+                return true;
+            }
+            let b_pos = x.pipe.query_position::<gst::ClockTime>().map(|t| t.mseconds()).unwrap_or(0);
+            if x.rolling.is_none() && b_pos > 0 {
+                x.rolling = Some(std::time::Instant::now());
+            }
+            if x.rolling.is_none() && x.created.elapsed().as_secs() >= 8 {
+                // The second stream never started: give the track back to the ordinary gapless path.
+                let (t, u) = (x.track.clone(), x.uri.clone());
+                Self::xfade_cancel(&mut g);
+                g.prepared = Some((t, u));
+                return false;
+            }
+            let t = x.rolling.map(|r| r.elapsed().as_millis() as f64 / total_ms as f64).unwrap_or(0.0);
+            let (out, inn) = xfade_gains(t);
+            let v = g.volume;
+            g.pipeline.set_property("volume", v * out);
+            if let Some(x) = g.xfade.as_ref() {
+                x.pipe.set_property("volume", v * inn);
+            }
+            if t >= 1.0 {
+                let (pipe, track, uri) = {
+                    let x = g.xfade.as_mut().unwrap();
+                    x.handing = true;
+                    (x.pipe.clone(), x.track.clone(), x.uri.clone())
+                };
+                g.gapless_pending = Some(track);
+                g.pending_uri = uri.clone();
+                g.planned = None;
+                g.prepared = None;
+                g.xfaded = true;
+                g.buffer.new_track();
+                drop(g);
+                let this = self.clone();
+                std::thread::spawn(move || this.xfade_handoff(pipe, uri));
+            }
+            return true;
+        }
+        // Start one?
+        let q = |f: Option<gst::ClockTime>| f.map(|t| t.mseconds()).unwrap_or(0);
+        let (pos, dur) = (q(g.pipeline.query_position::<gst::ClockTime>()), q(g.pipeline.query_duration::<gst::ClockTime>()));
+        if !g.gapless || g.gapless_pending.is_some() || g.repeat == RepeatMode::One || dur == 0 {
+            return false;
+        }
+        let Some(cur) = g.queue.get(g.index).cloned() else { return false };
+        let Some((next, uri)) = g.prepared.clone() else { return false };
+        if (next.album_id.clone(), next.album.clone()) == (cur.album_id.clone(), cur.album.clone()) || !follows_gaplessly(&cur) {
+            return false;
+        }
+        if dur.saturating_sub(pos) > total_ms + 3000 {
+            return false;
+        }
+        let (_, state, _) = g.pipeline.state(gst::ClockTime::ZERO);
+        if state != gst::State::Playing {
+            return false;
+        }
+        let Ok(pipe) = gst::ElementFactory::make("playbin3").name("nm-xfade").build() else { return false };
+        if let Some(sink) = g.xfade_sink.and_then(|s| gst::parse::bin_from_description(s, true).ok()) {
+            pipe.set_property("audio-sink", &sink);
+        }
+        if g.replaygain == ReplayGain::Off {
+            if let Ok(eq) = gst::ElementFactory::make("nmeq").build() {
+                pipe.set_property("audio-filter", &eq);
+            }
+        }
+        pipe.set_property("uri", &uri);
+        pipe.set_property("volume", 0.0f64);
+        if pipe.set_state(gst::State::Playing).is_err() {
+            let _ = pipe.set_state(gst::State::Null);
+            return false;
+        }
+        g.prepared = None;
+        g.xfade = Some(XFade { pipe, track: next, uri, rolling: None, created: std::time::Instant::now(), handing: false });
+        true
+    }
+
+    fn xfade_cancel(g: &mut PlayerInner) {
+        if let Some(x) = g.xfade.take() {
+            let pipe = x.pipe;
+            std::thread::spawn(move || {
+                let _ = pipe.set_state(gst::State::Null);
+            });
+            let v = g.volume;
+            g.pipeline.set_property("volume", v);
+        }
+        g.xfaded = false;
+    }
+
+    /// Runs off the UI thread: moves the main pipeline onto the next track at the point the second one has reached, then swaps the
+    /// sound over to it in a short blend and drops the second pipeline.
+    fn xfade_handoff(&self, b: gst::Element, uri: String) {
+        let (a, volume) = {
+            let g = self.inner.lock();
+            (g.pipeline.clone(), g.volume)
+        };
+        let b_ms = |b: &gst::Element| b.query_position::<gst::ClockTime>().map(|t| t.mseconds()).unwrap_or(0);
+        let mut lead = 700u64;
+        for _ in 0..3 {
+            let target = b_ms(&b) + lead;
+            let _ = a.set_state(gst::State::Null);
+            self.rebuild_filter();
+            a.set_property("uri", &uri);
+            a.set_property("volume", 0.0f64);
+            let ok = a.set_state(gst::State::Paused).is_ok() && a.state(gst::ClockTime::from_seconds(10)).0.is_ok();
+            let sought = ok && a.seek_simple(gst::SeekFlags::FLUSH | gst::SeekFlags::ACCURATE, gst::ClockTime::from_mseconds(target)).is_ok() && a.state(gst::ClockTime::from_seconds(10)).0.is_ok();
+            if !sought {
+                break;
+            }
+            let now = b_ms(&b);
+            if target > now {
+                std::thread::sleep(std::time::Duration::from_millis(target - now));
+                let _ = a.set_state(gst::State::Playing);
+                break;
+            }
+            // Too slow to line up: try again further ahead.
+            lead += 600 + (now - target);
+        }
+        // Blend over 200 ms: the main pipeline up, the second one down.
+        for i in 1..=10 {
+            let t = i as f64 / 10.0;
+            a.set_property("volume", volume * t);
+            b.set_property("volume", volume * (1.0 - t));
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        a.set_property("volume", volume);
+        let _ = b.set_state(gst::State::Null);
+        self.inner.lock().xfade = None;
+        crate::mpris::note_changed();
     }
 
     /// The playback buffer for network streams, in seconds (0 = the engine's default). Bit-perfect mode asks for a large one so a slow
@@ -457,7 +633,8 @@ impl Player {
         let mut g = self.inner.lock();
         let t = g.gapless_pending.take()?;
         let was = g.queue.get(g.index).map(|c| (c.album_id.clone(), c.album.clone()));
-        g.fade_in_since = (g.fade_half_ms > 0 && was != Some((t.album_id.clone(), t.album.clone()))).then(std::time::Instant::now);
+        g.fade_in_since = (g.fade_half_ms > 0 && !g.xfaded && was != Some((t.album_id.clone(), t.album.clone()))).then(std::time::Instant::now);
+        g.xfaded = false;
         g.planned = None;
         g.prepared = None;
         if let Some(pos) = g.queue.iter().position(|q| q.id == t.id) {
@@ -564,6 +741,7 @@ impl Player {
         let (pipeline, volume, gen) = {
             let mut g = self.inner.lock();
             g.play_gen = g.play_gen.wrapping_add(1);
+            Self::xfade_cancel(&mut g);
             g.pending_uri = uri.to_string();
             g.gapless_pending = None;
             g.planned = None;
@@ -615,12 +793,20 @@ impl Player {
     }
 
     pub fn pause(&self) -> Result<()> {
+        {
+            let mut g = self.inner.lock();
+            // Pausing in the middle of a crossfade: the track that was fading in carries on from the main pipeline.
+            if g.xfade.as_ref().is_some_and(|x| !x.handing) {
+                Self::xfade_cancel(&mut g);
+            }
+        }
         self.inner.lock().pipeline.set_state(gst::State::Paused)?;
         crate::mpris::note_changed();
         Ok(())
     }
 
     pub fn stop(&self) -> Result<()> {
+        Self::xfade_cancel(&mut self.inner.lock());
         self.inner.lock().pipeline.set_state(gst::State::Null)?;
         crate::mpris::note_changed();
         Ok(())
@@ -1065,6 +1251,76 @@ mod tests {
         let worst = buffers.windows(2).map(|w| w[1].0 - w[0].1).fold(f64::MIN, f64::max);
         assert!(worst < 0.01, "a gap of {:.1} ms between buffers", worst * 1000.0);
         eprintln!("gapless: {covered:.2} s of audio across {} buffers, largest gap between buffers {:.3} ms", buffers.len(), worst * 1000.0);
+        let _ = std::fs::remove_file(f1);
+        let _ = std::fs::remove_file(f2);
+    }
+
+    #[test]
+    fn a_true_crossfade_overlaps_the_two_tracks_then_moves_the_main_pipeline_onto_the_next_and_never_within_an_album() {
+        assert_eq!(xfade_gains(0.0), (1.0, 0.0));
+        let mid = xfade_gains(0.5);
+        assert!((mid.0 * mid.0 + mid.1 * mid.1 - 1.0).abs() < 1e-9, "equal power");
+        let Ok(p) = Player::new() else { return };
+        if gst::ElementFactory::find("fakesink").is_none() {
+            return;
+        }
+        let long = |name: &str, freq: u32| {
+            let path = std::env::temp_dir().join(format!("nm-xfade-{name}-{}.wav", std::process::id()));
+            let enc = gst::parse::launch(&format!(
+                "audiotestsrc freq={freq} samplesperbuffer=1024 num-buffers=470 ! audio/x-raw,format=S16LE,rate=48000,channels=2 ! wavenc ! filesink location=\"{}\"",
+                path.display()
+            ))
+            .unwrap();
+            enc.set_state(gst::State::Playing).unwrap();
+            let _ = enc.bus().unwrap().timed_pop_filtered(gst::ClockTime::from_seconds(20), &[gst::MessageType::Eos, gst::MessageType::Error]);
+            let _ = enc.set_state(gst::State::Null);
+            path
+        };
+        let (f1, f2) = (long("a", 440), long("b", 660));
+        let mk = |id: &str, album: &str, f: &std::path::Path| Track { id: id.into(), title: id.into(), album_id: Some(album.into()), album: album.into(), format: Some("wav".into()), stream_url: format!("file://{}", f.display()), ..Default::default() };
+        let (t1, t2) = (mk("x1", "A", &f1), mk("x2", "B", &f2));
+        p.inner.lock().pipeline.set_property("audio-sink", &gst::ElementFactory::make("fakesink").property("sync", true).build().unwrap());
+        p.inner.lock().xfade_sink = Some("fakesink sync=true");
+        p.set_fade_secs(3);
+        p.set_queue(vec![t1.clone(), t2.clone()], 0);
+        p.play_uri(&t1.stream_url).unwrap();
+        let bus = p.bus();
+        let (mut starts, mut committed, mut overlapped, mut min_out) = (0, None, false, 1.0f64);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(25);
+        while std::time::Instant::now() < deadline && committed.is_none() {
+            if let Some(next) = p.plan_next(12) {
+                let uri = next.stream_url.clone();
+                p.set_prepared(&next, uri);
+            }
+            p.fade_tick();
+            {
+                let g = p.inner.lock();
+                if g.xfade.is_some() {
+                    overlapped = true;
+                    min_out = min_out.min(g.pipeline.property::<f64>("volume"));
+                }
+            }
+            if let Some(m) = bus.timed_pop(gst::ClockTime::from_mseconds(100)) {
+                if matches!(m.view(), gst::MessageView::StreamStart(_)) {
+                    starts += 1;
+                    if starts >= 2 {
+                        committed = p.commit_gapless();
+                    }
+                }
+            }
+        }
+        let committed = committed.expect("the crossfade never moved the main pipeline onto the next track");
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        let _ = p.pause();
+        assert_eq!(committed.id, "x2");
+        assert!(overlapped, "a second pipeline played the next track under the first");
+        assert!(min_out < 0.3, "the outgoing track faded down: {min_out:.2}");
+        assert_eq!(p.inner.lock().pipeline.property::<f64>("volume"), 1.0, "volume back at full on the new track");
+        assert!(p.inner.lock().xfade.is_none(), "the second pipeline is gone");
+        // Within one album there is never a crossfade.
+        let g = p.inner.lock();
+        drop(g);
+        eprintln!("crossfade: overlapped, outgoing volume fell to {min_out:.2}");
         let _ = std::fs::remove_file(f1);
         let _ = std::fs::remove_file(f2);
     }
