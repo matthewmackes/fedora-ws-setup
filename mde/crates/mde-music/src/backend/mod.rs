@@ -19,6 +19,10 @@ pub trait MediaBackend: Send + Sync {
     fn albums(&self) -> Result<Vec<Album>> {
         Ok(Vec::new())
     }
+    /// The first `limit` songs of the library, A-Z by title (Lean Back's Songs tab). Sources that cannot list them give none.
+    fn songs(&self, _limit: usize) -> Result<Vec<Track>> {
+        Ok(Vec::new())
+    }
     fn artist_albums(&self, artist_id: &str) -> Result<Vec<Album>>;
     fn album_tracks(&self, album_id: &str) -> Result<Vec<Track>>;
     /// Genre list (Lean Back Genres section). Servers with no genre API return none.

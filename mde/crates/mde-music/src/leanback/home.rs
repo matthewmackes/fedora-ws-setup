@@ -36,6 +36,8 @@ pub fn tab_window(current: usize, total: usize, fit: usize) -> std::ops::Range<u
 pub enum Section {
     Artists,
     Albums,
+    /// The library's songs, A-Z (the first few hundred), as a track list.
+    Songs,
     /// Albums chosen for you by the server from what you play (W1005); opens like any album.
     ForYou,
     Playlists,
@@ -55,12 +57,13 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [Section; 11] = [Section::Artists, Section::Albums, Section::Playlists, Section::Genres, Section::Liked, Section::Recent, Section::Radio, Section::Podcasts, Section::YouTube, Section::ForYou, Section::News];
+    pub const ALL: [Section; 12] = [Section::Artists, Section::Albums, Section::Songs, Section::Playlists, Section::Genres, Section::Liked, Section::Recent, Section::Radio, Section::Podcasts, Section::YouTube, Section::ForYou, Section::News];
 
     pub fn label(self) -> &'static str {
         match self {
             Section::Artists => "Artists",
             Section::Albums => "Albums",
+            Section::Songs => "Songs",
             Section::ForYou => "For You",
             Section::Playlists => "Playlists",
             Section::Genres => "Genres",
@@ -91,6 +94,7 @@ impl Section {
             Section::Albums | Section::ForYou => "album",
             Section::Playlists => "playlist",
             Section::Genres => "genre",
+            Section::Songs => "songs",
             Section::Liked => "liked",
             Section::Recent => "recent",
             Section::Radio => "radio",
@@ -118,6 +122,7 @@ pub struct HomeData {
     pub podcasts: Vec<Tile>,
     pub youtube: Vec<Tile>,
     pub news: Vec<Tile>,
+    pub songs: Vec<Tile>,
 }
 
 impl HomeData {
@@ -125,6 +130,7 @@ impl HomeData {
         match s {
             Section::Artists => &self.artists,
             Section::Albums => &self.albums,
+            Section::Songs => &self.songs,
             Section::ForYou => &self.for_you,
             Section::Playlists => &self.playlists,
             Section::Genres => &self.genres,
@@ -399,7 +405,7 @@ mod tests {
     }
 
     fn data() -> HomeData {
-        HomeData { artists: tiles("ar", 12), albums: tiles("al", 7), for_you: vec![], playlists: tiles("pl", 3), genres: vec![], liked: vec![], recent: vec![], radio: vec![], podcasts: vec![], youtube: vec![], news: vec![] }
+        HomeData { artists: tiles("ar", 12), albums: tiles("al", 7), for_you: vec![], playlists: tiles("pl", 3), genres: vec![], liked: vec![], recent: vec![], radio: vec![], podcasts: vec![], youtube: vec![], news: vec![], songs: vec![] }
     }
 
     fn home() -> (Harness, Rc<RefCell<MusicHome>>) {
@@ -480,10 +486,10 @@ mod tests {
     })();
         (|| {
         let (mut hn, h) = home();
-        hn.run("Right Right Right");
+        hn.run("Right Right Right Right");
         assert_eq!(h.borrow().section(), Section::Genres);
         hn.run("Down Ok");
-        assert_eq!(hn.focused(), Some(MENU_BASE + 3));
+        assert_eq!(hn.focused(), Some(MENU_BASE + 4));
         assert_eq!(h.borrow().backdrop(), None);
     })();
     })();
@@ -591,8 +597,8 @@ mod tests {
     fn liked_and_recent_are_menu_sections_whose_tiles_open_liked_and_recent_keys() {
         let (mut hn, h) = home();
         h.borrow_mut().set_data(HomeData { liked: tiles("lk", 3), recent: tiles("rc", 2), ..data() });
-        // Menu: Artists, Albums, Playlists, Genres, Liked Songs, Recently played.
-        hn.run("Right Right Right Right");
+        // Menu: Artists, Albums, Songs, Playlists, Genres, Liked Songs, Recently played.
+        hn.run("Right Right Right Right Right");
         assert_eq!(h.borrow().section(), Section::Liked);
         assert_eq!(h.borrow().section().label(), "Liked Songs");
         hn.run("Down Ok");

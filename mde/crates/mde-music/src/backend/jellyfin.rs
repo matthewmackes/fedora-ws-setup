@@ -232,6 +232,10 @@ impl MediaBackend for JellyfinBackend {
         Ok(shelves)
     }
 
+    fn songs(&self, limit: usize) -> Result<Vec<Track>> {
+        Ok(self.items(&format!("IncludeItemTypes=Audio&Recursive=true&SortBy=SortName&SortOrder=Ascending&Limit={limit}"))?.iter().map(|it| self.parse_track(it)).collect())
+    }
+
     fn search(&self, query: &str) -> Result<SearchResults> {
         let q = urlencoding::encode(query);
         let artists = self

@@ -331,6 +331,8 @@ struct Inner {
     ambient_started: std::time::Instant,
     bars: RefCell<Bars>,
     top_row: Cell<usize>,
+    /// The first library data has arrived (until then an empty Home means "still loading", not "nothing here").
+    data_loaded: Cell<bool>,
     list_tracks: RefCell<HashMap<String, Vec<Track>>>,
     rx: mpsc::Receiver<Msg>,
     tx: mpsc::Sender<Msg>,
@@ -500,6 +502,7 @@ impl LeanbackUi {
             ambient_started: std::time::Instant::now(),
             bars: RefCell::new(Bars::new(BANDS)),
             top_row: Cell::new(0),
+            data_loaded: Cell::new(false),
             list_tracks: RefCell::default(),
             rx,
             tx,
@@ -889,7 +892,7 @@ impl LeanbackUi {
             let amber = gtk::CssProvider::new();
             let ring = i.metrics.get().ring_px;
             amber.load_from_string(&format!(
-                ".lb-progress progress {{ background: {a}; }} .lb-menu-item:selected, .lb-menu-item.lb-focused {{ background: alpha({a}, 0.28); }} .lb-focusable:focus, .lb-focusable.lb-focused, .lb-tile:focus, .lb-menu-item:focus {{ outline: {ring}px solid {a}; }} .lb-key-cap.lb-focused {{ background: alpha({a}, 0.5); outline: {ring}px solid {a}; }}",
+                ".lb-progress progress {{ background: {a}; }} .lb-menu-item:selected, .lb-menu-item.lb-focused {{ background: alpha({a}, 0.28); }} .lb-focusable:focus, .lb-focusable.lb-focused, .lb-tile:focus, .lb-menu-item:focus {{ outline: {ring}px solid {a}; }} .lb-key-cap.lb-focused {{ background: alpha({a}, 0.5); outline: {ring}px solid {a}; }} spinner.lb-amber-spinner {{ color: {a}; }} spinner.lb-amber-spinner.lb-still {{ opacity: 0.4; }}",
                 a = ::leanback::material::AMBER
             ));
             gtk::style_context_add_provider_for_display(&d, &amber, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 20);
@@ -1040,7 +1043,15 @@ impl Inner {
             let yt_albums = super::channels::dedupe(yt_albums);
             let yt_tiles = yt_albums.iter().map(super::channels::tile).collect();
             let _ = tx.send(Msg::YtAlbums(yt_albums));
-            let _ = tx.send(Msg::Home(HomeData { artists, albums, for_you, playlists, genres, liked: liked_tiles, recent: recent_tiles, radio: radio_tiles, podcasts: podcast_tiles, youtube: yt_tiles, news: Vec::new() }));
+            // Songs: the first few hundred, A-Z, as a track list (a server that cannot list them leaves the tab empty).
+            let song_tracks = be.songs(500).unwrap_or_else(|e| {
+                tracing::warn!("songs tab: {e:#}");
+                Vec::new()
+            });
+            tracing::info!("songs tab: {} songs", song_tracks.len());
+            let song_tiles: Vec<Tile> = song_tracks.iter().map(tile_of_track).collect();
+            let _ = tx.send(Msg::SectionTracks("songs", song_tracks));
+            let _ = tx.send(Msg::Home(HomeData { songs: song_tiles, artists, albums, for_you, playlists, genres, liked: liked_tiles, recent: recent_tiles, radio: radio_tiles, podcasts: podcast_tiles, youtube: yt_tiles, news: Vec::new() }));
         });
     }
 
@@ -1067,7 +1078,7 @@ impl Inner {
             return;
         }
         // A tile of Liked Songs / Recently played / Radio: play that list from the chosen track (no server round trip).
-        if let Some((section, id)) = key.split_once(':').filter(|(s, _)| matches!(*s, "liked" | "recent" | "radio")) {
+        if let Some((section, id)) = key.split_once(':').filter(|(s, _)| matches!(*s, "liked" | "recent" | "radio" | "songs")) {
             let list = self.personal_tracks.borrow().get(section).cloned().unwrap_or_default();
             if let Some(i) = list.iter().position(|t| t.id == id) {
                 self.channel.set(None);
@@ -1740,6 +1751,7 @@ impl Inner {
         while let Ok(m) = self.rx.try_recv() {
             match m {
                 Msg::Home(mut d) => {
+                    self.data_loaded.set(true);
                     if d.news.is_empty() {
                         d.news = self.core.borrow().home().borrow().news_tiles();
                     }
@@ -2209,7 +2221,7 @@ impl Inner {
         self.home_menu.set_halign(gtk::Align::Start);
         // Only the tabs that fit across the window are shown; the strip scrolls to keep the focused (or chosen) tab in view.
         let current = (0..Section::ALL.len()).find(|i| h.graph().focused() == Some(MENU_BASE + *i as u32)).or_else(|| Section::ALL.iter().position(|s| *s == h.section())).unwrap_or(0);
-        let fit = ((self.root.width() - 2 * m.margin_x).max(0) / 190).max(3) as usize;
+        let fit = ((self.root.width() - 2 * m.margin_x).max(0) / 125).max(3) as usize;
         let shown = super::home::tab_window(current, Section::ALL.len(), if self.root.width() <= 0 { Section::ALL.len() } else { fit });
         if shown.start > 0 {
             self.home_menu.append(&label("‹", "lb-dim"));
@@ -2239,8 +2251,14 @@ impl Inner {
         }
         let rows = h.rows();
         if rows.is_empty() {
-            let msg = if h.section() == Section::Genres { "Genres are not available from your sources yet" } else { "Nothing here yet" };
-            self.home_rows.append(&label(msg, "lb-dim"));
+            // Waiting for the library: the console's loading spinner (as in Neighbourhood Video) in amber and larger, spinning.
+            // A section that really is empty gets the same ring, held still and dimmed, with what it means.
+            let block = if !self.data_loaded.get() {
+                waiting_block("Loading your music\u{2026}", true)
+            } else {
+                waiting_block(if h.section() == Section::Genres { "Genres are not available from your sources yet" } else { "Nothing here yet" }, false)
+            };
+            self.home_rows.append(&block);
             return;
         }
         // Only the visible rows exist as widgets (R9).
@@ -3080,4 +3098,25 @@ mod stage_gallery {
             assert!(m.margin_y as f64 >= h as f64 * 0.049, "the overscan margin is 5% of the height at {h}p");
         }
     }
+}
+
+/// The Video app's loading spinner, recoloured amber and made larger for the TV, with a caption. `spinning` false holds the ring
+/// still and dim (an empty section rather than a wait).
+fn waiting_block(text: &str, spinning: bool) -> gtk::Box {
+    let b = gtk::Box::new(gtk::Orientation::Vertical, 16);
+    b.set_halign(gtk::Align::Center);
+    b.set_valign(gtk::Align::Center);
+    b.set_vexpand(true);
+    b.set_margin_top(80);
+    let sp = gtk::Spinner::new();
+    sp.add_css_class("lb-amber-spinner");
+    if !spinning {
+        sp.add_css_class("lb-still");
+    }
+    sp.set_size_request(88, 88);
+    sp.set_spinning(spinning);
+    b.append(&sp);
+    b.append(&label(text, "lb-dim"));
+    b.update_property(&[gtk::accessible::Property::Label(text)]);
+    b
 }

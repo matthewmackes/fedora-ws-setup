@@ -373,6 +373,19 @@ impl MediaBackend for SubsonicBackend {
         Ok(shelves)
     }
 
+    fn songs(&self, limit: usize) -> Result<Vec<Track>> {
+        // A search for two quote marks (an empty query) returns the whole library on Navidrome and OpenSubsonic servers; others answer with nothing.
+        let v = self.get("search3.view", &format!("query=%22%22&artistCount=0&albumCount=0&songCount={limit}"))?;
+        let mut tracks: Vec<Track> = json_vec(v.pointer("/subsonic-response/searchResult3").and_then(|r| r.get("song"))).iter().map(|t| self.parse_track(t)).collect();
+        if tracks.is_empty() {
+            // Airsonic and the like cannot list songs by search: take a random sample instead (not the whole library), then sort it.
+            let v = self.get("getRandomSongs.view", &format!("size={}", limit.min(500)))?;
+            tracks = json_vec(v.pointer("/subsonic-response/randomSongs").and_then(|r| r.get("song"))).iter().map(|t| self.parse_track(t)).collect();
+        }
+        tracks.sort_by_key(|t| t.title.to_lowercase());
+        Ok(tracks)
+    }
+
     fn search(&self, query: &str) -> Result<SearchResults> {
         let v = self.get(
             "search3.view",
