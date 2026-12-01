@@ -40,6 +40,10 @@ const MAX_SUGGESTIONS: usize = 4;
 
 pub type SuggestFn = Box<dyn Fn(&str) -> Vec<String>>;
 
+/// Where the five bottom-row keys (shift, 123, space, backspace, submit) sit in the seven-column grid: (first column, columns wide).
+/// They exactly fill the row, with space the widest, and neither the picture nor the focus rectangles overlap.
+pub const ACTION_SPANS: [(i32, i32); 5] = [(0, 2), (2, 1), (3, 2), (5, 1), (6, 1)];
+
 pub struct KeyboardScreen {
     text: String,
     shifted: bool,
@@ -110,9 +114,8 @@ impl KeyboardScreen {
             let (r, c) = (i / self.cols, i % self.cols);
             // The five action keys share the last row and are wider so the row spans the grid.
             if i >= self.cols * 4 {
-                let n = i - self.cols * 4;
-                let aw = w * 7 / 5;
-                g.add(i as NodeId, Rect::new(n as i32 * aw, (r as i32 + 1) * h, aw, h));
+                let (start, span) = ACTION_SPANS[(i - self.cols * 4).min(ACTION_SPANS.len() - 1)];
+                g.add(i as NodeId, Rect::new(start * w, (r as i32 + 1) * h, span * w, h));
             } else {
                 g.add(i as NodeId, Rect::new(c as i32 * w, (r as i32 + 1) * h, w, h));
             }
@@ -238,6 +241,17 @@ impl Screen for KeyboardScreen {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_bottom_row_keys_fill_the_seven_columns_without_overlapping() {
+        let mut next = 0;
+        for (start, span) in super::ACTION_SPANS {
+            assert_eq!(start, next, "each key starts where the last one ended");
+            assert!(span >= 1);
+            next = start + span;
+        }
+        assert_eq!(next, 7, "the row ends at the seventh column");
+    }
+
     use super::*;
     use crate::testkit::Harness;
 

@@ -59,8 +59,8 @@ impl KeyboardView {
             let (row, col) = (i / cols, i % cols);
             if i >= cols * 4 {
                 // The five action keys share the bottom row.
-                let n = (i - cols * 4) as i32;
-                self.grid.attach(&cap, n * 7 / 5, row as i32, 7 / 5 + if n % 5 < 2 { 1 } else { 0 }, 1);
+                let (start, span) = super::keyboard::ACTION_SPANS[(i - cols * 4).min(super::keyboard::ACTION_SPANS.len() - 1)];
+                self.grid.attach(&cap, start, row as i32, span, 1);
             } else {
                 self.grid.attach(&cap, col as i32, row as i32, 1, 1);
             }
