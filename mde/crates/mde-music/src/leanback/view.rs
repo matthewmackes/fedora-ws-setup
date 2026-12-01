@@ -543,7 +543,8 @@ impl LeanbackUi {
         let weak = Rc::downgrade(&inner);
         inner.now.viz.set_draw_func(move |_, cr, w, h| {
             let Some(i) = weak.upgrade() else { return };
-            let frame_and_scene = i.stage_frame();
+            let mut frame_and_scene = i.stage_frame();
+            frame_and_scene.0.aspect = w as f32 / (h as f32).max(1.0);
             // A GLSL scene chosen by hand: the GPU draws it over this picture with the music and the palette as inputs.
             let shader_src = {
                 let st = i.stage.borrow();
@@ -620,7 +621,7 @@ impl LeanbackUi {
                 let (hour, minute) = (chrono::Timelike::hour(&now), chrono::Timelike::minute(&now));
                 let night = super::ambient::is_night(hour);
                 let calm = !gtk::Settings::default().map(|s| s.is_gtk_enable_animations()).unwrap_or(true);
-                let mut f = stage::Frame { bands: vec![], t: i.ambient_started.elapsed().as_secs_f64() * 0.15, beat: 0.0, mood: stage::Mood::Calm, tempo: stage::Tempo::Slow, sky, night, temp_f, art: None, high_contrast: i.look.get().contrast(), trail: vec![] };
+                let mut f = stage::Frame { bands: vec![], t: i.ambient_started.elapsed().as_secs_f64() * 0.15, beat: 0.0, mood: stage::Mood::Calm, tempo: stage::Tempo::Slow, sky, night, temp_f, art: None, high_contrast: i.look.get().contrast(), trail: vec![], planes: vec![], aspect: 2.0 };
                 f.calm();
                 if !calm {
                     f.t = 3.0 + i.ambient_started.elapsed().as_secs_f64() * 0.15;
@@ -1890,7 +1891,7 @@ impl Inner {
         st.current_scene = Some(scene);
         let night = chrono::Timelike::hour(&chrono::Local::now()) < 6 || chrono::Timelike::hour(&chrono::Local::now()) >= 20;
         let calm = !gtk::Settings::default().map(|s| s.is_gtk_enable_animations()).unwrap_or(true);
-        let mut frame = (stage::Frame { bands, t, beat: if self.flash_cap.get() { st.beat.pulse().min(0.5) } else { st.beat.pulse() }, mood, tempo, sky: st.sky, night, temp_f: st.temp_f, art: st.art, high_contrast: self.look.get().contrast(), trail: st.trail.iter().cloned().collect() }, scene);
+        let mut frame = (stage::Frame { bands, t, beat: if self.flash_cap.get() { st.beat.pulse().min(0.5) } else { st.beat.pulse() }, mood, tempo, sky: st.sky, night, temp_f: st.temp_f, art: st.art, high_contrast: self.look.get().contrast(), trail: st.trail.iter().cloned().collect(), planes: radar_planes(&st.aircraft.lock()), aspect: 2.0 }, scene);
         // Reduced motion: the same scene as one still picture, nothing moving or flashing.
         if calm {
             frame.0.calm();
@@ -2474,6 +2475,17 @@ thread_local! {
 }
 
 /// Draw the stage's primitives with cairo at the area's size.
+/// The aircraft near Buffalo as radar markers: miles east and south of Buffalo with their heading (W1047).
+fn radar_planes(list: &[nv::cameras::aircraft::Aircraft]) -> Vec<stage::Plane> {
+    list.iter()
+        .filter(|a| !a.on_ground)
+        .map(|a| {
+            let (east, south) = nv::cameras::geo::project(a.pos);
+            stage::Plane { east: east as f32, south: south as f32, heading: a.track_deg.unwrap_or(0.0) as f32, emergency: a.emergency }
+        })
+        .collect()
+}
+
 pub(crate) fn draw_prims(cr: &gtk::cairo::Context, w: f64, h: f64, prims: &[stage::Prim], cover: Option<&gtk::gdk_pixbuf::Pixbuf>) {
     use stage::Prim;
     for p in prims {
@@ -2819,7 +2831,7 @@ mod stage_gallery {
         let bands: Vec<f32> = (0..32).map(|i| { let x = i as f32 / 31.0; (0.85 * (1.0 - x).powf(1.6) + 0.1 * (x * 9.0).sin().abs()).clamp(0.0, 1.0) }).collect();
         for (sky, name) in [(stage::Sky::Clear, "clear"), (stage::Sky::Rain, "rain"), (stage::Sky::Snow, "snow"), (stage::Sky::Storm, "storm"), (stage::Sky::Clear, "art")] {
             for scene in stage::SceneId::ALL {
-                let f = stage::Frame { bands: bands.clone(), t: 7.3, beat: 0.6, mood: stage::Mood::Upbeat, tempo: stage::Tempo::Medium, sky, night: false, temp_f: Some(48.0), art: if name == "art" { Some([0.8, 0.12, 0.15]) } else { None }, high_contrast: false, trail: vec![] };
+                let f = stage::Frame { bands: bands.clone(), t: 7.3, beat: 0.6, mood: stage::Mood::Upbeat, tempo: stage::Tempo::Medium, sky, night: false, temp_f: Some(48.0), art: if name == "art" { Some([0.8, 0.12, 0.15]) } else { None }, high_contrast: false, trail: vec![], planes: vec![], aspect: 2.0 };
                 let mut surface = gtk::cairo::ImageSurface::create(gtk::cairo::Format::ARgb32, 640, 360).unwrap();
                 let cr = gtk::cairo::Context::new(&surface).unwrap();
                 draw_prims(&cr, 640.0, 360.0, &stage::render(scene, &f), None);
@@ -2871,7 +2883,7 @@ mod stage_gallery {
     #[test]
     fn the_stage_draws_the_same_picture_at_720p_1080p_and_4k_and_the_theme_scales_with_the_output() {
         let bands: Vec<f32> = (0..32).map(|i| 1.0 - i as f32 / 40.0).collect();
-        let f = stage::Frame { bands, t: 4.0, beat: 0.4, mood: stage::Mood::Upbeat, tempo: stage::Tempo::Medium, sky: stage::Sky::Clear, night: false, temp_f: Some(55.0), art: None, high_contrast: false, trail: vec![] };
+        let f = stage::Frame { bands, t: 4.0, beat: 0.4, mood: stage::Mood::Upbeat, tempo: stage::Tempo::Medium, sky: stage::Sky::Clear, night: false, temp_f: Some(55.0), art: None, high_contrast: false, trail: vec![], planes: vec![], aspect: 2.0 };
         let mut lit = vec![];
         for (w, h) in [(1280, 720), (1920, 1080), (3840, 2160)] {
             let mut surface = gtk::cairo::ImageSurface::create(gtk::cairo::Format::ARgb32, w, h).unwrap();

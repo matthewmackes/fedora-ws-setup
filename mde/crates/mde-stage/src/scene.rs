@@ -39,6 +39,19 @@ pub struct Frame {
     pub high_contrast: bool,
     /// Recent spectrum columns, oldest first, each low to high (for the spectrogram scene); empty when there is no history.
     pub trail: Vec<Vec<f32>>,
+    /// Aircraft for the Radar scene, as miles east/south of Buffalo (W1047); empty when none.
+    pub planes: Vec<Plane>,
+    /// The picture's width over its height (the Radar scene needs it to lay the map over the picture).
+    pub aspect: f32,
+}
+
+/// One aircraft on the radar: miles east and south of Buffalo, heading in degrees clockwise from north, and whether it squawks an emergency.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Plane {
+    pub east: f32,
+    pub south: f32,
+    pub heading: f32,
+    pub emergency: bool,
 }
 
 impl Frame {
@@ -188,12 +201,50 @@ pub fn led_meter(f: &Frame) -> Vec<Prim> {
 fn radar(f: &Frame) -> Vec<Prim> {
     let p = f.palette();
     let mut out = vec![background(f), Prim::Radar { alpha: 0.92 }];
-    for (i, frac) in [0.2f32, 0.5, 1.0].iter().enumerate() {
-        let r = 0.45 * frac * (1.0 + 0.01 * f.beat * (i as f32 + 1.0));
-        out.push(Prim::Ring { x: 0.5, y: 0.5, r: r * 0.5625, w: 0.002, c: rgba(p.accent, 0.35) });
+    let a = if f.aspect > 0.2 { f.aspect } else { 2.0 };
+    let ms = radar_miles_scale(a);
+    for (i, miles) in [10.0f32, 25.0, 50.0].iter().enumerate() {
+        out.push(Prim::Ring { x: 0.5, y: 0.5, r: miles * ms * (1.0 + 0.004 * f.beat * (i as f32 + 1.0)), w: 0.002, c: rgba(p.accent, 0.35) });
     }
     out.push(Prim::Circle { x: 0.5, y: 0.5, r: 0.006, c: [1.0, 1.0, 1.0, 0.9] });
+    // Aircraft: a small arrow pointing along its heading (red with a ring for an emergency).
+    for pl in &f.planes {
+        let (x, y) = radar_point(pl.east, pl.south, a);
+        if !(0.0..=1.0).contains(&x) || !(0.0..=1.0).contains(&y) {
+            continue;
+        }
+        let col = if pl.emergency { [1.0, 0.15, 0.1, 1.0] } else { [1.0, 1.0, 1.0, 0.95] };
+        // Work in units of the picture's height so the arrow is not squashed, then back to fractions of the width.
+        let hd = pl.heading.to_radians();
+        let (dx, dy) = (hd.sin(), -hd.cos());
+        let (nx, ny) = (-dy, dx);
+        let (cx, cy, len) = (x * a, y, 0.035f32);
+        let to_frac = |hx: f32, hy: f32| (hx / a, hy);
+        let tip = to_frac(cx + dx * len, cy + dy * len);
+        let back = (cx - dx * len * 0.6, cy - dy * len * 0.6);
+        let barb1 = to_frac(back.0 + nx * len * 0.4, back.1 + ny * len * 0.4);
+        let barb2 = to_frac(back.0 - nx * len * 0.4, back.1 - ny * len * 0.4);
+        out.push(Prim::Line { x0: tip.0, y0: tip.1, x1: barb1.0, y1: barb1.1, w: 0.002, c: col });
+        out.push(Prim::Line { x0: tip.0, y0: tip.1, x1: barb2.0, y1: barb2.1, w: 0.002, c: col });
+        out.push(Prim::Circle { x, y, r: 0.004, c: col });
+        if pl.emergency {
+            out.push(Prim::Ring { x, y, r: 0.03, w: 0.003, c: col });
+        }
+    }
     out
+}
+
+/// How far a mile is on the 800 x 450 / 50-mile radar picture once it covers a picture `aspect` times wider than tall, in units of
+/// the picture's height (4.5 px a mile in the source picture).
+pub fn radar_miles_scale(aspect: f32) -> f32 {
+    let per_px = if aspect >= 16.0 / 9.0 { aspect / 800.0 } else { 1.0 / 450.0 };
+    4.5 * per_px
+}
+
+/// Where a point `east` and `south` miles from Buffalo lands on the picture, as fractions of its width and height.
+pub fn radar_point(east: f32, south: f32, aspect: f32) -> (f32, f32) {
+    let ms = radar_miles_scale(aspect);
+    (0.5 + east * ms / aspect, 0.5 + south * ms)
 }
 
 fn bars(f: &Frame) -> Vec<Prim> {
@@ -551,7 +602,7 @@ mod tests {
     use super::*;
 
     pub fn frame(bands: &[f32], t: f64, beat: f32, sky: Sky) -> Frame {
-        Frame { bands: bands.to_vec(), t, beat, mood: Mood::Upbeat, tempo: Tempo::Medium, sky, night: false, temp_f: Some(60.0), art: None, high_contrast: false, trail: vec![] }
+        Frame { bands: bands.to_vec(), t, beat, mood: Mood::Upbeat, tempo: Tempo::Medium, sky, night: false, temp_f: Some(60.0), art: None, high_contrast: false, trail: vec![], planes: vec![], aspect: 2.0 }
     }
 
     fn in_range(p: &Prim) -> bool {
@@ -718,5 +769,21 @@ mod tests {
         let rings: Vec<(f32, f32)> = prims.iter().filter_map(|p| if let Prim::Ring { x, y, .. } = p { Some((*x, *y)) } else { None }).collect();
         assert_eq!(rings.len(), 3);
         assert!(rings.iter().all(|r| *r == (0.5, 0.5)), "all rings are centred on Buffalo");
+    }
+
+    #[test]
+    fn miles_from_buffalo_land_on_the_picture_and_aircraft_are_drawn_where_they_are_and_off_picture_ones_are_skipped() {
+        // On a 16:9 picture the 50-mile edge is the picture's shorter half: 50 miles south is the bottom edge.
+        let (x, y) = radar_point(0.0, 50.0, 16.0 / 9.0);
+        assert!((x - 0.5).abs() < 1e-5 && (y - 1.0).abs() < 1e-3, "{x} {y}");
+        let (x, _) = radar_point(50.0, 0.0, 16.0 / 9.0);
+        assert!((x - (0.5 + 450.0 / 2.0 / 800.0)).abs() < 1e-3, "50 miles east is a quarter-ish of the width: {x}");
+        let mut f = frame(&[0.5; 8], 1.0, 0.0, Sky::Clear);
+        f.aspect = 2.0;
+        f.planes = vec![Plane { east: 0.0, south: 0.0, heading: 90.0, emergency: false }, Plane { east: 900.0, south: 0.0, heading: 0.0, emergency: false }, Plane { east: 5.0, south: 5.0, heading: 0.0, emergency: true }];
+        let dots = render(SceneId::Radar, &f).iter().filter(|p| matches!(p, Prim::Circle { r, .. } if (*r - 0.004).abs() < 1e-6)).count();
+        assert_eq!(dots, 2, "the far-off aircraft is not drawn");
+        let rings = render(SceneId::Radar, &f).iter().filter(|p| matches!(p, Prim::Ring { .. })).count();
+        assert_eq!(rings, 4, "three distance rings and one emergency ring");
     }
 }
