@@ -260,3 +260,16 @@ mod tests {
         assert_eq!(on_gtk(|| 7), Some(7), "a display is set but GTK could not start");
     }
 }
+
+/// A Material icon drawn at `px` pixels in `colour` (W1087); an empty image if the SVG loader is missing.
+pub fn material_icon(name: &str, colour: &str, px: i32) -> gtk::Image {
+    let img = gtk::Image::new();
+    img.set_pixel_size(px);
+    if let Some(svg) = crate::material::svg(name, colour) {
+        let stream = gtk::gio::MemoryInputStream::from_bytes(&gtk::glib::Bytes::from_owned(svg.into_bytes()));
+        if let Ok(pb) = gtk::gdk_pixbuf::Pixbuf::from_stream_at_scale(&stream, px * 2, px * 2, true, gtk::gio::Cancellable::NONE) {
+            img.set_paintable(Some(&gtk::gdk::Texture::for_pixbuf(&pb)));
+        }
+    }
+    img
+}

@@ -228,6 +228,8 @@ struct NowWidgets {
     next: gtk::Label,
     progress: gtk::ProgressBar,
     time: gtk::Label,
+    /// HF-Player-style transport row of Material icons (W1087/W1088): shuffle, previous, play/pause, next, repeat, like.
+    transport: gtk::Box,
     viz: gtk::DrawingArea,
     /// The aircraft hologram laid over the stage when the Aircraft overhead scene is showing.
     aircraft: Rc<aircraft3d::panel::ModelPanel>,
@@ -342,6 +344,7 @@ struct Inner {
     /// Flash limit (W1070): on by default; beats brighten scenes by at most half as much.
     flash_cap: Cell<bool>,
     ambient_tick: Cell<u32>,
+    transport_sig: Cell<i32>,
     /// Large synced lyrics drawn over the stage (W1048); off until you switch it on.
     stage_lyrics: Cell<bool>,
     /// The latest level meter reading (W1032), kept while playing.
@@ -499,6 +502,7 @@ impl LeanbackUi {
             stage_full: Cell::new(false),
             flash_cap: Cell::new(true),
             ambient_tick: Cell::new(0),
+            transport_sig: Cell::new(-1),
             stage_lyrics: Cell::new(false),
             level: Cell::new(None),
             last_shader_error: RefCell::default(),
@@ -819,12 +823,15 @@ impl LeanbackUi {
         right.append(&stage_box);
         right.append(&progress);
         right.append(&time);
+        let transport = gtk::Box::new(gtk::Orientation::Horizontal, m.gap * 2);
+        transport.set_halign(gtk::Align::Center);
+        right.append(&transport);
         right.append(&next);
         right.append(&queue);
         root.append(&art);
         root.append(&right);
         let fading = vec![next.clone().upcast(), queue.clone().upcast(), progress.clone().upcast(), time.clone().upcast(), state.clone().upcast()];
-        NowWidgets { root, art, title, artist, state, formats, path, lyrics, queue, next, progress, time, viz, aircraft, shader, fading }
+        NowWidgets { root, art, title, artist, state, formats, path, lyrics, queue, next, progress, time, transport, viz, aircraft, shader, fading }
     }
 
     pub fn widget(&self) -> &gtk::Overlay {
@@ -851,6 +858,11 @@ impl LeanbackUi {
                 }
                 *p.borrow_mut() = Some(install_theme(&d, &m));
             });
+        }
+        if let Some(d) = gtk::gdk::Display::default() {
+            let amber = gtk::CssProvider::new();
+            amber.load_from_string(".lb-progress progress { background: #ff9a1f; }");
+            gtk::style_context_add_provider_for_display(&d, &amber, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 1);
         }
         i.apply_look();
         i.now.aircraft.set_high_contrast(i.look.get().contrast());
@@ -1070,6 +1082,33 @@ impl Inner {
         match self.core.borrow().top() {
             Entry::List(l) => self.list_tracks.borrow().get(l.borrow().key()).cloned().unwrap_or_default(),
             _ => vec![],
+        }
+    }
+
+    /// The Material icon transport row: amber for what is on (shuffle, repeat, liked, the play button), grey for what is off.
+    fn build_transport(&self, playing: bool) {
+        use ::leanback::material::AMBER;
+        let p = &self.state.player;
+        let sig = (playing as u8) | (p.shuffle() as u8) << 1 | ((p.repeat() != RepeatMode::Off) as u8) << 2 | (self.liked.get() as u8) << 3;
+        if self.transport_sig.replace(sig as i32) == sig as i32 && self.now.transport.first_child().is_some() {
+            return;
+        }
+        let t = &self.now.transport;
+        Self::clear(t);
+        let px = (self.metrics.get().row_h as f64 * 0.62) as i32;
+        let grey = "#8a8f98";
+        let pick = |on: bool| if on { AMBER } else { grey };
+        for (name, colour, size) in [
+            ("shuffle", pick(p.shuffle()), px),
+            ("previous", "#f3f5f7", px),
+            (if playing { "pause" } else { "play" }, AMBER, (px as f64 * 1.5) as i32),
+            ("next", "#f3f5f7", px),
+            ("repeat", pick(p.repeat() != RepeatMode::Off), px),
+            ("heart", pick(self.liked.get()), px),
+        ] {
+            let img = ::leanback::view::material_icon(name, colour, size);
+            img.set_valign(gtk::Align::Center);
+            t.append(&img);
         }
     }
 
@@ -2304,6 +2343,7 @@ impl Inner {
             }
         }
         w.progress.set_fraction(n.progress().unwrap_or(0.0) as f64);
+        self.build_transport(s.playing);
         w.time.set_text(&match s.duration_secs {
             Some(d) => format!("{} / {}", clock(s.position_secs), clock(d)),
             None => clock(s.position_secs),

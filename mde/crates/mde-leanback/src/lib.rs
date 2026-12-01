@@ -29,6 +29,7 @@ pub mod keyboard;
 pub mod launch;
 pub mod meta;
 pub mod metrics;
+pub mod material;
 pub mod osd;
 pub mod preview;
 pub mod screen;
