@@ -16,8 +16,12 @@ pub fn candidates(mood: Mood, tempo: Tempo, sky: Sky) -> Vec<SceneId> {
         (Mood::Upbeat, _) => vec![SceneId::Bars, SceneId::Mirror, SceneId::Starfield],
     };
     // Weather that moves (rain, snow, a storm) gets its own scene among the choices.
-    if matches!(sky, Sky::Rain | Sky::Snow | Sky::Storm) && !v.contains(&SceneId::Particles) {
-        v.push(SceneId::Particles);
+    if matches!(sky, Sky::Rain | Sky::Snow | Sky::Storm) {
+        if !v.contains(&SceneId::Particles) {
+            v.push(SceneId::Particles);
+        }
+        // ...and the radar, so you can see where it is coming from (the scene draws nothing until the picture has arrived).
+        v.push(SceneId::Radar);
     }
     v
 }

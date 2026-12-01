@@ -11,6 +11,7 @@
 mod access;
 mod alerting;
 mod ambient;
+mod radar_view;
 mod channels;
 pub mod core;
 pub mod eq_panel;

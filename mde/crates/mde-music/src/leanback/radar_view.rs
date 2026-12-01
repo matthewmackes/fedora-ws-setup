@@ -1,0 +1,64 @@
+//! The radar picture for the Visual Stage's Radar scene (W1047): the latest NWS frame over Western New York centred on Buffalo,
+//! recoloured with the same ramp WNY Now uses (nv::cameras::radar), and the pixel conversion cairo needs.
+
+use nv::cameras::radar;
+use nv::cameras::scope::Scope;
+
+/// A 50-mile view centred on Buffalo, 16:9.
+pub const VIEW: (f64, f64, f64) = (800.0, 450.0, 50.0);
+
+/// Fetch the latest frame: `(width, height, premultiplied BGRA bytes)` ready for a cairo ARGB32 surface, or `None` when NOAA did not
+/// answer (the scene then simply shows the background and rings).
+pub fn fetch() -> Option<(u32, u32, Vec<u8>)> {
+    let scope = Scope::new(VIEW.0, VIEW.1, VIEW.2);
+    // NV_RADAR_DEMO=1: synthetic storm cells instead of the live picture, to see the scene when the sky is clear.
+    if std::env::var("NV_RADAR_DEMO").is_ok() {
+        let (w, h) = radar::request_size(&scope);
+        let f = radar::synthetic_frames(w, h, &[(0.3, 0.4, 0.25, 50.0), (0.65, 0.6, 0.2, 38.0), (0.8, 0.3, 0.12, 28.0)], 0.02, 3, 0).pop()?;
+        return Some((f.w, f.h, to_cairo(&radar::recolour(&f.rgba))));
+    }
+    let bbox = radar::view_bbox(&scope, 0.0);
+    let (w, h) = radar::request_size(&scope);
+    let times = radar::fetch_times()?;
+    let frame = radar::fetch_frame(bbox, w, h, *times.last()?)?;
+    Some((frame.w, frame.h, to_cairo(&radar::recolour(&frame.rgba))))
+}
+
+/// Premultiplied RGBA bytes to cairo's ARGB32 byte order on a little-endian machine (B, G, R, A).
+pub fn to_cairo(premultiplied_rgba: &[u8]) -> Vec<u8> {
+    premultiplied_rgba.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0], p[3]]).collect()
+}
+
+/// How a picture of `iw` x `ih` pixels is placed to cover a `w` x `h` area, centred and cropped: (scale, x offset, y offset).
+pub fn cover_fit(iw: f64, ih: f64, w: f64, h: f64) -> (f64, f64, f64) {
+    let s = (w / iw).max(h / ih);
+    (s, (w - iw * s) / 2.0, (h - ih * s) / 2.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pixels_swap_red_and_blue_for_cairo_and_keep_alpha() {
+        assert_eq!(to_cairo(&[10, 20, 30, 255, 1, 2, 3, 0]), [30, 20, 10, 255, 3, 2, 1, 0]);
+    }
+
+    #[test]
+    fn the_picture_covers_a_wide_area_by_cropping_top_and_bottom_and_centres() {
+        let (s, x, y) = cover_fit(800.0, 450.0, 1600.0, 450.0);
+        assert!((s - 2.0).abs() < 1e-9 && x.abs() < 1e-9 && (y + 225.0).abs() < 1e-9, "{s} {x} {y}");
+        let (s, x, y) = cover_fit(800.0, 450.0, 400.0, 400.0);
+        assert!((s - 400.0 / 450.0).abs() < 1e-9 && x < 0.0 && y.abs() < 1e-9);
+    }
+
+    /// Live: needs the network (NOAA). Run with `--ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn live_fetch_returns_a_picture_and_reports_how_much_of_it_has_echoes() {
+        let (w, h, px) = fetch().expect("NOAA did not answer");
+        let echo = px.chunks_exact(4).filter(|p| p[3] > 0).count();
+        println!("radar {w}x{h}, {echo} of {} pixels have echoes", (w * h) as usize);
+        assert_eq!(px.len(), (w * h * 4) as usize);
+    }
+}

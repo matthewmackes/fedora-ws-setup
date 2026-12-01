@@ -18,6 +18,8 @@ pub enum Prim {
     /// The album cover, blurred, over the whole picture. The renderer supplies the picture; with none it draws nothing, so a
     /// scene always puts the weather background underneath.
     Cover { alpha: f32 },
+    /// The weather radar picture over the whole picture (W1047); the renderer supplies it, and with none it draws nothing.
+    Radar { alpha: f32 },
 }
 
 /// Everything a scene may use. `bands` are spectrum levels 0.0-1.0, low to high; `beat` is 1.0 on a beat and fades to 0.0.
@@ -91,10 +93,12 @@ pub enum SceneId {
     Spectrogram,
     /// 1991 Sony LBT-905 style: segmented LED columns, green to amber to red, with peak-hold caps.
     LedMeter,
+    /// The live NWS radar over Western New York with distance rings from Buffalo (W1047); needs the renderer's radar picture.
+    Radar,
 }
 
 impl SceneId {
-    pub const ALL: [SceneId; 20] = [SceneId::Bars, SceneId::Mirror, SceneId::Rings, SceneId::Particles, SceneId::Wash, SceneId::Radial, SceneId::Starfield, SceneId::Tunnel, SceneId::Waves, SceneId::Vu, SceneId::Aurora, SceneId::Scope, SceneId::Tree, SceneId::Spiral, SceneId::Lissajous, SceneId::Dots, SceneId::Art, SceneId::Aircraft, SceneId::Spectrogram, SceneId::LedMeter];
+    pub const ALL: [SceneId; 21] = [SceneId::Bars, SceneId::Mirror, SceneId::Rings, SceneId::Particles, SceneId::Wash, SceneId::Radial, SceneId::Starfield, SceneId::Tunnel, SceneId::Waves, SceneId::Vu, SceneId::Aurora, SceneId::Scope, SceneId::Tree, SceneId::Spiral, SceneId::Lissajous, SceneId::Dots, SceneId::Art, SceneId::Aircraft, SceneId::Spectrogram, SceneId::LedMeter, SceneId::Radar];
 
     pub fn name(self) -> &'static str {
         match self {
@@ -118,6 +122,7 @@ impl SceneId {
             SceneId::Aircraft => "Aircraft overhead",
             SceneId::Spectrogram => "Spectrogram",
             SceneId::LedMeter => "LED meter (1991 style)",
+            SceneId::Radar => "Radar (Western New York)",
         }
     }
 
@@ -175,6 +180,19 @@ pub fn led_meter(f: &Frame) -> Vec<Prim> {
         let held = f.trail.iter().filter_map(|c| c.get(i * c.len().max(1) / n)).fold(*b, |m, v| m.max(*v));
         led_column(&mut out, i as f32 * bw + bw * 0.1, bw * 0.8, *b, held, f.high_contrast.then(|| f.palette().accent));
     }
+    out
+}
+
+/// The weather radar: the NWS picture centred on Buffalo with distance rings (10, 25 and 50 miles of a 50-mile view) and a dot for
+/// Buffalo, over the weather background; the music only makes the rings breathe a little on the beat.
+fn radar(f: &Frame) -> Vec<Prim> {
+    let p = f.palette();
+    let mut out = vec![background(f), Prim::Radar { alpha: 0.92 }];
+    for (i, frac) in [0.2f32, 0.5, 1.0].iter().enumerate() {
+        let r = 0.45 * frac * (1.0 + 0.01 * f.beat * (i as f32 + 1.0));
+        out.push(Prim::Ring { x: 0.5, y: 0.5, r: r * 0.5625, w: 0.002, c: rgba(p.accent, 0.35) });
+    }
+    out.push(Prim::Circle { x: 0.5, y: 0.5, r: 0.006, c: [1.0, 1.0, 1.0, 0.9] });
     out
 }
 
@@ -506,6 +524,7 @@ pub fn render(scene: SceneId, f: &Frame) -> Vec<Prim> {
     match scene {
         SceneId::Bars => bars(f),
         SceneId::LedMeter => led_meter(f),
+        SceneId::Radar => radar(f),
         SceneId::Mirror => mirror(f),
         SceneId::Rings => rings(f),
         SceneId::Particles => particles(f),
@@ -543,7 +562,7 @@ mod tests {
             Prim::Rect { x, y, w, h, c } => ok(*x) && ok(*y) && ok(*w) && ok(*h) && ca(c),
             Prim::Circle { x, y, r, c } => ok(*x) && ok(*y) && (0.0..=1.0).contains(r) && ca(c),
             Prim::Ring { x, y, r, w, c } => ok(*x) && ok(*y) && (0.0..=1.0).contains(r) && *w > 0.0 && ca(c),
-            Prim::Cover { alpha } => (0.0..=1.0).contains(alpha),
+            Prim::Cover { alpha } | Prim::Radar { alpha } => (0.0..=1.0).contains(alpha),
             Prim::Line { x0, y0, x1, y1, w, c } => ok(*x0) && ok(*y0) && ok(*x1) && ok(*y1) && *w > 0.0 && ca(c),
         }
     }
@@ -689,5 +708,15 @@ mod tests {
         f.bands = vec![0.2, 0.2];
         f.trail = vec![vec![0.9, 0.9]];
         assert_eq!(lit(&f, 0), 4 + 1, "four lit segments plus the held peak cap");
+    }
+
+    #[test]
+    fn the_radar_scene_asks_for_the_picture_under_rings_centred_on_buffalo() {
+        let prims = render(SceneId::Radar, &frame(&[0.5; 8], 1.0, 0.0, Sky::Clear));
+        assert!(matches!(prims[0], Prim::Fill { .. }));
+        assert!(prims.iter().any(|p| matches!(p, Prim::Radar { alpha } if *alpha > 0.5)));
+        let rings: Vec<(f32, f32)> = prims.iter().filter_map(|p| if let Prim::Ring { x, y, .. } = p { Some((*x, *y)) } else { None }).collect();
+        assert_eq!(rings.len(), 3);
+        assert!(rings.iter().all(|r| *r == (0.5, 0.5)), "all rings are centred on Buffalo");
     }
 }

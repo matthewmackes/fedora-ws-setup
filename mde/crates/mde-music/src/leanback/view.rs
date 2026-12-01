@@ -65,6 +65,8 @@ pub fn key_to_action(key: gdk::Key, ctrl: bool) -> Option<Action> {
 
 /// Messages from worker threads (network) to the UI thread.
 enum Msg {
+    /// The latest radar frame for the Radar scene: width, height, premultiplied BGRA bytes (W1047).
+    Radar(u32, u32, Vec<u8>),
     /// An Instant Mix built from the playing track (W1005): played as a new queue.
     Mix(Vec<Track>),
     Home(HomeData),
@@ -275,7 +277,7 @@ struct StageState {
 
 impl StageState {
     fn new() -> Self {
-        Self { beat: stage::BeatTracker::new(), started: std::time::Instant::now(), track: String::new(), picked: None, manual: None, sky: stage::Sky::Cloudy, temp_f: None, art: None, plugins: Vec::new(), manual_plugin: None, shaders: Vec::new(), manual_shader: None, cover: None, aircraft: Default::default(), aircraft_on: Default::default(), nearest: None, trail: Default::default(), trail_n: 0, current_scene: None }
+        Self { beat: stage::BeatTracker::new(), started: std::time::Instant::now(), track: String::new(), picked: None, manual: std::env::var("NV_STAGE_SCENE").ok().and_then(|n| stage::SceneId::ALL.iter().copied().find(|s| s.name().eq_ignore_ascii_case(n.trim()) || format!("{s:?}").eq_ignore_ascii_case(n.trim()))), sky: stage::Sky::Cloudy, temp_f: None, art: None, plugins: Vec::new(), manual_plugin: None, shaders: Vec::new(), manual_shader: None, cover: None, aircraft: Default::default(), aircraft_on: Default::default(), nearest: None, trail: Default::default(), trail_n: 0, current_scene: None }
     }
 }
 
@@ -674,6 +676,18 @@ impl LeanbackUi {
             std::thread::spawn(move || loop {
                 if let Some((sky, t)) = super::weather::fetch() {
                     if tx.send(Msg::Weather(sky, t)).is_err() {
+                        return;
+                    }
+                }
+                std::thread::sleep(std::time::Duration::from_secs(600));
+            });
+        }
+        // The radar for the Visual Stage's Radar scene: now, then every ten minutes, on its own thread.
+        {
+            let tx = inner.tx.clone();
+            std::thread::spawn(move || loop {
+                if let Some((w, h, px)) = super::radar_view::fetch() {
+                    if tx.send(Msg::Radar(w, h, px)).is_err() {
                         return;
                     }
                 }
@@ -1693,6 +1707,11 @@ impl Inner {
                     };
                     self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast(text), now_ms());
                 }
+                Msg::Radar(w, h, px) => {
+                    if let Ok(surface) = gtk::cairo::ImageSurface::create_for_data(px, gtk::cairo::Format::ARgb32, w as i32, h as i32, (w * 4) as i32) {
+                        RADAR_PICTURE.with(|r| *r.borrow_mut() = Some(surface));
+                    }
+                }
                 Msg::Weather(sky, temp) => {
                     let mut st = self.stage.borrow_mut();
                     st.sky = sky;
@@ -2449,6 +2468,11 @@ impl Inner {
     }
 }
 
+thread_local! {
+    /// The latest radar frame, drawn by the Radar scene (set on the UI thread).
+    static RADAR_PICTURE: RefCell<Option<gtk::cairo::ImageSurface>> = const { RefCell::new(None) };
+}
+
 /// Draw the stage's primitives with cairo at the area's size.
 pub(crate) fn draw_prims(cr: &gtk::cairo::Context, w: f64, h: f64, prims: &[stage::Prim], cover: Option<&gtk::gdk_pixbuf::Pixbuf>) {
     use stage::Prim;
@@ -2488,6 +2512,18 @@ pub(crate) fn draw_prims(cr: &gtk::cairo::Context, w: f64, h: f64, prims: &[stag
                     let _ = cr.restore();
                 }
             }
+            Prim::Radar { alpha } => RADAR_PICTURE.with(|r| {
+                if let Some(img) = r.borrow().as_ref() {
+                    let (s, ox, oy) = super::radar_view::cover_fit(img.width() as f64, img.height() as f64, w, h);
+                    let _ = cr.save();
+                    cr.translate(ox, oy);
+                    cr.scale(s, s);
+                    let _ = cr.set_source_surface(img, 0.0, 0.0);
+                    cr.source().set_filter(gtk::cairo::Filter::Bilinear);
+                    let _ = cr.paint_with_alpha(*alpha as f64);
+                    let _ = cr.restore();
+                }
+            }),
             Prim::Line { x0, y0, x1, y1, w: lw, c } => {
                 cr.set_source_rgba(c[0] as f64, c[1] as f64, c[2] as f64, c[3] as f64);
                 cr.set_line_width(*lw as f64 * w);
