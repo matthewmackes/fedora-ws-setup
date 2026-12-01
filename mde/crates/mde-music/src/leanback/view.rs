@@ -311,6 +311,9 @@ struct Inner {
     legend: LegendBar,
     osd: OsdView,
     saver: gtk::Picture,
+    /// Ambient mode (W1049): the sky's scene with a clock, shown over the screensaver when nothing is playing.
+    ambient: gtk::DrawingArea,
+    ambient_started: std::time::Instant,
     bars: RefCell<Bars>,
     top_row: Cell<usize>,
     list_tracks: RefCell<HashMap<String, Vec<Track>>>,
@@ -333,6 +336,7 @@ struct Inner {
     stage_full: Cell<bool>,
     /// Flash limit (W1070): on by default; beats brighten scenes by at most half as much.
     flash_cap: Cell<bool>,
+    ambient_tick: Cell<u32>,
     /// The last GLSL compile error that was shown, so each is reported once.
     last_shader_error: RefCell<String>,
     /// The headline ticker over the stage (W1062), off until you switch it on.
@@ -443,6 +447,12 @@ impl LeanbackUi {
         root.add_overlay(&content);
         root.add_overlay(osd.widget());
         root.add_overlay(&saver);
+        let ambient = gtk::DrawingArea::new();
+        ambient.set_hexpand(true);
+        ambient.set_vexpand(true);
+        ambient.set_can_target(false);
+        ambient.set_visible(false);
+        root.add_overlay(&ambient);
 
         let inner = Rc::new(Inner {
             state,
@@ -462,6 +472,8 @@ impl LeanbackUi {
             legend,
             osd,
             saver,
+            ambient,
+            ambient_started: std::time::Instant::now(),
             bars: RefCell::new(Bars::new(BANDS)),
             top_row: Cell::new(0),
             list_tracks: RefCell::default(),
@@ -477,6 +489,7 @@ impl LeanbackUi {
             stage: Rc::new(RefCell::new(StageState::new())),
             stage_full: Cell::new(false),
             flash_cap: Cell::new(true),
+            ambient_tick: Cell::new(0),
             last_shader_error: RefCell::default(),
             ticker: Cell::new(false),
             look: Cell::new(super::access::Look::Normal),
@@ -546,6 +559,45 @@ impl LeanbackUi {
                 }
             }
         });
+        // Ambient mode: the scene for the weather and the hour, a large clock and a weather line.
+        {
+            let weak = Rc::downgrade(&inner);
+            inner.ambient.set_draw_func(move |_, cr, w, h| {
+                let Some(i) = weak.upgrade() else { return };
+                let (sky, temp_f) = {
+                    let st = i.stage.borrow();
+                    (st.sky, st.temp_f)
+                };
+                let now = chrono::Local::now();
+                let (hour, minute) = (chrono::Timelike::hour(&now), chrono::Timelike::minute(&now));
+                let night = super::ambient::is_night(hour);
+                let calm = !gtk::Settings::default().map(|s| s.is_gtk_enable_animations()).unwrap_or(true);
+                let mut f = stage::Frame { bands: vec![], t: i.ambient_started.elapsed().as_secs_f64() * 0.15, beat: 0.0, mood: stage::Mood::Calm, tempo: stage::Tempo::Slow, sky, night, temp_f, art: None, high_contrast: i.look.get().contrast() };
+                f.calm();
+                if !calm {
+                    f.t = 3.0 + i.ambient_started.elapsed().as_secs_f64() * 0.15;
+                }
+                let prims = stage::render(super::ambient::scene_for(sky, night), &f);
+                draw_prims(cr, w as f64, h as f64, &prims, None);
+                // A soft dark veil so the text reads on any scene.
+                cr.set_source_rgba(0.0, 0.0, 0.0, 0.35);
+                cr.rectangle(0.0, 0.0, w as f64, h as f64);
+                let _ = cr.fill();
+                cr.select_font_face("Sans", gtk::cairo::FontSlant::Normal, gtk::cairo::FontWeight::Bold);
+                cr.set_source_rgba(1.0, 1.0, 1.0, 0.95);
+                let clock = super::ambient::clock_text(hour, minute);
+                cr.set_font_size(h as f64 * 0.17);
+                let ext = cr.text_extents(&clock).map(|e| e.x_advance()).unwrap_or(0.0);
+                cr.move_to((w as f64 - ext) / 2.0, h as f64 * 0.52);
+                let _ = cr.show_text(&clock);
+                let line = super::ambient::weather_line(sky, temp_f);
+                cr.set_font_size(h as f64 * 0.05);
+                cr.set_source_rgba(1.0, 1.0, 1.0, 0.8);
+                let ext = cr.text_extents(&line).map(|e| e.x_advance()).unwrap_or(0.0);
+                cr.move_to((w as f64 - ext) / 2.0, h as f64 * 0.62);
+                let _ = cr.show_text(&line);
+            });
+        }
         // Happening Now: headlines and alerts now, then every ten minutes, on their own thread (shared code with Video / WNY Now).
         {
             let tx = inner.tx.clone();
@@ -1416,6 +1468,14 @@ impl Inner {
         if let Some(a) = self.long.borrow_mut().tick(now) {
             self.press(a, leave);
         }
+        // Ambient mode: the clock and the slow drift redraw once a second while it is showing.
+        if self.ambient.is_visible() {
+            let n = self.ambient_tick.get().wrapping_add(1);
+            self.ambient_tick.set(n);
+            if n % 4 == 0 {
+                self.ambient.queue_draw();
+            }
+        }
         // A GLSL scene that did not compile: say so once, with the compiler's message.
         if let Some(e) = self.now.shader.error() {
             if *self.last_shader_error.borrow() != e {
@@ -1840,6 +1900,10 @@ impl Inner {
                 }
             }
             self.saver.set_visible(saver);
+        }
+        if saver != self.ambient.is_visible() {
+            self.ambient.set_visible(saver);
+            self.ambient.queue_draw();
         }
     }
 

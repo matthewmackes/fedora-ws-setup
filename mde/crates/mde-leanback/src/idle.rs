@@ -4,6 +4,12 @@
 pub const FADE_AFTER_MS: u64 = 5_000;
 /// On menus, return to the fanart screensaver after this long (Q33).
 pub const SCREENSAVER_AFTER_MS: u64 = 10 * 60 * 1000;
+
+/// How long the screen must be quiet before the screensaver (ambient mode) starts: 10 minutes, or `NV_SCREENSAVER_SECS` seconds when
+/// that is set (for testing and for anyone who wants it sooner). Never under 5 seconds.
+pub fn screensaver_after_ms() -> u64 {
+    std::env::var("NV_SCREENSAVER_SECS").ok().and_then(|v| v.trim().parse::<u64>().ok()).map(|s| s.max(5) * 1000).unwrap_or(SCREENSAVER_AFTER_MS)
+}
 /// Unattended playback this long triggers the prompt (Q34, W844).
 pub const STILL_WATCHING_AFTER_MS: u64 = 3 * 60 * 60 * 1000;
 /// The countdown on the prompt.
@@ -42,7 +48,7 @@ impl Idle {
             } else {
                 IdleState::Active
             }
-        } else if quiet >= SCREENSAVER_AFTER_MS {
+        } else if quiet >= screensaver_after_ms() {
             IdleState::Screensaver
         } else {
             IdleState::Active
