@@ -1361,13 +1361,16 @@ impl Lb {
             Some(C::Start(channel)) => {
                 let url = app.live.borrow().session.clone().filter(|s| s.is_fresh(chrono::Utc::now().timestamp())).map(|s| s.stream_url(&channel));
                 let Some(url) = url else { return };
-                let player = self.preview_player.borrow().clone().or_else(|| {
+                // Copy the handle out first: the closure below writes to the same cell, and a live borrow here panicked.
+                let existing = self.preview_player.borrow().clone();
+                let player = existing.or_else(|| {
                     let sink = gstreamer::ElementFactory::make("gtk4paintablesink").build().ok()?;
                     let paintable = sink.property::<gdk::Paintable>("paintable");
                     // The preview has no sound: a fake audio sink, and volume 0 as well.
                     let audio = gstreamer::ElementFactory::make("fakesink").build().ok()?;
                     let p = Rc::new(nv::player::Player::new(Some(sink), Some(audio)).ok()?);
                     p.set_volume(0.0);
+                    p.set_video_only(true);
                     self.preview_pic.set_paintable(Some(&paintable));
                     *self.preview_player.borrow_mut() = Some(p.clone());
                     Some(p)

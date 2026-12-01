@@ -50,6 +50,8 @@ pub struct Player {
     /// other at silence (a stale 0 was read back as "the user's volume" and restored forever).
     user_volume: parking_lot::Mutex<f64>,
     fade_gain: parking_lot::Mutex<f64>,
+    /// Picture only (the muted guide preview): the playbin carries no audio branch at all.
+    video_only: std::sync::atomic::AtomicBool,
 }
 
 /// The chosen downmix mode, read by every audio filter bin when a stream's channel count is known.
@@ -195,17 +197,17 @@ impl Player {
     pub fn new(video_sink: Option<gst::Element>, audio_sink: Option<gst::Element>) -> Result<Self> {
         gst::init().context("gstreamer init")?;
         prefer_hw_decoders();
-        let (playbin, dynamics) = Self::make_playbin(false, &video_sink, &audio_sink)?;
-        Ok(Self { playbin: playbin.into(), dynamics: dynamics.into(), sinks: (video_sink, audio_sink), split: Default::default(), split_active: Default::default(), buffers: Default::default(), buffering: Default::default(), live: Default::default(), user_volume: parking_lot::Mutex::new(1.0), fade_gain: parking_lot::Mutex::new(1.0) })
+        let (playbin, dynamics) = Self::make_playbin(false, false, &video_sink, &audio_sink)?;
+        Ok(Self { playbin: playbin.into(), dynamics: dynamics.into(), sinks: (video_sink, audio_sink), split: Default::default(), split_active: Default::default(), buffers: Default::default(), buffering: Default::default(), live: Default::default(), user_volume: parking_lot::Mutex::new(1.0), fade_gain: parking_lot::Mutex::new(1.0), video_only: Default::default() })
     }
 
     /// Build a playbin wired to the sinks and the audio filter. Legacy `playbin` cannot play HLS channels that
     /// carry alternate renditions (Pluto TV: audio drops after seconds, "not-linked"); `playbin3` can, but has
     /// no `n-text`/`current-audio` style track properties, so it is used for live channels only.
-    fn make_playbin(v3: bool, video_sink: &Option<gst::Element>, audio_sink: &Option<gst::Element>) -> Result<(gst::Element, Option<gst::Element>)> {
+    fn make_playbin(v3: bool, video_only: bool, video_sink: &Option<gst::Element>, audio_sink: &Option<gst::Element>) -> Result<(gst::Element, Option<gst::Element>)> {
         let playbin = gst::ElementFactory::make(if v3 { "playbin3" } else { "playbin" }).name("nv-playbin").build().context("create playbin (gst-plugins-base)")?;
         if v3 {
-            playbin.set_property_from_str("flags", "video+audio+text+soft-volume+buffering");
+            playbin.set_property_from_str("flags", if video_only { "video+buffering" } else { "video+audio+text+soft-volume+buffering" });
             let secs = LIVE_TARGET_SECS.load(std::sync::atomic::Ordering::Relaxed) as i64;
             playbin.set_property("buffer-duration", secs * 1_000_000_000);
             playbin.set_property("buffer-size", 48 * 1024 * 1024i32);
@@ -256,7 +258,7 @@ impl Player {
         let none: Option<gst::Element> = None;
         old.set_property("video-sink", none.clone());
         old.set_property("audio-sink", none);
-        match Self::make_playbin(want_v3, &self.sinks.0, &self.sinks.1) {
+        match Self::make_playbin(want_v3, self.video_only.load(std::sync::atomic::Ordering::Relaxed), &self.sinks.0, &self.sinks.1) {
             Ok((pb, dyn_)) => {
                 *self.playbin.lock() = pb;
                 *self.dynamics.lock() = dyn_;
@@ -524,6 +526,11 @@ impl Player {
     /// Mark the next stream as live (HLS channels): buffering messages then never pause playback.
     pub fn set_live(&self, live: bool) {
         self.live.store(live, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Decode the picture only (no audio branch). Takes effect on the next `set_uri`.
+    pub fn set_video_only(&self, on: bool) {
+        self.video_only.store(on, std::sync::atomic::Ordering::Relaxed);
     }
 
     pub fn is_live(&self) -> bool {
