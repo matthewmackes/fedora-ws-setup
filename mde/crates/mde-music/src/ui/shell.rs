@@ -5054,6 +5054,30 @@ fn track_row_indexed(state: &Rc<AppState>, track: Track, album_tracks: Vec<Track
 }
 
 fn fill_queue(state: &Rc<AppState>, box_: &GtkBox) {
+    // This runs from timers. Rebuilding one row of widgets per queued track is slow, so it is skipped when nothing changed (the
+    // queue, the playing position in it) and while the panel is not on screen (Lean Back hides the desktop window). A queue of a
+    // few hundred tracks, rebuilt every second, used to saturate the UI thread so the window stopped answering.
+    thread_local! {
+        static BUILT: std::cell::RefCell<std::collections::HashMap<usize, u64>> = Default::default();
+    }
+    let queue = state.player.queue();
+    let idx = state.player.index();
+    let sig = {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        idx.hash(&mut h);
+        queue.len().hash(&mut h);
+        for t in &queue {
+            t.id.hash(&mut h);
+        }
+        h.finish()
+    };
+    let key = box_.as_ptr() as usize;
+    let seen = BUILT.with(|b| b.borrow().get(&key).copied());
+    if seen == Some(sig) || (seen.is_some() && !box_.is_mapped()) {
+        return;
+    }
+    BUILT.with(|b| b.borrow_mut().insert(key, sig));
     clear_after_heading(box_);
     let clear = Button::with_label("Clear queue");
     clear.add_css_class("nm-chip");
@@ -5065,8 +5089,6 @@ fn fill_queue(state: &Rc<AppState>, box_: &GtkBox) {
         fill_queue(&st_clear, &box_clear);
     });
     box_.append(&clear);
-    let queue = state.player.queue();
-    let idx = state.player.index();
     for (i, t) in queue.iter().enumerate() {
         let mark = if i == idx { "▶ " } else { "" };
         let btn = Button::with_label(&format!("{mark}{} — {}", t.title, t.artist));
@@ -5075,9 +5097,8 @@ fn fill_queue(state: &Rc<AppState>, box_: &GtkBox) {
         let row = GtkBox::new(Orientation::Horizontal, 4);
         let st = state.clone();
         let track = t.clone();
-        let all = queue.clone();
         btn.connect_clicked(move |_| {
-            st.player.set_queue(all.clone(), i);
+            st.player.set_queue(st.player.queue(), i);
             play_track(&st, track.clone());
         });
         let up = Button::with_label("Up");
@@ -5087,12 +5108,11 @@ fn fill_queue(state: &Rc<AppState>, box_: &GtkBox) {
         {
             let st = state.clone();
             let box_q = box_.clone();
-            let all = queue.clone();
             up.connect_clicked(move |_| {
-                if i == 0 {
+                let mut q = st.player.queue();
+                if i == 0 || i >= q.len() {
                     return;
                 }
-                let mut q = all.clone();
                 q.swap(i, i - 1);
                 let idx = st.player.index();
                 st.player.set_queue(q, idx);
@@ -5102,9 +5122,8 @@ fn fill_queue(state: &Rc<AppState>, box_: &GtkBox) {
         {
             let st = state.clone();
             let box_q = box_.clone();
-            let all = queue.clone();
             down.connect_clicked(move |_| {
-                let mut q = all.clone();
+                let mut q = st.player.queue();
                 if i + 1 >= q.len() {
                     return;
                 }
