@@ -5,9 +5,40 @@ pub const FADE_AFTER_MS: u64 = 5_000;
 /// On menus, return to the fanart screensaver after this long (Q33).
 pub const SCREENSAVER_AFTER_MS: u64 = 10 * 60 * 1000;
 
-/// How long the screen must be quiet before the screensaver (ambient mode) starts: 10 minutes, or `NV_SCREENSAVER_SECS` seconds when
-/// that is set (for testing and for anyone who wants it sooner). Never under 5 seconds.
+/// User-chosen delay in minutes (0 = use the default / environment, u64::MAX = never). Set from the options menu.
+static SAVER_MINUTES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub fn set_screensaver_minutes(m: u64) {
+    SAVER_MINUTES.store(m, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// The next delay in the cycle 10 -> 30 -> 60 -> off -> 5 -> 10 (minutes; `u64::MAX` = off).
+pub fn next_saver_minutes(cur: u64) -> u64 {
+    match cur {
+        0 | 10 => 30,
+        30 => 60,
+        60 => u64::MAX,
+        u64::MAX => 5,
+        _ => 10,
+    }
+}
+
+pub fn saver_label(m: u64) -> String {
+    match m {
+        0 => "10 minutes".into(),
+        u64::MAX => "off".into(),
+        n => format!("{n} minutes"),
+    }
+}
+
+/// How long the screen must be quiet before the screensaver (ambient mode) starts: the chosen delay, else 10 minutes or
+/// `NV_SCREENSAVER_SECS` seconds when that is set (never under 5 seconds); `u64::MAX` when switched off.
 pub fn screensaver_after_ms() -> u64 {
+    match SAVER_MINUTES.load(std::sync::atomic::Ordering::Relaxed) {
+        0 => {}
+        u64::MAX => return u64::MAX,
+        m => return m * 60_000,
+    }
     std::env::var("NV_SCREENSAVER_SECS").ok().and_then(|v| v.trim().parse::<u64>().ok()).map(|s| s.max(5) * 1000).unwrap_or(SCREENSAVER_AFTER_MS)
 }
 /// Unattended playback this long triggers the prompt (Q34, W844).
@@ -146,5 +177,18 @@ mod tests {
         assert_eq!(s.poll(1000), StillWatchingResult::Waiting { seconds_left: 60 });
         assert_eq!(s.poll(31_000), StillWatchingResult::Waiting { seconds_left: 30 });
         assert_eq!(s.poll(61_000), StillWatchingResult::TimedOut);
+    }
+
+    #[test]
+    fn the_delay_cycles_through_the_choices_and_off_never_starts_the_screensaver() {
+        assert_eq!(next_saver_minutes(0), 30);
+        let mut m = 10;
+        let mut seen = vec![];
+        for _ in 0..5 {
+            m = next_saver_minutes(m);
+            seen.push(m);
+        }
+        assert_eq!(seen, [30, 60, u64::MAX, 5, 10]);
+        assert_eq!((saver_label(0), saver_label(u64::MAX), saver_label(30)), ("10 minutes".into(), "off".into(), "30 minutes".into()));
     }
 }
