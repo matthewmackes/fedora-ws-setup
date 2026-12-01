@@ -361,6 +361,8 @@ struct Inner {
     data_loaded: Cell<bool>,
     /// When a tile was opened and its list is still being fetched (a spinner shows after a moment, so a quick answer never flashes it).
     opening: Cell<Option<std::time::Instant>>,
+    /// The track and play state Home was last drawn for, so the Now Playing panel follows them.
+    home_seen: RefCell<(String, bool)>,
     list_tracks: RefCell<HashMap<String, Vec<Track>>>,
     rx: mpsc::Receiver<Msg>,
     tx: mpsc::Sender<Msg>,
@@ -532,6 +534,7 @@ impl LeanbackUi {
             top_row: Cell::new(0),
             data_loaded: Cell::new(false),
             opening: Cell::new(None),
+            home_seen: RefCell::new((String::new(), false)),
             list_tracks: RefCell::default(),
             rx,
             tx,
@@ -921,7 +924,7 @@ impl LeanbackUi {
             let amber = gtk::CssProvider::new();
             let ring = i.metrics.get().ring_px;
             amber.load_from_string(&format!(
-                ".lb-progress progress {{ background: {a}; }} .lb-menu-item:selected, .lb-menu-item.lb-focused {{ background: alpha({a}, 0.28); }} .lb-focusable:focus, .lb-focusable.lb-focused, .lb-tile:focus, .lb-menu-item:focus {{ outline: {ring}px solid {a}; }} .lb-key-cap.lb-focused {{ background: alpha({a}, 0.5); outline: {ring}px solid {a}; }} spinner.lb-amber-spinner {{ color: {a}; }} spinner.lb-amber-spinner.lb-still {{ opacity: 0.4; }}",
+                ".lb-progress progress {{ background: {a}; }} .lb-menu-item:selected, .lb-menu-item.lb-focused {{ background: alpha({a}, 0.28); }} .lb-focusable:focus, .lb-focusable.lb-focused, .lb-tile:focus, .lb-menu-item:focus {{ outline: {ring}px solid {a}; }} .lb-key-cap.lb-focused {{ background: alpha({a}, 0.5); outline: {ring}px solid {a}; }} spinner.lb-amber-spinner {{ color: {a}; }} .lb-now-card {{ background: #1a1e24; border-radius: 12px; }} spinner.lb-amber-spinner.lb-still {{ opacity: 0.4; }}",
                 a = ::leanback::material::AMBER
             ));
             gtk::style_context_add_provider_for_display(&d, &amber, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 20);
@@ -1724,6 +1727,14 @@ impl Inner {
 
     fn tick(self: &Rc<Self>, leave: &Rc<dyn Fn()>) {
         let now = now_ms();
+        {
+            let now_id = self.state.now.read().clone().or_else(|| self.state.player.current()).map(|t| t.id).unwrap_or_default();
+            let seen = (now_id, self.state.player.is_playing());
+            if *self.home_seen.borrow() != seen {
+                *self.home_seen.borrow_mut() = seen;
+                self.render();
+            }
+        }
         if self.opening.get().is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(30)) {
             self.render();
         } else if self.opening.get().is_some() {
@@ -2246,6 +2257,48 @@ impl Inner {
         tile
     }
 
+    /// The Now Playing panel at the top of Home: the cover, the state, the title, the artist and album, and the format badge.
+    fn now_panel(&self, t: &Track, brands: &[::leanback::brand::Brand], spoken: &str) -> gtk::Box {
+        let panel = gtk::Box::new(gtk::Orientation::Horizontal, 20);
+        // Not the tile class: that one forces the size of a whole tile.
+        panel.add_css_class("lb-now-card");
+        panel.set_halign(gtk::Align::Start);
+        panel.set_margin_bottom(10);
+        let pic = gtk::Picture::new();
+        pic.set_content_fit(gtk::ContentFit::Cover);
+        pic.set_can_shrink(true);
+        // As big as the window allows while one row of tiles still fits under it (the key hints bar takes the bottom ~40 px).
+        let m = self.metrics.get();
+        let h = self.root.height();
+        let side = if h <= 0 { 260 } else { (h - 2 * m.margin_y - 46 - 2 * m.gap - m.tile_h - 40 - 10).clamp(120, 520) };
+        pic.set_size_request(side, side);
+        pic.set_halign(gtk::Align::Start);
+        pic.set_valign(gtk::Align::Center);
+        pic.set_hexpand(false);
+        pic.set_vexpand(false);
+        bind_thumb(&pic, t.cover_url.as_deref());
+        panel.append(&pic);
+        let col = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        col.set_valign(gtk::Align::Center);
+        col.set_margin_end(24);
+        col.append(&label(if self.state.player.is_playing() { "NOW PLAYING" } else { "PAUSED" }, "lb-dim"));
+        let title = title_label(&t.title, "lb-heading");
+        title.set_halign(gtk::Align::Start);
+        col.append(&title);
+        let by = subtitle_label(&format!("{} \u{b7} {}", t.artist, t.album), "lb-small");
+        by.set_halign(gtk::Align::Start);
+        col.append(&by);
+        if !brands.is_empty() {
+            col.append(&::leanback::view::brand_row(brands));
+        }
+        let hint = label("Yellow key: open Now Playing", "lb-dim");
+        hint.set_halign(gtk::Align::Start);
+        col.append(&hint);
+        panel.append(&col);
+        panel.update_property(&[gtk::accessible::Property::Label(spoken)]);
+        panel
+    }
+
     fn render_home(&self, h: &super::home::MusicHome) {
         let m = self.metrics.get();
         Self::clear(&self.home_menu);
@@ -2273,13 +2326,12 @@ impl Inner {
         }
         Self::clear(&self.home_rows);
         // The same lookup Now Playing uses: the control layer's track first, then the player's.
-        if let Some(t) = self.state.now.read().clone().or_else(|| self.state.player.current()) {
-            let fmt = super::quality::brands(&t).first().map(|b| b.label);
-            if let Some(line) = super::ambient::home_now_line(&t.title, &t.artist, self.state.player.is_playing(), fmt) {
-                let l = label(&line, "lb-heading");
-                l.set_halign(gtk::Align::Start);
-                self.home_rows.append(&l);
-            }
+        // Home opens with Now Playing (W1003): a panel with the cover, what is playing, and its format, ahead of the tiles.
+        let current = self.state.now.read().clone().or_else(|| self.state.player.current());
+        if let Some(t) = current.as_ref().filter(|t| !t.title.trim().is_empty()) {
+            let brands = super::quality::brands(t);
+            let spoken = super::ambient::home_now_line(&t.title, &t.artist, self.state.player.is_playing(), brands.first().map(|b| b.label)).unwrap_or_default();
+            self.home_rows.append(&self.now_panel(t, &brands, &spoken));
         }
         // A tile was opened and the server is still answering: the amber spinner replaces the tiles (after a moment, so a quick answer
         // does not flash it).
@@ -2301,7 +2353,8 @@ impl Inner {
             return;
         }
         // Only the visible rows exist as widgets (R9).
-        let vis = self.rows_visible();
+        // The Now Playing panel takes about a row of the height.
+        let vis = if current.as_ref().is_some_and(|t| !t.title.trim().is_empty()) { self.rows_visible().saturating_sub(1).max(1) } else { self.rows_visible() };
         let focus_row = h.focused_tile_index().map(|i| i / h.cols()).unwrap_or(self.top_row.get());
         let mut top = self.top_row.get().min(rows.len() - 1);
         if focus_row < top {
