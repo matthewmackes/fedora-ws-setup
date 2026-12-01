@@ -1484,6 +1484,14 @@ impl Inner {
                     let _ = be.set_favorite(&t.id, liked);
                 });
             }
+        } else if c == "credits" {
+            if let Some(t) = p.current() {
+                let body = super::quality::credits(&t).iter().map(|(k, v)| format!("{k}: {v}")).collect::<Vec<_>>().join("\n\n");
+                let src = format!("{:?}", t.source);
+                self.core.borrow_mut().push_text(super::text_panel::TextPanel::new(&t.title, &src, &body));
+            } else {
+                self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast("Play a track first".into()), now_ms());
+            }
         } else if c == "instant-mix" {
             if let (Some(t), Some(be)) = (p.current(), self.backend()) {
                 self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast("Building an Instant Mix...".into()), now_ms());

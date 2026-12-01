@@ -88,6 +88,11 @@ pub struct Track {
     /// The composer when the server reports one (OpenSubsonic `displayComposer` / `contributors`, a `composer` field).
     #[serde(default)]
     pub composer: Option<String>,
+    /// Release year and genre when the server reports them (the credits card, W1014).
+    #[serde(default)]
+    pub year: Option<u32>,
+    #[serde(default)]
+    pub genre: Option<String>,
 }
 
 /// A separate video the Watch tab can show. Audio playback does not require one.

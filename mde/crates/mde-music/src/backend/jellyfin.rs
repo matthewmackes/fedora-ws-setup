@@ -140,6 +140,8 @@ impl JellyfinBackend {
             source: SourceKind::Server,
             composer: it.get("Composers").and_then(|v| v.as_array()).map(|a| a.iter().filter_map(|c| c.as_str()).collect::<Vec<_>>().join(", ")).filter(|c| !c.is_empty()),
             video_url: None,
+            year: it.get("ProductionYear").and_then(|v| v.as_u64()).filter(|y| *y >= 1000).map(|y| y as u32),
+            genre: it.get("Genres").and_then(|v| v.as_array()).and_then(|a| a.first()).and_then(|g| g.as_str()).map(String::from),
             id,
         }
     }

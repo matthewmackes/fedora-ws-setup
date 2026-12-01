@@ -289,6 +289,8 @@ impl SubsonicBackend {
             source: SourceKind::Server,
             video_url: None,
             composer: composer_of(t),
+            year: t.get("year").and_then(|v| v.as_u64()).filter(|y| *y >= 1000).map(|y| y as u32),
+            genre: t.get("genre").and_then(|v| v.as_str()).map(str::trim).filter(|g| !g.is_empty()).map(String::from),
             id,
         }
     }

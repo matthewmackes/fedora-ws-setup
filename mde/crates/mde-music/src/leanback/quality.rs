@@ -54,6 +54,28 @@ pub fn hi_res(t: &Track) -> bool {
     t.sample_rate.is_some_and(|r| r > 48_000)
 }
 
+/// The lines of the credits card (W1014): only what the server reported, in a fixed order; nothing is invented.
+pub fn credits(t: &Track) -> Vec<(&'static str, String)> {
+    let mut v: Vec<(&'static str, String)> = vec![("Artist", t.artist.clone()), ("Album", t.album.clone())];
+    if let Some(c) = &t.composer {
+        v.push(("Composer", c.clone()));
+    }
+    if let Some(y) = t.year {
+        v.push(("Year", y.to_string()));
+    }
+    if let Some(g) = &t.genre {
+        v.push(("Genre", g.clone()));
+    }
+    if let Some(n) = t.track_num {
+        v.push(("Track", n.to_string()));
+    }
+    if let Some(b) = badge(t) {
+        v.push(("Format", b));
+    }
+    v.retain(|(_, s)| !s.trim().is_empty());
+    v
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -97,5 +119,16 @@ mod tests {
         assert_eq!(detail(&flac96).as_deref(), Some("96 kHz"));
         assert_eq!(detail(&t(Some("mp3"), None, Some(320))).as_deref(), Some("320 kbps"));
         assert_eq!(detail(&t(Some("flac"), None, Some(900))), None, "no sample rate reported: no number is invented");
+    }
+
+    #[test]
+    fn credits_list_only_what_the_server_reported_in_a_fixed_order() {
+        let bare = Track { artist: "A".into(), album: "B".into(), ..Default::default() };
+        assert_eq!(credits(&bare), vec![("Artist", "A".to_string()), ("Album", "B".to_string())]);
+        let full = Track { artist: "A".into(), album: "B".into(), composer: Some("C".into()), year: Some(1973), genre: Some("Rock".into()), track_num: Some(3), format: Some("flac".into()), sample_rate: Some(96_000), ..Default::default() };
+        let keys: Vec<&str> = credits(&full).iter().map(|c| c.0).collect();
+        assert_eq!(keys, ["Artist", "Album", "Composer", "Year", "Genre", "Track", "Format"]);
+        assert_eq!(credits(&full)[3].1, "1973");
+        assert_eq!(credits(&Track::default()).len(), 0, "empty fields are dropped");
     }
 }
