@@ -93,7 +93,14 @@ pub fn draw(snap: &gtk::Snapshot, ctx: &pango::Context, view: &CardView, w: f64,
 
     // Header: icon and the title typed on.
     let isz = ty.px(36.0);
-    icons::draw(snap, &Spec::new(view.card.icon, isz as u32, edge), x + pad + isz / 2.0, y + pad + isz / 2.0, 0.0);
+    // A weather report card shows the owner's own weather artwork when it has been put in the icons folder.
+    match icons::weather_art(view.card.icon) {
+        Some(tex) => {
+            let s = isz * 1.3;
+            snap.append_texture(&tex, &graphene::Rect::new((x + pad + isz / 2.0 - s / 2.0) as f32, (y + pad + isz / 2.0 - s / 2.0) as f32, s as f32, s as f32));
+        }
+        None => icons::draw(snap, &Spec::new(view.card.icon, isz as u32, edge), x + pad + isz / 2.0, y + pad + isz / 2.0, 0.0),
+    }
     let typed = type_on(&view.card.title, age.saturating_sub(120), TYPE_ON_MS_PER_CHAR);
     if !typed.is_empty() {
         let l = text::layout(ctx, typed, &text::CARD_TITLE, ty.px(theme::SZ_CARD_TITLE - 2.0));
