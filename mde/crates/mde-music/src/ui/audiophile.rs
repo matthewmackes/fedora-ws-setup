@@ -950,18 +950,16 @@ fn analyzer_page(spectrum: Rc<RefCell<Spectrum>>) -> GtkBox {
                 let peak = (s.peaks[i] + tilt_db * octaves).clamp(-90.0, 0.0);
                 let x = pl + slot * i as f64 + 1.5;
                 let bw = (slot - 3.0).max(2.0);
-                let top = y_of(lvl);
-                let g = gtk4::cairo::LinearGradient::new(0.0, pt + ph, 0.0, pt);
-                g.add_color_stop_rgb(0.0, 0.18, 0.72, 0.45);
-                g.add_color_stop_rgb(0.62, 0.45, 0.85, 0.40);
-                g.add_color_stop_rgb(0.85, 0.95, 0.78, 0.30);
-                g.add_color_stop_rgb(1.0, 0.95, 0.35, 0.30);
-                let _ = cr.set_source(&g);
-                cr.rectangle(x, top, bw, pt + ph - top);
-                let _ = cr.fill();
-                if peak > -89.0 {
-                    cr.set_source_rgba(1.0, 1.0, 1.0, 0.85);
-                    cr.rectangle(x, y_of(peak) - 1.5, bw, 2.0);
+                // 1991 hi-fi style: 30 LED segments of 3 dB, green to amber to red, with one held-peak segment.
+                let seg_h = ph / 30.0;
+                let lit = (((lvl + 90.0) / 3.0).round() as usize).min(30);
+                let peak_seg = (((peak + 90.0) / 3.0).round() as usize).min(30);
+                for k in 0..30usize {
+                    let t = (k + 1) as f64 / 30.0;
+                    let (r, g, b) = if t <= 0.7 { (0.15, 0.9, 0.35) } else if t <= 0.9 { (1.0, 0.72, 0.1) } else { (1.0, 0.18, 0.12) };
+                    let on = k < lit || (peak_seg > 0 && k + 1 == peak_seg && peak > -89.0);
+                    cr.set_source_rgba(r, g, b, if on { 1.0 } else { 0.08 });
+                    cr.rectangle(x, pt + ph - (k + 1) as f64 * seg_h + 0.5, bw, (seg_h - 1.0).max(1.0));
                     let _ = cr.fill();
                 }
             }
