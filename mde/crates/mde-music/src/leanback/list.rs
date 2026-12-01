@@ -91,6 +91,8 @@ impl ListScreen {
         if let Some(i) = self.focused_index() {
             if self.kind == ListKind::Tracks {
                 v.insert(0, OptionItem::new("Play from here", Effect::Custom(format!("play-track:{i}"))));
+                // A mix of similar songs from this track (W1005); the list's tile id is the track id.
+                v.insert(1, OptionItem::new("Instant Mix from this track", Effect::Custom(format!("mix-from:{}", self.items[i].id))));
             }
         }
         // An artist's albums: top tracks and a radio from the artist (W1009).
@@ -319,5 +321,14 @@ mod tests {
         let mut short = ListScreen::new("k", "T", ListKind::Albums, items(5));
         short.handle(Action::Right, 0);
         assert_eq!(short.focused_index(), Some(0));
+    }
+
+    #[test]
+    fn a_track_row_offers_an_instant_mix_from_that_track_and_an_album_list_does_not() {
+        let l = ListScreen::new("album:1", "Album", ListKind::Tracks, items(3));
+        let opts = l.options();
+        assert!(opts.iter().any(|o| o.label == "Instant Mix from this track" && o.effect == Effect::Custom("mix-from:t0".into())));
+        let albums = ListScreen::new("artist:9", "Artist", ListKind::Albums, items(3));
+        assert!(!albums.options().iter().any(|o| o.label.starts_with("Instant Mix")));
     }
 }
