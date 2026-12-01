@@ -31,9 +31,9 @@ pub fn recent(history: &History, server_id: &str) -> Vec<Track> {
         .collect()
 }
 
-/// The tile for a track in these lists (no cover: the lists come from local records, which do not store one).
+/// The tile for a track in these lists (the cover, when the caller has filled one in from the server).
 pub fn tile(t: &Track) -> Tile {
-    Tile { id: t.id.clone(), title: t.title.clone(), subtitle: if t.album.is_empty() { t.artist.clone() } else { format!("{} \u{b7} {}", t.artist, t.album) }, art_url: None, badge: None }
+    Tile { id: t.id.clone(), title: t.title.clone(), subtitle: if t.album.is_empty() { t.artist.clone() } else { format!("{} \u{b7} {}", t.artist, t.album) }, art_url: t.cover_url.clone(), badge: None }
 }
 
 #[cfg(test)]

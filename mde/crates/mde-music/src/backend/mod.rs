@@ -11,6 +11,10 @@ pub trait MediaBackend: Send + Sync {
     fn kind(&self) -> BackendKind;
     fn name(&self) -> &str;
     fn ping(&self) -> Result<()>;
+    /// A cover URL for a track, album or artist id on this server (for lists built from local records, which store no cover).
+    fn cover_for(&self, _id: &str) -> Option<String> {
+        None
+    }
 
     fn home_shelves(&self) -> Result<Vec<HomeShelf>>;
     fn search(&self, query: &str) -> Result<SearchResults>;

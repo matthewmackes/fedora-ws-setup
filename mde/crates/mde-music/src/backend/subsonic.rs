@@ -339,6 +339,10 @@ impl SubsonicBackend {
 }
 
 impl MediaBackend for SubsonicBackend {
+    fn cover_for(&self, id: &str) -> Option<String> {
+        self.cover(id)
+    }
+
     fn kind(&self) -> BackendKind {
         BackendKind::Subsonic
     }

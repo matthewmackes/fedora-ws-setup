@@ -34,6 +34,8 @@ pub fn tab_window(current: usize, total: usize, fit: usize) -> std::ops::Range<u
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Section {
+    /// The first page: shelves of what to play next (Continue, Radio, Podcasts, New) and a Browse shelf into the library (W1003).
+    Home,
     Artists,
     Albums,
     /// The library's songs, A-Z (the first few hundred), as a track list.
@@ -57,10 +59,11 @@ pub enum Section {
 }
 
 impl Section {
-    pub const ALL: [Section; 12] = [Section::Artists, Section::Albums, Section::Songs, Section::Playlists, Section::Genres, Section::Liked, Section::Recent, Section::Radio, Section::Podcasts, Section::YouTube, Section::ForYou, Section::News];
+    pub const ALL: [Section; 13] = [Section::Home, Section::Artists, Section::Albums, Section::Songs, Section::Playlists, Section::Genres, Section::Liked, Section::Recent, Section::Radio, Section::Podcasts, Section::YouTube, Section::ForYou, Section::News];
 
     pub fn label(self) -> &'static str {
         match self {
+            Section::Home => "Home",
             Section::Artists => "Artists",
             Section::Albums => "Albums",
             Section::Songs => "Songs",
@@ -90,6 +93,7 @@ impl Section {
     /// The route key prefix a tile in this section opens: `artist:ID`, `album:ID`...
     pub fn key(self) -> &'static str {
         match self {
+            Section::Home => "home",
             Section::Artists => "artist",
             Section::Albums | Section::ForYou => "album",
             Section::Playlists => "playlist",
@@ -104,7 +108,7 @@ impl Section {
         }
     }
 
-    fn index(self) -> usize {
+    pub fn index(self) -> usize {
         Self::ALL.iter().position(|s| *s == self).unwrap_or(0)
     }
 }
@@ -123,11 +127,14 @@ pub struct HomeData {
     pub youtube: Vec<Tile>,
     pub news: Vec<Tile>,
     pub songs: Vec<Tile>,
+    /// Recently added albums (the Home page's New shelf).
+    pub new_albums: Vec<Tile>,
 }
 
 impl HomeData {
     pub fn tiles(&self, s: Section) -> &[Tile] {
         match s {
+            Section::Home => &[],
             Section::Artists => &self.artists,
             Section::Albums => &self.albums,
             Section::Songs => &self.songs,
@@ -152,6 +159,9 @@ pub struct MusicHome {
     remembered: [u32; Section::ALL.len()],
     jump: NumberJump,
     keys: ColourKeys,
+    /// The Home page's tiles, shelf after shelf, and where each shelf's row starts (title, tile range).
+    home_tiles: Vec<Tile>,
+    shelves: Vec<(String, std::ops::Range<usize>)>,
 }
 
 impl MusicHome {
@@ -163,7 +173,8 @@ impl MusicHome {
             yellow: Some(OptionItem::new("Now Playing", Effect::Push(Route::NowPlaying))),
             blue: Some(OptionItem::new("Refresh", Effect::Custom("refresh".into()))),
         };
-        let mut h = Self { data: HomeData::default(), section: Section::Artists, graph: FocusGraph::new(), cols: cols.max(1), remembered: [0; Section::ALL.len()], jump: NumberJump::default(), keys };
+        let mut h = Self { data: HomeData::default(), section: Section::Home, graph: FocusGraph::new(), cols: cols.max(1), remembered: [0; Section::ALL.len()], jump: NumberJump::default(), keys, home_tiles: vec![], shelves: vec![] };
+        h.build_shelves();
         h.rebuild(Some(MENU_BASE));
         h
     }
@@ -171,13 +182,19 @@ impl MusicHome {
     pub fn set_data(&mut self, data: HomeData) {
         self.data = data;
         self.remembered = [0; Section::ALL.len()];
+        self.build_shelves();
         let f = self.graph.focused().filter(|f| *f >= MENU_BASE);
         self.rebuild(f.or(Some(MENU_BASE + self.section.index() as u32)));
+        // The Home page has no tab strip: focus starts on its first tile.
+        if self.section == Section::Home && !self.home_tiles.is_empty() {
+            self.graph.set_focus(0);
+        }
     }
 
     /// New headlines arrived (Happening Now): replace that section's tiles without touching the rest.
     pub fn set_news(&mut self, tiles: Vec<Tile>) {
         self.data.news = tiles;
+        self.build_shelves();
         let f = self.graph.focused();
         self.rebuild(f);
     }
@@ -200,6 +217,7 @@ impl MusicHome {
 
     pub fn set_cols(&mut self, cols: usize) {
         self.cols = cols.max(1);
+        self.build_shelves();
         let f = self.graph.focused();
         self.rebuild(f);
     }
@@ -213,11 +231,25 @@ impl MusicHome {
     }
 
     pub fn tiles(&self) -> &[Tile] {
+        if self.section == Section::Home {
+            return &self.home_tiles;
+        }
         self.data.tiles(self.section)
+    }
+
+    /// Home page only: the title of the shelf each visual row belongs to (empty for a shelf's later rows).
+    pub fn row_titles(&self) -> Vec<String> {
+        if self.section != Section::Home {
+            return vec![];
+        }
+        self.shelves.iter().map(|(t, _)| t.clone()).collect()
     }
 
     /// Tile indices per visual row for the current section.
     pub fn rows(&self) -> Vec<std::ops::Range<usize>> {
+        if self.section == Section::Home {
+            return self.shelves.iter().map(|(_, r)| r.clone()).collect();
+        }
         let n = self.tiles().len();
         (0..n.div_ceil(self.cols)).map(|r| r * self.cols..((r + 1) * self.cols).min(n)).collect()
     }
@@ -263,6 +295,72 @@ impl MusicHome {
         v
     }
 
+    /// Lay the Home page out: Continue, Radio, Podcasts and New (each one row, as many tiles as fit across), then Browse, whose
+    /// tiles open the library sections. An empty shelf is left out.
+    fn build_shelves(&mut self) {
+        let cols = self.cols.max(1);
+        let mut tiles: Vec<Tile> = Vec::new();
+        let mut shelves: Vec<(String, std::ops::Range<usize>)> = Vec::new();
+        let mut shelf = |title: &str, source: &str, list: &[Tile], tiles: &mut Vec<Tile>| {
+            if list.is_empty() {
+                return;
+            }
+            let start = tiles.len();
+            for t in list.iter().take(cols) {
+                let mut t = t.clone();
+                t.id = format!("{source}:{}", t.id);
+                tiles.push(t);
+            }
+            shelves.push((title.to_string(), start..tiles.len()));
+        };
+        let continue_list = if self.data.recent.is_empty() { &self.data.liked } else { &self.data.recent };
+        shelf("Continue", if self.data.recent.is_empty() { "liked" } else { "recent" }, continue_list, &mut tiles);
+        shelf("Radio", "radio", &self.data.radio, &mut tiles);
+        shelf("Podcasts", "podcast", &self.data.podcasts, &mut tiles);
+        shelf("New", "album", &self.data.new_albums, &mut tiles);
+        // Browse: one tile per library section, with the section's first cover; several rows if they do not fit across.
+        let browse: Vec<Tile> = Section::ALL
+            .iter()
+            .filter(|s| **s != Section::Home)
+            .map(|s| {
+                let list = self.data.tiles(*s);
+                Tile { id: format!("browse:{}", s.index()), title: s.label().to_string(), subtitle: if list.is_empty() { String::new() } else { format!("{}", list.len()) }, art_url: list.first().and_then(|t| t.art_url.clone()), badge: None }
+            })
+            .collect();
+        for (n, chunk) in browse.chunks(cols).enumerate() {
+            let start = tiles.len();
+            tiles.extend(chunk.iter().cloned());
+            shelves.push((if n == 0 { "Browse".to_string() } else { String::new() }, start..tiles.len()));
+        }
+        self.home_tiles = tiles;
+        self.shelves = shelves;
+    }
+
+    /// Open a library section from the Browse shelf (its tab strip shows, with Home first).
+    fn goto_section(&mut self, to: Section) {
+        self.section = to;
+        self.rebuild(Some(MENU_BASE + to.index() as u32));
+        if !self.tiles().is_empty() {
+            self.enter_tiles();
+        }
+    }
+
+    /// Tests: start on a library section's tab strip, as the screen did before Home had shelves.
+    #[cfg(test)]
+    pub fn start_in(&mut self, s: Section) {
+        self.section = s;
+        self.rebuild(Some(MENU_BASE + s.index() as u32));
+    }
+
+    /// Back to the Home page's shelves.
+    fn go_home(&mut self) {
+        self.section = Section::Home;
+        self.rebuild(None);
+        if !self.home_tiles.is_empty() {
+            self.graph.set_focus(0);
+        }
+    }
+
     fn rebuild(&mut self, focus: Option<u32>) {
         self.graph.clear();
         for (i, _) in Section::ALL.iter().enumerate() {
@@ -292,6 +390,9 @@ impl MusicHome {
                         self.graph.set_focus(to);
                         self.section = Section::ALL[i as usize];
                         self.rebuild(Some(to));
+                        if self.section == Section::Home {
+                            self.go_home();
+                        }
                     }
                 }
             }
@@ -303,7 +404,7 @@ impl MusicHome {
                 self.remembered[self.section.index()] = to;
             }
             // Up from the top row goes back to this section's tab; Left/Right never leave the tiles.
-            _ if dir == Dir::Up => {
+            _ if dir == Dir::Up && self.section != Section::Home => {
                 self.graph.set_focus(MENU_BASE + self.section.index() as u32);
             }
             _ => {}
@@ -340,6 +441,16 @@ impl Screen for MusicHome {
         match action {
             Action::Ok => {
                 if let Some(t) = self.focused_tile() {
+                    if self.section == Section::Home {
+                        // Home tiles carry their own route ("recent:ID", "radio:ID"...); a Browse tile opens that library section.
+                        if let Some(i) = t.id.strip_prefix("browse:").and_then(|n| n.parse::<usize>().ok()) {
+                            if let Some(to) = Section::ALL.get(i).copied() {
+                                self.goto_section(to);
+                            }
+                            return vec![];
+                        }
+                        return vec![Effect::Push(Route::Other(t.id.clone()))];
+                    }
                     return vec![Effect::Push(Route::Other(format!("{}:{}", self.section.key(), t.id)))];
                 }
                 self.enter_tiles();
@@ -366,6 +477,10 @@ impl Screen for MusicHome {
                     Jump::Missing(t) => vec![Effect::Toast(format!("No item {t}"))],
                 }
             }
+            Action::Back if self.section != Section::Home => {
+                self.go_home();
+                vec![]
+            }
             Action::Home => vec![Effect::LeaveLeanBack],
             a if a.is_colour() => self.keys.item(a).map(|i| vec![i.effect.clone()]).unwrap_or_default(),
             a => keys::global(a).into_iter().collect(),
@@ -374,6 +489,11 @@ impl Screen for MusicHome {
 
     fn legend(&self) -> Legend {
         self.keys.legend()
+    }
+
+    /// Back inside a library section returns to the Home shelves (only Home itself lets Back leave).
+    fn captures_back(&self) -> bool {
+        self.section != Section::Home
     }
 
     fn focused(&self) -> Option<u32> {
@@ -405,12 +525,13 @@ mod tests {
     }
 
     fn data() -> HomeData {
-        HomeData { artists: tiles("ar", 12), albums: tiles("al", 7), for_you: vec![], playlists: tiles("pl", 3), genres: vec![], liked: vec![], recent: vec![], radio: vec![], podcasts: vec![], youtube: vec![], news: vec![], songs: vec![] }
+        HomeData { artists: tiles("ar", 12), albums: tiles("al", 7), for_you: vec![], playlists: tiles("pl", 3), genres: vec![], liked: vec![], recent: vec![], radio: vec![], podcasts: vec![], youtube: vec![], news: vec![], songs: vec![], new_albums: vec![] }
     }
 
     fn home() -> (Harness, Rc<RefCell<MusicHome>>) {
         let h = Rc::new(RefCell::new(MusicHome::new(5)));
         h.borrow_mut().set_data(data());
+        h.borrow_mut().start_in(Section::Artists);
         (Harness::new(Box::new(super::super::Shared(h.clone()))), h)
     }
 
@@ -421,7 +542,7 @@ mod tests {
         // Merged from `starts_on_the_menu_with_artists` and `menu_moves_switch_the_section_and_right_enters_the_tiles`; each runs in its own closure.
         (|| {
         let (hn, h) = home();
-        assert_eq!(hn.focused(), Some(MENU_BASE));
+        assert_eq!(hn.focused(), Some(MENU_BASE + 1));
         assert!(h.borrow().in_menu());
         assert_eq!(h.borrow().section(), Section::Artists);
     })();
@@ -489,7 +610,7 @@ mod tests {
         hn.run("Right Right Right Right");
         assert_eq!(h.borrow().section(), Section::Genres);
         hn.run("Down Ok");
-        assert_eq!(hn.focused(), Some(MENU_BASE + 4));
+        assert_eq!(hn.focused(), Some(MENU_BASE + 5));
         assert_eq!(h.borrow().backdrop(), None);
     })();
     })();
@@ -547,7 +668,10 @@ mod tests {
         assert_eq!(hn.effects.iter().filter(|e| **e == Effect::OpenOptions).count(), 3);
     })();
         (|| {
-        let (mut hn, _h) = home();
+        let (mut hn, h) = home();
+        hn.run("Back");
+        assert_eq!(h.borrow().section(), Section::Home, "Back in a library section returns to the Home shelves first");
+        assert!(!hn.took(&Effect::AskLeave));
         hn.run("Back Back");
         assert!(hn.took(&Effect::AskLeave) && hn.took(&Effect::LeaveLeanBack));
         let (mut hn, _h) = home();
@@ -613,6 +737,7 @@ mod tests {
         let tiles: Vec<Tile> = (0..60).map(|i| Tile { id: format!("{i}"), title: format!("{}{i}", (b'A' + (i / 6) as u8) as char), ..Default::default() }).collect();
         let mut h = MusicHome::new(5);
         h.set_data(HomeData { artists: tiles, ..HomeData::default() });
+        h.start_in(Section::Artists);
         assert!(h.options().iter().any(|o| o.label == "Jump to the next letter"));
         h.enter_tiles();
         assert_eq!(h.focused_tile_index(), Some(0));
@@ -640,5 +765,45 @@ mod tests {
         assert!(labels(&h).contains(&("Instant Mix from ar 0".to_string(), Effect::Custom("mix-from:ar0".into()))));
         hn.run("Up Right Right");
         assert!(!labels(&h).iter().any(|(l, _)| l.starts_with("Instant Mix")), "Playlists have no mix");
+    }
+
+    #[test]
+    fn home_is_shelves_with_a_browse_shelf_that_opens_the_library_and_back_returns() {
+        let mut h = MusicHome::new(5);
+        h.set_data(HomeData { recent: tiles("re", 8), radio: tiles("ra", 3), podcasts: tiles("po", 2), new_albums: tiles("ne", 6), artists: tiles("ar", 4), albums: tiles("al", 4), ..HomeData::default() });
+        assert_eq!(h.section(), Section::Home);
+        assert_eq!(h.row_titles()[..4], ["Continue", "Radio", "Podcasts", "New"]);
+        let rows = h.rows();
+        assert_eq!(rows[0].len(), 5, "a shelf shows as many tiles as fit across");
+        assert_eq!(h.focused_tile_index(), Some(0), "Home has no tab strip: focus starts on the first tile");
+        // A Continue tile opens like a Recently played tile.
+        let e = h.handle(Action::Ok, 0);
+        assert_eq!(e, vec![Effect::Push(Route::Other("recent:re0".into()))]);
+        // Down walks the shelves, Up at the top stays put.
+        h.handle(Action::Up, 0);
+        assert_eq!(h.focused_tile_index(), Some(0));
+        for _ in 0..4 {
+            h.handle(Action::Down, 0);
+        }
+        let browse_start = h.rows().iter().position(|r| h.tiles()[r.start].id.starts_with("browse:")).unwrap();
+        assert!(h.focused_tile_index().unwrap() >= h.rows()[browse_start].start, "reached the Browse shelf");
+        // OK on a Browse tile opens that library section; Back goes home.
+        let artists = h.tiles().iter().position(|t| t.id == format!("browse:{}", Section::Artists.index())).unwrap();
+        h.focus_tile(artists);
+        assert!(h.handle(Action::Ok, 0).is_empty());
+        assert_eq!(h.section(), Section::Artists);
+        assert!(h.handle(Action::Back, 0).is_empty());
+        assert_eq!(h.section(), Section::Home);
+        assert_eq!(h.focused_tile_index(), Some(0));
+    }
+
+    #[test]
+    fn an_empty_shelf_is_left_out_and_continue_falls_back_to_liked() {
+        let mut h = MusicHome::new(5);
+        h.set_data(HomeData { liked: tiles("li", 3), ..HomeData::default() });
+        let t = h.row_titles();
+        assert_eq!(t[0], "Continue");
+        assert!(!t.iter().any(|x| x == "Radio" || x == "Podcasts" || x == "New"));
+        assert_eq!(h.tiles()[0].id, "liked:li0");
     }
 }

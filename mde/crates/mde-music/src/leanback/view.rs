@@ -1040,8 +1040,14 @@ impl Inner {
         self.waiting_for_server.done();
         // Your own lists are local reads: cheap, so they are built here and handed to the tile data with the rest.
         let server_id = self.state.server.read().as_ref().map(|s| s.id.clone()).unwrap_or_default();
-        let liked = super::personal::liked(&self.state.taste);
-        let recent = super::personal::recent(&self.state.history, &server_id);
+        let mut liked = super::personal::liked(&self.state.taste);
+        let mut recent = super::personal::recent(&self.state.history, &server_id);
+        // The local records keep no cover, so build one from the server for each track (a URL only; the picture loads when shown).
+        for t in liked.iter_mut().chain(recent.iter_mut()) {
+            if t.cover_url.is_none() {
+                t.cover_url = be.cover_for(&t.id);
+            }
+        }
         let (liked_tiles, recent_tiles): (Vec<Tile>, Vec<Tile>) = (liked.iter().map(super::personal::tile).collect(), recent.iter().map(super::personal::tile).collect());
         self.personal_tracks.borrow_mut().insert("liked", liked);
         self.personal_tracks.borrow_mut().insert("recent", recent);
@@ -1055,6 +1061,16 @@ impl Inner {
             // For You: albums by the artists you play and like most (the local taste profile) first, then the server's own picks
             // (daily mix, recent, frequent), each album once, capped at 24.
             let server_picks: Vec<crate::model::Album> = be.made_for_you().unwrap_or_default().into_iter().flat_map(|s| s.albums).collect();
+            // The Home page's New shelf: the server's "Recently added" albums.
+            let new_albums: Vec<Tile> = be
+                .home_shelves()
+                .unwrap_or_default()
+                .into_iter()
+                .filter(|sh| sh.title == "Recently added" || matches!(sh.id.as_str(), "newest" | "latest"))
+                .flat_map(|sh| sh.albums)
+                .take(12)
+                .map(|a| Tile { id: a.id, title: a.name, subtitle: a.artist, art_url: a.cover_url, badge: Some(a.source.badge().into()) })
+                .collect();
             let for_you: Vec<Tile> = super::foryou::pick(&library, &top_artists, server_picks).into_iter().map(|a| Tile { id: a.id, title: a.name, subtitle: a.artist, art_url: a.cover_url, badge: Some(a.source.badge().into()) }).collect();
             let playlists = be.playlists().unwrap_or_default().into_iter().map(|p| Tile { id: p.id, title: p.name, subtitle: p.song_count.map(|n| format!("{n} songs")).unwrap_or_default(), art_url: p.cover_url, badge: None }).collect();
             let genres = be.genres().unwrap_or_default().into_iter().map(|g| Tile { id: g.id, title: g.name, subtitle: genre_subtitle(g.album_count, g.song_count), art_url: g.cover_url, badge: None }).collect();
@@ -1086,7 +1102,7 @@ impl Inner {
             tracing::info!("songs tab: {} songs", song_tracks.len());
             let song_tiles: Vec<Tile> = song_tracks.iter().map(tile_of_track).collect();
             let _ = tx.send(Msg::SectionTracks("songs", song_tracks));
-            let _ = tx.send(Msg::Home(HomeData { songs: song_tiles, artists, albums, for_you, playlists, genres, liked: liked_tiles, recent: recent_tiles, radio: radio_tiles, podcasts: podcast_tiles, youtube: yt_tiles, news: Vec::new() }));
+            let _ = tx.send(Msg::Home(HomeData { songs: song_tiles, new_albums, artists, albums, for_you, playlists, genres, liked: liked_tiles, recent: recent_tiles, radio: radio_tiles, podcasts: podcast_tiles, youtube: yt_tiles, news: Vec::new() }));
         });
     }
 
@@ -2303,45 +2319,40 @@ impl Inner {
         let m = self.metrics.get();
         Self::clear(&self.home_menu);
         self.home_menu.set_halign(gtk::Align::Start);
-        // Only the tabs that fit across the window are shown; the strip scrolls to keep the focused (or chosen) tab in view.
-        let current = (0..Section::ALL.len()).find(|i| h.graph().focused() == Some(MENU_BASE + *i as u32)).or_else(|| Section::ALL.iter().position(|s| *s == h.section())).unwrap_or(0);
-        let fit = ((self.root.width() - 2 * m.margin_x).max(0) / 125).max(3) as usize;
-        let shown = super::home::tab_window(current, Section::ALL.len(), if self.root.width() <= 0 { Section::ALL.len() } else { fit });
-        if shown.start > 0 {
-            self.home_menu.append(&label("‹", "lb-dim"));
-        }
-        for (i, s) in Section::ALL.iter().enumerate().filter(|(i, _)| shown.contains(i)) {
-            let l = label(s.tab_label(), "lb-menu-item");
-            l.set_valign(gtk::Align::Center);
-            if h.graph().focused() == Some(MENU_BASE + i as u32) {
-                l.add_css_class("lb-focused");
-            } else if *s == h.section() {
-                l.add_css_class("lb-heading");
+        // The Home page has no tab strip (its Browse shelf opens the library, where the strip shows, Home first).
+        let on_home = h.section() == Section::Home;
+        if !on_home {
+            // Only the tabs that fit across the window are shown; the strip scrolls to keep the focused (or chosen) tab in view.
+            let current = (0..Section::ALL.len()).find(|i| h.graph().focused() == Some(MENU_BASE + *i as u32)).or_else(|| Section::ALL.iter().position(|s| *s == h.section())).unwrap_or(0);
+            let fit = ((self.root.width() - 2 * m.margin_x).max(0) / 125).max(3) as usize;
+            let shown = super::home::tab_window(current, Section::ALL.len(), if self.root.width() <= 0 { Section::ALL.len() } else { fit });
+            if shown.start > 0 {
+                self.home_menu.append(&label("‹", "lb-dim"));
             }
-            l.update_property(&[gtk::accessible::Property::Label(s.label())]);
-            self.home_menu.append(&l);
-        }
-        if shown.end < Section::ALL.len() {
-            self.home_menu.append(&label("›", "lb-dim"));
+            for (i, s) in Section::ALL.iter().enumerate().filter(|(i, _)| shown.contains(i)) {
+                let l = label(s.tab_label(), "lb-menu-item");
+                l.set_valign(gtk::Align::Center);
+                if h.graph().focused() == Some(MENU_BASE + i as u32) {
+                    l.add_css_class("lb-focused");
+                } else if *s == h.section() {
+                    l.add_css_class("lb-heading");
+                }
+                l.update_property(&[gtk::accessible::Property::Label(s.label())]);
+                self.home_menu.append(&l);
+            }
+            if shown.end < Section::ALL.len() {
+                self.home_menu.append(&label("›", "lb-dim"));
+            }
         }
         Self::clear(&self.home_rows);
-        // The same lookup Now Playing uses: the control layer's track first, then the player's.
-        // Home opens with Now Playing (W1003): a panel with the cover, what is playing, and its format, ahead of the tiles.
-        let current = self.state.now.read().clone().or_else(|| self.state.player.current());
-        if let Some(t) = current.as_ref().filter(|t| !t.title.trim().is_empty()) {
-            let brands = super::quality::brands(t);
-            let spoken = super::ambient::home_now_line(&t.title, &t.artist, self.state.player.is_playing(), brands.first().map(|b| b.label)).unwrap_or_default();
-            self.home_rows.append(&self.now_panel(t, &brands, &spoken));
-        }
         // A tile was opened and the server is still answering: the amber spinner replaces the tiles (after a moment, so a quick answer
         // does not flash it).
         if self.opening.get().is_some_and(|t| t.elapsed() > std::time::Duration::from_millis(350)) {
-            Self::clear(&self.home_rows);
             self.home_rows.append(&waiting_block("Opening\u{2026}", true));
             return;
         }
         let rows = h.rows();
-        if rows.is_empty() {
+        if rows.is_empty() || (on_home && !self.data_loaded.get()) {
             // Waiting for the library: the console's loading spinner (as in Neighbourhood Video) in amber and larger, spinning.
             // A section that really is empty gets the same ring, held still and dimmed, with what it means.
             let block = if !self.data_loaded.get() {
@@ -2352,23 +2363,42 @@ impl Inner {
             self.home_rows.append(&block);
             return;
         }
-        // Only the visible rows exist as widgets (R9).
-        // The Now Playing panel takes about a row of the height.
-        let vis = if current.as_ref().is_some_and(|t| !t.title.trim().is_empty()) { self.rows_visible().saturating_sub(1).max(1) } else { self.rows_visible() };
+        // Home opens with Now Playing (W1003): a large cover and what is playing, ahead of the first shelf. The track is looked up the
+        // way Now Playing does it (the control layer's first, then the player's). Once the focus moves down the panel scrolls away.
+        let current = self.state.now.read().clone().or_else(|| self.state.player.current());
+        let playing = current.as_ref().filter(|t| !t.title.trim().is_empty());
         let focus_row = h.focused_tile_index().map(|i| i / h.cols()).unwrap_or(self.top_row.get());
+        let on_home_panel = on_home && playing.is_some() && focus_row == 0;
+        if let (Some(t), true) = (playing, on_home_panel) {
+            let brands = super::quality::brands(t);
+            let spoken = super::ambient::home_now_line(&t.title, &t.artist, self.state.player.is_playing(), brands.first().map(|b| b.label)).unwrap_or_default();
+            self.home_rows.append(&self.now_panel(t, &brands, &spoken));
+        }
+        // Only the visible rows exist as widgets (R9). With the panel showing, one row of tiles fits under it; shelf titles take a little
+        // of the height too.
+        let vis = if on_home_panel { 1 } else if on_home { self.rows_visible().saturating_sub(0).max(1) } else { self.rows_visible() };
         let mut top = self.top_row.get().min(rows.len() - 1);
-        if focus_row < top {
+        if on_home_panel {
+            top = 0;
+        } else if focus_row < top {
             top = focus_row;
         } else if focus_row >= top + vis {
             top = focus_row + 1 - vis;
         }
         self.top_row.set(top);
-        for r in rows.iter().skip(top).take(vis) {
+        let titles = h.row_titles();
+        for (ri, r) in rows.iter().enumerate().skip(top).take(vis) {
+            if let Some(title) = titles.get(ri).filter(|t| !t.is_empty()) {
+                let l = title_label(title, "lb-heading");
+                l.set_halign(gtk::Align::Start);
+                self.home_rows.append(&l);
+            }
             let row = gtk::Box::new(gtk::Orientation::Horizontal, m.gap);
             for i in r.clone() {
                 let tile = &h.tiles()[i];
-                // Liked, Recent and Radio tiles are tracks: show their format (FLAC, MP3, AAC...).
-                let brands = self.personal_tracks.borrow().get(h.section().key()).and_then(|ts| ts.iter().find(|x| x.id == tile.id).map(super::quality::brands)).unwrap_or_default();
+                // Liked, Recent and Radio tiles are tracks: show their format (FLAC, MP3, AAC...). Home tiles carry "section:id".
+                let (pkey, pid) = if on_home { tile.id.split_once(':').unwrap_or(("", tile.id.as_str())) } else { (h.section().key(), tile.id.as_str()) };
+                let brands = self.personal_tracks.borrow().get(pkey).and_then(|ts| ts.iter().find(|x| x.id == pid).map(super::quality::brands)).unwrap_or_default();
                 row.append(&self.tile_widget(tile, h.focused_tile_index() == Some(i), i, &brands));
             }
             self.home_rows.append(&row);

@@ -370,9 +370,9 @@ mod tests {
         let t = SCREENSAVER_AFTER_MS + 5;
         assert_eq!(c.idle_state(t), IdleState::Screensaver);
         assert!(c.key(Action::Right, t).is_empty());
-        assert_eq!(c.home().borrow().section(), super::super::home::Section::Artists, "the wake key did not act");
+        assert_eq!(c.home().borrow().focused_tile_index(), Some(0), "the wake key did not act");
         c.key(Action::Right, t + 10);
-        assert_eq!(c.home().borrow().section(), super::super::home::Section::Albums);
+        assert_eq!(c.home().borrow().focused_tile_index(), Some(1), "the next key moves along the first shelf");
     })();
         (|| {
         let mut c = core();
