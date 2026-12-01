@@ -217,6 +217,32 @@ fn label(text: &str, class: &str) -> gtk::Label {
     l
 }
 
+/// A song (or item) title: bold, so it reads first.
+fn title_label(text: &str, class: &str) -> gtk::Label {
+    let l = label(text, class);
+    l.set_markup(&format!("<b>{}</b>", gtk::glib::markup_escape_text(text)));
+    l
+}
+
+/// Pango markup for "Artist · Album": the artist in the regular sans, a dim separator, then the album in an italic serif face and
+/// a lighter tone, so title, artist and album are three different voices. Text without the separator is left as one plain run.
+fn artist_album_markup(artist: &str, album: &str, sep: &str) -> String {
+    let e = |t: &str| gtk::glib::markup_escape_text(t).to_string();
+    if album.trim().is_empty() {
+        return e(artist);
+    }
+    format!("{}<span alpha=\"45%\">{}</span><span font_family=\"serif\" style=\"italic\" alpha=\"75%\">{}</span>", e(artist), e(sep), e(album))
+}
+
+/// A tile or row subtitle. Track subtitles read "Artist \u{b7} Album"; anything else (a year, a count) stays plain.
+fn subtitle_label(sub: &str, class: &str) -> gtk::Label {
+    let l = label(sub, class);
+    if let Some((artist, album)) = sub.split_once(" \u{b7} ") {
+        l.set_markup(&artist_album_markup(artist, album, " \u{b7} "));
+    }
+    l
+}
+
 struct NowWidgets {
     root: gtk::Box,
     art: gtk::Picture,
@@ -2211,8 +2237,8 @@ impl Inner {
         pic.set_size_request(m.tile_w, m.tile_w);
         bind_thumb(&pic, t.art_url.as_deref());
         tile.append(&pic);
-        tile.append(&label(&t.title, "lb-tile-caption"));
-        tile.append(&label(&t.subtitle, "lb-small"));
+        tile.append(&title_label(&t.title, "lb-tile-caption"));
+        tile.append(&subtitle_label(&t.subtitle, "lb-small"));
         if !brands.is_empty() {
             tile.append(&::leanback::view::brand_row(brands));
         }
@@ -2246,7 +2272,8 @@ impl Inner {
             self.home_menu.append(&label("›", "lb-dim"));
         }
         Self::clear(&self.home_rows);
-        if let Some(t) = self.state.player.current() {
+        // The same lookup Now Playing uses: the control layer's track first, then the player's.
+        if let Some(t) = self.state.now.read().clone().or_else(|| self.state.player.current()) {
             let fmt = super::quality::brands(&t).first().map(|b| b.label);
             if let Some(line) = super::ambient::home_now_line(&t.title, &t.artist, self.state.player.is_playing(), fmt) {
                 let l = label(&line, "lb-heading");
@@ -2318,8 +2345,8 @@ impl Inner {
             num.set_width_chars(3);
             let col = gtk::Box::new(gtk::Orientation::Vertical, 0);
             col.set_hexpand(true);
-            col.append(&label(&t.title, "lb-heading"));
-            col.append(&label(&t.subtitle, "lb-small"));
+            col.append(&title_label(&t.title, "lb-heading"));
+            col.append(&subtitle_label(&t.subtitle, "lb-small"));
             row.append(&num);
             row.append(&pic);
             row.append(&col);
@@ -2519,8 +2546,8 @@ impl Inner {
             w.title.set_text("Nothing is playing");
             w.artist.set_text("Pick something from Music home");
         } else {
-            w.title.set_text(&s.title);
-            w.artist.set_text(&format!("{} \u{2014} {}", s.artist, s.album));
+            w.title.set_markup(&format!("<b>{}</b>", gtk::glib::markup_escape_text(&s.title)));
+            w.artist.set_markup(&artist_album_markup(&s.artist, &s.album, " \u{2014} "));
         }
         bind_art(&w.art, s.art_url.as_deref());
         w.state.set_text(if s.playing { "Playing" } else { "Paused" });
