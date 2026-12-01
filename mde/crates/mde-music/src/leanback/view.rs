@@ -1586,11 +1586,7 @@ impl Inner {
                 let tx = self.tx.clone();
                 self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast("Building an Instant Mix\u{2026}".into()), now_ms());
                 std::thread::spawn(move || {
-                    let _ = tx.send(match be.instant_mix(&id) {
-                        Ok(m) if !m.is_empty() => Msg::Mix(m),
-                        Ok(_) => Msg::Toast("The server has no mix for this".into()),
-                        Err(e) => Msg::Toast(format!("Could not build a mix: {e:#}")),
-                    });
+                    let _ = tx.send(mix_message(None, be.instant_mix(&id)));
                 });
             }
         } else if c == "instant-mix" {
@@ -1598,16 +1594,8 @@ impl Inner {
                 self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast("Building an Instant Mix...".into()), now_ms());
                 let tx = self.tx.clone();
                 std::thread::spawn(move || {
-                    let msg = match be.instant_mix(&t.id) {
-                        Ok(mut m) if !m.is_empty() => {
-                            m.retain(|x| x.id != t.id);
-                            m.insert(0, t);
-                            Msg::Mix(m)
-                        }
-                        Ok(_) => Msg::Toast("The server has no mix for this track".into()),
-                        Err(e) => Msg::Toast(format!("Could not build a mix: {e:#}")),
-                    };
-                    let _ = tx.send(msg);
+                    let res = be.instant_mix(&t.id);
+                    let _ = tx.send(mix_message(Some(t), res));
                 });
             } else {
                 self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast("Play a track first".into()), now_ms());
@@ -3140,4 +3128,48 @@ fn waiting_block(text: &str, spinning: bool) -> gtk::Box {
     b.append(&label(text, "lb-dim"));
     b.update_property(&[gtk::accessible::Property::Label(text)]);
     b
+}
+
+/// What an Instant Mix answer from the server becomes: the mix to play (the track you were on, if any, leading and not repeated in
+/// it), or a toast saying why there is none.
+fn mix_message(lead: Option<Track>, answer: anyhow::Result<Vec<Track>>) -> Msg {
+    match answer {
+        Ok(mut m) if !m.is_empty() => {
+            if let Some(t) = lead {
+                m.retain(|x| x.id != t.id);
+                m.insert(0, t);
+            }
+            Msg::Mix(m)
+        }
+        Ok(_) => Msg::Toast("The server has no mix for this".into()),
+        Err(e) => Msg::Toast(format!("Could not build a mix: {e:#}")),
+    }
+}
+
+#[cfg(test)]
+mod mix_tests {
+    use super::*;
+
+    fn t(id: &str) -> Track {
+        Track { id: id.into(), title: id.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn the_mix_starts_with_the_track_you_were_on_and_does_not_repeat_it() {
+        match mix_message(Some(t("a")), Ok(vec![t("x"), t("a"), t("y")])) {
+            Msg::Mix(m) => assert_eq!(m.iter().map(|x| x.id.as_str()).collect::<Vec<_>>(), ["a", "x", "y"]),
+            _ => panic!("expected a mix"),
+        }
+        // From a tile there is no lead track: the server's order stands.
+        match mix_message(None, Ok(vec![t("x"), t("y")])) {
+            Msg::Mix(m) => assert_eq!(m.len(), 2),
+            _ => panic!("expected a mix"),
+        }
+    }
+
+    #[test]
+    fn no_mix_or_a_failing_server_gives_a_toast_not_an_empty_queue() {
+        assert!(matches!(mix_message(Some(t("a")), Ok(vec![])), Msg::Toast(m) if m.contains("no mix")));
+        assert!(matches!(mix_message(None, Err(anyhow::anyhow!("timed out"))), Msg::Toast(m) if m.contains("timed out")));
+    }
 }
