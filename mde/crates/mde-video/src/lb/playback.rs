@@ -309,6 +309,39 @@ mod tests {
         assert_eq!(seek_of(&s.handle(Action::Previous, 20)), Some(0), "already at the start");
     }
 
+    /// The colour-key legend of the playback screen in every context, as a markdown table. Generated from the real `legend()`
+    /// so the docs cannot drift from the code (W1140); `UPDATE_GOLDEN=1 cargo test -p mde-video legend_doc` rewrites the file.
+    fn legend_table() -> String {
+        let cell = |o: Option<String>| o.unwrap_or_else(|| "\u{2014}".into());
+        let mut out = String::from("# Video playback: what the colour keys do\n\nGenerated from `PlaybackScreen::legend()` by the test `legend_doc_matches_the_code`. Do not edit by hand.\n\n| Playing | Red | Green | Yellow | Blue |\n|---|---|---|---|---|\n");
+        let rows: Vec<(&str, PlaybackScreen)> = vec![
+            ("Live TV", PlaybackScreen::new(Context::Live)),
+            ("Live TV, recording available", PlaybackScreen::new(Context::Live).with_record(true)),
+            ("Live TV, with a previous channel", PlaybackScreen::new(Context::Live).with_previous_channel(Some(4))),
+            ("TV episode", PlaybackScreen::new(Context::Episode)),
+            ("From Bookmarks", PlaybackScreen::new(Context::Bookmark)),
+            ("YouTube feed video", PlaybackScreen::new(Context::Feed)),
+            ("Film", PlaybackScreen::new(Context::Film)),
+        ];
+        for (name, s) in rows {
+            let l = s.legend();
+            out += &format!("| {name} | {} | {} | {} | {} |\n", cell(l.red), cell(l.green), cell(l.yellow), cell(l.blue));
+        }
+        out
+    }
+
+    #[test]
+    fn legend_doc_matches_the_code() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("docs/PLAYBACK-LEGEND.md");
+        let table = legend_table();
+        if std::env::var("UPDATE_GOLDEN").map(|v| v == "1").unwrap_or(false) {
+            std::fs::write(&path, &table).unwrap();
+        }
+        assert_eq!(std::fs::read_to_string(&path).unwrap_or_default(), table, "docs/PLAYBACK-LEGEND.md is out of date: run with UPDATE_GOLDEN=1");
+        // Every colour key is reachable another way (R2): Blue always opens Options.
+        assert!(table.matches("| Options |").count() == 7, "every row ends with Blue = Options");
+    }
+
     #[test]
     fn yellow_swaps_back_to_the_previous_channel_in_live_tv_and_says_so_when_there_is_none() {
         // chans() are numbered 4, 8, 12.
