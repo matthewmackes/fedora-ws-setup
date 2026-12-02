@@ -236,6 +236,11 @@ impl Ui {
                 let h = gtk::Label::builder().label(heading).xalign(0.0).build();
                 h.add_css_class("lb-heading");
                 self.panel.append(&h);
+                if heading == "VPN" && lines.len() == 1 {
+                    let hint = gtk::Label::builder().label("No VPN yet. Put a .conf (WireGuard) or .ovpn (OpenVPN) file on a USB drive and import it.").xalign(0.0).wrap(true).build();
+                    hint.add_css_class("lb-dim");
+                    self.panel.append(&hint);
+                }
                 let (start, end) = settings_view::window(lines.len(), focus, self.scroll_start.get(), self.visible_rows);
                 self.scroll_start.set(start);
                 if start > 0 {
