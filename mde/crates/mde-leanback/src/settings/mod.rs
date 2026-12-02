@@ -4,7 +4,9 @@
 pub mod page;
 pub mod pin;
 pub mod row;
+pub mod shell;
 
 pub use page::{page_for, Page, Reason};
 pub use pin::{PinGate, Stored};
+pub use shell::{Section, Shell};
 pub use row::{Row, RowEvent, RowKind};
