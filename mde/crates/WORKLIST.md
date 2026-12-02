@@ -4032,6 +4032,7 @@ Owner trigger 2026-12-02: YouTube under Video was broken/poor and had never open
 | W1227 | Y3 | Box e2e: YouTube screen rows + one colour key + open video (extend `e2e-box.py` or a focused script) — *Script green on .21* | todo — depends on W1216 |
 | W1228 | Y3 | Retire or demote W858 shelf as the YouTube entry (keep code until Y1 verify) — *Rail only opens yt_screen* | partial — 2026-12-02. Rail already calls `push_youtube`; `push_shelf` is `#[allow(dead_code)]`. Remove after W1216 verify |
 | W1229 | Y3 | Owner TV acceptance of the YouTube screen look and keys — *Owner says it is good / names fixes* | blocked — needs W1216 on the TV and owner at the display |
+| W1230 | Y1 | Second YouTube title left the UI stuck on the buffering cover — *Play A then B (Back→card or auto-next) reaches Playing without a stuck cover* | done — 2026-12-02. Owner report: stuck buffering after two YouTube plays. Cause: `begin` replaced a title via `finish_playback(false)` without Nulling the split pipeline, and the cover treated a stale `is_buffering` as waiting even while the picture advanced. Fix: `player.stop()` before new URIs; wait for NULL in `set_av_uris`/`set_uri`/`stop`; clear buffering on Playing and on URI change; cover waits only when not advancing; `yt_play_gen` drops stale resolves. Deployed to .21 (`26612be9…`); Back→next card → Playing verified on the box |
 
 ## Explicitly out of scope for this worklist
 
