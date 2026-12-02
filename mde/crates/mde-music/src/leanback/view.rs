@@ -453,7 +453,7 @@ impl LeanbackUi {
         backdrop.set_hexpand(true);
         backdrop.set_vexpand(true);
         backdrop.add_css_class("lb-backdrop");
-        backdrop.set_opacity(0.45);
+        backdrop.set_opacity(::leanback::backdrop::OPACITY as f64);
 
         // Home: left menu, right rows.
         let home_menu = gtk::Box::new(gtk::Orientation::Horizontal, 6);

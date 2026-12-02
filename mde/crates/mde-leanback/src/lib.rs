@@ -79,6 +79,7 @@ pub mod osd_view;
 pub mod view;
 pub mod wake;
 pub mod access;
+pub mod backdrop;
 
 #[cfg(feature = "gtk")]
 pub mod art_view;
