@@ -10,6 +10,7 @@ pub mod backend;
 pub mod cache;
 pub mod control;
 pub mod model;
+pub mod cached;
 pub mod offline;
 pub mod mpris;
 pub mod performer;

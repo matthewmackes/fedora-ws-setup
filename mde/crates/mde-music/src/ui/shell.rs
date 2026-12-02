@@ -553,7 +553,7 @@ pub(crate) fn play_track(state: &AppState, mut track: Track) {
 
     // Stream over HTTP directly — do not pre-download from the media server.
     // A library track kept offline plays from disk, with the server off or on.
-    let offline_copy = if radio || podcast { None } else { crate::offline::local_uri(&track) };
+    let offline_copy = if radio || podcast { None } else { crate::offline::local_uri(&track).or_else(|| crate::cached::local_uri(&track, crate::cached::ask_service)) };
     let play_uri = if let Some(local) = offline_copy {
         local
     } else if podcast && track.stream_url.starts_with("file://") {
