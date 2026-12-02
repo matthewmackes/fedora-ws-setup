@@ -193,7 +193,7 @@ pub fn accounts(s: &State) -> Vec<Row> {
 pub fn system(s: &State) -> Vec<Row> {
     let update = match &s.update_available {
         Some(v) => format!("Version {v} is ready"),
-        None => "Up to date".to_string(),
+        None => "Not checked yet".to_string(),
     };
     let mut rows = vec![
         info("system.version", "MDE TV", &s.version),
@@ -395,7 +395,7 @@ mod tests {
     fn the_update_rows_depend_on_whether_one_is_waiting() {
         let none = system(&State::default());
         assert!(none.iter().all(|r| r.id != "system.install"));
-        assert_eq!(none.iter().find(|r| r.id == "system.update").unwrap().value_text(), "Up to date");
+        assert_eq!(none.iter().find(|r| r.id == "system.update").unwrap().value_text(), "Not checked yet");
         let some = system(&State { update_available: Some("2026.2".into()), ..State::default() });
         assert!(some.iter().any(|r| r.id == "system.install"));
         assert_eq!(some.iter().find(|r| r.id == "system.update").unwrap().value_text(), "Version 2026.2 is ready");
