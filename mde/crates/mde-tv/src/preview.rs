@@ -26,7 +26,7 @@ pub fn video_lines(json: &str, now_s: i64) -> Vec<String> {
         .map(|a| a.iter().filter_map(|e| Some((e["published"].as_i64()?, e["channel"].as_str()?.to_string(), e["title"].as_str()?.to_string()))).collect())
         .unwrap_or_default();
     entries.sort_by(|a, b| b.0.cmp(&a.0));
-    entries.into_iter().take(LINES).map(|(t, ch, title)| format!("{ch}: {}  ({})", clip(&title, 70), age(now_s, t))).collect()
+    entries.into_iter().take(LINES).map(|(t, ch, title)| format!("{ch}: {}  ({})", clip(&title, 56), age(now_s, t))).collect()
 }
 
 /// One selectable line: the video to open and what to show.
@@ -46,7 +46,7 @@ pub fn video_items(json: &str, now_s: i64) -> Vec<Item> {
         .unwrap_or_default();
     entries.retain(|e| e.3.len() == 11 && e.3.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'));
     entries.sort_by(|a, b| b.0.cmp(&a.0));
-    entries.into_iter().take(LINES).map(|(t, ch, title, id)| Item { video_id: id, label: format!("{ch}: {}  ({})", clip(&title, 70), age(now_s, t)) }).collect()
+    entries.into_iter().take(LINES).map(|(t, ch, title, id)| Item { video_id: id, label: format!("{ch}: {}  ({})", clip(&title, 56), age(now_s, t)) }).collect()
 }
 
 /// Shorten a title to `max` characters with an ellipsis, on a character boundary.

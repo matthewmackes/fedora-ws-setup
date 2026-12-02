@@ -88,12 +88,18 @@ pub fn save(path: &Path, a: &Account) -> Result<()> {
 
 /// Delete everything imported (and the cached feed built from it).
 pub fn unlink(path: &Path) -> Result<()> {
+    unlink_with_cache(path, &crate::ytfeed::cache_path())
+}
+
+/// [`unlink`] with the feed cache's path given, so a test can point both at a temporary directory and never touch the
+/// real files (the old test deleted the user's real feed cache every time it ran).
+pub fn unlink_with_cache(path: &Path, feed_cache: &Path) -> Result<()> {
     match std::fs::remove_file(path) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
         Err(e) => return Err(e).context("removing the imported YouTube data"),
     }
-    let _ = std::fs::remove_file(crate::ytfeed::cache_path());
+    let _ = std::fs::remove_file(feed_cache);
     Ok(())
 }
 
@@ -623,9 +629,12 @@ mod tests {
         let p = d.path().join("a.json");
         save(&p, &Account { synced_at: 1, ..Default::default() }).unwrap();
         assert!(load(&p).is_linked());
-        unlink(&p).unwrap();
+        let feed = d.path().join("feed.json");
+        std::fs::write(&feed, "{}").unwrap();
+        unlink_with_cache(&p, &feed).unwrap();
         assert!(!p.exists() && !load(&p).is_linked());
-        unlink(&p).unwrap();
+        assert!(!feed.exists(), "the cached feed built from it goes too");
+        unlink_with_cache(&p, &feed).unwrap();
     })();
     }
 

@@ -82,6 +82,21 @@ fn row(text: &str, focused: bool) -> gtk::Label {
     l
 }
 
+/// A Settings row: the label on the left and its value in a column of its own, so values line up down the page.
+fn row2(label: &str, value: &str, focused: bool) -> gtk::Box {
+    let b = gtk::Box::new(gtk::Orientation::Horizontal, 24);
+    b.add_css_class("lb-menu-item");
+    if focused {
+        b.add_css_class("lb-focused");
+    }
+    let l = gtk::Label::builder().label(label).xalign(0.0).width_request(430).build();
+    let v = gtk::Label::builder().label(value).xalign(0.0).hexpand(true).build();
+    v.add_css_class("lb-dim");
+    b.append(&l);
+    b.append(&v);
+    b
+}
+
 impl Ui {
     fn now_ms(&self) -> u64 {
         self.started.elapsed().as_millis() as u64
@@ -171,8 +186,7 @@ impl Ui {
                 self.panel.append(&m);
             }
             for (i, (label, value)) in v.rows.iter().enumerate().skip(v.shown.0).take(v.shown.1 - v.shown.0) {
-                let line = if value.is_empty() { label.clone() } else { format!("{label}    {value}") };
-                self.panel.append(&row(&line, v.in_rows && i == v.row));
+                self.panel.append(&row2(label, value, v.in_rows && i == v.row));
             }
             if v.more_below {
                 let m = gtk::Label::builder().label("\u{25BC} more").xalign(0.0).build();
@@ -422,6 +436,9 @@ fn main() -> gtk::glib::ExitCode {
         let win = gtk::ApplicationWindow::builder().application(app).title(identity::NAME).build();
         if !windowed {
             win.fullscreen();
+        } else {
+            // A development window the size of a 720p TV, so a screenshot looks like the real thing.
+            win.set_default_size(1280, 720);
         }
         win.add_css_class("lb-root");
 
@@ -567,6 +584,9 @@ fn screenshot(win: &gtk::ApplicationWindow, path: &std::path::Path) -> Result<()
     let content = win.child();
     let paintable = gtk::WidgetPaintable::new(content.as_ref().or(Some(win.upcast_ref::<gtk::Widget>())));
     let snap = gtk::Snapshot::new();
+    // The window's dark base colour is the window's own background, not part of its content: paint it first or the
+    // picture is white text on nothing.
+    snap.append_color(&gtk::gdk::RGBA::new(0.043, 0.051, 0.063, 1.0), &gtk::graphene::Rect::new(0.0, 0.0, w as f32, h as f32));
     paintable.snapshot(&snap, w as f64, h as f64);
     let node = snap.to_node().ok_or_else(|| format!("nothing drawn yet (window {w}x{h}, mapped={}, fullscreen={}, child={}, child_size={}x{}, scale={})", win.is_mapped(), win.is_fullscreen(), win.child().is_some(), win.child().map(|c| c.width()).unwrap_or(-1), win.child().map(|c| c.height()).unwrap_or(-1), win.scale_factor()))?;
     let renderer = win.native().and_then(|n| n.renderer()).ok_or("no renderer")?;
