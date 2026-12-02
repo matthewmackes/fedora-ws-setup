@@ -61,6 +61,41 @@ pub fn action_for(effect: &str) -> Option<Do> {
     })
 }
 
+/// The `mde-privileged tv ...` arguments a `settings:changed:<row>` / `settings:run:<row>` effect stands for, or `None` when
+/// the row is not connected to one. `toggle` is the row's value after the change (read from the Settings shell). Only
+/// connected rows appear here; every argument is a fixed word (the helper validates again, `mde-privileged/src/tv.rs`).
+pub fn privileged_args(effect: &str, toggle: Option<bool>) -> Option<Vec<String>> {
+    let rest = effect.strip_prefix("settings:")?;
+    let (what, id) = rest.split_once(':')?;
+    let on_off = |on: bool| if on { "on" } else { "off" }.to_string();
+    let words = |w: &[&str]| Some(w.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+    match (what, id) {
+        ("changed", "privacy.ssh") => words(&["tv", "ssh"]).map(|mut v| {
+            v.push(on_off(toggle.unwrap_or(false)));
+            v
+        }),
+        // Turning the KDE Connect row off must close the port: with no value read, fail closed.
+        ("changed", "privacy.kdeconnect") => words(&["tv", "firewall"]).map(|mut v| {
+            v.push(if toggle.unwrap_or(false) { "open" } else { "close" }.to_string());
+            v.push("kdeconnect".into());
+            v
+        }),
+        ("run", "system.install") => words(&["tv", "update-apply"]),
+        _ => None,
+    }
+}
+
+/// How to tell the viewer a privileged action went (or did not).
+pub fn privileged_message(args: &[String], ok: bool) -> String {
+    let what = match args.get(1).map(String::as_str) {
+        Some("ssh") => "SSH access",
+        Some("firewall") => "KDE Connect access",
+        Some("update-apply") => "The update",
+        _ => "That change",
+    };
+    if ok { format!("{what}: done") } else { format!("{what}: could not be changed (see the journal)") }
+}
+
 /// A readable name for a row id, for the "not connected yet" message (`sound.rate` -> `Sound`).
 fn label_for(id: &str) -> String {
     let area = id.split('.').next().unwrap_or(id);
@@ -147,6 +182,29 @@ pub fn page_label(p: Page) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn connected_rows_become_exact_privileged_commands_and_everything_else_stays_unconnected() {
+        let v = |w: &[&str]| Some(w.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(privileged_args("settings:changed:privacy.ssh", Some(true)), v(&["tv", "ssh", "on"]));
+        assert_eq!(privileged_args("settings:changed:privacy.ssh", Some(false)), v(&["tv", "ssh", "off"]));
+        assert_eq!(privileged_args("settings:changed:privacy.kdeconnect", Some(true)), v(&["tv", "firewall", "open", "kdeconnect"]));
+        assert_eq!(privileged_args("settings:changed:privacy.kdeconnect", Some(false)), v(&["tv", "firewall", "close", "kdeconnect"]));
+        assert_eq!(privileged_args("settings:changed:privacy.kdeconnect", None), v(&["tv", "firewall", "close", "kdeconnect"]), "no value read: fail closed");
+        assert_eq!(privileged_args("settings:changed:privacy.ssh", None), v(&["tv", "ssh", "off"]), "no value read: fail closed");
+        assert_eq!(privileged_args("settings:run:system.install", None), v(&["tv", "update-apply"]));
+        for unconnected in ["settings:changed:sound.rate", "settings:run:storage.format", "settings:edit:system.hostname", "settings:run:system.sleep", "other:x:y", "settings:bad"] {
+            assert_eq!(privileged_args(unconnected, Some(true)), None, "{unconnected}");
+        }
+    }
+
+    #[test]
+    fn what_the_viewer_is_told_names_the_thing_and_the_outcome() {
+        let a = |w: &[&str]| w.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(privileged_message(&a(&["tv", "ssh", "on"]), true), "SSH access: done");
+        assert!(privileged_message(&a(&["tv", "firewall", "open", "kdeconnect"]), false).starts_with("KDE Connect access: could not"));
+        assert_eq!(privileged_message(&a(&["tv", "update-apply"]), true), "The update: done");
+    }
+
     use super::*;
     use leanback::action::Action;
     use leanback::settings::{pages, PinGate};

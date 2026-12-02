@@ -11,11 +11,14 @@ use crate::{Action, Effect, Route, Screen};
 use std::cell::RefCell;
 use std::rc::Rc;
 
+/// Checks an attempt at a time (milliseconds); the Settings shell's own gate in the host.
+pub type Verifier = Box<dyn FnMut(&str, u64) -> Verify>;
+
 /// The route the host pushes the screen under.
 pub const ROUTE: &str = "settings-pin";
 
 pub struct PinEntry {
-    gate: Rc<RefCell<PinGate>>,
+    verify: Verifier,
     /// What the PIN unlocks, echoed back in the success effect (e.g. `privacy.ssh`).
     purpose: String,
     digits: String,
@@ -26,8 +29,8 @@ pub struct PinEntry {
 }
 
 impl PinEntry {
-    pub fn new(gate: Rc<RefCell<PinGate>>, purpose: &str) -> Self {
-        Self { gate, purpose: purpose.to_string(), digits: String::new(), picker: 0, message: String::new() }
+    pub fn new(verify: Verifier, purpose: &str) -> Self {
+        Self { verify, purpose: purpose.to_string(), digits: String::new(), picker: 0, message: String::new() }
     }
 
     /// What to draw: one dot per digit entered, the picker's digit, and the message. Never the digits themselves.
@@ -41,7 +44,7 @@ impl PinEntry {
             return vec![];
         }
         let attempt = std::mem::take(&mut self.digits);
-        let result = self.gate.borrow_mut().verify(&attempt, now_ms);
+        let result = (self.verify)(&attempt, now_ms);
         match result {
             Verify::Ok => vec![Effect::Custom(format!("pin-ok:{}", self.purpose)), Effect::Pop],
             Verify::Wrong { tries_left } => {
@@ -115,6 +118,11 @@ mod tests {
     use super::*;
     use crate::settings::pin::PinGate;
 
+    fn entry(g: &Rc<RefCell<PinGate>>, purpose: &str) -> PinEntry {
+        let g = g.clone();
+        PinEntry::new(Box::new(move |a, now| g.borrow_mut().verify(a, now)), purpose)
+    }
+
     fn gate() -> Rc<RefCell<PinGate>> {
         let mut g = PinGate::new(None);
         assert!(g.set_pin("1234", "salt"));
@@ -130,7 +138,7 @@ mod tests {
     #[test]
     fn the_right_pin_emits_the_purpose_and_pops_and_unlocks_the_gate() {
         let g = gate();
-        let mut s = PinEntry::new(g.clone(), "privacy.ssh");
+        let mut s = entry(&g, "privacy.ssh");
         type_pin(&mut s, "1234");
         assert_eq!(s.handle(Action::Ok, 1000), vec![Effect::Custom("pin-ok:privacy.ssh".into()), Effect::Pop]);
         assert!(g.borrow().is_unlocked(1001), "a correct PIN opens the gate for its window");
@@ -140,7 +148,7 @@ mod tests {
     #[test]
     fn a_wrong_pin_counts_tries_down_clears_the_dots_and_locks_out_after_five() {
         let g = gate();
-        let mut s = PinEntry::new(g.clone(), "x");
+        let mut s = entry(&g, "x");
         type_pin(&mut s, "0000");
         assert!(s.handle(Action::Ok, 0).is_empty());
         assert_eq!(s.view().message, "Wrong PIN, 4 tries left");
@@ -162,7 +170,7 @@ mod tests {
     #[test]
     fn too_short_is_refused_without_spending_a_try_and_the_digits_never_exceed_eight() {
         let g = gate();
-        let mut s = PinEntry::new(g.clone(), "x");
+        let mut s = entry(&g, "x");
         type_pin(&mut s, "12");
         assert!(!s.view().can_submit);
         assert!(s.handle(Action::Ok, 0).is_empty());
@@ -179,7 +187,7 @@ mod tests {
     #[test]
     fn a_remote_without_a_keypad_picks_digits_with_up_down_and_right() {
         let g = gate();
-        let mut s = PinEntry::new(g, "x");
+        let mut s = entry(&g, "x");
         // 1: Up once, Right. 2: Up, Right ... picker carries on from the last digit.
         for n in 1..=4u8 {
             while s.view().picker != n {
@@ -188,14 +196,14 @@ mod tests {
             s.handle(Action::Right, 0);
         }
         assert_eq!(s.handle(Action::Ok, 0), vec![Effect::Custom("pin-ok:x".into()), Effect::Pop]);
-        let mut d = PinEntry::new(gate(), "x");
+        let mut d = entry(&gate(), "x");
         d.handle(Action::Down, 0);
         assert_eq!(d.view().picker, 9, "Down from 0 wraps to 9");
     }
 
     #[test]
     fn back_deletes_a_digit_then_cancels_and_the_view_never_contains_the_digits() {
-        let mut s = PinEntry::new(gate(), "x");
+        let mut s = entry(&gate(), "x");
         assert!(!s.captures_back(), "nothing entered: Back cancels (the navigator pops)");
         type_pin(&mut s, "99");
         assert!(s.captures_back());

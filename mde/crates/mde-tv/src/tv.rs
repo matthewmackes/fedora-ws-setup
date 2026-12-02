@@ -20,6 +20,7 @@ pub struct Tv {
     home_labels: Vec<String>,
     /// The Settings screen while it is open, so the window can draw it.
     settings: Option<Rc<RefCell<Shell>>>,
+    pin: Option<Rc<RefCell<leanback::settings::pin_entry::PinEntry>>>,
 }
 
 /// Rail routes the host itself serves (they belong to `AppId::Home`).
@@ -53,7 +54,7 @@ impl<T: Screen> Screen for SharedScreen<T> {
 impl Tv {
     /// `root` is the screen shown first (the startup screen, later Home).
     pub fn new(host: Host, root: Box<dyn Screen>) -> Self {
-        Self { host, nav: Navigator::new(root), active: AppId::Home, restricted: false, appliance: false, home_labels: Vec::new(), settings: None }
+        Self { host, nav: Navigator::new(root), active: AppId::Home, restricted: false, appliance: false, home_labels: Vec::new(), settings: None, pin: None }
     }
 
     /// A restricted profile hides rail entries the owner marked as not allowed (R7).
@@ -99,6 +100,35 @@ impl Tv {
             return None;
         }
         self.settings.as_ref().map(|s| crate::settings_view::view_from(&s.borrow(), start_hint))
+    }
+
+    /// The value of a Settings toggle row (the window layer needs it to turn `changed:<id>` into a command).
+    pub fn settings_toggle(&self, row_id: &str) -> Option<bool> {
+        let shell = self.settings.as_ref()?.borrow();
+        shell.sections().iter().flat_map(|s| s.rows.iter()).find(|r| r.id == row_id).and_then(|r| match r.kind {
+            leanback::settings::RowKind::Toggle(on) => Some(on),
+            _ => None,
+        })
+    }
+
+    /// What to draw when the PIN screen is on top.
+    pub fn pin_view(&self) -> Option<leanback::settings::pin_entry::PinView> {
+        if self.nav.top().route() != Route::Other(leanback::settings::pin_entry::ROUTE.into()) {
+            return None;
+        }
+        self.pin.as_ref().map(|p| p.borrow().view())
+    }
+
+    /// Push the PIN screen, checking against the Settings shell's own gate so its lockout and unlock window apply.
+    fn open_pin(&mut self, purpose: &str) {
+        let Some(shell) = self.settings.clone() else { return };
+        if self.nav.routes().last() == Some(&Route::Other(leanback::settings::pin_entry::ROUTE.into())) {
+            return;
+        }
+        let verify = Box::new(move |attempt: &str, now: u64| shell.borrow_mut().verify_pin(attempt, now));
+        let screen = Rc::new(RefCell::new(leanback::settings::pin_entry::PinEntry::new(verify, purpose)));
+        self.pin = Some(screen.clone());
+        self.nav.push(Box::new(SharedScreen(screen)));
     }
 
     fn open_leave_prompt(&mut self) {
@@ -172,6 +202,12 @@ impl Tv {
                 }
                 if key == ROUTE_SETTINGS {
                     self.open_settings();
+                    continue;
+                }
+            }
+            if let Effect::Custom(key) = &e {
+                if let Some(purpose) = key.strip_prefix("settings:ask-pin:") {
+                    self.open_pin(purpose);
                     continue;
                 }
             }
@@ -351,6 +387,29 @@ mod tests {
         tv.handle(Action::Ok, 3);
         tv.handle(Action::Ok, 4);
         assert!(tv.routes().iter().filter(|r| **r == Route::Other("tv.leave".into())).count() <= 1);
+    }
+
+    #[test]
+    fn an_ask_pin_effect_pushes_the_pin_screen_once_and_back_cancels_it_and_toggle_values_are_readable() {
+        let mut host = Host::new();
+        host.add(Box::new(Fake { id: AppId::Video, playing: false }));
+        let root = Opener { route: Route::Home, on_ok: Some(Effect::Open(AppId::Home, Route::Other(ROUTE_SETTINGS.into()))) };
+        let mut tv = Tv::new(host, Box::new(root));
+        tv.handle(Action::Ok, 0);
+        assert_eq!(tv.depth(), 2, "Settings is open");
+        assert_eq!(tv.settings_toggle("privacy.ssh"), Some(false), "an off toggle reads as off");
+        assert_eq!(tv.settings_toggle("system.version"), None, "an info row is not a toggle");
+        assert_eq!(tv.settings_toggle("nope"), None);
+        let out = tv.resolve(vec![Effect::Custom("settings:ask-pin:privacy.ssh".into())]);
+        assert!(out.is_empty(), "the host serves it itself");
+        assert_eq!((tv.depth(), tv.top().route()), (3, Route::Other(leanback::settings::pin_entry::ROUTE.into())));
+        tv.resolve(vec![Effect::Custom("settings:ask-pin:privacy.ssh".into())]);
+        assert_eq!(tv.depth(), 3, "asking twice does not stack two PIN screens");
+        tv.handle(Action::Digit(1), 1);
+        tv.handle(Action::Back, 2);
+        assert_eq!(tv.depth(), 3, "Back first deletes the digit");
+        tv.handle(Action::Back, 3);
+        assert_eq!(tv.depth(), 2, "then cancels back to Settings");
     }
 
     #[test]

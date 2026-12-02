@@ -18,6 +18,7 @@ use mde_tv::settings_view::{self, Do};
 use mde_tv::state;
 use mde_tv::{home, power, Tv};
 use leanback::hub::{InputHub, Raw};
+use std::sync::{Arc, Mutex};
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::process::{Command, Stdio};
@@ -56,6 +57,8 @@ struct Ui {
     /// Where the Settings list started on the last frame (so it scrolls by the least it can).
     scroll_start: Cell<usize>,
     last_state: RefCell<String>,
+    /// Messages from privileged actions that finished on a worker thread; shown by the 500 ms timer.
+    finished: Arc<Mutex<Vec<String>>>,
 }
 
 fn clear(b: &gtk::Box) {
@@ -94,6 +97,29 @@ impl Ui {
 
     fn draw(&self) {
         let tv = self.tv.borrow();
+        // The admin PIN: dots only, never the digits.
+        if let Some(v) = tv.pin_view() {
+            clear(&self.rail);
+            let title = gtk::Label::builder().label("Settings").xalign(0.0).build();
+            title.add_css_class("lb-title");
+            self.rail.append(&title);
+            clear(&self.panel);
+            let h = gtk::Label::builder().label("Enter your PIN").xalign(0.0).build();
+            h.add_css_class("lb-heading");
+            self.panel.append(&h);
+            let dots: String = (0..v.slots).map(|i| if i < v.dots { "\u{25CF}" } else { "\u{25CB}" }).collect::<Vec<_>>().join(" ");
+            self.panel.append(&row(&dots, true));
+            let hint = if v.can_submit { "OK to confirm   Back to delete" } else { "Type your PIN, or Up/Down to pick a digit and Right to add it" };
+            let pick = gtk::Label::builder().label(format!("Digit: {}   ({hint})", v.picker)).xalign(0.0).build();
+            pick.add_css_class("lb-dim");
+            self.panel.append(&pick);
+            if !v.message.is_empty() {
+                let msg = gtk::Label::builder().label(v.message.as_str()).xalign(0.0).build();
+                msg.add_css_class("lb-heading");
+                self.panel.append(&msg);
+            }
+            return;
+        }
         // Settings: the nine categories on the left, the focused category's rows (label and value) on the right.
         if let Some(v) = tv.settings_view_from(self.scroll_start.get()) {
             clear(&self.rail);
@@ -181,6 +207,15 @@ impl Ui {
             match e {
                 Effect::Toast(m) => self.say(&m),
                 Effect::Custom(key) => {
+                    if key.starts_with("pin-ok:") {
+                        self.say("PIN accepted. Choose it again to apply.");
+                        continue;
+                    }
+                    let toggle = key.strip_prefix("settings:changed:").and_then(|id| self.tv.borrow().settings_toggle(id));
+                    if let Some(args) = settings_view::privileged_args(&key, toggle) {
+                        self.run_privileged(args);
+                        continue;
+                    }
                     if let Some(app) = App::from_effect_key(&key) {
                         match leanback::launch::launch(app) {
                             Ok(()) => self.say(&format!("Opening {}\u{2026}", app.label())),
@@ -199,6 +234,23 @@ impl Ui {
                 _ => {}
             }
         }
+    }
+
+    /// Run `pkexec mde-privileged <args>` on a worker thread (polkit's rule lets only this session's user do it, no password).
+    /// The outcome is shown the next time the 500 ms timer runs. Only in the set-top session: elsewhere it just says so.
+    fn run_privileged(&self, args: Vec<String>) {
+        if !power::allowed(self.profile.as_deref(), std::env::var("MDE_TV_ALLOW_POWER").ok().as_deref()) {
+            self.say("That needs the set-top session (this is a development run)");
+            return;
+        }
+        self.say("Working\u{2026}");
+        let done = self.finished.clone();
+        std::thread::spawn(move || {
+            let ok = Command::new("pkexec").arg("/usr/bin/mde-privileged").args(&args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s| s.success()).unwrap_or(false);
+            if let Ok(mut q) = done.lock() {
+                q.push(settings_view::privileged_message(&args, ok));
+            }
+        });
     }
 
     fn run_power(&self, what: &str) {
@@ -313,6 +365,7 @@ fn main() -> gtk::glib::ExitCode {
             held: RefCell::new(HashSet::new()),
             scroll_start: Cell::new(0),
             last_state: RefCell::new(String::new()),
+            finished: Arc::new(Mutex::new(Vec::new())),
         });
         eprintln!("mde-tv: {devices} remote/gamepad device(s) opened");
         ui.render();
@@ -356,6 +409,9 @@ fn main() -> gtk::glib::ExitCode {
         // Timers (the leave prompt's confirmation window) and the clock.
         let ui3 = ui.clone();
         gtk::glib::timeout_add_local(std::time::Duration::from_millis(500), move || {
+            if let Some(msg) = ui3.finished.lock().ok().and_then(|mut q| if q.is_empty() { None } else { Some(q.remove(0)) }) {
+                ui3.say(&msg);
+            }
             let now = ui3.now_ms();
             let fx = ui3.tv.borrow_mut().tick(now);
             ui3.run_effects(fx);
