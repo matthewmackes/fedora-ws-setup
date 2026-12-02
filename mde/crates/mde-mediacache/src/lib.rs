@@ -9,6 +9,7 @@ pub mod evict;
 pub mod fetch;
 pub mod index;
 pub mod policy;
+pub mod resolve;
 pub mod sched;
 pub mod smart;
 
