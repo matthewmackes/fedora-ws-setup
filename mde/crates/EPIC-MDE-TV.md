@@ -332,11 +332,12 @@ Priority path if time is short: S0 → S1 (W1113, W1114) → S2 (W1121–W1124) 
 
 ## 7. Resume here / session log
 **Current state (update at every commit):**
-- Last completed tasks: W1110, W1111 (documents, rows, memory entry).
-- Next concrete step: W1113 (`--profile=Settop_Box` parsing + `--dry-run` + `SETTOP_PKGS` in `mde/install.sh`, `mde/install/lib/{packages,core}.sh`). Read how `--profile=minimal|workstation` and `mde_save_state` work first.
+- Last completed tasks: W1110, W1111 (documents, rows, memory entry); W1113 (installer profile, dry-run only, `verify`).
+- Next concrete step: W1114 (`leanback` user, greetd autologin config, `mde-settop.desktop` named "MDE TV", `mde-greeter/src/greetd.rs::session_command()` hook). Hook into `mde_configure_greetd` in `mde/install.sh` (it currently writes the greeter config and enables greetd for Settop_Box); test with `--dry-run` and `install/tests/settop-profile.sh`.
+- Findings to honour: `cec-utils` is not a Fedora package (use `libcec` + `v4l-utils`); `grub-btrfs` is not in Fedora (W1116 needs an own snapshot-entry generator or a COPR); `intel-media-driver` and `libavcodec-freeworld` come from RPM Fusion (enabled by `settop_enable_rpmfusion`).
 - Open questions: none.
 - T480 state: untouched. Nothing from this epic is installed or changed on the machine.
 - Repo notes: the owner's uncommitted edits to `mde-leanback/src/guide_model.rs`, `guide_view.rs` and `mde-video/src/ui/lb.rs` are not part of this epic; do not stage them. `.claude/` is untracked and must not be committed.
 
 **Session log (append-only):**
-- 2026-12-01: Planned the epic (50 questions, review against Music/Video Lean Back, 50 improvements, KDE Connect, media cache, branding). Wrote this document and the worklist rows (W1110).
+- 2026-12-01: Planned the epic (50 questions, review against Music/Video Lean Back, 50 improvements, KDE Connect, media cache, branding). Wrote this document and the worklist rows (W1110). Added the Settop_Box installer profile with dry-run and a regression test (W1113).

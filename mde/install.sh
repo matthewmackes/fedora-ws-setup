@@ -3,7 +3,7 @@
 # Standalone git/tarball installer. Layout: /usr (bin, share/mde, etc/xdg/mde).
 #
 # Usage:
-#   sudo ./install.sh [--dry-run] [--profile=minimal|workstation] [user...]
+#   sudo ./install.sh [--dry-run] [--profile=minimal|workstation|Settop_Box] [user...]
 #   sudo ./install.sh --uninstall [--purge-config]
 set -euo pipefail
 
@@ -24,6 +24,8 @@ source "$MDE_ROOT/install/lib/packages.sh"
 source "$MDE_ROOT/install/lib/look_shared.sh"
 # shellcheck source=install/lib/look_mde.sh
 source "$MDE_ROOT/install/lib/look_mde.sh"
+# shellcheck source=install/lib/settop.sh
+source "$MDE_ROOT/install/lib/settop.sh"
 
 MDE_PURGE_CONFIG=0
 MDE_DO_UNINSTALL=0
@@ -41,7 +43,9 @@ $(mde_version_string) — $MDE_NAME
 Usage: sudo $0 [options] [user...]
 
 Options:
-  --profile=minimal|workstation  Shell only, or shell + workstation baseline
+  --profile=minimal|workstation|Settop_Box
+                                 Shell only, shell + workstation baseline, or the
+                                 MDE TV set-top appliance (Lean Back only)
   --dry-run                      Print actions only
   --uninstall                    Remove MDE files (keeps user config unless --purge-config)
   --purge-config                 With --uninstall, back up then remove per-user MDE config
@@ -58,16 +62,22 @@ require_root() {
   fi
 }
 
+validate_profile() {
+  case "$MDE_PROFILE" in
+    minimal|workstation|Settop_Box) ;;
+    *) die "profile must be minimal, workstation or Settop_Box" ;;
+  esac
+}
+
 parse_args() {
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --dry-run) WS_DRY_RUN=1 ;;
-      --profile=minimal|--profile=workstation) MDE_PROFILE="${1#*=}" ;;
+      --profile=*) MDE_PROFILE="${1#*=}"; validate_profile ;;
       --profile)
         shift
         MDE_PROFILE="${1:-}"
-        [[ "$MDE_PROFILE" == "minimal" || "$MDE_PROFILE" == "workstation" ]] ||
-          die "profile must be minimal or workstation"
+        validate_profile
         ;;
       --uninstall) MDE_DO_UNINSTALL=1 ;;
       --purge-config) MDE_PURGE_CONFIG=1 ;;
@@ -238,7 +248,7 @@ EOF
   # Drop LightDM MDE overrides; login is greetd + cage/mde-greeter (or agreety).
   rm -f /etc/lightdm/lightdm.conf.d/99-mde-session.conf
   rm -f /usr/share/xgreeters/ws-greeter.desktop
-  if [[ "$MDE_PROFILE" == "workstation" ]]; then
+  if [[ "$MDE_PROFILE" == "workstation" || "$MDE_PROFILE" == "Settop_Box" ]]; then
     systemctl enable seatd.service >/dev/null 2>&1 || true
     systemctl enable greetd.service >/dev/null 2>&1 || true
     systemctl disable lightdm.service >/dev/null 2>&1 || true
@@ -267,9 +277,18 @@ mde_install() {
   info "$(mde_version_string) install profile=$MDE_PROFILE users=${USERS[*]}"
   [[ "$WS_DRY_RUN" == "1" ]] || require_root
   SWAY_HELPER_DIR="$MDE_BIN"
-  mde_install_packages
-  mde_install_data_files
-  look_sway_install_helpers
+  if is_settop_profile; then
+    # Install-only: the set-top profile never gets desktop packages or the
+    # desktop helper scripts. Session, branding and services follow in W1114+.
+    is_dry_run && settop_dry_run_report
+    settop_install_packages
+    settop_report_forbidden
+    mde_install_data_files
+  else
+    mde_install_packages
+    mde_install_data_files
+    look_sway_install_helpers
+  fi
   mde_write_system_config
   local u
   for u in "${USERS[@]}"; do
