@@ -21,6 +21,8 @@ pub struct State {
     // Display
     pub hdr: bool,
     pub frame_rate_matching: bool,
+    /// Show Bing's image of the day behind Home (and fetch it).
+    pub wallpaper: bool,
     pub overscan_pct: i32,
     /// None = screensaver off.
     pub screensaver_mins: Option<u32>,
@@ -97,6 +99,7 @@ impl Default for State {
             kdeconnect: false,
             web_remote: false,
             mqtt: false,
+            wallpaper: true,
             setup_pending: false,
             ip: None,
             look_index: 0,
@@ -140,6 +143,7 @@ pub fn display(s: &State) -> Vec<Row> {
     vec![
         action("display.mode", "Resolution and refresh rate\u{2026}"),
         Row::new("display.look", "Text size and contrast", RowKind::Choice { options: ["Normal", "Large text", "High contrast", "Large text and high contrast"].iter().map(|o| o.to_string()).collect(), selected: s.look_index.min(3) }),
+        toggle("display.wallpaper", "Wallpaper (Bing image of the day)", s.wallpaper),
         toggle("display.hdr", "HDR", s.hdr),
         toggle("display.afr", "Match frame rate to video", s.frame_rate_matching),
         Row::new("display.overscan", "Screen size", RowKind::Slider { min: -10, max: 10, step: 1, value: s.overscan_pct, unit: " %" }),

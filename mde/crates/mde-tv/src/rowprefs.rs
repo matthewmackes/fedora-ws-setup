@@ -14,8 +14,14 @@ pub fn load() -> Prefs {
 
 /// Fill the preference-backed fields of the Settings state.
 pub fn fill_state(state: &mut State, p: &Prefs) {
+    state.wallpaper = wallpaper_enabled(p);
     state.screensaver_mins = p.screensaver_secs.map(|s| s / 60);
     state.volume_cap_pct = p.volume_cap.map(|c| (c * 100.0).round() as i32).unwrap_or(100);
+}
+
+/// Is the Bing wallpaper on? Yes unless the owner switched it off (kept in the prefs file's extra keys).
+pub fn wallpaper_enabled(p: &Prefs) -> bool {
+    p.extra.get("wallpaper").and_then(|v| v.as_bool()).unwrap_or(true)
 }
 
 /// Apply a changed row to the prefs. `slider` is the row's value after the change. True when this row is a pref and the
@@ -34,6 +40,13 @@ pub fn apply_row(row_id: &str, slider: Option<i32>, p: &mut Prefs) -> bool {
             let new = if pct >= 100 { None } else { Some((pct.clamp(50, 90) as f32) / 100.0) };
             let changed = p.volume_cap != new;
             p.volume_cap = new;
+            changed
+        }
+        // A switch: 1 = on, 0 = off.
+        ("display.wallpaper", Some(v)) => {
+            let on = v != 0;
+            let changed = wallpaper_enabled(p) != on;
+            p.extra.insert("wallpaper".into(), serde_json::Value::Bool(on));
             changed
         }
         _ => false,
@@ -92,6 +105,26 @@ mod tests {
         assert_eq!(saver_minutes(Some(600)), 10);
         assert_eq!(saver_minutes(Some(1500)), 25);
         assert_eq!(saver_minutes(Some(10)), 1, "never 0, which would mean the default");
+    }
+
+    #[test]
+    fn the_wallpaper_switch_defaults_on_is_saved_in_the_prefs_and_shows_in_settings() {
+        let mut p = Prefs::default();
+        assert!(wallpaper_enabled(&p), "on unless switched off");
+        assert!(apply_row("display.wallpaper", Some(0), &mut p));
+        assert!(!wallpaper_enabled(&p));
+        assert!(!apply_row("display.wallpaper", Some(0), &mut p), "no change");
+        assert!(apply_row("display.wallpaper", Some(1), &mut p));
+        assert!(wallpaper_enabled(&p));
+        let mut s = State::default();
+        apply_row("display.wallpaper", Some(0), &mut p);
+        fill_state(&mut s, &p);
+        assert!(!s.wallpaper);
+        // The pref survives a save and load.
+        let f = std::env::temp_dir().join(format!("mde-tv-wp-{}.json", std::process::id()));
+        p.save_to(&f).unwrap();
+        assert!(!wallpaper_enabled(&Prefs::load_from(&f)));
+        let _ = std::fs::remove_file(f);
     }
 
     #[test]

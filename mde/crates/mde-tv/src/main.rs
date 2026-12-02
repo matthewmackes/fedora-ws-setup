@@ -77,6 +77,10 @@ struct Ui {
     wp_busy: Arc<std::sync::atomic::AtomicBool>,
     wp_done: Arc<std::sync::atomic::AtomicBool>,
     wp_next_check: Cell<i64>,
+    /// The owner has the wallpaper switched on (Settings > Display).
+    wp_enabled: Cell<bool>,
+    /// When the status line was last set (ms), so a message clears itself after a few seconds.
+    status_at: Cell<u64>,
     look_css: gtk::CssProvider,
     metrics: leanback::metrics::Metrics,
 }
@@ -119,6 +123,14 @@ impl Ui {
 
     fn say(&self, msg: &str) {
         self.status.set_text(msg);
+        self.status_at.set(self.now_ms());
+    }
+
+    /// A status message stays up for six seconds, then goes (it was left on screen indefinitely before).
+    fn expire_status(&self) {
+        if !self.status.text().is_empty() && self.now_ms().saturating_sub(self.status_at.get()) > 6_000 {
+            self.status.set_text("");
+        }
     }
 
     fn render(&self) {
@@ -138,7 +150,7 @@ impl Ui {
     fn draw(&self) {
         let tv = self.tv.borrow();
         // The wallpaper shows on Home itself (not in Settings, a prompt, the keyboard or the screensaver).
-        let on_home = tv.depth() == 1 && tv.top().route() == Route::Home && self.idle.borrow().state(self.now_ms()) != leanback::idle::IdleState::Screensaver && self.has_wallpaper.get();
+        let on_home = tv.depth() == 1 && tv.top().route() == Route::Home && self.idle.borrow().state(self.now_ms()) != leanback::idle::IdleState::Screensaver && self.has_wallpaper.get() && self.wp_enabled.get();
         self.wallpaper.set_visible(on_home);
         self.scrim.set_visible(on_home);
         self.credit.set_visible(on_home && !self.credit.text().is_empty());
@@ -455,6 +467,9 @@ impl Ui {
         if self.wp_done.swap(false, Ordering::SeqCst) {
             self.load_wallpaper();
         }
+        if !self.wp_enabled.get() {
+            return; // switched off: nothing is fetched
+        }
         let Some(dir) = self.wp_dir.clone() else { return };
         if self.wp_busy.load(Ordering::SeqCst) || now < self.wp_next_check.get() {
             return;
@@ -555,7 +570,11 @@ impl Ui {
                         continue;
                     }
                     if let Some(id) = key.strip_prefix("settings:changed:") {
-                        let slider = self.tv.borrow().settings_slider(id);
+                        // A switch reports 1 / 0, a slider its value.
+                        let slider = self.tv.borrow().settings_slider(id).or_else(|| self.tv.borrow().settings_toggle(id).map(|b| b as i32));
+                        if id == "display.wallpaper" {
+                            self.wp_enabled.set(slider.unwrap_or(1) != 0);
+                        }
                         if mde_tv::rowprefs::change(id, slider) {
                             leanback::idle::set_screensaver_minutes(mde_tv::rowprefs::saver_minutes(mde_tv::rowprefs::load().screensaver_secs));
                             continue;
@@ -826,6 +845,8 @@ fn main() -> gtk::glib::ExitCode {
             wp_busy: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             wp_done: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             wp_next_check: Cell::new(0),
+            wp_enabled: Cell::new(mde_tv::rowprefs::wallpaper_enabled(&mde_tv::rowprefs::load())),
+            status_at: Cell::new(0),
             look_css,
             metrics,
         });
@@ -886,6 +907,7 @@ fn main() -> gtk::glib::ExitCode {
             }
             ui3.refresh_shelf();
             ui3.tick_wallpaper();
+            ui3.expire_status();
             if let Some(found) = ui3.scanned.lock().ok().and_then(|mut s| s.take()) {
                 if found.is_empty() {
                     ui3.say("No Wi-Fi networks found");
