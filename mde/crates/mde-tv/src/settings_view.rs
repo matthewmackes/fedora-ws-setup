@@ -51,6 +51,22 @@ pub fn state_from(f: &Facts) -> State {
     }
 }
 
+/// Rows whose switch or slider is not connected to anything on the box yet. They are shown as plain information
+/// ("Not available yet") rather than as an On/Off or a number that would look real and do nothing. When a row gets
+/// connected, remove its id from this list.
+pub const NOT_CONNECTED_YET: [&str; 7] = ["display.hdr", "display.afr", "display.overscan", "sound.night", "sound.bitperfect", "sound.rate", "storage.fill"];
+
+/// Replace the rows in [`NOT_CONNECTED_YET`] by information rows with the same label.
+pub fn mark_unconnected(sections: &mut [leanback::settings::Section]) {
+    for sec in sections {
+        for row in &mut sec.rows {
+            if NOT_CONNECTED_YET.contains(&row.id.as_str()) {
+                *row = leanback::settings::Row::new(&row.id, &row.label, leanback::settings::RowKind::Info("Not available yet".into()));
+            }
+        }
+    }
+}
+
 /// What the window layer does with a `settings:<what>:<row id>` effect.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Do {
@@ -280,6 +296,28 @@ mod tests {
         let wifi = state_from(&Facts { net: Net { ethernet: None, wifi_on: true, ssid: Some("Home".into()) }, ..f });
         let rows = leanback::settings::pages::network(&wifi);
         assert_eq!(rows.iter().find(|r| r.id == "network.connected").unwrap().value_text(), "Home");
+    }
+
+    #[test]
+    fn unconnected_switches_and_sliders_become_plain_information_and_connected_ones_stay() {
+        use leanback::settings::{pages, RowKind};
+        let mut secs = pages::build(&State::default());
+        mark_unconnected(&mut secs);
+        let find = |id: &str| secs.iter().flat_map(|s| s.rows.iter()).find(|r| r.id == id).unwrap_or_else(|| panic!("{id}")).clone();
+        for id in NOT_CONNECTED_YET {
+            assert!(matches!(find(id).kind, RowKind::Info(ref v) if v == "Not available yet"), "{id}");
+        }
+        assert_eq!(find("display.hdr").label, "HDR", "the label stays");
+        // The ones that really act are untouched.
+        assert!(matches!(find("display.look").kind, RowKind::Choice { .. }));
+        assert!(matches!(find("display.screensaver").kind, RowKind::Slider { .. }));
+        assert!(matches!(find("sound.cap").kind, RowKind::Slider { .. }));
+        assert!(matches!(find("privacy.ssh").kind, RowKind::Toggle(_)));
+        // Every id listed exists on some page (a typo would silently do nothing).
+        let all: Vec<String> = secs.iter().flat_map(|s| s.rows.iter().map(|r| r.id.clone())).collect();
+        for id in NOT_CONNECTED_YET {
+            assert!(all.iter().any(|x| x == id), "{id} is not a row");
+        }
     }
 
     #[test]

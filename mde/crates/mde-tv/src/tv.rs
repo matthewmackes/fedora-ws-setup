@@ -92,7 +92,9 @@ impl Tv {
         let prefs = crate::look::load();
         state.look_index = leanback::access::Look::from_prefs(&prefs).index();
         crate::rowprefs::fill_state(&mut state, &prefs);
-        let shell = Rc::new(RefCell::new(Shell::new(pages::build(&state), PinGate::new(None))));
+        let mut sections = pages::build(&state);
+        crate::settings_view::mark_unconnected(&mut sections);
+        let shell = Rc::new(RefCell::new(Shell::new(sections, PinGate::new(None))));
         self.settings = Some(shell.clone());
         self.nav.push(Box::new(SharedScreen(shell)));
     }
