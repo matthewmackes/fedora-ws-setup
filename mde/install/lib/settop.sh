@@ -452,6 +452,17 @@ settop_install_mediacache() {
   ln -sf /usr/lib/systemd/user/mde-mediacached.service "$wants/mde-mediacached.service"
 }
 
+# --- remote receivers: read access to their raw HID reports (colour buttons arrive only that way on some receivers) ----
+settop_install_udev() {
+  if is_dry_run; then
+    info "DRY-RUN: install udev rule 70-mde-tv-remote.rules (group input may read remote receivers' hidraw nodes)"
+    return 0
+  fi
+  local rules="${SETTOP_ROOT}/etc/udev/rules.d"
+  mkdir -p "$rules"
+  install -m 0644 "$MDE_ROOT/data/mde-tv/udev/70-mde-tv-remote.rules" "$rules/70-mde-tv-remote.rules"
+}
+
 # --- polkit: the helper's one action and the rule for the appliance user (W1149) ----
 settop_install_polkit() {
   if is_dry_run; then

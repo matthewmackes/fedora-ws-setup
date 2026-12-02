@@ -855,6 +855,8 @@ impl Ui {
                 // A remote button nothing is assigned to would otherwise show nothing at all in the tester.
                 if r.source == leanback::input::Source::Evdev && self.keymap.map(r.ev.code).is_none() {
                     self.tv.borrow_mut().note_unassigned(r.ev.code);
+                    // The tester only redraws on render; no action follows an unassigned key, so draw it now.
+                    self.render();
                 }
             }
             let acts = self.hub.borrow_mut().raw(r, now);
@@ -985,7 +987,7 @@ fn main() -> gtk::glib::ExitCode {
 
         // Remotes (CEC, IR, MCE, Flirc) and gamepads straight from /dev/input, on the box (or with MDE_TV_EVDEV=1).
         let (tx, raw) = channel();
-        let devices = if appliance || std::env::var("MDE_TV_EVDEV").as_deref() == Ok("1") { leanback::evdev::start_raw(tx) } else { 0 };
+        let devices = if appliance || std::env::var("MDE_TV_EVDEV").as_deref() == Ok("1") { { leanback::hidremote::start_raw(tx.clone()); leanback::evdev::start_raw(tx) } } else { 0 };
         // One update check a minute after start (the network is up by then), so the Updates row can say something true; the
     // viewer can check again from Settings. Not in a development run, and never in safe mode.
     if power::allowed(profile.as_deref(), std::env::var("MDE_TV_ALLOW_POWER").ok().as_deref()) {

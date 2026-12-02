@@ -26,6 +26,7 @@ pub mod decode;
 pub mod digits;
 pub mod displaymode;
 pub mod evdev;
+pub mod hidremote;
 pub mod focus;
 pub mod guard;
 pub mod guide;

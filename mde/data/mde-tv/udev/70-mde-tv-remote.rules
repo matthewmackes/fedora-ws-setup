@@ -1,0 +1,7 @@
+# MDE TV: let the appliance user (group "input") read the raw HID reports of USB remote receivers.
+# Some receivers (the Philips MCE receiver 0471:20cc) send their colour buttons ONLY as raw HID reports, which the kernel
+# never turns into key events; mde-tv reads them from the receiver's hidraw node. Read access is limited to remote receivers
+# (by the USB product name), never to keyboards, mice or other HID devices.
+SUBSYSTEM=="hidraw", ATTRS{product}=="*MCE*IR Receiver*", GROUP="input", MODE="0660"
+SUBSYSTEM=="hidraw", ATTRS{product}=="*eHome*Infrared*", GROUP="input", MODE="0660"
+SUBSYSTEM=="hidraw", ATTRS{product}=="*[Ff]lirc*", GROUP="input", MODE="0660"

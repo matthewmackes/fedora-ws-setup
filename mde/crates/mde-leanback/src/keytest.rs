@@ -38,6 +38,9 @@ pub fn code_name(code: u16) -> &'static str {
 
 /// The line for a key the TV has no action for.
 pub fn unassigned_line(code: u16) -> String {
+    if let Some(t) = crate::hidremote::pseudo_text(code) {
+        return format!("{t}  \u{2192}  nothing assigned yet");
+    }
     format!("{}  \u{2192}  nothing assigned yet   [code {code}]", code_name(code))
 }
 

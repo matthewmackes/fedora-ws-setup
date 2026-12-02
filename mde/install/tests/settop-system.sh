@@ -162,6 +162,14 @@ grep -q '^ReadWritePaths=/var/lib/mde-media$' "$mu" && grep -q '^ProtectSystem=s
 if SETTOP_USER='x"); evil(' run settop_install_mediacache >/dev/null 2>&1; then bad "an unsafe user name went into the mediacache unit"; else ok "an unsafe user name is refused for the mediacache unit"; fi
 grep -q 'mde-mediacached' <<<"$(bash -c 'source "'"$ROOT"'/install/lib/mde-common.sh"; source "'"$ROOT"'/install/lib/settop.sh"; echo "${SETTOP_BINS_APPS[*]}"')" && ok "the daemon is among the installed binaries" || bad "daemon not in the binary list"
 
+# --- remote receivers' hidraw access (the colour buttons of some receivers arrive only as raw HID reports)
+run settop_install_udev >/dev/null
+ur="$T/root/etc/udev/rules.d/70-mde-tv-remote.rules"
+[[ -f "$ur" ]] && ok "the remote-receiver udev rule is installed" || bad "udev rule missing"
+grep -q 'GROUP="input", MODE="0660"' "$ur" && ok "group input may read the receiver" || bad "udev rule has the wrong group or mode"
+! grep -v '^#' "$ur" | grep -q 'KERNEL=="hidraw\*"' && ! grep -v '^#' "$ur" | grep -qi 'keyboard\|mouse' && ok "the rule matches remote receivers by name, not every hidraw node" || bad "the udev rule is too broad"
+grep -c 'ATTRS{product}' "$ur" | grep -q '^3$' && ok "every rule line is limited by the USB product name" || bad "a rule line is not limited by name"
+
 # --- ~/.config created by the seeding step is handed to the user (kdeconnectd could not store its key on the real box)
 seed() {  # seed <home-exists-config:0|1>
   local H="$T/seedhome$1"; rm -rf "$H"; mkdir -p "$H"; [[ "$1" == 1 ]] && mkdir -p "$H/.config"
