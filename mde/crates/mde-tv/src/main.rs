@@ -76,7 +76,8 @@ fn clear(b: &gtk::Box) {
 }
 
 fn row(text: &str, focused: bool) -> gtk::Label {
-    let l = gtk::Label::builder().label(text).xalign(0.0).build();
+    // A line too long for the screen (large text, a long title) is cut with an ellipsis, never pushed off the edge.
+    let l = gtk::Label::builder().label(text).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
     l.add_css_class("lb-menu-item");
     if focused {
         l.add_css_class("lb-focused");
