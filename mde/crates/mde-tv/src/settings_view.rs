@@ -81,8 +81,21 @@ pub fn privileged_args(effect: &str, toggle: Option<bool>) -> Option<Vec<String>
             v
         }),
         ("run", "system.install") => words(&["tv", "update-apply"]),
+        // `settings:text:<row>:<value>`: the keyboard finished a text row. The value may contain colons; the row id does not.
+        ("text", rest) => match rest.split_once(':') {
+            Some(("system.hostname", name)) if valid_hostname(name) => words(&["tv", "set-hostname"]).map(|mut v| {
+                v.push(name.to_string());
+                v
+            }),
+            _ => None,
+        },
         _ => None,
     }
+}
+
+/// A host name the helper will accept: one label of letters, digits and dashes, not starting or ending with a dash.
+pub fn valid_hostname(n: &str) -> bool {
+    !n.is_empty() && n.len() <= 63 && !n.starts_with('-') && !n.ends_with('-') && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
 /// How to tell the viewer a privileged action went (or did not).
@@ -91,6 +104,7 @@ pub fn privileged_message(args: &[String], ok: bool) -> String {
         Some("ssh") => "SSH access",
         Some("firewall") => "KDE Connect access",
         Some("update-apply") => "The update",
+        Some("set-hostname") => "The name of this TV",
         _ => "That change",
     };
     if ok { format!("{what}: done") } else { format!("{what}: could not be changed (see the journal)") }
@@ -195,6 +209,17 @@ mod tests {
         for unconnected in ["settings:changed:sound.rate", "settings:run:storage.format", "settings:edit:system.hostname", "settings:run:system.sleep", "other:x:y", "settings:bad"] {
             assert_eq!(privileged_args(unconnected, Some(true)), None, "{unconnected}");
         }
+    }
+
+    #[test]
+    fn a_finished_hostname_edit_becomes_set_hostname_only_when_the_name_is_safe() {
+        let v = |w: &[&str]| Some(w.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(privileged_args("settings:text:system.hostname:MDE-TV-BEDROOM", None), v(&["tv", "set-hostname", "MDE-TV-BEDROOM"]));
+        for bad in ["", "-x", "x-", "a b", "a;reboot", "a$(id)", "caf\u{e9}", "a.b", &"x".repeat(64)] {
+            assert_eq!(privileged_args(&format!("settings:text:system.hostname:{bad}"), None), None, "{bad:?}");
+        }
+        assert_eq!(privileged_args("settings:text:other.row:abc", None), None);
+        assert!(valid_hostname("tv1") && valid_hostname(&"x".repeat(63)));
     }
 
     #[test]

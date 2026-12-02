@@ -22,6 +22,9 @@ pub struct Tv {
     settings: Option<Rc<RefCell<Shell>>>,
     pin: Option<Rc<RefCell<leanback::settings::pin_entry::PinEntry>>>,
     wake: leanback::wake::WakeDetector,
+    keyboard: Option<Rc<RefCell<leanback::keyboard::KeyboardScreen>>>,
+    /// The Settings text row the keyboard is editing.
+    editing: Option<String>,
 }
 
 /// Rail routes the host itself serves (they belong to `AppId::Home`).
@@ -55,7 +58,7 @@ impl<T: Screen> Screen for SharedScreen<T> {
 impl Tv {
     /// `root` is the screen shown first (the startup screen, later Home).
     pub fn new(host: Host, root: Box<dyn Screen>) -> Self {
-        Self { host, nav: Navigator::new(root), active: AppId::Home, restricted: false, appliance: false, home_labels: Vec::new(), settings: None, pin: None, wake: Default::default() }
+        Self { host, nav: Navigator::new(root), active: AppId::Home, restricted: false, appliance: false, home_labels: Vec::new(), settings: None, pin: None, wake: Default::default(), keyboard: None, editing: None }
     }
 
     /// A restricted profile hides rail entries the owner marked as not allowed (R7).
@@ -130,6 +133,58 @@ impl Tv {
             leanback::settings::RowKind::Slider { value, .. } => Some(value),
             _ => None,
         })
+    }
+
+    /// For tests in other modules: open the keyboard / PIN screens as the effects would.
+    #[cfg(test)]
+    pub fn test_open_keyboard(&mut self, row: &str) {
+        self.open_keyboard(row);
+    }
+
+    #[cfg(test)]
+    pub fn test_open_pin(&mut self, purpose: &str) {
+        self.open_pin(purpose);
+    }
+
+    /// The keyboard, when it is on top (the window draws it).
+    pub fn keyboard(&self) -> Option<Rc<RefCell<leanback::keyboard::KeyboardScreen>>> {
+        if self.nav.top().route() == Route::Keyboard { self.keyboard.clone() } else { None }
+    }
+
+    fn settings_text(&self, row_id: &str) -> Option<String> {
+        let shell = self.settings.as_ref()?.borrow();
+        shell.sections().iter().flat_map(|s| s.rows.iter()).find(|r| r.id == row_id).and_then(|r| match &r.kind {
+            leanback::settings::RowKind::Text { value, .. } => Some(value.clone()),
+            _ => None,
+        })
+    }
+
+    /// Open the on-screen keyboard on a Settings text row, starting from its current value.
+    fn open_keyboard(&mut self, row_id: &str) {
+        if self.keyboard().is_some() {
+            return;
+        }
+        let Some(current) = self.settings_text(row_id) else { return };
+        let mut k = leanback::keyboard::KeyboardScreen::new(Box::new(|_| Vec::new()));
+        k.set_text(&current);
+        let k = Rc::new(RefCell::new(k));
+        self.keyboard = Some(k.clone());
+        self.editing = Some(row_id.to_string());
+        self.nav.push(Box::new(SharedScreen(k)));
+    }
+
+    /// The keyboard submitted: close it, store the text in the row and tell the window layer what was typed.
+    fn finish_edit(&mut self, text: &str) -> Vec<Effect> {
+        let Some(row) = self.editing.clone() else { return vec![] };
+        if row == "system.hostname" && !crate::settings_view::valid_hostname(text) {
+            return vec![Effect::Toast("A name uses letters, numbers and dashes, up to 63".into())];
+        }
+        self.editing = None;
+        self.nav.pop();
+        if let Some(s) = &self.settings {
+            s.borrow_mut().set_text(&row, text);
+        }
+        vec![Effect::Custom(format!("settings:text:{row}:{text}"))]
     }
 
     /// The selected option of a Settings choice row.
@@ -235,6 +290,20 @@ impl Tv {
                 }
             }
             if let Effect::Custom(key) = &e {
+                if let Some(row) = key.strip_prefix("settings:edit:") {
+                    self.open_keyboard(row);
+                    continue;
+                }
+                if self.editing.is_some() {
+                    if let Some(text) = key.strip_prefix("submit:") {
+                        let text = text.to_string();
+                        out.extend(self.finish_edit(&text));
+                        continue;
+                    }
+                    if key.starts_with("changed:") {
+                        continue;
+                    }
+                }
                 if let Some(purpose) = key.strip_prefix("settings:ask-pin:") {
                     self.open_pin(purpose);
                     continue;
@@ -275,6 +344,35 @@ impl Tv {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn editing_the_hostname_opens_the_keyboard_on_the_current_name_and_submit_stores_it_and_asks_for_the_change() {
+        let mut host = Host::new();
+        host.add(Box::new(Fake { id: AppId::Video, playing: false }));
+        let root = Opener { route: Route::Home, on_ok: Some(Effect::Open(AppId::Home, Route::Other(ROUTE_SETTINGS.into()))) };
+        let mut tv = Tv::new(host, Box::new(root));
+        tv.handle(Action::Ok, 0);
+        assert!(tv.keyboard().is_none());
+        tv.resolve(vec![Effect::Custom("settings:edit:system.hostname".into())]);
+        assert_eq!((tv.depth(), tv.top().route()), (3, Route::Keyboard));
+        let k = tv.keyboard().expect("keyboard on top");
+        assert_eq!(k.borrow().text(), tv.settings_text("system.hostname").unwrap(), "starts from the current name");
+        tv.resolve(vec![Effect::Custom("settings:edit:system.hostname".into())]);
+        assert_eq!(tv.depth(), 3, "asking again does not stack a second keyboard");
+        // A name the helper would refuse keeps the keyboard open and says why.
+        let fx = tv.resolve(vec![Effect::Custom("submit:bad name!".into())]);
+        assert!(matches!(fx.as_slice(), [Effect::Toast(m)] if m.contains("letters, numbers and dashes")), "{fx:?}");
+        assert_eq!(tv.depth(), 3);
+        // A good one closes it, fills the row and asks the window layer to apply it.
+        let fx = tv.resolve(vec![Effect::Custom("submit:LIVING-ROOM".into())]);
+        assert_eq!(fx, vec![Effect::Custom("settings:text:system.hostname:LIVING-ROOM".into())]);
+        assert_eq!(tv.depth(), 2);
+        assert_eq!(tv.settings_text("system.hostname").as_deref(), Some("LIVING-ROOM"));
+        assert!(tv.keyboard().is_none());
+        // Typing events outside an edit are not swallowed.
+        let fx = tv.resolve(vec![Effect::Custom("changed:x".into())]);
+        assert_eq!(fx, vec![Effect::Custom("changed:x".into())]);
+    }
+
     #[test]
     fn a_long_gap_between_ticks_asks_for_the_wake_steps_and_normal_ticks_do_not() {
         let mut host = Host::new();

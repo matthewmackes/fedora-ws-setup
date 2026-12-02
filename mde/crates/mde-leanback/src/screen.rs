@@ -185,6 +185,17 @@ impl Navigator {
         }
     }
 
+    /// Close the top screen (never the root). True when one was closed.
+    pub fn pop(&mut self) -> bool {
+        if self.stack.len() > 1 {
+            self.stack.pop();
+            self.leave_armed_at = None;
+            true
+        } else {
+            false
+        }
+    }
+
     pub fn pop_to_root(&mut self) {
         self.stack.truncate(1);
     }

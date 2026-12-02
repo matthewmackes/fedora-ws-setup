@@ -20,6 +20,8 @@ pub fn snapshot(tv: &Tv, status: &str) -> Value {
         Route::Settings => "settings",
         Route::Other(k) if k == leanback::leave::ROUTE_KEY => "leave",
         Route::Other(k) if k == "tv.safemode" => "safemode",
+        Route::Other(k) if k == leanback::settings::pin_entry::ROUTE => "pin",
+        Route::Keyboard => "keyboard",
         _ => "home",
     };
     let focus = tv.top().focused().map(|f| f as usize);
@@ -75,6 +77,21 @@ mod tests {
         let v = snapshot(&tv, "");
         assert_eq!(v["settings"]["in_rows"], true);
         assert_eq!(v["settings"]["row"], "Wi-Fi");
+    }
+
+    #[test]
+    fn the_keyboard_and_the_pin_screen_are_named_not_reported_as_home() {
+        let mut tv = home::build(false, true);
+        tv.handle(Action::Down, 0);
+        tv.handle(Action::Down, 1);
+        tv.handle(Action::Ok, 2); // Settings
+        assert_eq!(snapshot(&tv, "")["screen"], "settings");
+        let mut with_kbd = tv;
+        with_kbd.test_open_keyboard("system.hostname");
+        assert_eq!(snapshot(&with_kbd, "")["screen"], "keyboard");
+        with_kbd.handle(Action::Back, 3);
+        with_kbd.test_open_pin("privacy.ssh");
+        assert_eq!(snapshot(&with_kbd, "")["screen"], "pin");
     }
 
     #[test]

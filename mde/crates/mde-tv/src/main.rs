@@ -61,6 +61,7 @@ struct Ui {
     finished: Arc<Mutex<Vec<String>>>,
     /// The accessibility look's CSS layer on top of the theme, and what it needs to be rebuilt when the look changes.
     idle: RefCell<leanback::idle::Idle>,
+    kbd: leanback::keyboard_view::KeyboardView,
     look_css: gtk::CssProvider,
     metrics: leanback::metrics::Metrics,
 }
@@ -111,6 +112,17 @@ impl Ui {
             let n = gtk::Label::builder().label(identity::NAME).build();
             n.add_css_class("lb-dim");
             self.panel.append(&n);
+            return;
+        }
+        // The on-screen keyboard (editing a Settings text row).
+        if let Some(k) = tv.keyboard() {
+            clear(&self.rail);
+            let title = gtk::Label::builder().label("Settings").xalign(0.0).build();
+            title.add_css_class("lb-title");
+            self.rail.append(&title);
+            clear(&self.panel);
+            self.kbd.render(&k.borrow());
+            self.panel.append(self.kbd.widget());
             return;
         }
         // The admin PIN: dots only, never the digits.
@@ -424,6 +436,7 @@ fn main() -> gtk::glib::ExitCode {
             last_state: RefCell::new(String::new()),
             finished: Arc::new(Mutex::new(Vec::new())),
             idle: RefCell::new(leanback::idle::Idle::new(0)),
+            kbd: leanback::keyboard_view::KeyboardView::new(),
             look_css,
             metrics,
         });
