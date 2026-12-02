@@ -79,6 +79,27 @@ fn label_for(id: &str) -> String {
     .to_string()
 }
 
+/// Rows that fit on screen at once. The metrics scale with the output height, so on a 1080p TV or a 4K one the same
+/// 13 rows fit (about 58 px each below a 300 px header, at 1080 px).
+pub const VISIBLE_ROWS: usize = 13;
+
+/// The slice `[start, end)` of `len` rows to show so that `focus` stays visible: the list scrolls by the least it can,
+/// like a TV settings list, rather than re-centring on every key. `start_hint` is where the last frame started.
+pub fn window(len: usize, focus: usize, start_hint: usize, max: usize) -> (usize, usize) {
+    let max = max.max(1);
+    if len <= max {
+        return (0, len);
+    }
+    let focus = focus.min(len - 1);
+    let mut start = start_hint.min(len - max);
+    if focus < start {
+        start = focus;
+    } else if focus >= start + max {
+        start = focus + 1 - max;
+    }
+    (start, start + max)
+}
+
 /// Everything the window needs to draw Settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct View {
@@ -88,11 +109,25 @@ pub struct View {
     pub rows: Vec<(String, String)>,
     pub row: usize,
     pub in_rows: bool,
+    /// The slice of `rows` that fits on screen with the focused row in it, and whether more lies beyond each end.
+    pub shown: (usize, usize),
+    pub more_above: bool,
+    pub more_below: bool,
 }
 
 pub fn view(shell: &Shell) -> View {
+    view_from(shell, 0)
+}
+
+/// Like [`view`], scrolling from where the last frame started (so the list moves by the least it can).
+pub fn view_from(shell: &Shell, start_hint: usize) -> View {
     let sections = shell.sections();
+    let len = sections.get(shell.category()).map_or(0, |s| s.rows.len());
+    let shown = window(len, shell.row_index(), start_hint, VISIBLE_ROWS);
     View {
+        shown,
+        more_above: shown.0 > 0,
+        more_below: shown.1 < len,
         categories: sections.iter().map(|s| s.page.category().to_string()).collect(),
         category: shell.category(),
         rows: sections.get(shell.category()).map(|s| s.rows.iter().map(|r| (r.label.clone(), r.value_text())).collect()).unwrap_or_default(),
@@ -144,6 +179,52 @@ mod tests {
         assert_eq!(v.categories[v.category], "System");
         assert!(v.rows.iter().any(|(l, val)| l == "Name of this TV" && val == "MDE-TV-LIVINGROOM"));
         assert!(v.rows.iter().any(|(l, val)| l == "Time zone" && val == "America/New_York"));
+    }
+
+    #[test]
+    fn a_short_list_shows_everything_and_a_long_one_scrolls_by_the_least() {
+        assert_eq!(window(5, 3, 0, 13), (0, 5));
+        assert_eq!(window(0, 0, 0, 13), (0, 0));
+        // 20 rows, 13 visible: no scrolling until the focus passes the 13th.
+        assert_eq!(window(20, 0, 0, 13), (0, 13));
+        assert_eq!(window(20, 12, 0, 13), (0, 13));
+        assert_eq!(window(20, 13, 0, 13), (1, 14), "one step past the end scrolls one row");
+        assert_eq!(window(20, 19, 1, 13), (7, 20), "the last row sits at the bottom");
+        // Going back up stays put until the focus leaves the top.
+        assert_eq!(window(20, 10, 7, 13), (7, 20));
+        assert_eq!(window(20, 6, 7, 13), (6, 19));
+        // A stale hint past the end or a focus past the end never panics.
+        assert_eq!(window(20, 99, 99, 13), (7, 20));
+        assert_eq!(window(20, 0, 99, 13), (0, 13));
+        assert_eq!(window(20, 5, 0, 0), (5, 6), "a zero height is treated as one row");
+    }
+
+    #[test]
+    fn the_view_says_whether_there_is_more_above_and_below() {
+        use leanback::settings::{Row, RowKind, Section};
+        // No real page is longer than the screen yet, so build one with 20 rows.
+        let rows = (0..20).map(|i| Row::new(&format!("r{i}"), &format!("Row {i}"), RowKind::Action { destructive: false })).collect();
+        let mut sh = Shell::new(vec![Section { page: Page::System, rows }], PinGate::new(None));
+        sh.handle(Action::Right, 0);
+        let top = view(&sh);
+        assert_eq!((top.shown, top.more_above, top.more_below), ((0, VISIBLE_ROWS), false, true));
+        let mut start = top.shown.0;
+        for _ in 0..19 {
+            sh.handle(Action::Down, 1);
+            let v = view_from(&sh, start);
+            assert!(v.row >= v.shown.0 && v.row < v.shown.1, "the focused row {} is on screen {:?}", v.row, v.shown);
+            assert!(v.shown.0 >= start, "scrolling down never jumps back up");
+            start = v.shown.0;
+        }
+        let end = view_from(&sh, start);
+        assert_eq!((end.shown, end.more_above, end.more_below), ((20 - VISIBLE_ROWS, 20), true, false));
+        // And the real System page fits at once today (11 rows), so it shows no arrows.
+        let mut real = shell();
+        for _ in 0..4 {
+            real.handle(Action::Down, 0);
+        }
+        let v = view(&real);
+        assert!(v.rows.len() <= VISIBLE_ROWS && !v.more_above && !v.more_below, "{} rows", v.rows.len());
     }
 
     #[test]

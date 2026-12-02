@@ -17,7 +17,7 @@ use mde_tv::startup::{brand_dirs, missing_tiers};
 use mde_tv::settings_view::{self, Do};
 use mde_tv::{home, power, Tv};
 use leanback::hub::{InputHub, Raw};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
 use std::process::{Command, Stdio};
 use std::sync::mpsc::{channel, Receiver};
@@ -52,6 +52,8 @@ struct Ui {
     hub: RefCell<InputHub>,
     raw: Receiver<Raw>,
     held: RefCell<HashSet<leanback::Action>>,
+    /// Where the Settings list started on the last frame (so it scrolls by the least it can).
+    scroll_start: Cell<usize>,
 }
 
 fn clear(b: &gtk::Box) {
@@ -81,7 +83,7 @@ impl Ui {
     fn render(&self) {
         let tv = self.tv.borrow();
         // Settings: the nine categories on the left, the focused category's rows (label and value) on the right.
-        if let Some(v) = tv.settings_view() {
+        if let Some(v) = tv.settings_view_from(self.scroll_start.get()) {
             clear(&self.rail);
             let title = gtk::Label::builder().label("Settings").xalign(0.0).build();
             title.add_css_class("lb-title");
@@ -94,9 +96,21 @@ impl Ui {
             let h = gtk::Label::builder().label(v.categories.get(v.category).map(String::as_str).unwrap_or("")).xalign(0.0).build();
             h.add_css_class("lb-heading");
             self.panel.append(&h);
-            for (i, (label, value)) in v.rows.iter().enumerate() {
+            // Scroll by the least that keeps the focused row on screen; say when there is more above or below.
+            self.scroll_start.set(v.shown.0);
+            if v.more_above {
+                let m = gtk::Label::builder().label("\u{25B2} more").xalign(0.0).build();
+                m.add_css_class("lb-dim");
+                self.panel.append(&m);
+            }
+            for (i, (label, value)) in v.rows.iter().enumerate().skip(v.shown.0).take(v.shown.1 - v.shown.0) {
                 let line = if value.is_empty() { label.clone() } else { format!("{label}    {value}") };
                 self.panel.append(&row(&line, v.in_rows && i == v.row));
+            }
+            if v.more_below {
+                let m = gtk::Label::builder().label("\u{25BC} more").xalign(0.0).build();
+                m.add_css_class("lb-dim");
+                self.panel.append(&m);
             }
             if let Ok(now) = gtk::glib::DateTime::now_local() {
                 if let Ok(t) = now.format("%H:%M") {
@@ -285,6 +299,7 @@ fn main() -> gtk::glib::ExitCode {
             hub: RefCell::new(InputHub::new(leanback::evdev::load_keymap())),
             raw,
             held: RefCell::new(HashSet::new()),
+            scroll_start: Cell::new(0),
         });
         eprintln!("mde-tv: {devices} remote/gamepad device(s) opened");
         ui.render();

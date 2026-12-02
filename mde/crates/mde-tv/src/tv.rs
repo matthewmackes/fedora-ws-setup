@@ -90,10 +90,15 @@ impl Tv {
 
     /// What to draw when Settings is on top.
     pub fn settings_view(&self) -> Option<crate::settings_view::View> {
+        self.settings_view_from(0)
+    }
+
+    /// Like [`Tv::settings_view`], scrolling from where the last frame started so the list moves by the least it can.
+    pub fn settings_view_from(&self, start_hint: usize) -> Option<crate::settings_view::View> {
         if self.nav.top().route() != Route::Settings {
             return None;
         }
-        self.settings.as_ref().map(|s| crate::settings_view::view(&s.borrow()))
+        self.settings.as_ref().map(|s| crate::settings_view::view_from(&s.borrow(), start_hint))
     }
 
     fn open_leave_prompt(&mut self) {
