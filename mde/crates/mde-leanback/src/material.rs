@@ -13,6 +13,13 @@ const ICONS: &[(&str, &str)] = &[
     ("heart", include_str!("../assets/material/favorite.svg")),
     ("queue", include_str!("../assets/material/queue_music.svg")),
     ("eq", include_str!("../assets/material/equalizer.svg")),
+    // Original glyphs (assets/glyphs) for the empty / offline / error states.
+    ("add", include_str!("../assets/glyphs/add.svg")),
+    ("search", include_str!("../assets/glyphs/search.svg")),
+    ("wifi_off", include_str!("../assets/glyphs/wifi_off.svg")),
+    ("error", include_str!("../assets/glyphs/error.svg")),
+    ("folder_open", include_str!("../assets/glyphs/folder_open.svg")),
+    ("lock", include_str!("../assets/glyphs/lock.svg")),
 ];
 
 pub fn names() -> Vec<&'static str> {
@@ -35,7 +42,7 @@ mod tests {
             let s = svg(n, AMBER).unwrap();
             assert!(s.starts_with("<svg") && s.contains(&format!("fill=\"{AMBER}\"")) && s.contains("<path"), "{n}");
         }
-        assert_eq!(names().len(), 9);
+        assert_eq!(names().len(), 15);
         assert!(svg("nope", AMBER).is_none());
     }
 }
