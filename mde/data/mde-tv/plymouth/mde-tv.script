@@ -1,0 +1,148 @@
+# MDE TV splash (W1115): the wordmark on #0b0d10 and a slim amber bar.
+#   boot / shutdown  the bar pulses (no progress is known)
+#   updates          the bar fills with the real progress and says "Installing updates"
+# Messages sent with `plymouth display-message --text=...` (offline update step, snapshot
+# restore) appear under the bar. A disk passphrase prompt is drawn when asked for.
+# The artwork is original (mde/data/mde-tv/branding); it is scaled down, never up.
+
+Window.SetBackgroundTopColor(0.043, 0.051, 0.063);
+Window.SetBackgroundBottomColor(0.043, 0.051, 0.063);
+
+mark.image = Image("wordmark.png");
+mark.sprite = Sprite();
+bar.image = Image("pulse.png");
+bar.track = Sprite();
+bar.fill = Sprite();
+note.sprite = Sprite();
+note.text = "";
+state.tick = 0;
+state.progress = -1;
+state.sw = -1;
+state.sh = -1;
+state.width = 0;
+
+fun is_update_mode()
+  {
+    local.mode;
+    mode = Plymouth.GetMode();
+    if (mode == "updates") return 1;
+    if (mode == "system-upgrade") return 1;
+    if (mode == "firmware-upgrade") return 1;
+    return 0;
+  }
+
+fun draw_note()
+  {
+    local.img;
+    local.text;
+    text = note.text;
+    if (text == "")
+      {
+        if (is_update_mode())
+          text = "Installing updates - do not unplug";
+        else if (Plymouth.GetMode() == "shutdown")
+          text = "Powering off";
+      }
+    if (text == "")
+      {
+        note.sprite.SetOpacity(0);
+        return;
+      }
+    img = Image.Text(text, 0.953, 0.961, 0.969, 1);
+    note.sprite.SetImage(img);
+    note.sprite.SetX(Window.GetX() + (Window.GetWidth() - img.GetWidth()) / 2);
+    note.sprite.SetY(Window.GetY() + Math.Int(Window.GetHeight() * 0.62));
+    note.sprite.SetOpacity(0.85);
+  }
+
+fun place()
+  {
+    local.sw;
+    local.sh;
+    local.mw;
+    local.mh;
+    local.bw;
+    sw = Window.GetWidth();
+    sh = Window.GetHeight();
+    if (sw < 1 || sh < 1) return;
+    if (sw == state.sw && sh == state.sh) return;
+    state.sw = sw;
+    state.sh = sh;
+    mw = Math.Int(sw * 0.30);
+    if (mw > mark.image.GetWidth()) mw = mark.image.GetWidth();
+    mh = Math.Int(mw * mark.image.GetHeight() / mark.image.GetWidth());
+    if (mh < 1) mh = 1;
+    mark.sprite.SetImage(mark.image.Scale(mw, mh));
+    mark.sprite.SetX(Window.GetX() + (sw - mw) / 2);
+    mark.sprite.SetY(Window.GetY() + Math.Int(sh * 0.42) - mh / 2);
+    mark.sprite.SetOpacity(1);
+    bw = Math.Int(sw * 0.18);
+    if (bw < 8) bw = 8;
+    state.width = bw;
+    bar.track.SetImage(bar.image.Scale(bw, 4));
+    bar.track.SetX(Window.GetX() + (sw - bw) / 2);
+    bar.track.SetY(Window.GetY() + Math.Int(sh * 0.55));
+    bar.track.SetOpacity(0.22);
+    bar.fill.SetY(Window.GetY() + Math.Int(sh * 0.55));
+    draw_note();
+  }
+
+fun refresh()
+  {
+    local.w;
+    local.t;
+    place();
+    state.tick = state.tick + 1;
+    if (is_update_mode() && state.progress >= 0)
+      {
+        w = Math.Int(state.width * state.progress);
+        if (w < 1) w = 1;
+        bar.fill.SetImage(bar.image.Scale(w, 4));
+        bar.fill.SetX(bar.track.GetX());
+        bar.fill.SetOpacity(1);
+      }
+    else
+      {
+        t = 0.5 + 0.5 * Math.Sin(state.tick / 22);
+        w = Math.Int(state.width * (0.25 + 0.5 * t));
+        if (w < 1) w = 1;
+        bar.fill.SetImage(bar.image.Scale(w, 4));
+        bar.fill.SetX(bar.track.GetX() + Math.Int((state.width - w) * t));
+        bar.fill.SetOpacity(0.55 + 0.45 * t);
+      }
+  }
+
+fun progress_cb(time, progress)
+  {
+    state.progress = progress;
+  }
+
+fun message_cb(text)
+  {
+    note.text = text;
+    draw_note();
+  }
+
+fun password_cb(prompt, bullets)
+  {
+    local.s;
+    local.i;
+    s = prompt + "  ";
+    for (i = 0; i < bullets; i++) s = s + "*";
+    note.text = s;
+    draw_note();
+  }
+
+fun hide_message_cb(text)
+  {
+    note.text = "";
+    draw_note();
+  }
+
+Plymouth.SetRefreshFunction(refresh);
+Plymouth.SetBootProgressFunction(progress_cb);
+Plymouth.SetUpdateStatusFunction(message_cb);
+Plymouth.SetMessageFunction(message_cb);
+Plymouth.SetDisplayPasswordFunction(password_cb);
+Plymouth.SetDisplayNormalFunction(hide_message_cb);
+place();

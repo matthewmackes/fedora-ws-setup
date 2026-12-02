@@ -8,5 +8,7 @@ export MDE_SESSION_PROFILE=settop
 export XDG_CURRENT_DESKTOP="MDE:MDE-TV"
 export XDG_SESSION_DESKTOP="mde-tv"
 export XDG_SESSION_TYPE="${XDG_SESSION_TYPE:-wayland}"
+# mde-tv ends the boot splash itself, after its first frame (W1124b).
+export MDE_TV_PLYMOUTH=1
 
 exec /usr/bin/mde-session "$@"

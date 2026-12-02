@@ -1,0 +1,8 @@
+[Plymouth Theme]
+Name=MDE TV
+Description=MDE TV boot, shutdown and update splash
+ModuleName=script
+
+[script]
+ImageDir=/usr/share/plymouth/themes/mde-tv
+ScriptFile=/usr/share/plymouth/themes/mde-tv/mde-tv.script

@@ -1,0 +1,46 @@
+# MDE TV GRUB theme (W1116). Same palette as the splash: #0b0d10 / #f3f5f7 / amber #ff9a1f.
+# The menu is hidden at boot; Esc (or Shift on BIOS) shows it.
+desktop-color: "#0b0d10"
+title-text: ""
+terminal-font: "Unifont Regular 16"
+
++ image {
+  left = 50%-200
+  top = 12%
+  width = 400
+  file = "wordmark.png"
+}
+
++ label {
+  left = 0
+  top = 36%
+  width = 100%
+  align = "center"
+  color = "#f3f5f7"
+  font = "Unifont Regular 16"
+  text = "Choose how to start"
+}
+
++ boot_menu {
+  left = 30%
+  top = 42%
+  width = 40%
+  height = 38%
+  item_font = "Unifont Regular 16"
+  item_color = "#f3f5f7"
+  selected_item_color = "#ff9a1f"
+  item_height = 32
+  item_padding = 8
+  item_spacing = 6
+  scrollbar = false
+}
+
++ label {
+  left = 0
+  top = 90%
+  width = 100%
+  align = "center"
+  color = "#8b949e"
+  font = "Unifont Regular 16"
+  text = "Enter to start   e to edit   c for a command line"
+}

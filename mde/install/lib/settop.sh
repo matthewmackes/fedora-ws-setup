@@ -267,3 +267,115 @@ settop_storage_layout() {
     chown "$SETTOP_USER:$SETTOP_USER" "$media" 2>/dev/null || true
   fi
 }
+
+# --- Branding assets (W1112) ----------------------------------------------------
+SETTOP_BRAND_DIR="${SETTOP_BRAND_DIR:-/usr/share/mde-tv/branding}"
+
+# Copy the SVG sources and render a PNG for every screen tier, so the boot
+# splash and the UI never upscale or need a font.
+settop_install_branding() {
+  if is_dry_run; then
+    info "DRY-RUN: install MDE TV branding to $SETTOP_BRAND_DIR (SVGs + PNGs for 720p/1080p/1440p/4K)"
+    return 0
+  fi
+  local dest="${SETTOP_ROOT}$SETTOP_BRAND_DIR"
+  mkdir -p "$dest/png"
+  install -m 0644 "$MDE_ROOT"/data/mde-tv/branding/*.svg "$MDE_ROOT/data/mde-tv/branding/palette.toml" "$dest/"
+  "$MDE_ROOT/data/mde-tv/branding/render.sh" "$dest/png" >/dev/null || warn "branding render failed"
+}
+
+# --- Plymouth boot splash (W1115) -----------------------------------------------
+SETTOP_PLYMOUTH_DIR="/usr/share/plymouth/themes/mde-tv"
+SETTOP_KERNEL_ARGS="rhgb quiet splash loglevel=3 vt.global_cursor_default=0"
+
+# Theme files, the wordmark (4K art, scaled down by the script) and the progress bar.
+settop_install_plymouth() {
+  if is_dry_run; then
+    info "DRY-RUN: install Plymouth theme mde-tv to $SETTOP_PLYMOUTH_DIR, plymouth-set-default-theme mde-tv -R, grubby --args=\"$SETTOP_KERNEL_ARGS\""
+    return 0
+  fi
+  local dest="${SETTOP_ROOT}$SETTOP_PLYMOUTH_DIR" src="$MDE_ROOT/data/mde-tv"
+  mkdir -p "$dest"
+  install -m 0644 "$src/plymouth/mde-tv.plymouth" "$src/plymouth/mde-tv.script" "$dest/"
+  if [[ -f "${SETTOP_ROOT}$SETTOP_BRAND_DIR/png/wordmark-2160.png" ]]; then
+    install -m 0644 "${SETTOP_ROOT}$SETTOP_BRAND_DIR/png/wordmark-2160.png" "$dest/wordmark.png"
+  else
+    "$src/branding/render.sh" --one "$src/branding/wordmark.svg" 1152 "$dest/wordmark.png"
+  fi
+  "$src/branding/render.sh" --one "$src/branding/pulse.svg" 400 "$dest/pulse.png"
+  if [[ -z "$SETTOP_ROOT" ]]; then
+    # shellcheck disable=SC2086
+    plymouth-set-default-theme mde-tv -R >/dev/null 2>&1 || warn "could not set the Plymouth theme"
+    # shellcheck disable=SC2086
+    grubby --update-kernel=ALL --args="$SETTOP_KERNEL_ARGS" >/dev/null 2>&1 || warn "grubby failed"
+  fi
+}
+
+# --- GRUB: hidden menu, MDE TV theme (W1116) ------------------------------------
+SETTOP_GRUB_DEFAULT="${SETTOP_GRUB_DEFAULT:-/etc/default/grub}"
+SETTOP_GRUB_THEME_DIR="${SETTOP_GRUB_THEME_DIR:-/boot/grub2/themes/mde-tv}"
+
+# Set KEY=value in a shell-style defaults file: replace the line if present, else append.
+settop_set_var() {  # settop_set_var <file> <KEY> <value>
+  local file="$1" key="$2" value="$3"
+  if grep -q "^${key}=" "$file" 2>/dev/null; then
+    sed -i "s|^${key}=.*|${key}=${value}|" "$file"
+  else
+    printf '%s=%s\n' "$key" "$value" >>"$file"
+  fi
+}
+
+# The menu stays hidden and boots at once; Esc shows it. Snapshot boot entries are not part of
+# this task: grub-btrfs is not in Fedora, so they come with the rollback flow (W1192).
+settop_install_grub() {
+  if is_dry_run; then
+    info "DRY-RUN: GRUB hidden menu (GRUB_TIMEOUT_STYLE=hidden, GRUB_TIMEOUT=0) + theme $SETTOP_GRUB_THEME_DIR, then grub2-mkconfig"
+    return 0
+  fi
+  local conf="${SETTOP_ROOT}$SETTOP_GRUB_DEFAULT" tdir="${SETTOP_ROOT}$SETTOP_GRUB_THEME_DIR" src="$MDE_ROOT/data/mde-tv"
+  if [[ ! -f "$conf" ]]; then
+    warn "no $SETTOP_GRUB_DEFAULT: skipping the GRUB theme"
+    return 0
+  fi
+  mkdir -p "$tdir"
+  install -m 0644 "$src/grub/theme.txt" "$tdir/theme.txt"
+  if [[ -f "${SETTOP_ROOT}$SETTOP_BRAND_DIR/png/wordmark-1080.png" ]]; then
+    install -m 0644 "${SETTOP_ROOT}$SETTOP_BRAND_DIR/png/wordmark-1080.png" "$tdir/wordmark.png"
+  else
+    "$src/branding/render.sh" --one "$src/branding/wordmark.svg" 400 "$tdir/wordmark.png"
+  fi
+  settop_set_var "$conf" GRUB_TIMEOUT_STYLE hidden
+  settop_set_var "$conf" GRUB_TIMEOUT 0
+  settop_set_var "$conf" GRUB_TERMINAL_OUTPUT '"gfxterm"'
+  settop_set_var "$conf" GRUB_GFXMODE auto
+  settop_set_var "$conf" GRUB_GFXPAYLOAD_LINUX keep
+  settop_set_var "$conf" GRUB_THEME "\"$SETTOP_GRUB_THEME_DIR/theme.txt\""
+  if [[ -z "$SETTOP_ROOT" ]]; then
+    grub2-mkconfig -o /boot/grub2/grub.cfg >/dev/null 2>&1 || warn "grub2-mkconfig failed"
+  fi
+}
+
+# --- Binaries (W1124b) ----------------------------------------------------------
+SETTOP_BIN_SRC="${SETTOP_BIN_SRC:-$MDE_ROOT/crates/target-user/release}"
+# Needed for the session to start at all; a missing one stops the install.
+SETTOP_BINS_REQUIRED=(mde-comp mde-session mde-privileged mde-tv)
+# The apps run as their own processes until W1124c embeds them in mde-tv; a missing one is a warning.
+SETTOP_BINS_APPS=(neighbourhood-video neighbourhood-music)
+
+settop_install_binaries() {
+  if is_dry_run; then
+    info "DRY-RUN: install ${SETTOP_BINS_REQUIRED[*]} (required) and ${SETTOP_BINS_APPS[*]} from $SETTOP_BIN_SRC to $MDE_BIN"
+    return 0
+  fi
+  local dest="${SETTOP_ROOT}$MDE_BIN" b missing=()
+  mkdir -p "$dest"
+  for b in "${SETTOP_BINS_REQUIRED[@]}"; do
+    if [[ -x "$SETTOP_BIN_SRC/$b" ]]; then install -m 0755 "$SETTOP_BIN_SRC/$b" "$dest/$b"; else missing+=("$b"); fi
+  done
+  if ((${#missing[@]})); then
+    die "Settop_Box: missing required binaries in $SETTOP_BIN_SRC: ${missing[*]} (build with: cargo build --release -p mde-comp -p mde-session -p mde-privileged -p mde-tv)"
+  fi
+  for b in "${SETTOP_BINS_APPS[@]}"; do
+    if [[ -x "$SETTOP_BIN_SRC/$b" ]]; then install -m 0755 "$SETTOP_BIN_SRC/$b" "$dest/$b"; else warn "Settop_Box: $b not built, skipped"; fi
+  done
+}

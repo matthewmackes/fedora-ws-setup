@@ -299,8 +299,15 @@ mde_install() {
     settop_install_packages
     settop_report_forbidden
     settop_create_user
+    settop_install_binaries
     mde_install_data_files
     settop_install_session
+    settop_identity
+    settop_install_branding
+    settop_install_plymouth
+    settop_install_grub
+    settop_firewall
+    settop_storage_layout
   else
     mde_install_packages
     mde_install_data_files

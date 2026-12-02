@@ -50,7 +50,7 @@ cargo test -p mde-config -p mde-theme -p mde-comp
 cargo test -p mde-shell --bins
 
 echo "== EQ oracle (Audio EQ Cookbook ±0.5 dB) =="
-cargo test -p mde-music --bin neighbourhood-music -- oracle_peaking_matches_cookbook
+cargo test -p mde-media-core --lib --features gst -- oracle_peaking_matches_cookbook_within_half_db
 
 echo "== release build =="
 cargo build --release \

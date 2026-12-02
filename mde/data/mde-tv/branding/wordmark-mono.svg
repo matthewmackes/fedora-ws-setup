@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-24 -24 618 148" width="618" height="148" role="img" aria-label="MDE TV">
+  <title>MDE TV</title>
+  <g fill="none" stroke-width="16" stroke-linecap="square" stroke-linejoin="miter">
+    <g stroke="#ffffff">
+      <path id="m" d="M0 100V0L40 56L80 0V100"/>
+      <path id="d" d="M110 0H145Q190 0 190 50Q190 100 145 100H110Z"/>
+      <path id="e" d="M300 0H220V100H300M220 50H280" transform="translate(-0 0)"/>
+    </g>
+    <g stroke="#ffffff">
+      <path id="t" d="M380 0H460M420 0V100"/>
+      <path id="v" d="M490 0L530 100L570 0"/>
+    </g>
+  </g>
+</svg>

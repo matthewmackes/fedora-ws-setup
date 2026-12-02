@@ -70,4 +70,69 @@ out="$(SETTOP_ROOT_FSTYPE=xfs run settop_storage_layout)"
 grep -q 'btrfs' "$T/calls.log" && bad "non-btrfs: btrfs was called" || ok "non-btrfs: btrfs untouched"
 grep -q 'no snapshots or rollback' <<<"$out" && ok "non-btrfs: warns about rollback" || bad "non-btrfs: no warning"
 
+# --- W1112 branding
+run settop_install_branding >/dev/null
+b="$T/root/usr/share/mde-tv/branding"
+[[ -f "$b/wordmark.svg" && -f "$b/palette.toml" ]] && ok "branding sources installed" || bad "branding sources missing"
+n="$(find "$b/png" -name '*.png' 2>/dev/null | wc -l)"
+[[ "$n" == "20" ]] && ok "20 PNGs rendered (4 tiers x 5)" || bad "expected 20 PNGs, got $n"
+for tier in 720 1080 1440 2160; do
+  [[ -s "$b/png/wordmark-$tier.png" ]] && ok "wordmark-$tier.png" || bad "wordmark-$tier.png missing"
+done
+w="$(python3 -I -c "import struct,sys; d=open(sys.argv[1],'rb').read(24); print(struct.unpack('>II', d[16:24])[0])" "$b/png/wordmark-1080.png")"
+[[ "$w" == "576" ]] && ok "wordmark-1080 is 576 px wide (30% of 1920)" || bad "wordmark-1080 width $w"
+
+# --- W1115 Plymouth theme
+run settop_install_plymouth >/dev/null
+d="$T/root/usr/share/plymouth/themes/mde-tv"
+for f in mde-tv.plymouth mde-tv.script wordmark.png pulse.png; do
+  [[ -s "$d/$f" ]] && ok "plymouth $f installed" || bad "plymouth $f missing"
+done
+grep -q '^ModuleName=script$' "$d/mde-tv.plymouth" && ok "theme uses the script module" || bad "theme module wrong"
+grep -q 'ScriptFile=/usr/share/plymouth/themes/mde-tv/mde-tv.script' "$d/mde-tv.plymouth" && ok "theme points at its script" || bad "theme script path wrong"
+# Lint: balanced braces/parens, every Image("x") exists, update mode and messages handled.
+cat >"$T/lint.py" <<'LINT'
+import re, sys, os
+src = open(sys.argv[1]).read()
+code = re.sub(r"#.*", "", src)
+code = re.sub(r'"[^"]*"', '""', code)
+assert code.count("{") == code.count("}"), "braces"
+assert code.count("(") == code.count(")"), "parens"
+for name in re.findall(r'Image\("([^"]+)"\)', src):
+    assert os.path.exists(os.path.join(sys.argv[2], name)), name
+for needle in ("system-upgrade", "updates", "shutdown", "SetMessageFunction",
+               "SetDisplayPasswordFunction", "SetBootProgressFunction"):
+    assert needle in src, needle
+LINT
+python3 -I "$T/lint.py" "$d/mde-tv.script" "$d" && ok "script lint: balanced, assets exist" || bad "script lint failed"
+grep -q '0.043, 0.051, 0.063' "$d/mde-tv.script" && ok "background is #0b0d10" || bad "background colour wrong"
+
+# --- W1116 GRUB
+mkdir -p "$T/root/etc/default"
+printf 'GRUB_TIMEOUT=5\nGRUB_DEFAULT=saved\nGRUB_TERMINAL_OUTPUT="console"\n' >"$T/root/etc/default/grub"
+run settop_install_grub >/dev/null; run settop_install_grub >/dev/null   # twice: must be idempotent
+g="$T/root/etc/default/grub"
+grep -qx 'GRUB_TIMEOUT_STYLE=hidden' "$g" && ok "grub: hidden menu" || bad "grub: not hidden"
+grep -qx 'GRUB_TIMEOUT=0' "$g" && ok "grub: timeout 0" || bad "grub: timeout"
+grep -qx 'GRUB_TERMINAL_OUTPUT="gfxterm"' "$g" && ok "grub: gfxterm output" || bad "grub: terminal output"
+grep -qx 'GRUB_THEME="/boot/grub2/themes/mde-tv/theme.txt"' "$g" && ok "grub: theme set" || bad "grub: theme"
+grep -qx 'GRUB_DEFAULT=saved' "$g" && ok "grub: unrelated settings kept" || bad "grub: clobbered GRUB_DEFAULT"
+[[ "$(grep -c '^GRUB_TIMEOUT=' "$g")" == "1" && "$(grep -c '^GRUB_THEME=' "$g")" == "1" ]] && ok "grub: idempotent (no duplicate keys)" || bad "grub: duplicate keys"
+[[ -s "$T/root/boot/grub2/themes/mde-tv/theme.txt" && -s "$T/root/boot/grub2/themes/mde-tv/wordmark.png" ]] && ok "grub: theme files installed" || bad "grub: theme files missing"
+grep -q 'desktop-color: "#0b0d10"' "$T/root/boot/grub2/themes/mde-tv/theme.txt" && grep -q '#ff9a1f' "$T/root/boot/grub2/themes/mde-tv/theme.txt" && ok "grub: palette matches" || bad "grub: palette wrong"
+
+# --- W1124b binaries
+mkdir -p "$T/src"
+for b in mde-comp mde-session mde-privileged mde-tv neighbourhood-video neighbourhood-music; do printf '#!/bin/sh\n' >"$T/src/$b"; chmod +x "$T/src/$b"; done
+SETTOP_BIN_SRC="$T/src" run settop_install_binaries >/dev/null
+for b in mde-comp mde-session mde-privileged mde-tv neighbourhood-video neighbourhood-music; do
+  [[ -x "$T/root/usr/bin/$b" ]] && ok "binary $b installed" || bad "binary $b missing"
+done
+rm "$T/src/mde-tv"
+if SETTOP_BIN_SRC="$T/src" run settop_install_binaries >/dev/null 2>&1; then bad "missing mde-tv did not stop the install"; else ok "missing required binary stops the install"; fi
+rm "$T/src/neighbourhood-music"; touch "$T/src/mde-tv"; chmod +x "$T/src/mde-tv"
+out="$(SETTOP_BIN_SRC="$T/src" run settop_install_binaries)" && grep -q 'neighbourhood-music not built' <<<"$out" && ok "missing app is only a warning" || bad "missing app handling wrong"
+grep -q 'MDE_TV_PLYMOUTH=1' "$ROOT/install/bin/mde-settop-session" && ok "launcher enables the splash hand-off" || bad "launcher missing hand-off flag"
+grep -q ' mde-tv; do' "$ROOT/crates/scripts/install-bins.sh" && ok "install-bins.sh includes mde-tv" || bad "install-bins.sh missing mde-tv"
+
 exit "$fail"

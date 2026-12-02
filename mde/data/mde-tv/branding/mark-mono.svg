@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 160" width="160" height="160" role="img" aria-label="MDE TV">
+  <title>MDE TV</title>
+  <rect x="12" y="24" width="136" height="96" rx="22" fill="none" stroke="#ffffff" stroke-width="12"/>
+  <path d="M68 52L106 72L68 92Z" fill="#ffffff"/>
+  <path d="M52 140H108" stroke="#ffffff" stroke-width="12" stroke-linecap="round"/>
+</svg>
