@@ -137,14 +137,17 @@ impl Translator {
     }
 }
 
-/// The shared remap file for both apps: `~/.config/neighbourhood-leanback/keymap.json`.
+/// The one remap file for every Lean Back app: `~/.config/mde-leanback/keymap.json` (W1126). The older
+/// `neighbourhood-leanback/keymap.json` and Video's `leanback-keys.json` are merged into it once by
+/// [`crate::keymap_file::migrate`].
 pub fn keymap_path() -> Option<std::path::PathBuf> {
-    Some(std::env::var_os("XDG_CONFIG_HOME").map(std::path::PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| std::path::PathBuf::from(h).join(".config")))?.join("neighbourhood-leanback").join("keymap.json"))
+    Some(crate::keymap_file::canonical_path(&crate::keymap_file::config_dir()?))
 }
 
 /// The user's remap file, or the defaults when there is none. A broken file is reported on stderr
 /// and ignored rather than disabling the remote.
 pub fn load_keymap() -> KeyMap {
+    crate::keymap_file::migrate_default();
     let Some(path) = keymap_path() else { return KeyMap::default() };
     let Ok(text) = std::fs::read_to_string(&path) else { return KeyMap::default() };
     KeyMap::from_json(&text).unwrap_or_else(|e| {

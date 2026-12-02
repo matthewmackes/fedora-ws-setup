@@ -50,6 +50,9 @@ pub enum Effect {
     OpenOptions,
     OpenGuide,
     OpenSearch,
+    /// Go to another app (W1123): the host switches in-process, or a desktop app spawns the sibling.
+    /// Replaces the `launch:` strings in `Custom`, which still work for now.
+    Open(crate::app::AppId, Route),
     /// A colour-key or item action the app understands, by name (e.g. "bookmark").
     Custom(String),
 }
@@ -102,6 +105,12 @@ pub trait Screen {
         Vec::new()
     }
 
+    /// Change what a keyboard key (by GTK key name) does while this screen is on top (W1127). `Some(Some(a))` maps it
+    /// to `a`, `Some(None)` disables it, `None` leaves it to the app table and the shared map. Default: no change.
+    fn override_key(&self, _key_name: &str) -> Option<Option<Action>> {
+        None
+    }
+
     /// True when the screen wants Back itself (e.g. the keyboard clears a character first). Even
     /// then Back must eventually leave: a screen returns false once it has nothing left to undo.
     fn captures_back(&self) -> bool {
@@ -129,6 +138,11 @@ impl Navigator {
 
     pub fn top(&self) -> &dyn Screen {
         self.stack.last().expect("navigator always has a root").as_ref()
+    }
+
+    /// The top screen's key override, if any (see [`Screen::override_key`]).
+    pub fn override_key(&self, key_name: &str) -> Option<Option<Action>> {
+        self.top().override_key(key_name)
     }
 
     pub fn top_mut(&mut self) -> &mut dyn Screen {

@@ -16,25 +16,46 @@
 //! * [`testkit`]: the W845 harness that drives screens with `Action` scripts.
 
 pub mod action;
+pub mod app;
+pub mod arbiter;
 pub mod brand;
+pub mod cec;
+pub mod chip;
 pub mod cookies;
+pub mod decode;
 pub mod digits;
 pub mod evdev;
 pub mod focus;
 pub mod guide;
 pub mod guide_model;
+pub mod identity;
+pub mod hub;
 pub mod idle;
 pub mod input;
+pub mod kdeconnect;
 pub mod keyboard;
+pub mod keyover;
+pub mod keymap_file;
 pub mod launch;
 pub mod meta;
 pub mod metrics;
+pub mod motion;
 pub mod material;
+pub mod notify;
 pub mod osd;
+pub mod outputs;
+pub mod perf;
+pub mod prebuffer;
 pub mod preview;
+pub mod rail;
+pub mod prefs;
 pub mod screen;
+pub mod screensaver;
+pub mod segments;
 pub mod seek;
+pub mod settings;
 pub mod testkit;
+pub mod tile;
 pub mod theme;
 pub mod volume;
 

@@ -15,6 +15,19 @@ pub fn install_theme(display: &gtk::gdk::Display, m: &Metrics) -> gtk::CssProvid
     provider
 }
 
+/// True unless the user turned animations off (`gtk-enable-animations`): the reduced-motion signal (W1136).
+pub fn animations_enabled() -> bool {
+    gtk::Settings::default().map(|s| s.is_gtk_enable_animations()).unwrap_or(true)
+}
+
+/// Install the motion rules (transitions, focus grow) for the current animation setting. Call after [`install_theme`].
+pub fn install_motion(display: &gtk::gdk::Display) -> gtk::CssProvider {
+    let provider = gtk::CssProvider::new();
+    provider.load_from_string(&crate::motion::css(&crate::motion::Motion::for_animations(animations_enabled())));
+    gtk::style_context_add_provider_for_display(display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 11);
+    provider
+}
+
 /// A badge for a format brand: the shared badge look in the family's colours, with the family's open-theme symbolic icon in
 /// front when the icon theme has it (otherwise text only).
 pub fn brand_label(b: &crate::brand::Brand) -> gtk::Box {
@@ -66,8 +79,20 @@ pub fn metrics_for_display(display: &gtk::gdk::Display) -> Metrics {
 /// `ctrl` is whether Control is held. `text_focus` is true while a text field has focus: then the
 /// keyboard Home key is left alone for editing. Ctrl+L and the remote's Home always toggle.
 pub fn key_to_action(key: gtk::gdk::Key, ctrl: bool, text_focus: bool) -> Option<crate::Action> {
+    key_to_action_with(key, ctrl, text_focus, &crate::keyover::KeyOverrides::new())
+}
+
+/// [`key_to_action`] with an app's override table consulted first (W1127). Ctrl combinations are never overridden.
+pub fn key_to_action_with(key: gtk::gdk::Key, ctrl: bool, text_focus: bool, over: &crate::keyover::KeyOverrides) -> Option<crate::Action> {
     use crate::Action as A;
     use gtk::gdk::Key as K;
+    if !ctrl {
+        if let Some(name) = key.name() {
+            if let Some(mapped) = over.lookup(name.as_str()) {
+                return mapped;
+            }
+        }
+    }
     if ctrl {
         return match key {
             K::l | K::L => Some(A::ToggleLeanBack),

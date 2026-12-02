@@ -7,7 +7,8 @@ use crate::metrics::Metrics;
 pub const TECH_FONT_FAMILY: &str = "\"IBM Plex Mono\", \"Share Tech Mono\", \"JetBrains Mono\", \"DejaVu Sans Mono\", monospace";
 
 pub const FONT_FAMILY: &str = "Selawik, \"Segoe UI\", Cantarell, \"Noto Sans\", sans-serif";
-pub const ACCENT: &str = "#e5484d";
+/// Amber (W1086, W1134): focus ring, progress, selection. Equal to `identity::ACCENT`. Red stays for the Red colour key and LIVE.
+pub const ACCENT: &str = "#ff9a1f";
 pub const BG: &str = "#0b0d10";
 pub const TEXT: &str = "#f3f5f7";
 
@@ -55,7 +56,7 @@ window.lb-window, .lb-root {{ background: {BG}; color: {TEXT}; font-family: {FON
 .lb-scanner-panel {{ background: alpha(black, 0.88); color: {TEXT}; padding: {pad2}px {gap}px; border-radius: {rad}px; font-size: {small}px; }}
 .lb-alert-banner {{ background: #c4121a; color: white; padding: {pad}px {gap2}px; border-radius: {rad}px; font-size: {title2}px; font-weight: 700; }}
 .lb-badge {{ background: alpha(white, 0.16); border-radius: {rad_s}px; padding: 0 {pad}px; font-size: {small}px; }}
-.lb-badge-live {{ background: {ACCENT}; color: white; font-weight: 700; }}
+.lb-badge-live {{ background: {RED}; color: white; font-weight: 700; }}
 /* --- guide block (W850-W856): Timeline, Shelf, focus panel, mini guide --- */
 .lb-guide-header {{ font-size: {small}px; color: alpha({TEXT}, 0.66); min-height: {row_h}px; }}
 .lb-guide-chan {{ min-height: {row_h}px; padding: 0 {pad}px; background: alpha(white, 0.06); border-radius: {rad}px; font-size: {small}px; }}
@@ -67,7 +68,7 @@ window.lb-window, .lb-root {{ background: {BG}; color: {TEXT}; font-family: {FON
 .lb-guide-cell-focused {{ background: alpha({ACCENT}, 0.35); outline: {ring}px solid {ACCENT}; }}
 .lb-guide-nowline {{ background: {ACCENT}; min-width: {ring}px; }}
 .lb-guide-chip {{ padding: 0 {gap}px; border-radius: 999px; background: alpha(white, 0.1); font-size: {small}px; }}
-.lb-guide-chip-active {{ background: {ACCENT}; color: white; }}
+.lb-guide-chip-active {{ background: {ACCENT}; color: {BG}; }}
 .lb-guide-card {{ background: #1a1e24; border-radius: {rad}px; padding: {pad}px; min-width: {tw}px; font-size: {small}px; }}
 .lb-guide-card-watched {{ opacity: 0.5; }}
 .lb-guide-card-focused {{ background: alpha({ACCENT}, 0.35); outline: {ring}px solid {ACCENT}; }}
