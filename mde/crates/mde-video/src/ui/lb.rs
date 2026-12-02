@@ -175,6 +175,8 @@ pub struct Lb {
     was_fullscreen: Cell<bool>,
     mode: Cell<Mode>,
     feed: RefCell<Vec<nv::ytfeed::Entry>>,
+    /// (current, previous) live channel numbers, for the previous-channel swap; survives channel changes.
+    channel_history: RefCell<(Option<u32>, Option<u32>)>,
     /// The Cameras tab model/view, built on first use and shared with the desktop UI's tab.
     cameras: RefCell<Option<Rc<super::wnynow::live::WnyTab>>>,
     /// Tile size from the 10-foot metrics of the current output.
@@ -271,6 +273,7 @@ impl Lb {
             was_fullscreen: Cell::new(false),
             mode: Cell::new(Mode::Desktop),
             feed: RefCell::new(vec![]),
+            channel_history: RefCell::new((None, None)),
             cameras: RefCell::new(None),
             tile_size: Cell::new((200, 300)),
             preview: RefCell::new(leanback::preview::PreviewController::new(app.settings.borrow().lean_preview)),
@@ -1255,7 +1258,19 @@ impl Lb {
     fn enter_playback(self: &Rc<Self>, app: &Rc<App>) {
         let Some(n) = player_page::lb_now(app) else { return };
         let ctx = self.playback_context(&n.item);
-        let mut s = PlaybackScreen::new(ctx).with_channels(self.pluto_channels(app));
+        let chans = self.pluto_channels(app);
+        if ctx.is_live() {
+            // Remember what was on before this channel (a re-entry on the same channel changes nothing).
+            let number = chans.iter().find(|c| c.id == n.item.id).and_then(|c| c.number);
+            if let Some(num) = number {
+                let mut h = self.channel_history.borrow_mut();
+                if h.0 != Some(num) {
+                    *h = (Some(num), h.0);
+                }
+            }
+        }
+        let previous = if ctx.is_live() { self.channel_history.borrow().1 } else { None };
+        let mut s = PlaybackScreen::new(ctx).with_channels(chans).with_previous_channel(previous);
         s.set_info(self.info_for(app, &n.item));
         let s = Rc::new(RefCell::new(s));
         // Drop anything stacked above Home from before (options left open, etc.).

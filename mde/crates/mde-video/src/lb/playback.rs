@@ -65,11 +65,13 @@ pub struct PlaybackScreen {
     digits: DigitEntry,
     channels: Vec<GuideChannel>,
     can_record: bool,
+    /// The channel that was on before this one (live), for the previous-channel swap.
+    previous_channel: Option<u32>,
 }
 
 impl PlaybackScreen {
     pub fn new(ctx: Context) -> Self {
-        Self { ctx, playing: true, position: 0, duration: None, info: InfoBar::default(), info_at: None, seek: SeekAccel::default(), digits: DigitEntry::default(), channels: vec![], can_record: false }
+        Self { ctx, playing: true, position: 0, duration: None, info: InfoBar::default(), info_at: None, seek: SeekAccel::default(), digits: DigitEntry::default(), channels: vec![], can_record: false, previous_channel: None }
     }
 
     pub fn context(&self) -> Context {
@@ -79,6 +81,12 @@ impl PlaybackScreen {
     /// The channels digit entry validates against (live only).
     pub fn with_channels(mut self, c: Vec<GuideChannel>) -> Self {
         self.channels = c;
+        self
+    }
+
+    /// The channel watched before this one: Yellow swaps back to it (live TV), like the Last button on a TV remote.
+    pub fn with_previous_channel(mut self, n: Option<u32>) -> Self {
+        self.previous_channel = n;
         self
     }
 
@@ -228,6 +236,10 @@ impl Screen for PlaybackScreen {
             Action::Red if self.ctx.is_live() && self.can_record => vec![Effect::Custom("record".into())],
             Action::Green if self.ctx.is_live() => vec![Effect::OpenGuide],
             Action::Yellow if self.ctx.can_bookmark() => vec![Effect::Custom("bookmark".into())],
+            Action::Yellow if self.ctx.is_live() => match self.previous_channel {
+                Some(n) => self.tune(n),
+                None => vec![Effect::Osd(OsdModel::Toast("No previous channel".into()))],
+            },
             Action::Blue => vec![Effect::OpenOptions],
             // Anything else just brings the bar back ("any key", W865).
             _ => vec![self.show_info(now)],
@@ -238,7 +250,11 @@ impl Screen for PlaybackScreen {
         Legend {
             red: (self.ctx.is_live() && self.can_record).then(|| "Record".into()),
             green: self.ctx.is_live().then(|| "Guide".into()),
-            yellow: self.ctx.can_bookmark().then(|| "Bookmark".into()),
+            yellow: if self.ctx.can_bookmark() {
+                Some("Bookmark".into())
+            } else {
+                (self.ctx.is_live() && self.previous_channel.is_some()).then(|| "Last channel".into())
+            },
             blue: Some("Options".into()),
         }
     }
@@ -291,6 +307,24 @@ mod tests {
         assert_eq!(seek_of(&s.handle(Action::Next, 10)), Some(10), "only 10 s left");
         s.set_clock(0, Some(3600));
         assert_eq!(seek_of(&s.handle(Action::Previous, 20)), Some(0), "already at the start");
+    }
+
+    #[test]
+    fn yellow_swaps_back_to_the_previous_channel_in_live_tv_and_says_so_when_there_is_none() {
+        // chans() are numbered 4, 8, 12.
+        let mut s = PlaybackScreen::new(Context::Live).with_channels(chans()).with_previous_channel(Some(8));
+        assert_eq!(s.legend().yellow.as_deref(), Some("Last channel"));
+        assert_eq!(s.handle(Action::Yellow, 0), vec![Effect::Tune(8)]);
+        let mut none = PlaybackScreen::new(Context::Live).with_channels(chans());
+        assert_eq!(none.legend().yellow, None, "no legend entry when there is nothing to go back to");
+        assert!(matches!(none.handle(Action::Yellow, 0).as_slice(), [Effect::Osd(OsdModel::Toast(m))] if m == "No previous channel"));
+        // A previous channel that left the lineup is not tuned (the same check as typing a number).
+        let mut gone = PlaybackScreen::new(Context::Live).with_channels(chans()).with_previous_channel(Some(99));
+        assert!(matches!(gone.handle(Action::Yellow, 0).as_slice(), [Effect::Osd(OsdModel::Toast(m))] if m == "No channel 99"));
+        // Outside live TV Yellow keeps its bookmark meaning.
+        let mut feed = PlaybackScreen::new(Context::Feed).with_previous_channel(Some(8));
+        assert_eq!(feed.handle(Action::Yellow, 0), vec![Effect::Custom("bookmark".into())]);
+        assert_eq!(feed.legend().yellow.as_deref(), Some("Bookmark"));
     }
 
     #[test]
