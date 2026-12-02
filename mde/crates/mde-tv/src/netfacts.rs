@@ -12,6 +12,8 @@ pub struct Net {
     pub wifi_on: bool,
     /// The network the Wi-Fi adapter is joined to.
     pub ssid: Option<String>,
+    /// The address the TV is reachable on (first real interface).
+    pub ip: Option<String>,
 }
 
 /// Split one terse line on `:`, honouring `\:` and `\\` escapes (nmcli escapes both inside values).
@@ -58,7 +60,21 @@ pub fn parse_radio(text: &str) -> bool {
 
 pub fn from_outputs(devices: &str, radio: &str) -> Net {
     let (ethernet, ssid) = parse_devices(devices);
-    Net { ethernet, wifi_on: parse_radio(radio), ssid }
+    Net { ethernet, wifi_on: parse_radio(radio), ssid, ip: None }
+}
+
+/// From `ip -4 -o addr show scope global`: the first address on a real interface (not a phone-tether, bridge, container
+/// or VPN device), without the prefix length.
+pub fn parse_ip(text: &str) -> Option<String> {
+    const SKIP: [&str; 7] = ["docker", "virbr", "veth", "br-", "tun", "tap", "pan"];
+    text.lines().find_map(|l| {
+        let f: Vec<&str> = l.split_whitespace().collect();
+        let dev = f.get(1)?.trim_end_matches(':');
+        if SKIP.iter().any(|p| dev.starts_with(p)) || *f.get(2)? != "inet" {
+            return None;
+        }
+        f.get(3)?.split('/').next().map(str::to_string).filter(|a| a.parse::<std::net::Ipv4Addr>().is_ok())
+    })
 }
 
 fn nmcli(args: &[&str]) -> String {
@@ -66,7 +82,10 @@ fn nmcli(args: &[&str]) -> String {
 }
 
 pub fn read() -> Net {
-    from_outputs(&nmcli(&["-t", "-f", "TYPE,STATE,DEVICE,CONNECTION", "dev"]), &nmcli(&["-t", "radio"]))
+    let mut n = from_outputs(&nmcli(&["-t", "-f", "TYPE,STATE,DEVICE,CONNECTION", "dev"]), &nmcli(&["-t", "radio"]));
+    let ip = Command::new("ip").args(["-4", "-o", "addr", "show", "scope", "global"]).stdin(Stdio::null()).stderr(Stdio::null()).output().ok().filter(|o| o.status.success());
+    n.ip = ip.and_then(|o| parse_ip(&String::from_utf8_lossy(&o.stdout)));
+    n
 }
 
 #[cfg(test)]
@@ -77,7 +96,7 @@ mod tests {
     fn the_boxs_real_wired_output_reads_as_ethernet_and_no_wifi() {
         let dev = "ethernet:connected:enp1s0:Wired connection 1\nloopback:connected (externally):lo:lo\n";
         let n = from_outputs(dev, "missing:enabled:missing:enabled\n");
-        assert_eq!(n, Net { ethernet: Some("Wired connection 1".into()), wifi_on: false, ssid: None });
+        assert_eq!(n, Net { ethernet: Some("Wired connection 1".into()), wifi_on: false, ssid: None, ip: None });
     }
 
     #[test]
@@ -90,6 +109,17 @@ mod tests {
         assert_eq!((off.wifi_on, off.ssid), (false, None));
         let idle = from_outputs("wifi:disconnected:wlp2s0:--\n", "enabled:enabled:missing:enabled");
         assert_eq!((idle.wifi_on, idle.ssid), (true, None), "radio on but not joined");
+    }
+
+    #[test]
+    fn the_ip_is_the_first_real_interfaces_address_without_its_prefix() {
+        let real = "3: wlp3s0    inet 172.20.146.73/16 brd 172.20.255.255 scope global dynamic noprefixroute wlp3s0\\       valid_lft 309sec\n4: pan1    inet 10.75.143.1/24 scope global pan1\\       valid_lft forever\n";
+        assert_eq!(parse_ip(real).as_deref(), Some("172.20.146.73"));
+        let tether_first = "4: pan1    inet 10.75.143.1/24 scope global pan1\n5: docker0    inet 172.17.0.1/16 scope global docker0\n2: enp1s0    inet 172.20.0.21/24 brd 172.20.0.255 scope global enp1s0\n";
+        assert_eq!(parse_ip(tether_first).as_deref(), Some("172.20.0.21"));
+        for junk in ["", "garbage", "2: lo    inet6 ::1/128", "2: enp1s0    inet notanip/24", "2: docker0    inet 172.17.0.1/16"] {
+            assert_eq!(parse_ip(junk), None, "{junk:?}");
+        }
     }
 
     #[test]

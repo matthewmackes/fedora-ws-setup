@@ -60,6 +60,11 @@ pub fn label(n: &Network) -> String {
     format!("{}{}   {}   {}", if n.in_use { "\u{2713} " } else { "" }, n.ssid, strength(n.signal), if n.secure { "Secured" } else { "Open" })
 }
 
+/// `nmcli radio wifi on|off`: the Wi-Fi switch on the Network page.
+pub fn radio_args(on: bool) -> Vec<String> {
+    ["radio", "wifi", if on { "on" } else { "off" }].iter().map(|s| s.to_string()).collect()
+}
+
 /// The `nmcli` arguments to join `ssid`. `password` is required for a secured network (8-63 characters, as WPA says) and
 /// ignored for an open one. Refused, with a sentence for the viewer, when the name or password could not be passed safely.
 pub fn join_args(ssid: &str, secure: bool, password: &str) -> Result<Vec<String>, &'static str> {
@@ -130,6 +135,12 @@ mod tests {
         names.dedup();
         assert_eq!(names.len(), l.len(), "each name once");
         assert!(l.windows(2).all(|w| w[0].in_use || !w[1].in_use), "the joined network is first");
+    }
+
+    #[test]
+    fn the_wifi_switch_is_radio_wifi_on_or_off() {
+        assert_eq!(radio_args(true), ["radio", "wifi", "on"]);
+        assert_eq!(radio_args(false), ["radio", "wifi", "off"]);
     }
 
     #[test]

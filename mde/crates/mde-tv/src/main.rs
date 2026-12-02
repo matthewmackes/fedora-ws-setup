@@ -320,6 +320,12 @@ impl Ui {
                         self.say("PIN accepted. Choose it again to apply.");
                         continue;
                     }
+                    if key == "settings:changed:network.wifi" {
+                        if let Some(on) = self.tv.borrow().settings_toggle("network.wifi") {
+                            self.run_nmcli_labelled(mde_tv::wifi::radio_args(on), if on { "Wi-Fi is on" } else { "Wi-Fi is off" });
+                        }
+                        continue;
+                    }
                     if key == "settings:run:network.join" {
                         // The scan can take a moment (a rescan when the list is stale): do it on a worker, then show the list.
                         self.say("Looking for networks\u{2026}");
@@ -409,6 +415,20 @@ impl Ui {
 
     /// Run `nmcli <args>` (joining a network) on a worker thread; the outcome is shown by the 500 ms timer. NetworkManager lets
     /// the active local session do this without a password. The arguments were built and checked by `wifi::join_args`.
+    fn run_nmcli_labelled(&self, args: Vec<String>, ok_message: &'static str) {
+        if !power::allowed(self.profile.as_deref(), std::env::var("MDE_TV_ALLOW_POWER").ok().as_deref()) {
+            self.say("That needs the set-top session (this is a development run)");
+            return;
+        }
+        let done = self.finished.clone();
+        std::thread::spawn(move || {
+            let ok = Command::new("nmcli").args(&args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s| s.success()).unwrap_or(false);
+            if let Ok(mut q) = done.lock() {
+                q.push(if ok { ok_message.to_string() } else { "Could not change Wi-Fi (is there a Wi-Fi adapter?)".to_string() });
+            }
+        });
+    }
+
     fn run_nmcli(&self, args: Vec<String>) {
         if !power::allowed(self.profile.as_deref(), std::env::var("MDE_TV_ALLOW_POWER").ok().as_deref()) {
             self.say("Joining a network needs the set-top session (this is a development run)");

@@ -47,6 +47,7 @@ pub fn state_from(f: &Facts) -> State {
         ethernet: f.net.ethernet.is_some(),
         wifi_on: f.net.wifi_on,
         ssid: f.net.ssid.clone(),
+        ip: f.net.ip.clone(),
         ..State::default()
     }
 }
@@ -287,13 +288,13 @@ mod tests {
     #[test]
     fn the_network_facts_reach_the_network_page() {
         use crate::netfacts::Net;
-        let f = Facts { hostname: "h".into(), version: "1".into(), timezone: String::new(), update_available: None, storage: String::new(), output: String::new(), net: Net { ethernet: Some("Wired connection 1".into()), wifi_on: false, ssid: None } };
+        let f = Facts { hostname: "h".into(), version: "1".into(), timezone: String::new(), update_available: None, storage: String::new(), output: String::new(), net: Net { ethernet: Some("Wired connection 1".into()), wifi_on: false, ssid: None, ip: Some("172.20.0.21".into()) } };
         let st = state_from(&f);
         assert!(st.ethernet && !st.wifi_on && st.ssid.is_none());
         let rows = leanback::settings::pages::network(&st);
         let connected = rows.iter().find(|r| r.id == "network.connected").unwrap();
         assert_eq!(connected.value_text(), "Ethernet");
-        let wifi = state_from(&Facts { net: Net { ethernet: None, wifi_on: true, ssid: Some("Home".into()) }, ..f });
+        let wifi = state_from(&Facts { net: Net { ethernet: None, wifi_on: true, ssid: Some("Home".into()), ip: None }, ..f });
         let rows = leanback::settings::pages::network(&wifi);
         assert_eq!(rows.iter().find(|r| r.id == "network.connected").unwrap().value_text(), "Home");
     }

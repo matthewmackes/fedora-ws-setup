@@ -15,6 +15,8 @@ pub struct State {
     // Network
     pub wifi_on: bool,
     pub ssid: Option<String>,
+    /// The address the TV is reachable on.
+    pub ip: Option<String>,
     pub ethernet: bool,
     // Display
     pub hdr: bool,
@@ -93,6 +95,7 @@ impl Default for State {
             kdeconnect: false,
             web_remote: false,
             mqtt: false,
+            ip: None,
             look_index: 0,
         }
     }
@@ -119,6 +122,7 @@ pub fn network(s: &State) -> Vec<Row> {
     vec![
         toggle("network.wifi", "Wi-Fi", s.wifi_on),
         info("network.connected", "Connected to", s.ssid.as_deref().unwrap_or(if s.ethernet { "Ethernet" } else { "Not connected" })),
+        info("network.ip", "IP address", s.ip.as_deref().unwrap_or("None")),
         action("network.join", "Join a network\u{2026}"),
         action("network.static", "IP address and DNS\u{2026}"),
         action("network.vpn", "VPN\u{2026}"),
