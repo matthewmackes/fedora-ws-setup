@@ -3,7 +3,7 @@
 //! entries are external: OK on one asks the window layer to launch it. Embedding them in this window replaces
 //! those entries with hosted apps later. The Power entry opens the Sleep / Restart / Power off prompt.
 
-use crate::tv::{Tv, ROUTE_LEAVE, ROUTE_SETTINGS};
+use crate::tv::{Tv, ROUTE_LEAVE, ROUTE_SETTINGS, ROUTE_SETUP};
 use leanback::app::{AppId, Host, RailEntry};
 use leanback::rail::Rail;
 use leanback::screen::{Effect, Route, Screen};
@@ -123,7 +123,7 @@ pub fn settings_entry() -> RailEntry {
 
 /// The first-boot entry: opens Settings, where the network, the name and the PIN are.
 pub fn setup_entry() -> RailEntry {
-    RailEntry { id: "setup".into(), label: "Set up this TV".into(), app: AppId::Home, route: Route::Other(ROUTE_SETTINGS.into()), allowed_when_restricted: false }
+    RailEntry { id: "setup".into(), label: "Set up this TV".into(), app: AppId::Home, route: Route::Other(ROUTE_SETUP.into()), allowed_when_restricted: false }
 }
 
 /// A ready Home: the rail (apps, then Power) as the root screen.
@@ -215,10 +215,12 @@ mod tests {
         assert_eq!(tv.home_labels(), ["Set up this TV", "Video", "Music", "Settings", "Power"]);
         assert!(tv.first_boot());
         assert_eq!(tv.top().focused(), Some(0), "lands on the setup entry");
-        // OK opens Settings (the entry's route).
+        // OK opens the guided checklist.
         tv.handle(Action::Ok, 0);
-        assert_eq!(tv.top().route(), Route::Settings);
+        assert_eq!(tv.top().route(), Route::Other("tv.setup-list".into()));
+        assert_eq!(tv.setup_view().unwrap().0.len(), 4);
         tv.handle(Action::Back, 1);
+        assert_eq!(tv.depth(), 1);
         // The shelf belongs to the Video entry, wherever it sits.
         tv.set_shelf(items());
         assert!(tv.shelf_view().is_none(), "no shelf beside the setup entry");
@@ -232,14 +234,35 @@ mod tests {
     }
 
     #[test]
+    fn each_checklist_item_opens_settings_on_its_row() {
+        for (down, row) in [(0usize, "network.join"), (1, "system.hostname"), (2, "privacy.change_pin")] {
+            let mut tv = build_with(false, true, true);
+            tv.handle(Action::Ok, 0); // the checklist
+            for i in 0..down {
+                tv.handle(Action::Down, 1 + i as u64);
+            }
+            let fx = tv.handle(Action::Ok, 10);
+            let fx = tv.resolve_for_test(fx);
+            assert!(fx.is_empty(), "{fx:?}");
+            assert_eq!(tv.top().route(), Route::Settings, "{row}");
+            assert_eq!(tv.settings_view().unwrap().in_rows, true);
+            assert_eq!(tv.focused_settings_row().as_deref(), Some(row));
+        }
+    }
+
+    #[test]
     fn finish_setup_takes_the_entry_off_home_remembers_it_and_the_row_goes_away() {
         let dir = std::env::temp_dir().join(format!("mde-tv-finish-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let marker = dir.join("setup-done");
         let mut tv = build_with(false, true, true);
         tv.set_setup_marker(Some(marker.clone()));
-        tv.handle(Action::Ok, 0); // Settings
-        let fx = tv.resolve_for_test(vec![Effect::Custom("settings:run:system.finish_setup".into())]);
+        tv.handle(Action::Ok, 0); // the checklist
+        tv.handle(Action::Down, 1);
+        tv.handle(Action::Down, 2);
+        tv.handle(Action::Down, 3);
+        let fx = tv.handle(Action::Ok, 4); // "4. Finish setup"
+        let fx = tv.resolve_for_test(fx);
         assert_eq!(fx, vec![Effect::Toast("Setup finished".into())]);
         assert!(marker.is_file() && !tv.first_boot());
         assert_eq!(tv.home_labels(), ["Video", "Music", "Settings", "Power"]);

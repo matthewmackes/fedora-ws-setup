@@ -77,6 +77,19 @@ impl Shell {
         self.clamp_row();
     }
 
+    /// Put the focus on the row with this id (switching to its page and into the rows). False when there is no such row.
+    pub fn focus_row(&mut self, row_id: &str) -> bool {
+        for (c, sec) in self.sections.iter().enumerate() {
+            if let Some(r) = sec.rows.iter().position(|r| r.id == row_id) {
+                self.cat = c;
+                self.row = r;
+                self.in_rows = true;
+                return true;
+            }
+        }
+        false
+    }
+
     pub fn focused_row(&self) -> Option<&Row> {
         self.sections.get(self.cat)?.rows.get(self.row)
     }
@@ -292,6 +305,18 @@ mod tests {
         assert!(s.handle(Action::Back, 0).is_empty() && !s.in_rows());
         assert!(!s.captures_back(), "on the rail the navigator pops Settings");
         assert_eq!(s.route(), Route::Settings);
+    }
+
+    #[test]
+    fn focus_row_jumps_to_the_rows_page_and_into_the_rows_and_unknown_ids_change_nothing() {
+        let mut sh = shell(PinGate::new(None));
+        let (cat, row, in_rows) = (sh.category(), sh.row_index(), sh.in_rows());
+        assert!(!sh.focus_row("no.such.row"));
+        assert_eq!((sh.category(), sh.row_index(), sh.in_rows()), (cat, row, in_rows));
+        let target = sh.sections().iter().enumerate().flat_map(|(c, s)| s.rows.iter().enumerate().map(move |(r, row)| (c, r, row.id.clone()))).last().unwrap();
+        assert!(sh.focus_row(&target.2));
+        assert_eq!((sh.category(), sh.row_index(), sh.in_rows()), (target.0, target.1, true));
+        assert_eq!(sh.focused_row().map(|r| r.id.clone()), Some(target.2));
     }
 
     #[test]

@@ -178,6 +178,24 @@ impl Ui {
             }
             return;
         }
+        // First boot: the guided checklist.
+        if let Some((lines, focus)) = tv.setup_view() {
+            clear(&self.rail);
+            let title = gtk::Label::builder().label(identity::NAME).xalign(0.0).build();
+            title.add_css_class("lb-title");
+            self.rail.append(&title);
+            clear(&self.panel);
+            let h = gtk::Label::builder().label("Set up this TV").xalign(0.0).build();
+            h.add_css_class("lb-title");
+            self.panel.append(&h);
+            let sub = gtk::Label::builder().label("Do these in any order. Press OK on one to start.").xalign(0.0).build();
+            sub.add_css_class("lb-dim");
+            self.panel.append(&sub);
+            for (i, line) in lines.iter().enumerate() {
+                self.panel.append(&row(line, i == focus));
+            }
+            return;
+        }
         // Diagnostics: a read-only list of facts.
         if let Some((lines, focus)) = tv.diag_view() {
             clear(&self.rail);

@@ -42,6 +42,9 @@ pub struct Tv {
     safe: Option<Rc<RefCell<crate::safemode::SafeMode>>>,
     diag: Option<Rc<RefCell<crate::pick::PickScreen>>>,
     keytest: Option<Rc<RefCell<leanback::keytest::KeyTester>>>,
+    setup_list: Option<Rc<RefCell<crate::pick::PickScreen>>>,
+    /// A Settings row to put the focus on when Settings next opens (the setup checklist's choices).
+    want_focus: Option<String>,
     safe_flag: Option<std::path::PathBuf>,
     setup_marker: Option<std::path::PathBuf>,
 }
@@ -49,6 +52,9 @@ pub struct Tv {
 /// Rail routes the host itself serves (they belong to `AppId::Home`).
 pub const ROUTE_LEAVE: &str = "tv.leave";
 pub const ROUTE_SETTINGS: &str = "tv.settings";
+/// The first-boot entry on Home: opens the guided checklist.
+pub const ROUTE_SETUP: &str = "tv.setup";
+const SETUP_LIST_ROUTE: &str = "tv.setup-list";
 pub const WIFI_ROUTE: &str = "tv.wifi";
 pub const DIAG_ROUTE: &str = "tv.diag";
 
@@ -79,7 +85,7 @@ impl<T: Screen> Screen for SharedScreen<T> {
 impl Tv {
     /// `root` is the screen shown first (the startup screen, later Home).
     pub fn new(host: Host, root: Box<dyn Screen>) -> Self {
-        Self { host, nav: Navigator::new(root), active: AppId::Home, restricted: false, appliance: false, home_labels: Vec::new(), settings: None, pin: None, wake: Default::default(), home: None, keyboard: None, editing: None, wifi: Vec::new(), pick: None, join: None, settings_state: None, pinset: None, now_ms: 0, settings_pending: false, first_boot: false, safe: None, diag: None, keytest: None, safe_flag: if cfg!(test) { None } else { crate::safeflag::flag_path() }, setup_marker: if cfg!(test) { None } else { crate::firstboot::marker_path() }, pin_path: if cfg!(test) { None } else { crate::pin_store::default_path() } }
+        Self { host, nav: Navigator::new(root), active: AppId::Home, restricted: false, appliance: false, home_labels: Vec::new(), settings: None, pin: None, wake: Default::default(), home: None, keyboard: None, editing: None, wifi: Vec::new(), pick: None, join: None, settings_state: None, pinset: None, now_ms: 0, settings_pending: false, first_boot: false, safe: None, diag: None, keytest: None, setup_list: None, want_focus: None, safe_flag: if cfg!(test) { None } else { crate::safeflag::flag_path() }, setup_marker: if cfg!(test) { None } else { crate::firstboot::marker_path() }, pin_path: if cfg!(test) { None } else { crate::pin_store::default_path() } }
     }
 
     /// A restricted profile hides rail entries the owner marked as not allowed (R7).
@@ -112,12 +118,16 @@ impl Tv {
         let prefs = crate::look::load();
         state.look_index = leanback::access::Look::from_prefs(&prefs).index();
         crate::rowprefs::fill_state(&mut state, &prefs);
-        let mut sections = pages::build(&state);
-        crate::settings_view::mark_unconnected(&mut sections);
+        // These must be known before the pages are built, or the rows are wrong on first sight.
         state.setup_pending = self.first_boot;
         state.pin_set = self.pin_path.as_deref().and_then(crate::pin_store::load_from).is_some();
+        let mut sections = pages::build(&state);
+        crate::settings_view::mark_unconnected(&mut sections);
         let gate = PinGate::new(self.pin_path.as_deref().and_then(crate::pin_store::load_from));
         let shell = Rc::new(RefCell::new(Shell::new(sections, gate)));
+        if let Some(id) = self.want_focus.take() {
+            shell.borrow_mut().focus_row(&id);
+        }
         self.settings_state = Some(state);
         self.settings = Some(shell.clone());
         // With a PIN set, Settings stays closed until it is typed.
@@ -184,6 +194,48 @@ impl Tv {
             shell.borrow_mut().set_rows(leanback::settings::Page::System, pages::system(state));
         }
         vec![Effect::Toast(if saved { "Setup finished".into() } else { "Setup finished, but it could not be remembered".into() })]
+    }
+
+    /// First boot: the guided checklist. Each item jumps to the right Settings row; the last one finishes setup.
+    fn open_setup(&mut self) {
+        if self.setup_view().is_some() {
+            return;
+        }
+        let facts = crate::settings_view::read_facts();
+        let net = match (&facts.net.ssid, &facts.net.ethernet) {
+            (Some(s), _) => format!("Connected to {s}"),
+            (None, Some(_)) => "Wired connection".to_string(),
+            _ => "Not connected".to_string(),
+        };
+        let pin = if self.pin_path.as_deref().and_then(crate::pin_store::load_from).is_some() { "Set" } else { "Not set" };
+        let name = if facts.hostname.is_empty() { "mde-tv".to_string() } else { facts.hostname.clone() };
+        let items = vec![format!("1. Connect to Wi-Fi   ({net})"), format!("2. Name this TV   ({name})"), format!("3. Set an admin PIN   ({pin})"), "4. Finish setup".to_string()];
+        let screen = Rc::new(RefCell::new(crate::pick::PickScreen::new(SETUP_LIST_ROUTE, items)));
+        self.setup_list = Some(screen.clone());
+        self.nav.push(Box::new(SharedScreen(screen)));
+    }
+
+    /// The checklist lines and the focused one, when it is on top.
+    pub fn setup_view(&self) -> Option<(Vec<String>, usize)> {
+        if self.nav.top().route() != Route::Other(SETUP_LIST_ROUTE.into()) {
+            return None;
+        }
+        self.setup_list.as_ref().map(|d| (d.borrow().items().to_vec(), d.borrow().index()))
+    }
+
+    fn setup_choice(&mut self, i: usize) -> Vec<Effect> {
+        self.nav.pop(); // the checklist
+        if i == 3 {
+            return self.finish_setup();
+        }
+        self.want_focus = Some(["network.join", "system.hostname", "privacy.change_pin"][i.min(2)].to_string());
+        self.open_settings();
+        vec![]
+    }
+
+    /// The id of the focused Settings row (for tests and the state file).
+    pub fn focused_settings_row(&self) -> Option<String> {
+        self.settings.as_ref()?.borrow().focused_row().map(|r| r.id.clone())
     }
 
     /// Open the remote tester (Settings > Remotes > Test your remote).
@@ -623,6 +675,10 @@ impl Tv {
                     self.open_leave_prompt();
                     continue;
                 }
+                if key == ROUTE_SETUP {
+                    self.open_setup();
+                    continue;
+                }
                 if key == ROUTE_SETTINGS {
                     self.open_settings();
                     continue;
@@ -676,6 +732,12 @@ impl Tv {
                 if let Some(row) = key.strip_prefix("settings:edit:") {
                     self.open_keyboard(row);
                     continue;
+                }
+                if self.nav.top().route() == Route::Other(SETUP_LIST_ROUTE.into()) {
+                    if let Some(i) = key.strip_prefix("pick:").and_then(|n| n.parse::<usize>().ok()) {
+                        out.extend(self.setup_choice(i));
+                        continue;
+                    }
                 }
                 if self.nav.top().route() == Route::Other(DIAG_ROUTE.into()) && key.starts_with("pick:") {
                     continue; // a read-only list: OK does nothing
@@ -743,6 +805,38 @@ impl Tv {
 
 #[cfg(test)]
 mod tests {
+    fn settings_row_ids(tv: &Tv) -> Vec<String> {
+        tv.settings.as_ref().map(|s| s.borrow().sections().iter().flat_map(|sec| sec.rows.iter().map(|r| r.id.clone()).collect::<Vec<_>>()).collect()).unwrap_or_default()
+    }
+
+    #[test]
+    fn settings_is_built_knowing_whether_setup_is_pending_and_whether_a_pin_exists() {
+        // First boot: Finish setup is on the System page from the first sight.
+        let mut tv = tv_with_settings();
+        tv.handle(Action::Back, 1);
+        tv.set_first_boot(true);
+        tv.resolve(vec![Effect::Open(AppId::Home, Route::Other(ROUTE_SETTINGS.into()))]);
+        assert!(settings_row_ids(&tv).contains(&"system.finish_setup".to_string()));
+        // Not first boot: it is not.
+        let tv2 = tv_with_settings();
+        assert!(!settings_row_ids(&tv2).contains(&"system.finish_setup".to_string()));
+        // A stored PIN: Privacy offers to change/remove it, not to set one, from the first sight.
+        let dir = std::env::temp_dir().join(format!("mde-tv-order-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = dir.join("pin.json");
+        let mut gate = leanback::settings::PinGate::new(None);
+        gate.set_pin("1357", &crate::pin_store::new_salt());
+        crate::pin_store::save_to(&file, gate.stored().unwrap()).unwrap();
+        let mut tv3 = tv_with_settings();
+        tv3.handle(Action::Back, 1);
+        tv3.set_pin_path(Some(file));
+        tv3.resolve(vec![Effect::Open(AppId::Home, Route::Other(ROUTE_SETTINGS.into()))]);
+        // With a PIN the PIN screen comes first; the shell behind it was built with the right rows.
+        let ids = settings_row_ids(&tv3);
+        assert!(ids.contains(&"privacy.remove_pin".to_string()) && !ids.contains(&"privacy.pin_state".to_string()), "{ids:?}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn the_remote_tester_lists_every_key_including_back_and_leaves_on_a_double_back() {
         let mut tv = tv_with_settings();
