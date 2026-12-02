@@ -4,7 +4,10 @@
 
 use leanback::action::Action;
 use leanback::app::{AppId, Dispatch, Host, NowPlaying, RailEntry};
-use leanback::screen::{Effect, Navigator, Route, Screen};
+use leanback::screen::{Effect, Legend, Navigator, Route, Screen};
+use leanback::settings::{pages, PinGate, Shell};
+use std::cell::RefCell;
+use std::rc::Rc;
 
 pub struct Tv {
     host: Host,
@@ -15,15 +18,42 @@ pub struct Tv {
     appliance: bool,
     /// The labels of the root rail, for the view (the rail itself is a screen on the stack).
     home_labels: Vec<String>,
+    /// The Settings screen while it is open, so the window can draw it.
+    settings: Option<Rc<RefCell<Shell>>>,
 }
 
 /// Rail routes the host itself serves (they belong to `AppId::Home`).
 pub const ROUTE_LEAVE: &str = "tv.leave";
+pub const ROUTE_SETTINGS: &str = "tv.settings";
+
+/// Lets the navigator own a screen while the host keeps a handle to read its state for drawing.
+pub struct SharedScreen<T: Screen>(pub Rc<RefCell<T>>);
+
+impl<T: Screen> Screen for SharedScreen<T> {
+    fn route(&self) -> Route {
+        self.0.borrow().route()
+    }
+    fn handle(&mut self, action: Action, now_ms: u64) -> Vec<Effect> {
+        self.0.borrow_mut().handle(action, now_ms)
+    }
+    fn legend(&self) -> Legend {
+        self.0.borrow().legend()
+    }
+    fn focused(&self) -> Option<u32> {
+        self.0.borrow().focused()
+    }
+    fn tick(&mut self, now_ms: u64) -> Vec<Effect> {
+        self.0.borrow_mut().tick(now_ms)
+    }
+    fn captures_back(&self) -> bool {
+        self.0.borrow().captures_back()
+    }
+}
 
 impl Tv {
     /// `root` is the screen shown first (the startup screen, later Home).
     pub fn new(host: Host, root: Box<dyn Screen>) -> Self {
-        Self { host, nav: Navigator::new(root), active: AppId::Home, restricted: false, appliance: false, home_labels: Vec::new() }
+        Self { host, nav: Navigator::new(root), active: AppId::Home, restricted: false, appliance: false, home_labels: Vec::new(), settings: None }
     }
 
     /// A restricted profile hides rail entries the owner marked as not allowed (R7).
@@ -45,6 +75,25 @@ impl Tv {
 
     pub fn is_appliance(&self) -> bool {
         self.appliance
+    }
+
+    /// Open Settings with the box's real facts; one Settings screen at a time.
+    fn open_settings(&mut self) {
+        if self.nav.top().route() == Route::Settings {
+            return;
+        }
+        let state = crate::settings_view::state_from(&crate::settings_view::read_facts());
+        let shell = Rc::new(RefCell::new(Shell::new(pages::build(&state), PinGate::new(None))));
+        self.settings = Some(shell.clone());
+        self.nav.push(Box::new(SharedScreen(shell)));
+    }
+
+    /// What to draw when Settings is on top.
+    pub fn settings_view(&self) -> Option<crate::settings_view::View> {
+        if self.nav.top().route() != Route::Settings {
+            return None;
+        }
+        self.settings.as_ref().map(|s| crate::settings_view::view(&s.borrow()))
     }
 
     fn open_leave_prompt(&mut self) {
@@ -111,6 +160,10 @@ impl Tv {
             if let Effect::Open(AppId::Home, Route::Other(key)) = &e {
                 if key == ROUTE_LEAVE {
                     self.open_leave_prompt();
+                    continue;
+                }
+                if key == ROUTE_SETTINGS {
+                    self.open_settings();
                     continue;
                 }
             }
@@ -290,6 +343,54 @@ mod tests {
         tv.handle(Action::Ok, 3);
         tv.handle(Action::Ok, 4);
         assert!(tv.routes().iter().filter(|r| **r == Route::Other("tv.leave".into())).count() <= 1);
+    }
+
+    #[test]
+    fn the_settings_rail_entry_opens_the_settings_screen_and_back_closes_it() {
+        let mut host = Host::new();
+        host.add(Box::new(Fake { id: AppId::Video, playing: false }));
+        let root = Opener { route: Route::Home, on_ok: Some(Effect::Open(AppId::Home, Route::Other(ROUTE_SETTINGS.into()))) };
+        let mut tv = Tv::new(host, Box::new(root));
+        assert!(tv.settings_view().is_none());
+        assert!(tv.handle(Action::Ok, 0).is_empty());
+        assert_eq!(tv.top().route(), Route::Settings);
+        let v = tv.settings_view().expect("the view is available while Settings is open");
+        assert_eq!(v.categories.len(), 9);
+        assert!(!v.in_rows);
+        // Asking again never stacks a second Settings screen.
+        tv.handle(Action::Back, 1);
+        assert_eq!(tv.depth(), 1);
+        assert!(tv.settings_view().is_none(), "closed again");
+    }
+
+    #[test]
+    fn keys_inside_settings_reach_the_shell_and_a_power_row_comes_out_as_an_effect() {
+        let mut host = Host::new();
+        host.add(Box::new(Fake { id: AppId::Video, playing: false }));
+        let root = Opener { route: Route::Home, on_ok: Some(Effect::Open(AppId::Home, Route::Other(ROUTE_SETTINGS.into()))) };
+        let mut tv = Tv::new(host, Box::new(root));
+        tv.handle(Action::Ok, 0);
+        for _ in 0..4 {
+            tv.handle(Action::Down, 1); // System
+        }
+        assert_eq!(tv.settings_view().map(|v| v.category), Some(4));
+        tv.handle(Action::Right, 2); // into the rows
+        assert!(tv.settings_view().unwrap().in_rows);
+        // Back inside the rows returns to the category list; the screen stays open.
+        tv.handle(Action::Back, 3);
+        assert_eq!(tv.depth(), 2);
+        assert!(!tv.settings_view().unwrap().in_rows);
+        tv.handle(Action::Right, 4);
+        let mut got = None;
+        for _ in 0..20 {
+            let v = tv.settings_view().unwrap();
+            if v.rows.get(v.row).map(|r| r.0.as_str()) == Some("Sleep") {
+                got = Some(tv.handle(Action::Ok, 5));
+                break;
+            }
+            tv.handle(Action::Down, 5);
+        }
+        assert_eq!(got, Some(vec![Effect::Custom("settings:run:system.sleep".into())]));
     }
 
     #[test]

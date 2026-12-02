@@ -14,6 +14,7 @@ use leanback::launch::App;
 use leanback::leave::Choice;
 use leanback::screen::{Effect, Route};
 use mde_tv::startup::{brand_dirs, missing_tiers};
+use mde_tv::settings_view::{self, Do};
 use mde_tv::{home, power, Tv};
 use std::cell::RefCell;
 use std::process::{Command, Stdio};
@@ -22,7 +23,7 @@ use std::time::Instant;
 
 fn selftest() -> i32 {
     let tv = home::build(false, true);
-    let model_ok = tv.depth() == 1 && tv.active() == AppId::Home && tv.home_labels() == ["Video", "Music", "Power"];
+    let model_ok = tv.depth() == 1 && tv.active() == AppId::Home && tv.home_labels() == ["Video", "Music", "Settings", "Power"];
     let dirs = brand_dirs();
     let out = serde_json::json!({
         "ok": model_ok,
@@ -72,6 +73,31 @@ impl Ui {
 
     fn render(&self) {
         let tv = self.tv.borrow();
+        // Settings: the nine categories on the left, the focused category's rows (label and value) on the right.
+        if let Some(v) = tv.settings_view() {
+            clear(&self.rail);
+            let title = gtk::Label::builder().label("Settings").xalign(0.0).build();
+            title.add_css_class("lb-title");
+            self.rail.append(&title);
+            for (i, c) in v.categories.iter().enumerate() {
+                // While inside the rows the category stays marked, but it is the row that holds the focus.
+                self.rail.append(&row(c, i == v.category && !v.in_rows));
+            }
+            clear(&self.panel);
+            let h = gtk::Label::builder().label(v.categories.get(v.category).map(String::as_str).unwrap_or("")).xalign(0.0).build();
+            h.add_css_class("lb-heading");
+            self.panel.append(&h);
+            for (i, (label, value)) in v.rows.iter().enumerate() {
+                let line = if value.is_empty() { label.clone() } else { format!("{label}    {value}") };
+                self.panel.append(&row(&line, v.in_rows && i == v.row));
+            }
+            if let Ok(now) = gtk::glib::DateTime::now_local() {
+                if let Ok(t) = now.format("%H:%M") {
+                    self.clock.set_text(&t);
+                }
+            }
+            return;
+        }
         let on_prompt = tv.top().route() == Route::Other(leanback::leave::ROUTE_KEY.into());
         let focus = tv.top().focused().unwrap_or(0) as usize;
         clear(&self.rail);
@@ -102,6 +128,7 @@ impl Ui {
             let sub = match name.as_str() {
                 "Video" => "Movies, TV, Live TV and YouTube. Press OK to open.",
                 "Music" => "Your music library, radio and podcasts. Press OK to open.",
+                "Settings" => "Network, display, sound, system and more. Press OK.",
                 "Power" => "Sleep, restart or power off. Press OK.",
                 _ => "",
             };
@@ -128,6 +155,12 @@ impl Ui {
                         }
                     } else if let Some(what) = key.strip_prefix("power:") {
                         self.run_power(what);
+                    } else if let Some(act) = settings_view::action_for(&key) {
+                        match act {
+                            Do::Power(what) => self.run_power(what),
+                            Do::NotConnected(msg) => self.say(&msg),
+                            Do::AskPin => self.say("Enter the admin PIN (not built yet)"),
+                        }
                     }
                 }
                 _ => {}
@@ -202,6 +235,20 @@ fn main() -> gtk::glib::ExitCode {
 
         let ui = Rc::new(Ui { tv: RefCell::new(home::build(false, appliance)), rail, panel, status, clock, started: Instant::now(), profile });
         ui.render();
+        // Development only: `MDE_TV_DEMO=settings` presses the keys that open Settings (and `settings-system` goes on to the
+        // System page), so a screenshot can be taken without a remote or `xdotool`.
+        if let Ok(demo) = std::env::var("MDE_TV_DEMO") {
+            use leanback::Action as A;
+            let steps: Vec<A> = match demo.as_str() {
+                "settings" => vec![A::Down, A::Down, A::Ok],
+                "settings-system" => vec![A::Down, A::Down, A::Ok, A::Down, A::Down, A::Down, A::Down, A::Right],
+                "power" => vec![A::Down, A::Down, A::Down, A::Ok],
+                _ => vec![],
+            };
+            for a in steps {
+                ui.key(a);
+            }
+        }
 
         let keys = gtk::EventControllerKey::new();
         let ui2 = ui.clone();
