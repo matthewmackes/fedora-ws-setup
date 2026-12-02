@@ -6,6 +6,8 @@
 //! of a snapshot. See `mde/crates/EPIC-MDE-TV.md` section I.
 
 pub mod evict;
+pub mod fetch;
+pub mod index;
 pub mod policy;
 pub mod sched;
 pub mod smart;
