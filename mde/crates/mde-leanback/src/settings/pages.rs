@@ -162,6 +162,9 @@ pub fn sound(s: &State) -> Vec<Row> {
 
 pub fn accounts(s: &State) -> Vec<Row> {
     let mut rows: Vec<Row> = s.servers.iter().enumerate().map(|(i, n)| info(&format!("accounts.server.{i}"), "Server", n)).collect();
+    if rows.is_empty() {
+        rows.push(info("accounts.none", "Servers", "None added yet"));
+    }
     rows.push(action("accounts.add", "Add a server\u{2026}"));
     if !s.servers.is_empty() {
         rows.push(destructive("accounts.remove", "Remove a server\u{2026}"));

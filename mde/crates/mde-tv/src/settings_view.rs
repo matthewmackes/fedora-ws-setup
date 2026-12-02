@@ -55,7 +55,14 @@ pub fn state_from(f: &Facts) -> State {
 /// Rows whose switch or slider is not connected to anything on the box yet. They are shown as plain information
 /// ("Not available yet") rather than as an On/Off or a number that would look real and do nothing. When a row gets
 /// connected, remove its id from this list.
-pub const NOT_CONNECTED_YET: [&str; 7] = ["display.hdr", "display.afr", "display.overscan", "sound.night", "sound.bitperfect", "sound.rate", "storage.fill"];
+pub const NOT_CONNECTED_YET: &[&str] = &[
+    // switches and sliders
+    "display.hdr", "display.afr", "display.overscan", "sound.night", "sound.bitperfect", "sound.rate", "storage.fill",
+    // actions and counts that open nothing yet
+    "display.mode", "sound.eq", "sound.bluetooth", "network.static", "network.vpn", "accounts.add", "remotes.remap", "remotes.bluetooth",
+    "remotes.phones", "remotes.phone_pair", "storage.smart", "storage.clear_auto", "storage.usb", "storage.shares", "storage.format",
+    "apps.default_server", "privacy.ports", "system.check", "system.reset",
+];
 
 /// Replace the rows in [`NOT_CONNECTED_YET`] by information rows with the same label.
 pub fn mark_unconnected(sections: &mut [leanback::settings::Section]) {
@@ -305,7 +312,7 @@ mod tests {
         let mut secs = pages::build(&State::default());
         mark_unconnected(&mut secs);
         let find = |id: &str| secs.iter().flat_map(|s| s.rows.iter()).find(|r| r.id == id).unwrap_or_else(|| panic!("{id}")).clone();
-        for id in NOT_CONNECTED_YET {
+        for id in NOT_CONNECTED_YET.iter().copied() {
             assert!(matches!(find(id).kind, RowKind::Info(ref v) if v == "Not available yet"), "{id}");
         }
         assert_eq!(find("display.hdr").label, "HDR", "the label stays");
@@ -314,9 +321,14 @@ mod tests {
         assert!(matches!(find("display.screensaver").kind, RowKind::Slider { .. }));
         assert!(matches!(find("sound.cap").kind, RowKind::Slider { .. }));
         assert!(matches!(find("privacy.ssh").kind, RowKind::Toggle(_)));
+        // The actions that really do something stay actions.
+        for id in ["network.join", "remotes.keytest", "apps.clear_cache", "system.diagnostics", "system.install", "privacy.change_pin"] {
+            assert!(!NOT_CONNECTED_YET.contains(&id), "{id} acts, so it must not be listed");
+        }
+        assert!(matches!(find("network.join").kind, RowKind::Action { .. }) && matches!(find("remotes.keytest").kind, RowKind::Action { .. }));
         // Every id listed exists on some page (a typo would silently do nothing).
         let all: Vec<String> = secs.iter().flat_map(|s| s.rows.iter().map(|r| r.id.clone())).collect();
-        for id in NOT_CONNECTED_YET {
+        for id in NOT_CONNECTED_YET.iter().copied() {
             assert!(all.iter().any(|x| x == id), "{id} is not a row");
         }
     }
