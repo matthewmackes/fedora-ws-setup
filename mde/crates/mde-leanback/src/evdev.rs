@@ -1,6 +1,7 @@
 //! Shared evdev input (W832, W882): remotes (CEC, IR, MCE, Flirc, USB/RF) and gamepads straight from
 //! `/dev/input`, translated to [`Action`] edges. Used by Music; Video has an equivalent reader in
 //! `mde-video/src/lb/input.rs` that can move onto this one.
+//! (W1125: the hub, the raw reader thread and the device rules all live here now; Video re-exports them.)
 //!
 //! A remote that also presents as a keyboard reaches the app twice (GTK and evdev): consumers run
 //! both through [`crate::input::Dedupe`] (rule R4).
@@ -56,6 +57,11 @@ pub fn decode(buf: &[u8; 24]) -> RawEvent {
 
 pub fn looks_like_remote(name: &str) -> bool {
     let n = name.to_lowercase();
+    // Many IR receivers (Philips/Microsoft MCE, eHome) register as a HID "Keyboard": the name says remote first.
+    // (This rule lived only in Video's copy; the shared reader used to ignore such a remote, W1125.)
+    if ["ir receiver", "mce usb", "mceusb", "ehome", "infrared"].iter().any(|k| n.contains(k)) {
+        return true;
+    }
     if ["keyboard", "mouse", "touchpad", "trackpoint", "power button", "sleep button", "lid switch", "video bus", "webcam", "headset", "hdmi", "pc speaker"].iter().any(|bad| n.contains(bad)) && !n.contains("cec") {
         return false;
     }
@@ -64,11 +70,11 @@ pub fn looks_like_remote(name: &str) -> bool {
 
 pub fn looks_like_gamepad(name: &str) -> bool {
     let n = name.to_lowercase();
-    // Motion sensors and touchpads of controllers show up as separate devices: skip them.
-    if n.contains("motion sensors") || n.contains("touchpad") {
+    // Motion sensors, touchpads, keyboards and mice of controllers show up as separate devices: skip them.
+    if n.contains("motion") || n.contains("touchpad") || n.contains("keyboard") || n.contains("mouse") {
         return false;
     }
-    ["gamepad", "controller", "joystick", "xbox", "x-box", "dualshock", "dualsense", "8bitdo", "pro controller", "joy-con"].iter().any(|k| n.contains(k))
+    ["gamepad", "controller", "joystick", "xbox", "x-box", "dualshock", "dualsense", "8bitdo", "pro controller", "joy-con", "steam deck"].iter().any(|k| n.contains(k))
 }
 
 /// Remote and gamepad devices, from the text of `/proc/bus/input/devices`.
@@ -156,6 +162,67 @@ pub fn load_keymap() -> KeyMap {
     })
 }
 
+/// Which of the `found` devices are not being read yet.
+pub fn new_devices<T: Clone>(found: &[(String, T)], tracked: &std::collections::HashSet<String>) -> Vec<(String, T)> {
+    found.iter().filter(|(p, _)| !tracked.contains(p)).cloned().collect()
+}
+
+/// Every remote and gamepad now present, with the input source each one is reported as.
+pub fn scan_sources(proc_devices: &str) -> Vec<(String, crate::input::Source)> {
+    use crate::input::Source;
+    discover(proc_devices).into_iter().map(|d| (d.path, if d.kind == DeviceKind::Gamepad { Source::Gamepad } else { Source::Evdev })).collect()
+}
+
+/// Forward raw key and axis events (down, repeat AND up) from every remote and gamepad to the input hub
+/// ([`crate::hub::InputHub`]). Returns how many devices were opened at once. A supervisor thread rescans every few
+/// seconds, so a remote plugged in later, or unplugged and plugged back in, is picked up without restarting the app,
+/// and it stops once the receiver is gone.
+pub fn start_raw(tx: Sender<crate::hub::Raw>) -> usize {
+    use std::collections::HashSet;
+    use std::sync::{Arc, Mutex};
+    let tracked: Arc<Mutex<HashSet<String>>> = Arc::default();
+    let open_new = {
+        let (tracked, tx) = (tracked.clone(), tx.clone());
+        move || -> usize {
+            let mut opened = 0;
+            let text = std::fs::read_to_string("/proc/bus/input/devices").unwrap_or_default();
+            let todo = new_devices(&scan_sources(&text), &tracked.lock().unwrap_or_else(|e| e.into_inner()));
+            for (path, source) in todo {
+                let Ok(mut f) = std::fs::File::open(&path) else { continue };
+                opened += 1;
+                tracked.lock().unwrap_or_else(|e| e.into_inner()).insert(path.clone());
+                let (tx, tracked) = (tx.clone(), tracked.clone());
+                std::thread::spawn(move || {
+                    let mut buf = [0u8; 24];
+                    while f.read_exact(&mut buf).is_ok() {
+                        let ev = decode(&buf);
+                        // Only key and absolute-axis events matter; skip sync/misc noise here.
+                        if (ev.ty == EV_KEY || ev.ty == EV_ABS) && tx.send(crate::hub::Raw { source, ev }).is_err() {
+                            break;
+                        }
+                    }
+                    // Unplugged (or the app is closing): forget it so a replug is opened again.
+                    tracked.lock().unwrap_or_else(|e| e.into_inner()).remove(&path);
+                });
+            }
+            opened
+        }
+    };
+    let first = open_new();
+    std::thread::spawn(move || loop {
+        std::thread::sleep(std::time::Duration::from_secs(3));
+        // A harmless no-op event: if the receiver is gone the send fails and the supervisor ends.
+        if tx.send(crate::hub::Raw { source: crate::input::Source::Evdev, ev: decode(&[0u8; 24]) }).is_err() {
+            return;
+        }
+        let n = open_new();
+        if n > 0 {
+            tracing::info!("remote control / gamepad input: {n} device(s) connected");
+        }
+    });
+    first
+}
+
 /// Open every remote and gamepad and forward their edges. Returns how many devices opened (0 when
 /// none exist or this user may not read them: a silent no-op, never an error).
 pub fn start(tx: Sender<Edge>, map: KeyMap) -> usize {
@@ -200,6 +267,49 @@ I: Bus=0000\nN: Name=\"vc4-hdmi CEC\"\nH: Handlers=kbd event11\n";
         assert!(looks_like_gamepad("8BitDo Pro 2"));
         assert!(!looks_like_gamepad("DualSense Wireless Controller Motion Sensors"));
         assert!(!looks_like_gamepad("AT Translated Set 2 keyboard"));
+    }
+
+    #[test]
+    fn an_mce_ir_receiver_that_calls_itself_a_keyboard_is_still_a_remote() {
+        assert!(looks_like_remote("PHILIPS MCE USB IR Receiver- Spinel plus Keyboard"));
+        assert!(looks_like_remote("Microsoft eHome Infrared Transceiver"));
+        assert!(!looks_like_remote("AT Translated Set 2 keyboard"));
+        assert!(!looks_like_remote("Logitech USB Keyboard"));
+        assert!(!looks_like_remote("Integrated Camera: Integrated C"));
+        // And discovery finds it from a real /proc listing (it used to be skipped as a keyboard).
+        let proc_text = "I: Bus=0003\nN: Name=\"PHILIPS MCE USB IR Receiver- Spinel plus Keyboard\"\nH: Handlers=sysrq kbd event6 leds\n\nI: Bus=0011\nN: Name=\"AT Translated Set 2 keyboard\"\nH: Handlers=sysrq kbd event3 leds\n";
+        let d = discover(proc_text);
+        assert_eq!(d.iter().map(|x| x.path.as_str()).collect::<Vec<_>>(), ["/dev/input/event6"]);
+    }
+
+    #[test]
+    fn the_gamepad_rules_are_the_union_of_the_two_old_copies() {
+        for yes in ["Xbox Wireless Controller", "8BitDo Pro 2", "Microsoft X-Box 360 pad", "Nintendo Joy-Con (R)", "Valve Software Steam Deck Controller", "Sony DualSense Wireless Controller"] {
+            assert!(looks_like_gamepad(yes), "{yes}");
+        }
+        for no in ["DualSense Wireless Controller Motion Sensors", "DualSense Wireless Controller Touchpad", "Steam Deck keyboard", "Logitech Gamepad Mouse", "AT Translated Set 2 keyboard"] {
+            assert!(!looks_like_gamepad(no), "{no}");
+        }
+    }
+
+    #[test]
+    fn only_devices_not_already_read_are_opened_and_replugs_are_picked_up_again() {
+        let found = vec![("/dev/input/event7".to_string(), 1u8), ("/dev/input/event13".to_string(), 2u8)];
+        let mut tracked = std::collections::HashSet::new();
+        assert_eq!(new_devices(&found, &tracked).len(), 2);
+        tracked.insert("/dev/input/event13".to_string());
+        assert_eq!(new_devices(&found, &tracked), vec![("/dev/input/event7".to_string(), 1u8)]);
+        tracked.insert("/dev/input/event7".to_string());
+        assert!(new_devices(&found, &tracked).is_empty(), "nothing new: nothing to open");
+        tracked.remove("/dev/input/event13"); // unplugged and plugged back in
+        assert_eq!(new_devices(&found, &tracked).len(), 1);
+    }
+
+    #[test]
+    fn scanning_reports_remotes_as_evdev_and_gamepads_as_gamepad_sources() {
+        use crate::input::Source;
+        let got = scan_sources(PROC);
+        assert_eq!(got, vec![("/dev/input/event5".to_string(), Source::Evdev), ("/dev/input/event7".to_string(), Source::Gamepad), ("/dev/input/event11".to_string(), Source::Evdev)]);
     }
 
     fn ev(ty: u16, code: u16, value: i32) -> RawEvent {

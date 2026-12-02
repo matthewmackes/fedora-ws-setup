@@ -14,19 +14,8 @@ pub const DEDUPE_MS: u64 = 80;
 pub const LONG_PRESS_MS: u64 = 500;
 
 
-/// A raw `struct input_event` (64-bit) split into type, code, value.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct RawEvent {
-    pub ty: u16,
-    pub code: u16,
-    pub value: i32,
-}
-
-pub fn parse_raw(buf: &[u8; 24]) -> RawEvent {
-    RawEvent { ty: u16::from_le_bytes([buf[16], buf[17]]), code: u16::from_le_bytes([buf[18], buf[19]]), value: i32::from_le_bytes([buf[20], buf[21], buf[22], buf[23]]) }
-}
-
-pub const EV_KEY: u16 = 1;
+/// A raw kernel event, its decoder and the event-type constants come from the shared reader (`evdev.rs`).
+pub use crate::evdev::{decode as parse_raw, RawEvent, EV_ABS, EV_KEY};
 const KEY_LEFTCTRL: u16 = 29;
 const KEY_RIGHTCTRL: u16 = 97;
 const KEY_LEFTSHIFT: u16 = 42;
@@ -64,7 +53,6 @@ pub fn mce_plain(code: u16) -> Option<Action> {
         _ => return None,
     })
 }
-pub const EV_ABS: u16 = 3;
 const ABS_HAT0X: u16 = 0x10;
 const ABS_HAT0Y: u16 = 0x11;
 const ABS_X: u16 = 0x00;
@@ -72,26 +60,11 @@ const ABS_Y: u16 = 0x01;
 /// Left stick deflection (of ±32767) that counts as a D-pad press.
 const STICK_THRESHOLD: i32 = 16_000;
 
-/// Does an input device name look like a gamepad?
-pub fn looks_like_gamepad(name: &str) -> bool {
-    let n = name.to_lowercase();
-    ["gamepad", "controller", "joystick", "xbox", "dualshock", "dualsense", "8bitdo", "pro controller", "steam deck"].iter().any(|k| n.contains(k)) && !n.contains("motion") && !n.contains("touchpad") && !n.contains("keyboard") && !n.contains("mouse")
-}
+pub use crate::evdev::looks_like_gamepad;
 
 /// `event` paths of gamepad-looking devices from `/proc/bus/input/devices` text.
 pub fn gamepad_devices(proc_devices: &str) -> Vec<String> {
-    proc_devices
-        .split("\n\n")
-        .filter_map(|block| {
-            let name = block.lines().find_map(|l| l.strip_prefix("N: Name=\""))?.trim_end_matches('"');
-            if !looks_like_gamepad(name) {
-                return None;
-            }
-            let handlers = block.lines().find_map(|l| l.strip_prefix("H: Handlers="))?;
-            let ev = handlers.split_whitespace().find(|h| h.starts_with("event"))?;
-            Some(format!("/dev/input/{ev}"))
-        })
-        .collect()
+    crate::evdev::discover(proc_devices).into_iter().filter(|d| d.kind == crate::evdev::DeviceKind::Gamepad).map(|d| d.path).collect()
 }
 
 /// What a reader thread sends to the UI thread: the raw event plus where it came from.
@@ -351,7 +324,9 @@ mod tests {
     })();
         (|| {
         let t = "N: Name=\"Microsoft X-Box One pad\"\nH: Handlers=js0 event12\n\nN: Name=\"Logitech Gamepad F310\"\nH: Handlers=js1 event13\n\nN: Name=\"AT Translated Set 2 keyboard\"\nH: Handlers=kbd event3\n\nN: Name=\"Sony Interactive Entertainment DualSense Wireless Controller Motion Sensors\"\nH: Handlers=event15\n";
-        assert_eq!(gamepad_devices(t), vec!["/dev/input/event13".to_string()]);
+        // "Microsoft X-Box One pad" is what the Linux xpad driver calls a real Xbox controller; Video's old keyword list
+        // ("xbox" without the hyphen) missed it (W1125), so only the Logitech pad was found.
+        assert_eq!(gamepad_devices(t), vec!["/dev/input/event12".to_string(), "/dev/input/event13".to_string()]);
         assert!(looks_like_gamepad("Xbox Wireless Controller"));
         assert!(!looks_like_gamepad("Logitech USB Receiver Keyboard"));
     })();

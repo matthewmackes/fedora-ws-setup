@@ -49,18 +49,8 @@ pub fn map_key(code: u16) -> Option<RemoteKey> {
     })
 }
 
-/// Does a device name look like a remote (and not a keyboard or mouse)?
-pub fn looks_like_remote(name: &str) -> bool {
-    let n = name.to_lowercase();
-    // Many IR receivers (Philips/Microsoft MCE, eHome) register as a HID "Keyboard": the name says remote first.
-    if ["ir receiver", "mce usb", "mceusb", "ehome", "infrared"].iter().any(|k| n.contains(k)) {
-        return true;
-    }
-    if ["keyboard", "mouse", "touchpad", "trackpoint", "power button", "sleep button", "lid switch", "video bus", "webcam", "headset", "hdmi", "pc speaker"].iter().any(|bad| n.contains(bad)) && !n.contains("cec") {
-        return false;
-    }
-    ["cec", "remote", "lirc", "mceusb", "flirc", "ir receiver", "infrared", "rc-", "consumer control"].iter().any(|k| n.contains(k)) || n.split(|c: char| !c.is_alphanumeric()).any(|w| w == "rc" || w == "ir")
-}
+/// Does a device name look like a remote (and not a keyboard or mouse)? One shared rule (W1125).
+pub use leanback::evdev::{looks_like_remote, new_devices, start_raw};
 
 /// `event` device paths of remote-looking devices, from the text of `/proc/bus/input/devices`.
 pub fn remote_devices(proc_devices: &str) -> Vec<String> {
@@ -111,78 +101,8 @@ pub fn start(tx: Sender<RemoteKey>) -> usize {
     opened
 }
 
-/// Which of the `found` devices are not being read yet.
-pub fn new_devices<T: Clone>(found: &[(String, T)], tracked: &std::collections::HashSet<String>) -> Vec<(String, T)> {
-    found.iter().filter(|(p, _)| !tracked.contains(p)).cloned().collect()
-}
-
-fn scan() -> Vec<(String, leanback::input::Source)> {
-    use leanback::input::Source;
-    let text = std::fs::read_to_string("/proc/bus/input/devices").unwrap_or_default();
-    let mut list: Vec<(String, Source)> = remote_devices(&text).into_iter().map(|p| (p, Source::Evdev)).collect();
-    list.extend(crate::lb::input::gamepad_devices(&text).into_iter().map(|p| (p, Source::Gamepad)));
-    list
-}
-
-/// Like [`start`], but forwards raw key events (down, repeat AND up) from remotes and gamepads for the
-/// Lean Back input hub (W832). Returns how many devices were opened at once. A supervisor thread rescans every few
-/// seconds, so a remote plugged in later, or unplugged and plugged back in, is picked up without restarting the app.
-pub fn start_raw(tx: Sender<crate::lb::input::Raw>) -> usize {
-    use std::collections::HashSet;
-    use std::sync::{Arc, Mutex};
-    let tracked: Arc<Mutex<HashSet<String>>> = Arc::default();
-
-    let open_new = {
-        let (tracked, tx) = (tracked.clone(), tx.clone());
-        move || -> usize {
-            let mut opened = 0;
-            let todo = new_devices(&scan(), &tracked.lock().unwrap_or_else(|e| e.into_inner()));
-            for (path, source) in todo {
-                let Ok(mut f) = std::fs::File::open(&path) else { continue };
-                opened += 1;
-                tracked.lock().unwrap_or_else(|e| e.into_inner()).insert(path.clone());
-                let (tx, tracked) = (tx.clone(), tracked.clone());
-                std::thread::spawn(move || {
-                    let mut buf = [0u8; 24];
-                    while f.read_exact(&mut buf).is_ok() {
-                        let ev = crate::lb::input::parse_raw(&buf);
-                        // Only key and absolute-axis events matter; skip sync/misc noise here.
-                        if (ev.ty == crate::lb::input::EV_KEY || ev.ty == crate::lb::input::EV_ABS) && tx.send(crate::lb::input::Raw { source, ev }).is_err() {
-                            break;
-                        }
-                    }
-                    // Unplugged (or the app is closing): forget it so a replug is opened again.
-                    tracked.lock().unwrap_or_else(|e| e.into_inner()).remove(&path);
-                });
-            }
-            opened
-        }
-    };
-    let first = open_new();
-    std::thread::spawn(move || loop {
-        std::thread::sleep(std::time::Duration::from_secs(3));
-        if tx.send(crate::lb::input::Raw { source: leanback::input::Source::Evdev, ev: crate::lb::input::parse_raw(&[0u8; 24]) }).is_err() {
-            return; // the UI is gone
-        }
-        let n = open_new();
-        if n > 0 {
-            tracing::info!("remote control / gamepad input: {n} device(s) connected");
-        }
-    });
-    first
-}
-
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn an_mce_ir_receiver_that_calls_itself_a_keyboard_is_still_a_remote() {
-        assert!(super::looks_like_remote("PHILIPS MCE USB IR Receiver- Spinel plus Keyboard"));
-        assert!(super::looks_like_remote("Microsoft eHome Infrared Transceiver"));
-        assert!(!super::looks_like_remote("AT Translated Set 2 keyboard"));
-        assert!(!super::looks_like_remote("Logitech USB Keyboard"));
-        assert!(!super::looks_like_remote("Integrated Camera: Integrated C"));
-    }
-
     use super::*;
 
     #[test]
