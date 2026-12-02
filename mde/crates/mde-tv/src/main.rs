@@ -240,6 +240,12 @@ impl Ui {
                         }
                         continue;
                     }
+                    if let Some(id) = key.strip_prefix("settings:changed:") {
+                        let slider = self.tv.borrow().settings_slider(id);
+                        if mde_tv::rowprefs::change(id, slider) {
+                            continue;
+                        }
+                    }
                     let toggle = key.strip_prefix("settings:changed:").and_then(|id| self.tv.borrow().settings_toggle(id));
                     if let Some(args) = settings_view::privileged_args(&key, toggle) {
                         self.run_privileged(args);
