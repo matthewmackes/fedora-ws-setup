@@ -41,6 +41,7 @@ pub struct Tv {
     first_boot: bool,
     safe: Option<Rc<RefCell<crate::safemode::SafeMode>>>,
     diag: Option<Rc<RefCell<crate::pick::PickScreen>>>,
+    keytest: Option<Rc<RefCell<leanback::keytest::KeyTester>>>,
     safe_flag: Option<std::path::PathBuf>,
     setup_marker: Option<std::path::PathBuf>,
 }
@@ -78,7 +79,7 @@ impl<T: Screen> Screen for SharedScreen<T> {
 impl Tv {
     /// `root` is the screen shown first (the startup screen, later Home).
     pub fn new(host: Host, root: Box<dyn Screen>) -> Self {
-        Self { host, nav: Navigator::new(root), active: AppId::Home, restricted: false, appliance: false, home_labels: Vec::new(), settings: None, pin: None, wake: Default::default(), home: None, keyboard: None, editing: None, wifi: Vec::new(), pick: None, join: None, settings_state: None, pinset: None, now_ms: 0, settings_pending: false, first_boot: false, safe: None, diag: None, safe_flag: if cfg!(test) { None } else { crate::safeflag::flag_path() }, setup_marker: if cfg!(test) { None } else { crate::firstboot::marker_path() }, pin_path: if cfg!(test) { None } else { crate::pin_store::default_path() } }
+        Self { host, nav: Navigator::new(root), active: AppId::Home, restricted: false, appliance: false, home_labels: Vec::new(), settings: None, pin: None, wake: Default::default(), home: None, keyboard: None, editing: None, wifi: Vec::new(), pick: None, join: None, settings_state: None, pinset: None, now_ms: 0, settings_pending: false, first_boot: false, safe: None, diag: None, keytest: None, safe_flag: if cfg!(test) { None } else { crate::safeflag::flag_path() }, setup_marker: if cfg!(test) { None } else { crate::firstboot::marker_path() }, pin_path: if cfg!(test) { None } else { crate::pin_store::default_path() } }
     }
 
     /// A restricted profile hides rail entries the owner marked as not allowed (R7).
@@ -183,6 +184,24 @@ impl Tv {
             shell.borrow_mut().set_rows(leanback::settings::Page::System, pages::system(state));
         }
         vec![Effect::Toast(if saved { "Setup finished".into() } else { "Setup finished, but it could not be remembered".into() })]
+    }
+
+    /// Open the remote tester (Settings > Remotes > Test your remote).
+    pub fn open_keytest(&mut self) {
+        if self.keytest_view().is_some() {
+            return;
+        }
+        let screen = Rc::new(RefCell::new(leanback::keytest::KeyTester::new()));
+        self.keytest = Some(screen.clone());
+        self.nav.push(Box::new(SharedScreen(screen)));
+    }
+
+    /// The tester's lines (newest first), when it is on top.
+    pub fn keytest_view(&self) -> Option<Vec<String>> {
+        if self.nav.top().route() != Route::Other(leanback::keytest::ROUTE.into()) {
+            return None;
+        }
+        self.keytest.as_ref().map(|k| k.borrow().lines())
     }
 
     /// Open the read-only diagnostics list (from Settings or safe mode). `lines` are `label  value` rows.
@@ -634,6 +653,10 @@ impl Tv {
                     out.extend(self.store_pin(&pin));
                     continue;
                 }
+                if key == "settings:run:remotes.keytest" {
+                    self.open_keytest();
+                    continue;
+                }
                 if key == "settings:run:system.diagnostics" {
                     self.show_diagnostics();
                     continue;
@@ -720,6 +743,24 @@ impl Tv {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_remote_tester_lists_every_key_including_back_and_leaves_on_a_double_back() {
+        let mut tv = tv_with_settings();
+        tv.resolve(vec![Effect::Custom("settings:run:remotes.keytest".into())]);
+        assert_eq!(tv.keytest_view(), Some(vec![]));
+        tv.resolve(vec![Effect::Custom("settings:run:remotes.keytest".into())]);
+        assert_eq!(tv.depth(), 3, "never two testers");
+        tv.handle(Action::Ok, 1);
+        tv.handle(Action::Down, 2);
+        tv.handle(Action::Back, 3);
+        assert_eq!(tv.depth(), 3, "one Back is just a key");
+        let lines = tv.keytest_view().unwrap();
+        assert_eq!(lines.len(), 3);
+        assert!(lines[0].contains("press Back again"), "{lines:?}");
+        tv.handle(Action::Back, 500);
+        assert_eq!((tv.depth(), tv.top().route()), (2, Route::Settings), "the second Back leaves");
+    }
+
     #[test]
     fn safe_mode_cannot_be_left_with_back_or_home_continue_clears_the_flag_and_reset_asks_twice() {
         let dir = std::env::temp_dir().join(format!("mde-tv-safetv-{}", std::process::id()));

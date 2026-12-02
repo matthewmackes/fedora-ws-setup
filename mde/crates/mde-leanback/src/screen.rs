@@ -218,7 +218,9 @@ impl Navigator {
             Action::Back => {
                 let top_wants = self.stack.last().map(|s| s.captures_back()).unwrap_or(false);
                 if top_wants {
-                    return self.stack.last_mut().map(|s| s.handle(action, now_ms)).unwrap_or_default();
+                    // The screen takes Back itself; if its answer is to close, close it (like any other key).
+                    let effects = self.stack.last_mut().map(|s| s.handle(action, now_ms)).unwrap_or_default();
+                    return self.apply_pop(effects);
                 }
                 if self.stack.len() > 1 {
                     self.stack.pop();
@@ -288,6 +290,27 @@ mod tests {
         fn tick(&mut self, now_ms: u64) -> Vec<Effect> {
             if now_ms >= 5000 { vec![Effect::Pop] } else { vec![] }
         }
+    }
+
+    #[test]
+    fn a_screen_that_captures_back_can_still_close_itself_with_pop() {
+        struct Closer;
+        impl Screen for Closer {
+            fn route(&self) -> Route {
+                Route::Other("closer".into())
+            }
+            fn handle(&mut self, _a: Action, _now: u64) -> Vec<Effect> {
+                vec![Effect::Pop]
+            }
+            fn captures_back(&self) -> bool {
+                true
+            }
+        }
+        let mut n = nav();
+        n.push(Box::new(Closer));
+        assert_eq!(n.depth(), 2);
+        n.dispatch(Action::Back, 0);
+        assert_eq!(n.depth(), 1, "Pop from a Back-capturing screen closes it");
     }
 
     #[test]

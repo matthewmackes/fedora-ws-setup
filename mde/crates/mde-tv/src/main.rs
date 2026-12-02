@@ -153,6 +153,31 @@ impl Ui {
         self.panel.set_valign(gtk::Align::Fill);
         self.panel.set_margin_start(48);
         self.panel.set_margin_top(96);
+        // The remote tester: every key and what the TV understood by it.
+        if let Some(lines) = tv.keytest_view() {
+            clear(&self.rail);
+            let title = gtk::Label::builder().label("Settings").xalign(0.0).build();
+            title.add_css_class("lb-title");
+            self.rail.append(&title);
+            clear(&self.panel);
+            let h = gtk::Label::builder().label("Test your remote").xalign(0.0).build();
+            h.add_css_class("lb-heading");
+            self.panel.append(&h);
+            let hint = gtk::Label::builder().label("Press any button. Press Back twice to leave.").xalign(0.0).build();
+            hint.add_css_class("lb-dim");
+            self.panel.append(&hint);
+            if lines.is_empty() {
+                let w = gtk::Label::builder().label("Waiting for a button\u{2026}").xalign(0.0).build();
+                w.add_css_class("lb-title");
+                self.panel.append(&w);
+            }
+            for (i, line) in lines.iter().enumerate() {
+                let l = gtk::Label::builder().label(line.as_str()).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
+                l.add_css_class(if i == 0 { "lb-title" } else { "lb-menu-item" });
+                self.panel.append(&l);
+            }
+            return;
+        }
         // Diagnostics: a read-only list of facts.
         if let Some((lines, focus)) = tv.diag_view() {
             clear(&self.rail);
