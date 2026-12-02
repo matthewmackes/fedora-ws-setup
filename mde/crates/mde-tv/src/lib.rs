@@ -7,6 +7,7 @@ pub mod diag;
 pub mod dnfupdate;
 pub mod firstboot;
 pub mod handoff;
+pub mod layout;
 pub mod look;
 pub mod netfacts;
 pub mod rowprefs;

@@ -67,6 +67,9 @@ struct Ui {
     kbd: leanback::keyboard_view::KeyboardView,
     win: gtk::ApplicationWindow,
     monitor: Option<(i32, i32)>,
+    margins: mde_tv::layout::Margins,
+    /// How many list rows fit on this screen.
+    visible_rows: usize,
     wallpaper: gtk::Picture,
     scrim: gtk::Box,
     credit: gtk::Label,
@@ -171,8 +174,8 @@ impl Ui {
             self.status.set_visible(false);
             self.panel.set_halign(gtk::Align::Center);
             self.panel.set_valign(gtk::Align::Center);
-            self.panel.set_margin_start(48 + dx);
-            self.panel.set_margin_top(96 + dy);
+            self.panel.set_margin_start(self.margins.gap + dx);
+            self.panel.set_margin_top(self.margins.panel_top + dy);
             clear(&self.panel);
             let t = gtk::Label::new(None);
             t.set_markup(&format!("<span font_size=\"110pt\" weight=\"bold\" foreground=\"#8d949e\">{hh_mm}</span>"));
@@ -188,8 +191,8 @@ impl Ui {
         self.status.set_visible(true);
         self.panel.set_halign(gtk::Align::Fill);
         self.panel.set_valign(gtk::Align::Fill);
-        self.panel.set_margin_start(48);
-        self.panel.set_margin_top(96);
+        self.panel.set_margin_start(self.margins.gap);
+        self.panel.set_margin_top(self.margins.panel_top);
         // The remote tester: every key and what the TV understood by it.
         if let Some(lines) = tv.keytest_view() {
             clear(&self.rail);
@@ -275,7 +278,7 @@ impl Ui {
             let h = gtk::Label::builder().label("Diagnostics").xalign(0.0).build();
             h.add_css_class("lb-heading");
             self.panel.append(&h);
-            let (start, end) = settings_view::window(lines.len(), focus, self.scroll_start.get(), settings_view::VISIBLE_ROWS);
+            let (start, end) = settings_view::window(lines.len(), focus, self.scroll_start.get(), self.visible_rows);
             self.scroll_start.set(start);
             for (i, line) in lines.iter().enumerate().skip(start).take(end - start) {
                 // "label  value": the label in the first column, the value in the second.
@@ -297,7 +300,7 @@ impl Ui {
             h.add_css_class("lb-heading");
             self.panel.append(&h);
             // Scroll by the least that keeps the focused line visible, like the Settings list.
-            let (start, end) = settings_view::window(lines.len(), focus, self.scroll_start.get(), settings_view::VISIBLE_ROWS);
+            let (start, end) = settings_view::window(lines.len(), focus, self.scroll_start.get(), self.visible_rows);
             self.scroll_start.set(start);
             for (i, line) in lines.iter().enumerate().skip(start).take(end - start) {
                 self.panel.append(&row(line, i == focus));
@@ -384,7 +387,7 @@ impl Ui {
             return;
         }
         // Settings: the nine categories on the left, the focused category's rows (label and value) on the right.
-        if let Some(v) = tv.settings_view_from(self.scroll_start.get()) {
+        if let Some(v) = tv.settings_view_from(self.scroll_start.get(), self.visible_rows) {
             clear(&self.rail);
             let title = gtk::Label::builder().label("Settings").xalign(0.0).build();
             title.add_css_class("lb-title");
@@ -831,13 +834,15 @@ fn main() -> gtk::glib::ExitCode {
         let appliance = profile.as_deref() == Some("settop");
         let rail = gtk::Box::new(gtk::Orientation::Vertical, 8);
         rail.set_width_request((380.0 * metrics.scale) as i32);
-        rail.set_margin_start(48);
-        rail.set_margin_top(48);
+        let (mw, mh) = leanback::view::monitor_size(&display).unwrap_or((1920, 1080));
+        let margins = mde_tv::layout::margins(mw, mh);
+        rail.set_margin_start(margins.edge_x);
+        rail.set_margin_top(margins.edge_y);
         let panel = gtk::Box::new(gtk::Orientation::Vertical, 12);
         panel.set_hexpand(true);
-        panel.set_margin_top(96);
-        panel.set_margin_start(48);
-        panel.set_margin_end(48);
+        panel.set_margin_top(margins.panel_top);
+        panel.set_margin_start(margins.gap);
+        panel.set_margin_end(margins.edge_x);
         let status = gtk::Label::builder().xalign(0.0).build();
         status.add_css_class("lb-dim");
         let clock = gtk::Label::builder().xalign(1.0).build();
@@ -847,9 +852,9 @@ fn main() -> gtk::glib::ExitCode {
         top.append(&panel);
         top.set_vexpand(true);
         let strip = gtk::Box::new(gtk::Orientation::Horizontal, 12);
-        strip.set_margin_start(48);
-        strip.set_margin_end(48);
-        strip.set_margin_bottom(24);
+        strip.set_margin_start(margins.edge_x);
+        strip.set_margin_end(margins.edge_x);
+        strip.set_margin_bottom(margins.strip_bottom);
         status.set_hexpand(true);
         let credit = gtk::Label::builder().xalign(1.0).ellipsize(gtk::pango::EllipsizeMode::End).max_width_chars(90).build();
         credit.add_css_class("lb-dim");
@@ -908,6 +913,8 @@ fn main() -> gtk::glib::ExitCode {
             kbd: leanback::keyboard_view::KeyboardView::new(),
             win: win.clone(),
             monitor: leanback::view::monitor_size(&display),
+            margins,
+            visible_rows: mde_tv::layout::visible_rows(mh),
             wallpaper,
             scrim,
             credit,

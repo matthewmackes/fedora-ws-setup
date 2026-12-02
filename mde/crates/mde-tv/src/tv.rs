@@ -156,15 +156,15 @@ impl Tv {
 
     /// What to draw when Settings is on top.
     pub fn settings_view(&self) -> Option<crate::settings_view::View> {
-        self.settings_view_from(0)
+        self.settings_view_from(0, crate::settings_view::VISIBLE_ROWS)
     }
 
     /// Like [`Tv::settings_view`], scrolling from where the last frame started so the list moves by the least it can.
-    pub fn settings_view_from(&self, start_hint: usize) -> Option<crate::settings_view::View> {
+    pub fn settings_view_from(&self, start_hint: usize, visible: usize) -> Option<crate::settings_view::View> {
         if self.nav.top().route() != Route::Settings {
             return None;
         }
-        self.settings.as_ref().map(|s| crate::settings_view::view_from(&s.borrow(), start_hint))
+        self.settings.as_ref().map(|s| crate::settings_view::view_from(&s.borrow(), start_hint, visible))
     }
 
     /// The value of a Settings toggle row (the window layer needs it to turn `changed:<id>` into a command).

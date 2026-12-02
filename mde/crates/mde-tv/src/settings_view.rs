@@ -224,14 +224,14 @@ pub struct View {
 }
 
 pub fn view(shell: &Shell) -> View {
-    view_from(shell, 0)
+    view_from(shell, 0, VISIBLE_ROWS)
 }
 
 /// Like [`view`], scrolling from where the last frame started (so the list moves by the least it can).
-pub fn view_from(shell: &Shell, start_hint: usize) -> View {
+pub fn view_from(shell: &Shell, start_hint: usize, visible: usize) -> View {
     let sections = shell.sections();
     let len = sections.get(shell.category()).map_or(0, |s| s.rows.len());
-    let shown = window(len, shell.row_index(), start_hint, VISIBLE_ROWS);
+    let shown = window(len, shell.row_index(), start_hint, visible);
     View {
         shown,
         more_above: shown.0 > 0,
@@ -408,12 +408,12 @@ mod tests {
         let mut start = top.shown.0;
         for _ in 0..19 {
             sh.handle(Action::Down, 1);
-            let v = view_from(&sh, start);
+            let v = view_from(&sh, start, VISIBLE_ROWS);
             assert!(v.row >= v.shown.0 && v.row < v.shown.1, "the focused row {} is on screen {:?}", v.row, v.shown);
             assert!(v.shown.0 >= start, "scrolling down never jumps back up");
             start = v.shown.0;
         }
-        let end = view_from(&sh, start);
+        let end = view_from(&sh, start, VISIBLE_ROWS);
         assert_eq!((end.shown, end.more_above, end.more_below), ((20 - VISIBLE_ROWS, 20), true, false));
         // And the real System page fits at once today (11 rows), so it shows no arrows.
         let mut real = shell();

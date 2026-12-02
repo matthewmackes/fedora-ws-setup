@@ -397,4 +397,6 @@ One row per round: what was reviewed, what it found, what was fixed, where it wa
 | 15 | Documentation | switches, files, state file and the test-script rules existed only in the EPIC and in memory | `mde-tv/README.md` | - |
 | 16 | Installer vs what the features call | every tool is provided by a package in the Settop list or a Fedora base package | none needed | BOX |
 | 17 | Full regression + e2e | the e2e assumed a freshly started app (focus 0) and aborted safely when focus had drifted | the e2e normalises its own starting focus; all suites green, e2e 21/21 | BOX |
+| 18 | Layout on other screen sizes / TV overscan | margins were a fixed 48 px (2.5 % of 1920; a sliver on 4K while fonts doubled) | `layout::margins`: 5 % safe area, gaps scale with the screen (tested 720p-4K); clock now ends at 95 % | BOX (app screenshot at 1920x1080) |
+| 19 | Dense page + Large text (found while reviewing System) | lists showed up to 13 rows but a 1080p screen fits about 9, so the bottom rows of long pages were clipped and could be focused unseen | `layout::visible_rows(height)` (9 at 1080p, 8 at 720p, 10 at 4K), plumbed through the Settings, Wi-Fi and Diagnostics lists; the last System row is visible with a 'more' cue | BOX |
 
