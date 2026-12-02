@@ -82,7 +82,6 @@ def main():
     first_boot = (s.get("rail") or [None])[0] == "Set up this TV"
     base = ["Video", "Music", "Settings", "Power"]
     check("starts on Home with the rail Video / Music / Settings / Power" + (" (plus Set up this TV)" if first_boot else ""), s.get("rail") == (["Set up this TV"] + base if first_boot else base), s)
-    check("the first entry is focused" + (" (Set up this TV)" if first_boot else " (Video)"), s.get("focused_label") == ("Set up this TV" if first_boot else "Video"), s)
     if first_boot:
         print("NOTE  first-boot Home: stepping past the setup entry before the usual checks")
 
@@ -94,6 +93,13 @@ def main():
         if not check("mde-tv opened the virtual remote (its reader found it)", has_device_open(pid, fake.NAME)):
             return 1
 
+        # Start from a known place whatever earlier runs left behind: a harmless Left wakes the screensaver (the first key after it
+        # only wakes the screen), then Up to the first entry.
+        r.press("left"); time.sleep(0.5)
+        for _ in range(7):
+            r.press("up"); time.sleep(0.2)
+        s = wait_state(lambda s: s.get("focus") == 0)
+        check("the first entry is focused" + (" (Set up this TV)" if first_boot else " (Video)"), s.get("focused_label") == ("Set up this TV" if first_boot else "Video"), s)
         if first_boot:
             r.press("down")
             wait_state(lambda s: s.get("focused_label") == "Video")

@@ -390,3 +390,11 @@ One row per round: what was reviewed, what it found, what was fixed, where it wa
 | 8 | Screensaver | tiny off-centre clock + a second clock, static (burn-in) | big dimmed centred clock that drifts each minute | LOCAL + BOX |
 | 9 | Honesty of Settings rows | rows that did nothing looked live; 'Paired phones 0' was a default | 'Not available yet'; 'None added yet' | LOCAL |
 | 10 | Home over the wallpaper | text not guaranteed readable on a bright photo | label shadow + bottom band | LOCAL |
+| 11 | Remote tester | showed what the TV understood but not the raw key code (the owner reported OK sleeping the box) | raw code shown beside each press (`[code 28]`) | BOX (virtual remote) |
+| 12 | Soak on the current build (wallpaper texture, shelf, fetch thread) | RSS 101 MB (was 73 MB: the picture), flat over 300 presses; 2.1 % CPU typing, 1.3 % idle | - | BOX |
+| 13 | Robustness: no `nmcli`/`ip`/`df`/`wpctl`/`journalctl`, no network, empty config | none: every Settings page opened, 0 panics | - | LOCAL |
+| 14 | Security of what was added | the privileged `net-set` accepted any connection name (could change Wi-Fi/VPN) | helper checks `connection.type == 802-3-ethernet` before anything; refusals verified | BOX |
+| 15 | Documentation | switches, files, state file and the test-script rules existed only in the EPIC and in memory | `mde-tv/README.md` | - |
+| 16 | Installer vs what the features call | every tool is provided by a package in the Settop list or a Fedora base package | none needed | BOX |
+| 17 | Full regression + e2e | the e2e assumed a freshly started app (focus 0) and aborted safely when focus had drifted | the e2e normalises its own starting focus; all suites green, e2e 21/21 | BOX |
+
