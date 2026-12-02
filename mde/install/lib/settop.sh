@@ -469,3 +469,21 @@ CONF
     systemctl daemon-reload >/dev/null 2>&1 || true
   fi
 }
+
+# --- Boot time (W1197) ------------------------------------------------------------------------------------------------
+# Measured on the real box: NetworkManager-wait-online took 3.3 s of a 7.0 s userspace and sat on the critical path
+# (network.target -> remote-fs.target -> systemd-user-sessions -> greetd). Home renders from cached shelves and shows its
+# own "no network" state, so the box does not wait for the network. Masking it with a symlink to /dev/null works against
+# a temp root too; network-online.target is still reached, just without waiting.
+settop_fast_boot() {
+  if is_dry_run; then
+    info "DRY-RUN: mask NetworkManager-wait-online.service (keeps it off the boot critical path)"
+    return 0
+  fi
+  local d="${SETTOP_ROOT}/etc/systemd/system"
+  mkdir -p "$d"
+  ln -sfn /dev/null "$d/NetworkManager-wait-online.service"
+  if [[ -z "$SETTOP_ROOT" ]]; then
+    systemctl daemon-reload >/dev/null 2>&1 || true
+  fi
+}

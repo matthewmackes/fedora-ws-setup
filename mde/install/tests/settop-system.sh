@@ -149,6 +149,13 @@ Exec=evil' run settop_install_kdeconnect >/dev/null 2>&1; then bad "an unsafe us
 [[ "$(readlink "$T/root/etc/systemd/user/default.target.wants/mde-kdeconnectd.service")" == "/usr/lib/systemd/user/mde-kdeconnectd.service" ]] && ok "unit enabled for every user session" || bad "unit not enabled"
 grep -q 'kdeconnectd' <<<"$(bash -c 'source "'"$ROOT"'/install/lib/mde-common.sh"; source "'"$ROOT"'/install/lib/settop.sh"; settop_all_pkgs')" && ok "kdeconnectd is in the package list" || bad "kdeconnectd not in the list"
 
+# --- W1197 fast boot: wait-online is masked, in a temp root, and dry-run changes nothing
+run settop_fast_boot >/dev/null
+[[ "$(readlink "$T/root/etc/systemd/system/NetworkManager-wait-online.service")" == "/dev/null" ]] && ok "NetworkManager-wait-online is masked" || bad "wait-online not masked"
+run settop_fast_boot >/dev/null && ok "masking twice is harmless" || bad "second masking failed"
+T2="$(mktemp -d)"; out="$(SETTOP_ROOT="$T2" run 'WS_DRY_RUN=1; settop_fast_boot')"
+if grep -q 'DRY-RUN: mask' <<<"$out" && [[ ! -e "$T2/etc" ]]; then ok "dry run reports and writes nothing"; else bad "dry run wrote or stayed silent: $out"; fi
+
 # --- W1149 polkit action + rule
 run settop_install_polkit >/dev/null
 pol="$T/root/usr/share/polkit-1/actions/org.mde.tv.policy"; rl="$T/root/etc/polkit-1/rules.d/50-mde-tv.rules"
