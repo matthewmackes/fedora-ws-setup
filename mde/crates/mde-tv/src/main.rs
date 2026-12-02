@@ -16,8 +16,11 @@ use leanback::screen::{Effect, Route};
 use mde_tv::startup::{brand_dirs, missing_tiers};
 use mde_tv::settings_view::{self, Do};
 use mde_tv::{home, power, Tv};
+use leanback::hub::{InputHub, Raw};
 use std::cell::RefCell;
+use std::collections::HashSet;
 use std::process::{Command, Stdio};
+use std::sync::mpsc::{channel, Receiver};
 use std::rc::Rc;
 use std::time::Instant;
 
@@ -45,6 +48,10 @@ struct Ui {
     clock: gtk::Label,
     started: Instant,
     profile: Option<String>,
+    /// One pipeline for every input: GTK keys, remotes and gamepads (evdev). De-duplicates a remote that shows up as both.
+    hub: RefCell<InputHub>,
+    raw: Receiver<Raw>,
+    held: RefCell<HashSet<leanback::Action>>,
 }
 
 fn clear(b: &gtk::Box) {
@@ -177,6 +184,37 @@ impl Ui {
         }
     }
 
+    /// Carry out what the hub produced (OK short/long, de-duplicated).
+    fn actions(&self, acts: Vec<leanback::Action>) {
+        for a in acts {
+            self.key(a);
+        }
+    }
+
+    fn gtk_key(&self, action: leanback::Action, down: bool) {
+        let now = self.now_ms();
+        // A press of a key that is already down is an auto-repeat; a release forgets the key.
+        let repeat = if down {
+            !self.held.borrow_mut().insert(action)
+        } else {
+            self.held.borrow_mut().remove(&action);
+            false
+        };
+        let acts = self.hub.borrow_mut().gtk(action, down, repeat, now);
+        self.actions(acts);
+    }
+
+    /// Every ~20 ms: events from the remote and gamepad reader threads, and the long-press timer.
+    fn poll_input(&self) {
+        let now = self.now_ms();
+        while let Ok(r) = self.raw.try_recv() {
+            let acts = self.hub.borrow_mut().raw(r, now);
+            self.actions(acts);
+        }
+        let acts = self.hub.borrow_mut().tick(now);
+        self.actions(acts);
+    }
+
     fn key(&self, action: leanback::Action) {
         let now = self.now_ms();
         let fx = self.tv.borrow_mut().handle(action, now);
@@ -233,7 +271,22 @@ fn main() -> gtk::glib::ExitCode {
         root.append(&strip);
         win.set_child(Some(&root));
 
-        let ui = Rc::new(Ui { tv: RefCell::new(home::build(false, appliance)), rail, panel, status, clock, started: Instant::now(), profile });
+        // Remotes (CEC, IR, MCE, Flirc) and gamepads straight from /dev/input, on the box (or with MDE_TV_EVDEV=1).
+        let (tx, raw) = channel();
+        let devices = if appliance || std::env::var("MDE_TV_EVDEV").as_deref() == Ok("1") { leanback::evdev::start_raw(tx) } else { 0 };
+        let ui = Rc::new(Ui {
+            tv: RefCell::new(home::build(false, appliance)),
+            rail,
+            panel,
+            status,
+            clock,
+            started: Instant::now(),
+            profile,
+            hub: RefCell::new(InputHub::new(leanback::evdev::load_keymap())),
+            raw,
+            held: RefCell::new(HashSet::new()),
+        });
+        eprintln!("mde-tv: {devices} remote/gamepad device(s) opened");
         ui.render();
         // Development only: `MDE_TV_DEMO=settings` presses the keys that open Settings (and `settings-system` goes on to the
         // System page), so a screenshot can be taken without a remote or `xdotool`.
@@ -254,12 +307,24 @@ fn main() -> gtk::glib::ExitCode {
         let ui2 = ui.clone();
         keys.connect_key_pressed(move |_, key, _, state| {
             if let Some(action) = leanback::view::key_to_action(key, state.contains(gtk::gdk::ModifierType::CONTROL_MASK), false) {
-                ui2.key(action);
+                ui2.gtk_key(action, true);
                 return gtk::glib::Propagation::Stop;
             }
             gtk::glib::Propagation::Proceed
         });
+        let ui2 = ui.clone();
+        keys.connect_key_released(move |_, key, _, state| {
+            if let Some(action) = leanback::view::key_to_action(key, state.contains(gtk::gdk::ModifierType::CONTROL_MASK), false) {
+                ui2.gtk_key(action, false);
+            }
+        });
         win.add_controller(keys);
+        // Remote and gamepad events, and the OK long-press timer.
+        let ui4 = ui.clone();
+        gtk::glib::timeout_add_local(std::time::Duration::from_millis(20), move || {
+            ui4.poll_input();
+            gtk::glib::ControlFlow::Continue
+        });
         // Timers (the leave prompt's confirmation window) and the clock.
         let ui3 = ui.clone();
         gtk::glib::timeout_add_local(std::time::Duration::from_millis(500), move || {
