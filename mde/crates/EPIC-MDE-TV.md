@@ -406,4 +406,5 @@ One row per round: what was reviewed, what it found, what was fixed, where it wa
 | 19 | Dense page + Large text (found while reviewing System) | lists showed up to 13 rows but a 1080p screen fits about 9, so the bottom rows of long pages were clipped and could be focused unseen | `layout::visible_rows(height)` (9 at 1080p, 8 at 720p, 10 at 4K), plumbed through the Settings, Wi-Fi and Diagnostics lists; the last System row is visible with a 'more' cue | BOX |
 | 20 | Lists that scroll | the Wi-Fi and Diagnostics lists gave no sign there was more above or below | '▲ more' / '▼ more' cues on the Wi-Fi, Diagnostics and VPN lists | BOX |
 | 21 | Empty VPN page (found in a windowed screenshot) | with no VPN set up the page showed one bare 'Import from a USB drive…' row and nothing explaining it | a dim hint under the heading: what file types to put on a drive | WINDOWED |
+| 22 | Long values (Apps page, windowed screenshot) | the 'Media control' value was wider than the panel, so that row ran past the right margin and the highlight was wider than on every other page | setting values are cut with an ellipsis | WINDOWED |
 

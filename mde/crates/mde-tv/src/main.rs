@@ -119,7 +119,8 @@ fn row2(label: &str, value: &str, focused: bool) -> gtk::Box {
         b.add_css_class("lb-focused");
     }
     let l = gtk::Label::builder().label(label).xalign(0.0).width_request(430).build();
-    let v = gtk::Label::builder().label(value).xalign(0.0).hexpand(true).build();
+    // A long value is cut with an ellipsis instead of pushing the row past the panel and the safe area.
+    let v = gtk::Label::builder().label(value).xalign(0.0).hexpand(true).ellipsize(gtk::pango::EllipsizeMode::End).max_width_chars(1).build();
     v.add_css_class("lb-dim");
     b.append(&l);
     b.append(&v);
