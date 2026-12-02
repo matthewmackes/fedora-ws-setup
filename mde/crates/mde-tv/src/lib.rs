@@ -6,6 +6,7 @@ pub mod selfupdate;
 pub mod share;
 pub mod startup;
 pub mod tv;
+pub mod updateflow;
 pub mod wizard;
 
 pub use startup::StartupScreen;
