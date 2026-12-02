@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN" "http://www.freedesktop.org/standards/PolicyKit/1.0/policyconfig.dtd">
+<policyconfig>
+  <vendor>MDE TV</vendor>
+  <action id="org.mde.tv.admin">
+    <description>Change MDE TV system settings</description>
+    <message>Authentication is required to change MDE TV system settings</message>
+    <defaults>
+      <allow_any>no</allow_any>
+      <allow_inactive>no</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <!-- One action for the helper: pkexec maps a program path to exactly one action id. What the helper will do is
+         limited inside it (mde-privileged tv ..., every argument validated), and the rule below lets only the
+         appliance user's active local session use it without a password. -->
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/bin/mde-privileged</annotate>
+    <annotate key="org.freedesktop.policykit.exec.allow_gui">false</annotate>
+  </action>
+</policyconfig>

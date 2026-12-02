@@ -429,3 +429,18 @@ settop_install_kdeconnect() {
   # Same effect as `systemctl --global enable`, and it works against a temp root too.
   ln -sf /usr/lib/systemd/user/mde-kdeconnectd.service "$wants/mde-kdeconnectd.service"
 }
+
+# --- polkit: the helper's one action and the rule for the appliance user (W1149) ----
+settop_install_polkit() {
+  if is_dry_run; then
+    info "DRY-RUN: install polkit action org.mde.tv.admin + rule allowing only $SETTOP_USER's active local session"
+    return 0
+  fi
+  local actions="${SETTOP_ROOT}/usr/share/polkit-1/actions" rules="${SETTOP_ROOT}/etc/polkit-1/rules.d"
+  mkdir -p "$actions" "$rules"
+  install -m 0644 "$MDE_ROOT/data/mde-tv/polkit/org.mde.tv.policy" "$actions/org.mde.tv.policy"
+  # The user name goes into a JavaScript string: only a plain account name is accepted.
+  [[ "$SETTOP_USER" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die "SETTOP_USER is not a plain account name: $SETTOP_USER"
+  sed "s/@USER@/$SETTOP_USER/g" "$MDE_ROOT/data/mde-tv/polkit/50-mde-tv.rules.in" >"$rules/50-mde-tv.rules"
+  chmod 0644 "$rules/50-mde-tv.rules"
+}

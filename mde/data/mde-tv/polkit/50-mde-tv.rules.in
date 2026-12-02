@@ -1,0 +1,10 @@
+// MDE TV: the appliance user's own active, local session may run the helper without a password. The admin PIN in the
+// Settings app is the gate for people; this rule is what lets the app (not a person) do the work without root.
+// Anyone else, and any remote or inactive session, still needs an administrator (the policy's auth_admin_keep).
+polkit.addRule(function(action, subject) {
+    if (action.id == "org.mde.tv.admin" &&
+        subject.user == "@USER@" &&
+        subject.local && subject.active) {
+        return polkit.Result.YES;
+    }
+});

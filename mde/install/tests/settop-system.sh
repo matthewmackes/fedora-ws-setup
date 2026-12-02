@@ -145,4 +145,24 @@ grep -q '^NoNewPrivileges=yes$' "$u" && ok "unit cannot gain privileges" || bad 
 [[ "$(readlink "$T/root/etc/systemd/user/default.target.wants/mde-kdeconnectd.service")" == "/usr/lib/systemd/user/mde-kdeconnectd.service" ]] && ok "unit enabled for every user session" || bad "unit not enabled"
 grep -q 'kdeconnectd' <<<"$(bash -c 'source "'"$ROOT"'/install/lib/mde-common.sh"; source "'"$ROOT"'/install/lib/settop.sh"; settop_all_pkgs')" && ok "kdeconnectd is in the package list" || bad "kdeconnectd not in the list"
 
+# --- W1149 polkit action + rule
+run settop_install_polkit >/dev/null
+pol="$T/root/usr/share/polkit-1/actions/org.mde.tv.policy"; rl="$T/root/etc/polkit-1/rules.d/50-mde-tv.rules"
+cat >"$T/polkit-check.py" <<'PYX'
+import sys, xml.etree.ElementTree as ET
+r = ET.parse(sys.argv[1]).getroot()
+a = r.find("action")
+assert a.get("id") == "org.mde.tv.admin"
+d = a.find("defaults")
+assert d.find("allow_any").text == "no" and d.find("allow_inactive").text == "no"
+assert d.find("allow_active").text == "auth_admin_keep", "everyone else must authenticate"
+ann = {x.get("key"): x.text for x in a.findall("annotate")}
+assert ann["org.freedesktop.policykit.exec.path"] == "/usr/bin/mde-privileged"
+PYX
+python3 -I "$T/polkit-check.py" "$pol" && ok "polkit policy: one action, only the active session may ask, others must authenticate" || bad "polkit policy wrong"
+grep -q 'subject.user == "leanback"' "$rl" && grep -q 'subject.local' "$rl" && grep -q 'subject.active' "$rl" && ok "rule limits it to leanback's active local session" || bad "rule not limited"
+grep -q '@USER@' "$rl" && bad "placeholder left in the rule" || ok "no placeholder left in the rule"
+[[ "$(grep -c 'polkit.Result.YES' "$rl")" == "1" ]] && ok "the rule grants exactly one thing" || bad "rule grants more than one thing"
+if SETTOP_USER='x"); evil(' run settop_install_polkit >/dev/null 2>&1; then bad "an unsafe user name was accepted"; else ok "an unsafe user name is refused"; fi
+
 exit "$fail"

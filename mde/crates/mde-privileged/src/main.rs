@@ -1,6 +1,8 @@
 //! `mde-privileged` — system actions authorized through polkit.
 //! Prefer existing D-Bus services; this binary covers MDE-specific gaps.
 
+mod tv;
+
 use anyhow::{bail, Result};
 use clap::{Parser, Subcommand};
 use std::process::Command;
@@ -20,6 +22,44 @@ enum Cmd {
     OfflineTrigger { mode: String },
     /// Ask systemd to reboot / poweroff / suspend (via logind).
     Power { action: String },
+    /// MDE TV appliance actions (W1149); every argument is validated first (see `tv.rs`).
+    Tv {
+        #[command(subcommand)]
+        action: TvCmd,
+    },
+}
+
+#[derive(Subcommand, Debug)]
+enum TvCmd {
+    SetHostname { name: String },
+    SetTimezone { zone: String },
+    /// open|close one of: kdeconnect, ssh
+    Firewall { state: String, service: String },
+    /// on|off
+    Ssh { state: String },
+    Snapshot { description: String },
+    UpdateStage,
+    UpdateApply,
+}
+
+/// Run each command in turn; stop at the first that fails.
+fn run_all(plan: Vec<tv::Command>) -> Result<()> {
+    for (program, args) in plan {
+        tracing::info!("running {program} {}", args.join(" "));
+        let status = Command::new(&program).args(&args).status()?;
+        if !status.success() {
+            bail!("{program} failed ({status})");
+        }
+    }
+    Ok(())
+}
+
+fn on_off(s: &str) -> Result<bool> {
+    match s {
+        "on" | "open" => Ok(true),
+        "off" | "close" => Ok(false),
+        _ => bail!("expected on/off (or open/close), got {s:?}"),
+    }
 }
 
 #[tokio::main]
@@ -56,6 +96,21 @@ async fn main() -> Result<()> {
                 bail!("PackageKit Offline.Trigger failed");
             }
             Ok(())
+        }
+        Cmd::Tv { action } => {
+            let plan = match action {
+                TvCmd::SetHostname { name } => tv::set_hostname(&name),
+                TvCmd::SetTimezone { zone } => tv::set_timezone(&zone, std::path::Path::new("/usr/share/zoneinfo")),
+                TvCmd::Firewall { state, service } => tv::firewall(on_off(&state)?, &service),
+                TvCmd::Ssh { state } => Ok(tv::ssh(on_off(&state)?)),
+                TvCmd::Snapshot { description } => tv::snapshot(&description),
+                TvCmd::UpdateStage => Ok(tv::update_stage()),
+                TvCmd::UpdateApply => Ok(tv::update_apply()),
+            };
+            match plan {
+                Ok(p) => run_all(p),
+                Err(e) => bail!("refused: {e}"),
+            }
         }
         Cmd::Power { action } => {
             let unit = match action.as_str() {
