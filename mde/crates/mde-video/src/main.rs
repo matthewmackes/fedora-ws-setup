@@ -1,4 +1,4 @@
-mod ui;
+use nv::ui;
 
 fn main() -> gtk4::glib::ExitCode {
     if std::env::args().any(|a| a == "--selftest") {

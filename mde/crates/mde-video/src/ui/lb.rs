@@ -394,6 +394,12 @@ impl Lb {
                 Effect::OpenGuide => self.push_route(app, Route::LiveGuide),
                 Effect::OpenSearch => self.push_route(app, Route::Search),
                 Effect::Custom(s) => self.custom(app, &s),
+                // Standalone Video has no host: opening another app means starting its binary (W1123).
+                Effect::Open(id, _) => {
+                    if let Some(a) = id.launch_app() {
+                        self.custom(app, a.effect_key());
+                    }
+                }
             }
         }
         self.render(app);

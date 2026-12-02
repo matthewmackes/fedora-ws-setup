@@ -62,6 +62,26 @@ pub struct Tile {
 }
 
 impl Tile {
+    /// The shared tile (W1128), so Home, Search and the host treat a Video tile like any other.
+    pub fn into_shared(&self) -> leanback::tile::Tile {
+        use leanback::tile::TileKind;
+        leanback::tile::Tile {
+            backend_id: self.backend_id.clone(),
+            id: self.id.clone(),
+            kind: if self.live { TileKind::Channel } else { TileKind::Video },
+            title: self.title.clone(),
+            subtitle: self.subtitle.clone().unwrap_or_default(),
+            art_url: self.art_url.clone(),
+            fanart_url: self.fanart_url.clone(),
+            summary: self.summary.clone(),
+            progress: self.progress,
+            live: self.live,
+            badge: None,
+            brands: self.brands.clone(),
+            on_this_box: self.source == Source::Local,
+        }
+    }
+
     pub fn from_item(it: &Item, art_url: Option<String>, fanart_url: Option<String>) -> Tile {
         Tile {
             backend_id: it.backend_id.clone(),
@@ -452,6 +472,32 @@ pub fn unified(items: Vec<Item>, on_lan: &dyn Fn(&str) -> bool) -> Vec<Item> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_video_tile_converts_to_the_shared_tile() {
+        let t = Tile {
+            backend_id: "jf:1".into(),
+            id: "42".into(),
+            title: "Alien".into(),
+            subtitle: Some("1979".into()),
+            source: Source::Jellyfin,
+            art_url: Some("a".into()),
+            fanart_url: Some("f".into()),
+            summary: "In space".into(),
+            progress: Some(0.5),
+            live: false,
+            brands: vec![],
+        };
+        let s = t.into_shared();
+        assert_eq!(s.key(), "jf:1:42");
+        assert_eq!((s.title.as_str(), s.subtitle.as_str(), s.summary.as_str()), ("Alien", "1979", "In space"));
+        assert_eq!(s.progress_fraction(), Some(0.5));
+        assert_eq!(s.kind, leanback::tile::TileKind::Video);
+        assert!(!s.on_this_box);
+        let live = Tile { live: true, source: Source::Local, subtitle: None, ..t };
+        let l = live.into_shared();
+        assert_eq!((l.kind, l.subtitle.as_str(), l.on_this_box), (leanback::tile::TileKind::Channel, "", true));
+    }
+
     use super::*;
     use leanback::testkit::{dpad_reachability_failures, Harness};
 

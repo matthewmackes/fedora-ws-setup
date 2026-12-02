@@ -59,6 +59,21 @@ pub struct Tile {
     pub badge: Option<String>,
 }
 
+impl Tile {
+    /// The shared tile (W1128). The kind is not known here (albums, artists, playlists share this struct), so it is
+    /// `Other` until the Music screens say more.
+    pub fn into_shared(&self) -> ::leanback::tile::Tile {
+        ::leanback::tile::Tile {
+            id: self.id.clone(),
+            title: self.title.clone(),
+            subtitle: self.subtitle.clone(),
+            art_url: self.art_url.clone(),
+            badge: self.badge.clone(),
+            ..Default::default()
+        }
+    }
+}
+
 /// Lets the navigator own a screen while the controller keeps a handle to feed it data.
 pub struct Shared<T: Screen>(pub Rc<RefCell<T>>);
 
@@ -93,6 +108,16 @@ pub fn clock(secs: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_music_tile_converts_to_the_shared_tile() {
+        let t = Tile { id: "al1".into(), title: "Kind of Blue".into(), subtitle: "Miles Davis".into(), art_url: Some("u".into()), badge: Some("LIB".into()) };
+        let s = t.into_shared();
+        assert_eq!((s.id.as_str(), s.title.as_str(), s.subtitle.as_str()), ("al1", "Kind of Blue", "Miles Davis"));
+        assert_eq!((s.art_url.as_deref(), s.badge.as_deref()), (Some("u"), Some("LIB")));
+        assert_eq!(s.kind, ::leanback::tile::TileKind::Other);
+        assert!(!s.live && s.progress.is_none() && !s.on_this_box);
+    }
 
     #[test]
     fn clock_formats() {

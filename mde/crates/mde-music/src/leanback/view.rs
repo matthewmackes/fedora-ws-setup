@@ -41,26 +41,26 @@ fn now_ms() -> u64 {
 /// F1-F4 the colour keys, `i` Info, `m`/F10 Menu, `/` Search. Ctrl+L and Home toggle the mode and
 /// are handled before this.
 pub fn key_to_action(key: gdk::Key, ctrl: bool) -> Option<Action> {
-    use gdk::Key as K;
-    // Music-specific differences from the shared map: Page keys page lists (the shared map makes
-    // them Channel), `[`/`]` stand in for Channel Down/Up, Space pauses, remote colour keysyms.
-    // The window handles the keyboard Home key itself before it gets here.
-    if !ctrl {
-        match key {
-            K::Home => return None,
-            K::Page_Up => return Some(Action::PageUp),
-            K::Page_Down => return Some(Action::PageDown),
-            K::bracketright => return Some(Action::ChannelUp),
-            K::bracketleft => return Some(Action::ChannelDown),
-            K::space => return Some(Action::PlayPause),
-            K::Red => return Some(Action::Red),
-            K::Green => return Some(Action::Green),
-            K::Yellow => return Some(Action::Yellow),
-            K::Blue => return Some(Action::Blue),
-            _ => {}
-        }
-    }
-    ::leanback::view::key_to_action(key, ctrl, false)
+    ::leanback::view::key_to_action_with(key, ctrl, false, music_overrides())
+}
+
+/// Music's differences from the shared map (W1127): Page keys page lists (the shared map makes them Channel), `[`/`]`
+/// stand in for Channel Down/Up, Space pauses, remote colour keysyms, and the keyboard Home key is left to the window.
+pub fn music_overrides() -> &'static ::leanback::keyover::KeyOverrides {
+    static T: std::sync::OnceLock<::leanback::keyover::KeyOverrides> = std::sync::OnceLock::new();
+    T.get_or_init(|| {
+        ::leanback::keyover::KeyOverrides::new()
+            .with("Home", None)
+            .with("Page_Up", Some(Action::PageUp))
+            .with("Page_Down", Some(Action::PageDown))
+            .with("bracketright", Some(Action::ChannelUp))
+            .with("bracketleft", Some(Action::ChannelDown))
+            .with("space", Some(Action::PlayPause))
+            .with("Red", Some(Action::Red))
+            .with("Green", Some(Action::Green))
+            .with("Yellow", Some(Action::Yellow))
+            .with("Blue", Some(Action::Blue))
+    })
 }
 
 /// Messages from worker threads (network) to the UI thread.
@@ -922,9 +922,8 @@ impl LeanbackUi {
         }
         if let Some(d) = gtk::gdk::Display::default() {
             let amber = gtk::CssProvider::new();
-            let ring = i.metrics.get().ring_px;
             amber.load_from_string(&format!(
-                ".lb-progress progress {{ background: {a}; }} .lb-menu-item:selected, .lb-menu-item.lb-focused {{ background: alpha({a}, 0.28); }} .lb-focusable:focus, .lb-focusable.lb-focused, .lb-tile:focus, .lb-menu-item:focus {{ outline: {ring}px solid {a}; }} .lb-key-cap.lb-focused {{ background: alpha({a}, 0.5); outline: {ring}px solid {a}; }} spinner.lb-amber-spinner {{ color: {a}; }} .lb-now-card {{ background: #1a1e24; border-radius: 12px; }} spinner.lb-amber-spinner.lb-still {{ opacity: 0.4; }}",
+                "spinner.lb-amber-spinner {{ color: {a}; }} .lb-now-card {{ background: #1a1e24; border-radius: 12px; }} spinner.lb-amber-spinner.lb-still {{ opacity: 0.4; }}",
                 a = ::leanback::material::AMBER
             ));
             gtk::style_context_add_provider_for_display(&d, &amber, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 20);
@@ -3030,6 +3029,19 @@ mod tests {
         assert_eq!(key_to_action(K::z, false), None);
         // Music differences from the shared map, and the shared map still reaching through.
         assert_eq!(key_to_action(K::Page_Down, false), Some(Action::PageDown));
+        // W1127: every override key is found by its GTK name (a wrong name in the table would silently do nothing).
+        assert_eq!(key_to_action(K::Page_Up, false), Some(Action::PageUp));
+        assert_eq!(key_to_action(K::Red, false), Some(Action::Red));
+        assert_eq!(key_to_action(K::Green, false), Some(Action::Green));
+        assert_eq!(key_to_action(K::Yellow, false), Some(Action::Yellow));
+        assert_eq!(key_to_action(K::Blue, false), Some(Action::Blue));
+        for k in [K::Home, K::Page_Up, K::Page_Down, K::bracketright, K::bracketleft, K::space, K::Red, K::Green, K::Yellow, K::Blue] {
+            let name = k.name().expect("a named key");
+            assert!(music_overrides().lookup(name.as_str()).is_some(), "{name} is in the override table");
+        }
+        // Ctrl combinations skip the table, and the table never changes a key it does not list.
+        assert_eq!(key_to_action(K::space, true), None);
+        assert_eq!(music_overrides().lookup("Up"), None);
         assert_eq!(key_to_action(K::bracketleft, false), Some(Action::ChannelDown));
         assert_eq!(key_to_action(K::space, false), Some(Action::PlayPause));
         assert_eq!(key_to_action(K::F3, false), Some(Action::Yellow));

@@ -6,6 +6,10 @@ license = "AGPL-3.0-or-later"
 description = "Neighbourhood Music — network music client for Jellyfin, Subsonic, and YouTube Music"
 authors.workspace = true
 
+[lib]
+name = "nm"
+path = "src/lib.rs"
+
 [[bin]]
 name = "neighbourhood-music"
 path = "src/main.rs"

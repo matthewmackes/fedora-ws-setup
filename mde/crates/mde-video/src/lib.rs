@@ -1,4 +1,7 @@
 //! Neighbourhood Video: UI-free logic (testable without a display).
+// The GTK screens (ui/) live in this library too, so a host (mde-tv) can embed the Lean Back view;
+// they were written as a binary and name this crate `nv::`, which this alias keeps working.
+extern crate self as nv;
 pub mod cameras;
 pub mod airplay;
 pub mod auth;
@@ -41,3 +44,5 @@ pub mod ytfeed;
 pub mod ytlounge;
 pub mod ytresume;
 pub mod ytupkeep;
+// GTK screens, including the Lean Back view (`ui::lb`). Needs a display only when run.
+pub mod ui;

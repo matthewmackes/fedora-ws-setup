@@ -1,28 +1,5 @@
-mod acquire;
-mod artimg;
-mod artwork;
-mod backend;
-mod cache;
-mod control;
-mod model;
-mod offline;
-mod mpris;
-mod performer;
-mod places;
-mod player;
-mod podcasts;
-mod radio;
-mod sync;
-mod taste;
-mod leanback;
-mod ui;
-mod unify;
-mod urlfix;
-mod ytm;
-
-pub(crate) use mde_media_core::{cast, eq, history};
-
 use anyhow::Result;
+use nm::{ui, ytm};
 
 fn main() -> Result<()> {
     tracing_subscriber::fmt()
