@@ -22,6 +22,8 @@ members = [
     "mde-music",
     "mde-video",
     "mde-leanback",
+    "mde-tv",
+    "mde-mediacache",
     "mde-stage",
     "mde-aircraft3d",
     "mde-network-neighbourhood",

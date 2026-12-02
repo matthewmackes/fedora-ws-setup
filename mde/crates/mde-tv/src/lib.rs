@@ -1,0 +1,12 @@
+//! MDE TV host (W1124a). The pure model lives here so it is tested without a display (R5); `main.rs`
+//! is the thin GTK window. See `mde/crates/EPIC-MDE-TV.md`.
+pub mod handoff;
+pub mod safemode;
+pub mod selfupdate;
+pub mod share;
+pub mod startup;
+pub mod tv;
+pub mod wizard;
+
+pub use startup::StartupScreen;
+pub use tv::Tv;

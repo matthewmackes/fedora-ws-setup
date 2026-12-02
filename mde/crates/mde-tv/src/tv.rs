@@ -1,0 +1,226 @@
+//! The host model: one [`Navigator`] over the screens of every hosted app, plus the [`Host`] that
+//! serves `Effect::Open`. The GTK layer sends actions in and renders what comes back; it never decides
+//! where a key goes (R5).
+
+use leanback::action::Action;
+use leanback::app::{AppId, Dispatch, Host, NowPlaying, RailEntry};
+use leanback::screen::{Effect, Navigator, Route, Screen};
+
+pub struct Tv {
+    host: Host,
+    nav: Navigator,
+    active: AppId,
+    restricted: bool,
+}
+
+impl Tv {
+    /// `root` is the screen shown first (the startup screen, later Home).
+    pub fn new(host: Host, root: Box<dyn Screen>) -> Self {
+        Self { host, nav: Navigator::new(root), active: AppId::Home, restricted: false }
+    }
+
+    /// A restricted profile hides rail entries the owner marked as not allowed (R7).
+    pub fn set_restricted(&mut self, restricted: bool) {
+        self.restricted = restricted;
+    }
+
+    pub fn active(&self) -> AppId {
+        self.active
+    }
+
+    pub fn depth(&self) -> usize {
+        self.nav.depth()
+    }
+
+    pub fn routes(&self) -> Vec<Route> {
+        self.nav.routes()
+    }
+
+    pub fn top(&self) -> &dyn Screen {
+        self.nav.top()
+    }
+
+    pub fn rail(&self) -> Vec<RailEntry> {
+        self.host.rail(self.restricted)
+    }
+
+    pub fn now_playing(&self) -> Option<(AppId, NowPlaying)> {
+        self.host.now_playing()
+    }
+
+    pub fn host_mut(&mut self) -> &mut Host {
+        &mut self.host
+    }
+
+    /// Send a key in. Returns the effects the window layer still has to carry out (audio, OSD, leave...);
+    /// opening another app or a route is handled here.
+    pub fn handle(&mut self, action: Action, now_ms: u64) -> Vec<Effect> {
+        let was_home = action == Action::Home;
+        let fx = self.nav.dispatch(action, now_ms);
+        if was_home && self.nav.depth() == 1 {
+            self.active = AppId::Home;
+        }
+        self.resolve(fx)
+    }
+
+    /// Timers (about 4 a second).
+    pub fn tick(&mut self, now_ms: u64) -> Vec<Effect> {
+        let fx = self.nav.tick(now_ms);
+        self.resolve(fx)
+    }
+
+    /// Turn `Open` and `Push` into screens on the stack; pass everything else on.
+    fn resolve(&mut self, effects: Vec<Effect>) -> Vec<Effect> {
+        let mut out = Vec::new();
+        for e in effects {
+            let request = match &e {
+                Effect::Push(route) => Some(Effect::Open(self.active, route.clone())),
+                Effect::Open(..) | Effect::Custom(_) => Some(e.clone()),
+                _ => None,
+            };
+            let Some(request) = request else {
+                out.push(e);
+                continue;
+            };
+            // An old-style Custom that is not a launch request is the app's own business.
+            if matches!(e, Effect::Custom(_)) && leanback::app::open_from_effect(&e).is_none() {
+                out.push(e);
+                continue;
+            }
+            match self.host.dispatch(&request) {
+                Dispatch::Opened { app, screen } => {
+                    self.nav.push(screen);
+                    self.active = app;
+                }
+                // Not hosted here: let the window layer start the sibling binary.
+                Dispatch::Spawn(app) => out.push(Effect::Custom(app.effect_key().into())),
+                Dispatch::Unhandled(Some(msg)) => out.push(Effect::Toast(msg)),
+                Dispatch::Unhandled(None) => {}
+            }
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::startup::StartupScreen;
+    use leanback::app::{LeanbackApp, SettingsPageRef};
+    use leanback::launch::App;
+
+    /// A screen that asks to open things when OK is pressed, to drive the host.
+    struct Opener {
+        route: Route,
+        on_ok: Option<Effect>,
+    }
+    impl Screen for Opener {
+        fn route(&self) -> Route {
+            self.route.clone()
+        }
+        fn handle(&mut self, a: Action, _now: u64) -> Vec<Effect> {
+            if a == Action::Ok {
+                self.on_ok.clone().into_iter().collect()
+            } else {
+                Vec::new()
+            }
+        }
+    }
+
+    struct Fake {
+        id: AppId,
+        playing: bool,
+    }
+    impl LeanbackApp for Fake {
+        fn id(&self) -> AppId {
+            self.id
+        }
+        fn root_screen(&mut self) -> Box<dyn Screen> {
+            Box::new(Opener { route: Route::Other(format!("{}.root", self.id.label())), on_ok: Some(Effect::Push(Route::Movies)) })
+        }
+        fn open(&mut self, route: &Route) -> Option<Box<dyn Screen>> {
+            (*route == Route::Movies && self.id == AppId::Video).then(|| Box::new(Opener { route: Route::Movies, on_ok: None }) as Box<dyn Screen>)
+        }
+        fn rail_entries(&self) -> Vec<RailEntry> {
+            vec![RailEntry { id: self.id.label().into(), label: self.id.label().into(), app: self.id, route: Route::Home, allowed_when_restricted: self.id == AppId::Video }]
+        }
+        fn now_playing(&self) -> Option<NowPlaying> {
+            self.playing.then(|| NowPlaying { title: "T".into(), subtitle: "S".into(), playing: true, art: None })
+        }
+        fn settings_pages(&self) -> Vec<SettingsPageRef> {
+            Vec::new()
+        }
+    }
+
+    fn tv_with(apps: &[AppId]) -> Tv {
+        let mut host = Host::new();
+        for a in apps {
+            host.add(Box::new(Fake { id: *a, playing: *a == AppId::Music }));
+        }
+        let root = Opener { route: Route::Home, on_ok: Some(Effect::Open(AppId::Video, Route::Home)) };
+        Tv::new(host, Box::new(root))
+    }
+
+    #[test]
+    fn it_starts_on_the_given_root_in_home() {
+        let tv = Tv::new(Host::new(), Box::new(StartupScreen));
+        assert_eq!(tv.active(), AppId::Home);
+        assert_eq!(tv.depth(), 1);
+        assert_eq!(tv.routes(), [Route::Other("tv.startup".into())]);
+    }
+
+    #[test]
+    fn ok_on_home_opens_a_hosted_app_in_process_and_home_goes_back() {
+        let mut tv = tv_with(&[AppId::Video, AppId::Music]);
+        assert!(tv.handle(Action::Ok, 0).is_empty());
+        assert_eq!((tv.active(), tv.depth()), (AppId::Video, 2));
+        assert_eq!(tv.top().route(), Route::Other("Video.root".into()));
+        // The app's own screen pushes a route of its app, resolved against the active app.
+        assert!(tv.handle(Action::Ok, 10).is_empty());
+        assert_eq!((tv.active(), tv.depth()), (AppId::Video, 3));
+        assert_eq!(tv.top().route(), Route::Movies);
+        // Home returns to the root and to the Home app.
+        tv.handle(Action::Home, 20);
+        assert_eq!((tv.active(), tv.depth()), (AppId::Home, 1));
+    }
+
+    #[test]
+    fn back_pops_one_screen_at_a_time_and_at_the_root_asks_before_leaving() {
+        let mut tv = tv_with(&[AppId::Video]);
+        tv.handle(Action::Ok, 0);
+        assert_eq!(tv.depth(), 2);
+        tv.handle(Action::Back, 1);
+        assert_eq!(tv.depth(), 1);
+        assert_eq!(tv.handle(Action::Back, 2), [Effect::AskLeave]);
+        assert_eq!(tv.handle(Action::Back, 3), [Effect::LeaveLeanBack]);
+    }
+
+    #[test]
+    fn an_app_that_is_not_hosted_is_spawned_by_the_window_layer() {
+        let mut tv = tv_with(&[AppId::Music]);
+        // Home asks for Video, which this host does not have.
+        let fx = tv.handle(Action::Ok, 0);
+        assert_eq!(fx, [Effect::Custom(App::Video.effect_key().into())]);
+        assert_eq!(tv.depth(), 1);
+    }
+
+    #[test]
+    fn an_unopenable_route_becomes_a_toast_and_other_custom_effects_pass_through() {
+        let mut host = Host::new();
+        host.add(Box::new(Fake { id: AppId::Music, playing: false }));
+        let root = Opener { route: Route::Home, on_ok: Some(Effect::Open(AppId::Music, Route::Bookmarks)) };
+        let mut tv = Tv::new(host, Box::new(root));
+        assert_eq!(tv.handle(Action::Ok, 0), [Effect::Toast("Music cannot open that".into())]);
+        let mut tv2 = Tv::new(Host::new(), Box::new(Opener { route: Route::Home, on_ok: Some(Effect::Custom("bookmark".into())) }));
+        assert_eq!(tv2.handle(Action::Ok, 0), [Effect::Custom("bookmark".into())]);
+    }
+
+    #[test]
+    fn the_rail_and_now_playing_come_from_the_hosted_apps_and_restricted_hides_entries() {
+        let mut tv = tv_with(&[AppId::Video, AppId::Music]);
+        assert_eq!(tv.rail().len(), 2);
+        assert_eq!(tv.now_playing().map(|(a, n)| (a, n.title)), Some((AppId::Music, "T".into())));
+        tv.set_restricted(true);
+        assert_eq!(tv.rail().iter().map(|e| e.id.as_str()).collect::<Vec<_>>(), ["Video"]);
+    }
+}
