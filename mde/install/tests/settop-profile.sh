@@ -34,4 +34,21 @@ grep -q "install Rust platform helpers" <<<"$log" && bad "desktop helpers would 
 # 4. An unknown profile is rejected.
 if "$ROOT/install.sh" --dry-run --profile=bogus >/dev/null 2>&1; then bad "bogus profile accepted"; else ok "bogus profile rejected"; fi
 
+# 5. W1114: session entry, launcher and autologin config.
+grep -q '^Exec=mde-settop-session$' "$ROOT/data/wayland-sessions/mde-settop.desktop" && ok "session Exec is mde-settop-session" || bad "session Exec wrong"
+grep -q '^Name=MDE TV$' "$ROOT/data/wayland-sessions/mde-settop.desktop" && ok "session is named MDE TV" || bad "session name wrong"
+[[ -x "$ROOT/install/bin/mde-settop-session" ]] && ok "launcher is executable" || bad "launcher not executable"
+grep -q 'MDE_SESSION_PROFILE=settop' "$ROOT/install/bin/mde-settop-session" && ok "launcher sets the settop profile" || bad "launcher missing profile"
+grep -q '\[initial_session\]' <<<"$log" && ok "dry-run shows greetd autologin" || bad "no initial_session in dry-run"
+grep -q 'user = "leanback"' <<<"$log" && ok "autologin user is leanback" || bad "autologin user wrong"
+grep -q 'cage' <<<"$(grep -A12 'initial_session' <<<"$log")" && bad "graphical greeter in settop config" || ok "no cage greeter in settop config"
+if command -v desktop-file-validate >/dev/null 2>&1; then
+  # DesktopNames is the standard Wayland-session key; the validator flags it
+  # (mde.desktop too), so only other complaints count.
+  other="$(desktop-file-validate "$ROOT/data/wayland-sessions/mde-settop.desktop" 2>&1 | grep -v 'DesktopNames' || true)"
+  [[ -z "$other" ]] && ok "desktop file validates (DesktopNames aside)" || bad "desktop file invalid: $other"
+fi
+# The workstation dry-run is untouched by the settop work.
+"$ROOT/install.sh" --dry-run --profile=workstation >/dev/null 2>&1 && ok "workstation dry-run still succeeds" || bad "workstation dry-run broke"
+
 exit "$fail"

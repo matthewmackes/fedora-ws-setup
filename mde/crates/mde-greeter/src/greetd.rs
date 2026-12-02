@@ -11,11 +11,24 @@ use std::path::Path;
 
 /// Default session binary and Wayland env for `start_session`.
 pub fn session_command() -> (String, Vec<String>) {
-    let bin = env::var("MDE_SESSION_BIN").unwrap_or_else(|_| "mde-session".into());
+    session_command_for(env::var("MDE_SESSION_PROFILE").ok().as_deref())
+}
+
+/// `settop` is the MDE TV appliance session (`mde-settop-session`, W1114);
+/// anything else is the desktop session. `MDE_SESSION_BIN` overrides the binary.
+pub fn session_command_for(profile: Option<&str>) -> (String, Vec<String>) {
+    let settop = profile == Some("settop");
+    let default_bin = if settop { "mde-settop-session" } else { "mde-session" };
+    let bin = env::var("MDE_SESSION_BIN").unwrap_or_else(|_| default_bin.into());
+    let (current, session) = if settop {
+        ("MDE:MDE-TV", "mde-tv")
+    } else {
+        ("MDE", "mde")
+    };
     let env_vars = vec![
         "XDG_SESSION_TYPE=wayland".into(),
-        "XDG_CURRENT_DESKTOP=MDE".into(),
-        "XDG_SESSION_DESKTOP=mde".into(),
+        format!("XDG_CURRENT_DESKTOP={current}"),
+        format!("XDG_SESSION_DESKTOP={session}"),
     ];
     (bin, env_vars)
 }
@@ -186,5 +199,30 @@ mod tests {
         env::set_var("MDE_GREETER_USER", "testuser");
         assert_eq!(default_username(), "testuser");
         env::remove_var("MDE_GREETER_USER");
+    }
+}
+
+#[cfg(test)]
+mod session_tests {
+    use super::*;
+
+    #[test]
+    fn settop_session_uses_the_appliance_launcher() {
+        let (bin, vars) = session_command_for(Some("settop"));
+        if env::var_os("MDE_SESSION_BIN").is_none() {
+            assert_eq!(bin, "mde-settop-session");
+        }
+        assert!(vars.contains(&"XDG_CURRENT_DESKTOP=MDE:MDE-TV".to_string()));
+        assert!(vars.contains(&"XDG_SESSION_DESKTOP=mde-tv".to_string()));
+    }
+
+    #[test]
+    fn desktop_session_is_unchanged() {
+        let (bin, vars) = session_command_for(None);
+        if env::var_os("MDE_SESSION_BIN").is_none() {
+            assert_eq!(bin, "mde-session");
+        }
+        assert!(vars.contains(&"XDG_CURRENT_DESKTOP=MDE".to_string()));
+        assert!(vars.contains(&"XDG_SESSION_DESKTOP=mde".to_string()));
     }
 }

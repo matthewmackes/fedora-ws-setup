@@ -101,3 +101,68 @@ settop_report_forbidden() {
   ((${#found[@]})) && warn "Settop_Box: desktop packages present (not removed): ${found[*]}"
   return 0
 }
+
+# --- Session, user and autologin (W1114) --------------------------------------
+
+SETTOP_USER="${SETTOP_USER:-leanback}"
+SETTOP_GROUPS="seat,video,input,audio,render"
+
+# Dedicated, password-locked appliance user. Idempotent.
+settop_create_user() {
+  if is_dry_run; then
+    info "DRY-RUN: create user $SETTOP_USER (groups $SETTOP_GROUPS, password locked)"
+    return 0
+  fi
+  if ! getent passwd "$SETTOP_USER" >/dev/null 2>&1; then
+    useradd -m -s /bin/bash -c "MDE TV" "$SETTOP_USER"
+    passwd -l "$SETTOP_USER" >/dev/null 2>&1 || true
+  fi
+  local g
+  for g in ${SETTOP_GROUPS//,/ }; do
+    if getent group "$g" >/dev/null 2>&1; then
+      usermod -aG "$g" "$SETTOP_USER" 2>/dev/null || true
+    fi
+  done
+}
+
+# Session entry (login-manager list) and the launcher it runs.
+settop_install_session() {
+  if is_dry_run; then
+    info "DRY-RUN: install $MDE_DATA/wayland-sessions/mde-settop.desktop and $MDE_BIN/mde-settop-session"
+    return 0
+  fi
+  mkdir -p "$MDE_DATA/wayland-sessions" "$MDE_BIN"
+  install -m 0644 "$MDE_ROOT/data/wayland-sessions/mde-settop.desktop" \
+    "$MDE_DATA/wayland-sessions/mde-settop.desktop"
+  install -m 0755 "$MDE_ROOT/install/bin/mde-settop-session" "$MDE_BIN/mde-settop-session"
+}
+
+# greetd: autologin the appliance user straight into the session. After a
+# logout or session exit greetd falls back to a text login on VT1; TTY2 is
+# the maintenance console. The desktop profile's graphical greeter is not used.
+settop_greetd_config() {
+  cat <<CFG
+# MDE TV (Settop_Box) - written by mde/install.sh
+[terminal]
+vt = 1
+
+[default_session]
+command = "agreety --cmd $MDE_BIN/mde-settop-session"
+user = "greetd"
+
+[initial_session]
+command = "$MDE_BIN/mde-settop-session"
+user = "$SETTOP_USER"
+CFG
+}
+
+settop_write_greetd_config() {
+  if is_dry_run; then
+    info "DRY-RUN: write /etc/greetd/config.toml (autologin $SETTOP_USER -> mde-settop-session):"
+    settop_greetd_config | sed 's/^/  | /' >&2
+    return 0
+  fi
+  mkdir -p /etc/greetd
+  settop_greetd_config >/etc/greetd/config.toml
+  usermod -aG seat,video,input greetd 2>/dev/null || true
+}

@@ -88,6 +88,8 @@ parse_args() {
     shift
   done
   ((${#USERS[@]})) || USERS=("${SUDO_USER:-$(id -un)}")
+  # The appliance always seeds and logs in the dedicated leanback user.
+  if is_settop_profile; then USERS=("$SETTOP_USER"); fi
 }
 
 mde_install_data_files() {
@@ -194,8 +196,12 @@ EOF
 
 mde_seed_user() {
   local user="$1" home
-  home="$(getent passwd "$user" | cut -d: -f6)"
-  [[ -n "$home" && -d "$home" ]] || return 0
+  home="$(getent passwd "$user" | cut -d: -f6 || true)"
+  if [[ -z "$home" || ! -d "$home" ]]; then
+    # A dry run cannot have created the user yet (e.g. leanback): say so.
+    is_dry_run && info "DRY-RUN: seed ~/.config/mde for $user (once the user exists)"
+    return 0
+  fi
 
   if is_dry_run; then
     info "DRY-RUN: seed ~/.config/mde for $user"
@@ -217,6 +223,15 @@ EOF
 }
 
 mde_configure_greetd() {
+  if is_settop_profile; then
+    settop_write_greetd_config
+    if ! is_dry_run; then
+      systemctl enable seatd.service greetd.service >/dev/null 2>&1 || true
+      systemctl set-default graphical.target >/dev/null 2>&1 || true
+      WS_APPLIED=$((WS_APPLIED + 1))
+    fi
+    return 0
+  fi
   if is_dry_run; then
     info "DRY-RUN: enable greetd/seatd; default session mde-session"
     return 0
@@ -283,7 +298,9 @@ mde_install() {
     is_dry_run && settop_dry_run_report
     settop_install_packages
     settop_report_forbidden
+    settop_create_user
     mde_install_data_files
+    settop_install_session
   else
     mde_install_packages
     mde_install_data_files
@@ -296,7 +313,11 @@ mde_install() {
   done
   mde_configure_greetd
   mde_save_state
-  info "Done. Use greetd session “Mackes Desktop Environment” (mde-session)."
+  if is_settop_profile; then
+    info "Done. The box autologins $SETTOP_USER into MDE TV (mde-settop-session) at next boot."
+  else
+    info "Done. Use greetd session “Mackes Desktop Environment” (mde-session)."
+  fi
   info "Applied=$WS_APPLIED skipped=$WS_SKIPPED failed=$WS_FAILED"
 }
 

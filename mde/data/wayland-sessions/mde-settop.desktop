@@ -1,0 +1,8 @@
+[Desktop Entry]
+Name=MDE TV
+Comment=MDE TV — Lean Back set-top appliance (mde-comp + mde-tv)
+Exec=mde-settop-session
+TryExec=mde-settop-session
+Type=Application
+DesktopNames=MDE;MDE-TV
+Keywords=mde;tv;leanback;settop;wayland;

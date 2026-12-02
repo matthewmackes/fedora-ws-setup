@@ -125,8 +125,10 @@ fn pgrep_one(name: &str) -> String {
 }
 
 fn session_main() -> Result<()> {
-    env::set_var("XDG_CURRENT_DESKTOP", "MDE");
-    env::set_var("XDG_SESSION_DESKTOP", "mde");
+    let profile = env::var("MDE_SESSION_PROFILE").ok();
+    let (current_desktop, session_desktop) = desktop_names_for(profile.as_deref());
+    env::set_var("XDG_CURRENT_DESKTOP", current_desktop);
+    env::set_var("XDG_SESSION_DESKTOP", session_desktop);
     env::set_var("XDG_SESSION_TYPE", "wayland");
     env::set_var("XDG_DESKTOP_PORTAL_DIR", "/usr/share/xdg-desktop-portal");
     env::set_var("MDE_VERSION", mde_theme::VERSION);
@@ -394,12 +396,38 @@ fn prepend_local_bin() {
     env::set_var("PATH", format!("{local_s}:{path}"));
 }
 
+/// Session profile (`MDE_SESSION_PROFILE`): `settop` is the MDE TV appliance
+/// (W1114); anything else is the desktop session.
+fn is_settop(profile: Option<&str>) -> bool {
+    profile == Some("settop")
+}
+
+/// The client the session keeps alive on top of mde-comp.
+fn host_bin_for(profile: Option<&str>) -> &'static str {
+    if is_settop(profile) {
+        "mde-tv"
+    } else {
+        "mde-shell"
+    }
+}
+
+/// `XDG_CURRENT_DESKTOP` / `XDG_SESSION_DESKTOP`. MDE stays first in the list
+/// so portals and apps that match on it keep working.
+fn desktop_names_for(profile: Option<&str>) -> (&'static str, &'static str) {
+    if is_settop(profile) {
+        ("MDE:MDE-TV", "mde-tv")
+    } else {
+        ("MDE", "mde")
+    }
+}
+
 fn spawn_shell(display: &str) -> Result<Child> {
-    Command::new("mde-shell")
+    let bin = host_bin_for(env::var("MDE_SESSION_PROFILE").ok().as_deref());
+    Command::new(bin)
         .env("WAYLAND_DISPLAY", display)
         .env("XDG_RUNTIME_DIR", chrome::runtime_dir())
         .spawn()
-        .context("spawn mde-shell (is it on PATH?)")
+        .with_context(|| format!("spawn {bin} (is it on PATH?)"))
 }
 
 fn wait_for_wayland(marker: &PathBuf, comp: &mut Child, timeout: Duration) -> Result<String> {
@@ -435,4 +463,22 @@ fn ensure_config() -> Result<()> {
     let dir = mde_config::MdeConfig::config_dir()?;
     fs::create_dir_all(dir.join("profiles"))?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn settop_profile_starts_the_tv_host() {
+        assert_eq!(host_bin_for(Some("settop")), "mde-tv");
+        assert_eq!(desktop_names_for(Some("settop")), ("MDE:MDE-TV", "mde-tv"));
+    }
+
+    #[test]
+    fn default_profile_is_the_desktop_shell() {
+        assert_eq!(host_bin_for(None), "mde-shell");
+        assert_eq!(host_bin_for(Some("workstation")), "mde-shell");
+        assert_eq!(desktop_names_for(None), ("MDE", "mde"));
+    }
 }

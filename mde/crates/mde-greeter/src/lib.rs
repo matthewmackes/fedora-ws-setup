@@ -3,4 +3,6 @@
 
 pub mod greetd;
 
-pub use greetd::{authenticate, default_username, list_human_users, session_command};
+pub use greetd::{
+    authenticate, default_username, list_human_users, session_command, session_command_for,
+};
