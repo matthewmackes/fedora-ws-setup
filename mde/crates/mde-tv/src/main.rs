@@ -62,6 +62,8 @@ struct Ui {
     /// The accessibility look's CSS layer on top of the theme, and what it needs to be rebuilt when the look changes.
     idle: RefCell<leanback::idle::Idle>,
     preview: RefCell<mde_tv::preview::Preview>,
+    /// A Wi-Fi scan that finished on its worker thread, waiting for the timer to show it.
+    scanned: Arc<Mutex<Option<Vec<mde_tv::wifi::Network>>>>,
     kbd: leanback::keyboard_view::KeyboardView,
     look_css: gtk::CssProvider,
     metrics: leanback::metrics::Metrics,
@@ -128,6 +130,24 @@ impl Ui {
             let n = gtk::Label::builder().label(identity::NAME).build();
             n.add_css_class("lb-dim");
             self.panel.append(&n);
+            return;
+        }
+        // The list of Wi-Fi networks.
+        if let Some((lines, focus)) = tv.pick_view() {
+            clear(&self.rail);
+            let title = gtk::Label::builder().label("Settings").xalign(0.0).build();
+            title.add_css_class("lb-title");
+            self.rail.append(&title);
+            clear(&self.panel);
+            let h = gtk::Label::builder().label("Choose a network").xalign(0.0).build();
+            h.add_css_class("lb-heading");
+            self.panel.append(&h);
+            // Scroll by the least that keeps the focused line visible, like the Settings list.
+            let (start, end) = settings_view::window(lines.len(), focus, self.scroll_start.get(), settings_view::VISIBLE_ROWS);
+            self.scroll_start.set(start);
+            for (i, line) in lines.iter().enumerate().skip(start).take(end - start) {
+                self.panel.append(&row(line, i == focus));
+            }
             return;
         }
         // The on-screen keyboard (editing a Settings text row).
@@ -300,6 +320,24 @@ impl Ui {
                         self.say("PIN accepted. Choose it again to apply.");
                         continue;
                     }
+                    if key == "settings:run:network.join" {
+                        // The scan can take a moment (a rescan when the list is stale): do it on a worker, then show the list.
+                        self.say("Looking for networks\u{2026}");
+                        let done = self.scanned.clone();
+                        std::thread::spawn(move || {
+                            let found = mde_tv::wifi::scan();
+                            if let Ok(mut q) = done.lock() {
+                                *q = Some(found);
+                            }
+                        });
+                        continue;
+                    }
+                    if key == "wifi:join" {
+                        if let Some(args) = self.tv.borrow_mut().take_join() {
+                            self.run_nmcli(args);
+                        }
+                        continue;
+                    }
                     if key == "settings:run:apps.clear_cache" {
                         self.say(&mde_tv::clearcache::run());
                         continue;
@@ -365,6 +403,24 @@ impl Ui {
             let ok = Command::new("pkexec").arg("/usr/bin/mde-privileged").args(&args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s| s.success()).unwrap_or(false);
             if let Ok(mut q) = done.lock() {
                 q.push(settings_view::privileged_message(&args, ok));
+            }
+        });
+    }
+
+    /// Run `nmcli <args>` (joining a network) on a worker thread; the outcome is shown by the 500 ms timer. NetworkManager lets
+    /// the active local session do this without a password. The arguments were built and checked by `wifi::join_args`.
+    fn run_nmcli(&self, args: Vec<String>) {
+        if !power::allowed(self.profile.as_deref(), std::env::var("MDE_TV_ALLOW_POWER").ok().as_deref()) {
+            self.say("Joining a network needs the set-top session (this is a development run)");
+            return;
+        }
+        self.say("Joining\u{2026}");
+        let done = self.finished.clone();
+        let name = args.get(3).cloned().unwrap_or_default();
+        std::thread::spawn(move || {
+            let ok = Command::new("nmcli").args(&args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s| s.success()).unwrap_or(false);
+            if let Ok(mut q) = done.lock() {
+                q.push(if ok { format!("Connected to {name}") } else { format!("Could not join {name}: check the password") });
             }
         });
     }
@@ -495,6 +551,7 @@ fn main() -> gtk::glib::ExitCode {
             finished: Arc::new(Mutex::new(Vec::new())),
             idle: RefCell::new(leanback::idle::Idle::new(0)),
             preview: RefCell::new(Default::default()),
+            scanned: Arc::new(Mutex::new(None)),
             kbd: leanback::keyboard_view::KeyboardView::new(),
             look_css,
             metrics,
@@ -548,6 +605,14 @@ fn main() -> gtk::glib::ExitCode {
                 ui3.say(&msg);
             }
             ui3.refresh_shelf();
+            if let Some(found) = ui3.scanned.lock().ok().and_then(|mut s| s.take()) {
+                if found.is_empty() {
+                    ui3.say("No Wi-Fi networks found");
+                } else {
+                    ui3.tv.borrow_mut().open_wifi(found);
+                    ui3.say("");
+                }
+            }
             let now = ui3.now_ms();
             let fx = ui3.tv.borrow_mut().tick(now);
             ui3.run_effects(fx);

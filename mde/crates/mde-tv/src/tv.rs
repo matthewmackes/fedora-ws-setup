@@ -26,11 +26,16 @@ pub struct Tv {
     keyboard: Option<Rc<RefCell<leanback::keyboard::KeyboardScreen>>>,
     /// The Settings text row the keyboard is editing.
     editing: Option<String>,
+    /// The Wi-Fi networks the picker lists, the picker itself, and a join waiting for the window layer to run.
+    wifi: Vec<crate::wifi::Network>,
+    pick: Option<Rc<RefCell<crate::pick::PickScreen>>>,
+    join: Option<Vec<String>>,
 }
 
 /// Rail routes the host itself serves (they belong to `AppId::Home`).
 pub const ROUTE_LEAVE: &str = "tv.leave";
 pub const ROUTE_SETTINGS: &str = "tv.settings";
+pub const WIFI_ROUTE: &str = "tv.wifi";
 
 /// Lets the navigator own a screen while the host keeps a handle to read its state for drawing.
 pub struct SharedScreen<T: Screen>(pub Rc<RefCell<T>>);
@@ -59,7 +64,7 @@ impl<T: Screen> Screen for SharedScreen<T> {
 impl Tv {
     /// `root` is the screen shown first (the startup screen, later Home).
     pub fn new(host: Host, root: Box<dyn Screen>) -> Self {
-        Self { host, nav: Navigator::new(root), active: AppId::Home, restricted: false, appliance: false, home_labels: Vec::new(), settings: None, pin: None, wake: Default::default(), home: None, keyboard: None, editing: None }
+        Self { host, nav: Navigator::new(root), active: AppId::Home, restricted: false, appliance: false, home_labels: Vec::new(), settings: None, pin: None, wake: Default::default(), home: None, keyboard: None, editing: None, wifi: Vec::new(), pick: None, join: None }
     }
 
     /// A restricted profile hides rail entries the owner marked as not allowed (R7).
@@ -148,6 +153,59 @@ impl Tv {
         self.home.as_ref().and_then(|h| h.borrow().shelf_view())
     }
 
+    /// The picker's lines and the focused one, when it is on top.
+    pub fn pick_view(&self) -> Option<(Vec<String>, usize)> {
+        if self.nav.top().route() != Route::Other(WIFI_ROUTE.into()) {
+            return None;
+        }
+        self.pick.as_ref().map(|p| (p.borrow().items().to_vec(), p.borrow().index()))
+    }
+
+    /// Show the networks in range. `networks` comes from a scan (the window layer runs it, tests pass a list).
+    pub fn open_wifi(&mut self, networks: Vec<crate::wifi::Network>) {
+        if self.nav.top().route() == Route::Other(WIFI_ROUTE.into()) {
+            return;
+        }
+        if networks.is_empty() {
+            return;
+        }
+        let lines = networks.iter().map(crate::wifi::label).collect();
+        self.wifi = networks;
+        let screen = Rc::new(RefCell::new(crate::pick::PickScreen::new(WIFI_ROUTE, lines)));
+        self.pick = Some(screen.clone());
+        self.nav.push(Box::new(SharedScreen(screen)));
+    }
+
+    /// The `nmcli` arguments of a join the viewer has finished choosing, once (the window runs them).
+    pub fn take_join(&mut self) -> Option<Vec<String>> {
+        self.join.take()
+    }
+
+    fn pick_network(&mut self, i: usize) -> Vec<Effect> {
+        let Some(n) = self.wifi.get(i).cloned() else { return vec![] };
+        if n.in_use {
+            return vec![Effect::Toast(format!("Already connected to {}", n.ssid))];
+        }
+        if !n.secure {
+            return match crate::wifi::join_args(&n.ssid, false, "") {
+                Ok(args) => {
+                    self.nav.pop();
+                    self.join = Some(args);
+                    vec![Effect::Custom("wifi:join".into())]
+                }
+                Err(why) => vec![Effect::Toast(why.into())],
+            };
+        }
+        // A secured network: ask for the password on the keyboard (the picker stays underneath for Back).
+        let mut k = leanback::keyboard::KeyboardScreen::new(Box::new(|_| Vec::new()));
+        k.set_submit_label("Join");
+        let k = Rc::new(RefCell::new(k));
+        self.keyboard = Some(k.clone());
+        self.editing = Some(format!("wifi:{}", n.ssid));
+        self.nav.push(Box::new(SharedScreen(k)));
+        vec![Effect::Toast(format!("Password for {}", n.ssid))]
+    }
+
     /// The value of a Settings slider row.
     pub fn settings_slider(&self, row_id: &str) -> Option<i32> {
         let shell = self.settings.as_ref()?.borrow();
@@ -199,6 +257,18 @@ impl Tv {
     /// The keyboard submitted: close it, store the text in the row and tell the window layer what was typed.
     fn finish_edit(&mut self, text: &str) -> Vec<Effect> {
         let Some(row) = self.editing.clone() else { return vec![] };
+        if let Some(ssid) = row.strip_prefix("wifi:") {
+            return match crate::wifi::join_args(ssid, true, text) {
+                Ok(args) => {
+                    self.editing = None;
+                    self.nav.pop(); // the keyboard
+                    self.nav.pop(); // the picker
+                    self.join = Some(args);
+                    vec![Effect::Custom("wifi:join".into())]
+                }
+                Err(why) => vec![Effect::Toast(why.into())],
+            };
+        }
         if let Some(why) = crate::settings_view::refuse_text(&row, text) {
             return vec![Effect::Toast(why.into())];
         }
@@ -306,6 +376,10 @@ impl Tv {
     /// Turn `Open` and `Push` into screens on the stack; pass everything else on.
     fn resolve(&mut self, effects: Vec<Effect>) -> Vec<Effect> {
         let mut out = Vec::new();
+        // An edit the viewer backed out of (the keyboard was closed with Back) is over.
+        if self.editing.is_some() && self.nav.top().route() != Route::Keyboard {
+            self.editing = None;
+        }
         for e in effects {
             // Routes the host serves itself.
             if let Effect::Open(AppId::Home, Route::Other(key)) = &e {
@@ -322,6 +396,12 @@ impl Tv {
                 if let Some(row) = key.strip_prefix("settings:edit:") {
                     self.open_keyboard(row);
                     continue;
+                }
+                if self.nav.top().route() == Route::Other(WIFI_ROUTE.into()) {
+                    if let Some(i) = key.strip_prefix("pick:").and_then(|n| n.parse::<usize>().ok()) {
+                        out.extend(self.pick_network(i));
+                        continue;
+                    }
                 }
                 if self.editing.is_some() {
                     if let Some(text) = key.strip_prefix("submit:") {
@@ -380,6 +460,81 @@ impl Tv {
 
 #[cfg(test)]
 mod tests {
+    fn nets() -> Vec<crate::wifi::Network> {
+        use crate::wifi::Network;
+        vec![
+            Network { ssid: "Home".into(), signal: 70, secure: true, in_use: true },
+            Network { ssid: "Neighbour".into(), signal: 60, secure: true, in_use: false },
+            Network { ssid: "Cafe".into(), signal: 40, secure: false, in_use: false },
+        ]
+    }
+
+    fn tv_with_settings() -> Tv {
+        let mut host = Host::new();
+        host.add(Box::new(Fake { id: AppId::Video, playing: false }));
+        let root = Opener { route: Route::Home, on_ok: Some(Effect::Open(AppId::Home, Route::Other(ROUTE_SETTINGS.into()))) };
+        let mut tv = Tv::new(host, Box::new(root));
+        tv.handle(Action::Ok, 0);
+        tv
+    }
+
+    #[test]
+    fn choosing_an_open_network_joins_it_a_joined_one_says_so_and_nothing_scanned_opens_nothing() {
+        let mut tv = tv_with_settings();
+        tv.open_wifi(vec![]);
+        assert_eq!(tv.depth(), 2, "an empty scan opens no picker");
+        tv.open_wifi(nets());
+        assert_eq!((tv.depth(), tv.pick_view().unwrap().1), (3, 0));
+        tv.open_wifi(nets());
+        assert_eq!(tv.depth(), 3, "never two pickers");
+        let fx = tv.handle(Action::Ok, 1); // the joined network
+        assert!(matches!(fx.as_slice(), [Effect::Toast(m)] if m.contains("Already connected to Home")), "{fx:?}");
+        tv.handle(Action::Down, 2);
+        tv.handle(Action::Down, 3);
+        let fx = tv.handle(Action::Ok, 4); // the open cafe
+        assert_eq!(fx, vec![Effect::Custom("wifi:join".into())]);
+        assert_eq!(tv.depth(), 2, "the picker closed");
+        let args = tv.take_join().unwrap();
+        assert_eq!(args, ["dev", "wifi", "connect", "Cafe"]);
+        assert!(tv.take_join().is_none(), "taken once");
+    }
+
+    #[test]
+    fn a_secured_network_asks_for_the_password_checks_it_and_only_then_joins() {
+        let mut tv = tv_with_settings();
+        tv.open_wifi(nets());
+        tv.handle(Action::Down, 1);
+        let fx = tv.handle(Action::Ok, 2);
+        assert!(matches!(fx.as_slice(), [Effect::Toast(m)] if m.contains("Password for Neighbour")), "{fx:?}");
+        assert_eq!((tv.depth(), tv.top().route()), (4, Route::Keyboard));
+        assert_eq!(tv.keyboard().unwrap().borrow().submit_label(), "Join");
+        // Too short: refused, the keyboard stays.
+        let fx = tv.resolve(vec![Effect::Custom("submit:short".into())]);
+        assert!(matches!(fx.as_slice(), [Effect::Toast(m)] if m.contains("8 to 63")), "{fx:?}");
+        assert_eq!(tv.depth(), 4);
+        assert!(tv.take_join().is_none());
+        let fx = tv.resolve(vec![Effect::Custom("submit:correct horse".into())]);
+        assert_eq!(fx, vec![Effect::Custom("wifi:join".into())]);
+        assert_eq!(tv.depth(), 2, "keyboard and picker both closed");
+        assert_eq!(tv.take_join().unwrap(), ["dev", "wifi", "connect", "Neighbour", "password", "correct horse"]);
+    }
+
+    #[test]
+    fn backing_out_of_the_password_keyboard_ends_the_edit_and_returns_to_the_picker() {
+        let mut tv = tv_with_settings();
+        tv.open_wifi(nets());
+        tv.handle(Action::Down, 1);
+        tv.handle(Action::Ok, 2);
+        tv.handle(Action::Back, 3); // empty text: Back closes the keyboard
+        assert_eq!(tv.top().route(), Route::Other(WIFI_ROUTE.into()));
+        tv.resolve(vec![]);
+        assert!(tv.editing.is_none(), "the abandoned edit is forgotten");
+        // A stray submit from nowhere is not swallowed as a Wi-Fi join.
+        let fx = tv.resolve(vec![Effect::Custom("submit:x".into())]);
+        assert_eq!(fx, vec![Effect::Custom("submit:x".into())]);
+        assert!(tv.take_join().is_none());
+    }
+
     #[test]
     fn ask_power_opens_the_confirming_prompt_once() {
         let mut host = Host::new();

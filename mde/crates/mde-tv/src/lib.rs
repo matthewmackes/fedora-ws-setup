@@ -8,6 +8,7 @@ pub mod look;
 pub mod netfacts;
 pub mod rowprefs;
 pub mod home;
+pub mod pick;
 pub mod power;
 pub mod preview;
 pub mod safemode;
@@ -19,6 +20,7 @@ pub mod startup;
 pub mod storagefacts;
 pub mod state;
 pub mod tv;
+pub mod wifi;
 pub mod updateflow;
 pub mod wizard;
 
