@@ -152,6 +152,9 @@ grep -q 'kdeconnectd' <<<"$(bash -c 'source "'"$ROOT"'/install/lib/mde-common.sh
 # --- yt-dlp is installed on the appliance (YouTube search/playback need it)
 grep -qw 'yt-dlp' <<<"$(bash -c 'source "'"$ROOT"'/install/lib/mde-common.sh"; source "'"$ROOT"'/install/lib/settop.sh"; settop_all_pkgs')" && ok "yt-dlp is in the package list" || bad "yt-dlp missing from the package list"
 
+# --- a JavaScript runtime is installed: without one yt-dlp cannot play YouTube (found on the real box)
+grep -qw 'nodejs' <<<"$(bash -c 'source "'"$ROOT"'/install/lib/mde-common.sh"; source "'"$ROOT"'/install/lib/settop.sh"; settop_all_pkgs')" && ok "nodejs is in the package list (yt-dlp needs a JS runtime)" || bad "nodejs missing from the package list"
+
 # --- W1186 media cache service unit
 run settop_install_mediacache >/dev/null
 mu="$T/root/usr/lib/systemd/user/mde-mediacached.service"

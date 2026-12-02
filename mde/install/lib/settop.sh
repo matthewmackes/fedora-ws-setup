@@ -26,6 +26,9 @@ SETTOP_MEDIA_PKGS=(
   # YouTube search and playback (Neighbourhood Video) run through yt-dlp: without it the YouTube shelf and shared links
   # cannot play (found on the real box).
   yt-dlp
+  # yt-dlp needs a JavaScript runtime to solve YouTube's challenges; without one only some formats resolve and playback never
+  # starts (found on the real box 2026-12-02). Node.js is the Fedora-packaged one (installed without weak deps: ~80 MB, no docs).
+  nodejs
 )
 
 # The Intel media driver (iHD) is in RPM Fusion NONFREE, unlike the codecs above (free). Installed on its own so a
