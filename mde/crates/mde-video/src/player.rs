@@ -387,17 +387,37 @@ impl Player {
         let vpad = vchain[0].static_pad("sink").context("video chain has no input")?;
         let apad = achain[0].static_pad("sink").context("audio chain has no input")?;
 
-        for dec in [&video_dec, &audio_dec] {
-            let (vp, ap) = (vpad.clone(), apad.clone());
-            dec.connect_pad_added(move |_, pad| {
+        // Keep the two sources honest: the video uridecodebin may only feed the picture, the audio
+        // uridecodebin only the sound. Linking audio out of the "video" URL (a muxed stream) on top of
+        // the separate audio URL is what played two soundtracks at once on the TV.
+        {
+            let vp = vpad.clone();
+            video_dec.connect_pad_added(move |_, pad| {
                 let caps = pad.current_caps().unwrap_or_else(|| pad.query_caps(None));
                 let kind = caps.structure(0).map(|s| s.name().to_string()).unwrap_or_default();
-                let target = if kind.starts_with("video/") { &vp } else if kind.starts_with("audio/") { &ap } else { return };
-                // A new source replaces the old one: drop any stale link first.
-                if let Some(old) = target.peer() {
-                    let _ = old.unlink(target);
+                if !kind.starts_with("video/") {
+                    return;
                 }
-                if let Err(e) = pad.link(target) {
+                if let Some(old) = vp.peer() {
+                    let _ = old.unlink(&vp);
+                }
+                if let Err(e) = pad.link(&vp) {
+                    tracing::warn!("could not link a {kind} stream into the player: {e:?}");
+                }
+            });
+        }
+        {
+            let ap = apad.clone();
+            audio_dec.connect_pad_added(move |_, pad| {
+                let caps = pad.current_caps().unwrap_or_else(|| pad.query_caps(None));
+                let kind = caps.structure(0).map(|s| s.name().to_string()).unwrap_or_default();
+                if !kind.starts_with("audio/") {
+                    return;
+                }
+                if let Some(old) = ap.peer() {
+                    let _ = old.unlink(&ap);
+                }
+                if let Err(e) = pad.link(&ap) {
                     tracing::warn!("could not link a {kind} stream into the player: {e:?}");
                 }
             });
@@ -418,15 +438,13 @@ impl Player {
     pub fn set_av_uris(&self, video: &str, audio: &str) -> Result<()> {
         // Always fully stop both pipelines first. Changing uridecodebin's URI after EOS/Playing without a
         // settled NULL state is what left the TV stuck on the buffering cover for the second YouTube video.
-        let _ = self.pb().set_state(gst::State::Null);
+        // Playbin and the split pipeline each own an audio sink: both must be Null or two soundtracks play.
+        self.stop_all();
         let g = self.split.lock();
         let sp = g.as_ref().context("the two-source pipeline is not enabled")?;
-        let _ = sp.pipeline.set_state(gst::State::Null);
-        let _ = sp.pipeline.state(gst::ClockTime::from_seconds(2));
         sp.video_dec.set_property("uri", video);
         sp.audio_dec.set_property("uri", audio);
         drop(g);
-        self.clear_buffering();
         self.split_active.store(true, std::sync::atomic::Ordering::Relaxed);
         self.apply_volume();
         Ok(())
@@ -436,6 +454,18 @@ impl Player {
     fn clear_buffering(&self) {
         self.buffers.lock().clear();
         self.buffering.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// Null every pipeline that can make sound. Playbin and the YouTube split each have their own audio
+    /// sink; stopping only the "active" one left the other playing underneath.
+    fn stop_all(&self) {
+        let _ = self.pb().set_state(gst::State::Null);
+        let _ = self.pb().state(gst::ClockTime::from_seconds(2));
+        if let Some(sp) = self.split.lock().as_ref() {
+            let _ = sp.pipeline.set_state(gst::State::Null);
+            let _ = sp.pipeline.state(gst::ClockTime::from_seconds(2));
+        }
+        self.clear_buffering();
     }
 
     /// Select (or clear) a WebVTT caption for the two-source pipeline. The pipeline must be stopped
@@ -547,14 +577,8 @@ impl Player {
     }
 
     pub fn set_uri(&self, uri: &str) {
-        if let Some(sp) = self.split.lock().as_ref() {
-            let _ = sp.pipeline.set_state(gst::State::Null);
-            let _ = sp.pipeline.state(gst::ClockTime::from_seconds(2));
-        }
+        self.stop_all();
         self.split_active.store(false, std::sync::atomic::Ordering::Relaxed);
-        self.clear_buffering();
-        let _ = self.pb().set_state(gst::State::Null);
-        let _ = self.pb().state(gst::ClockTime::from_seconds(2));
         self.ensure_engine();
         self.pb().set_property("uri", uri);
         self.apply_volume();
@@ -579,9 +603,7 @@ impl Player {
     }
 
     pub fn stop(&self) {
-        let _ = self.root().set_state(gst::State::Null);
-        let _ = self.root().state(gst::ClockTime::from_seconds(2));
-        self.clear_buffering();
+        self.stop_all();
     }
 
     pub fn state(&self) -> PlayState {
