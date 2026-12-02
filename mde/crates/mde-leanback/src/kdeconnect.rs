@@ -58,6 +58,40 @@ pub fn ring_args(id: &str) -> Option<Vec<String>> {
     valid_id(id).then(|| vec!["--ring".into(), "-d".into(), id.into()])
 }
 
+/// Plugins switched OFF on every phone right after pairing (W1174): anything that reads the phone's files or
+/// contacts, sends texts, runs commands, or mirrors notifications (notifications are opt-in, Q-privacy). What stays
+/// on is what a remote needs: MPRIS control, remote input (mouse + keyboard), share/receive, clipboard, ping,
+/// find-my-phone, battery. They are named by KDE Connect's own plugin ids.
+pub const RISKY_PLUGINS: [&str; 6] = ["kdeconnect_runcommand", "kdeconnect_sftp", "kdeconnect_sms", "kdeconnect_contacts", "kdeconnect_telephony", "kdeconnect_notifications"];
+
+/// The `busctl` argument lists that disable [`RISKY_PLUGINS`] for one device, or None for an unsafe id. Per-device
+/// plugin settings only exist once a phone has paired, so this runs after each pairing, not at install time.
+pub fn lockdown_calls(id: &str) -> Option<Vec<Vec<String>>> {
+    if !valid_id(id) {
+        return None;
+    }
+    Some(
+        RISKY_PLUGINS
+            .iter()
+            .map(|plugin| {
+                ["--user", "call", "org.kde.kdeconnect", &format!("/modules/kdeconnect/devices/{id}"), "org.kde.kdeconnect.device", "setPluginEnabled", "sb", plugin, "false"]
+                    .iter()
+                    .map(|a| a.to_string())
+                    .collect()
+            })
+            .collect(),
+    )
+}
+
+/// `busctl` arguments to set the name the box announces to phones (the first-boot wizard's "name this TV").
+pub fn set_name_args(name: &str) -> Option<Vec<String>> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > 32 || name.chars().any(|c| c.is_control()) {
+        return None;
+    }
+    Some(["--user", "call", "org.kde.kdeconnect", "/modules/kdeconnect", "org.kde.kdeconnect.daemon", "setAnnouncedName", "s", name].iter().map(|a| a.to_string()).collect())
+}
+
 /// How long a pairing request waits for an answer.
 pub const PAIR_TIMEOUT_MS: u64 = 30_000;
 
@@ -150,6 +184,34 @@ mod tests {
         assert_eq!(ring_args(id).unwrap()[0], "--ring");
         for bad in ["", "short", "a b c d e f g h", "abcdefgh; rm -rf /", "../../etc/passwd", "ab\ncdefghij"] {
             assert_eq!((pair_args(bad), unpair_args(bad), ring_args(bad)), (None, None, None), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn lockdown_disables_every_risky_plugin_for_a_safe_id_and_nothing_for_an_unsafe_one() {
+        let calls = lockdown_calls("1a2b3c4d5e6f7a8b").unwrap();
+        assert_eq!(calls.len(), RISKY_PLUGINS.len());
+        for (c, plugin) in calls.iter().zip(RISKY_PLUGINS) {
+            assert_eq!(c[3], "/modules/kdeconnect/devices/1a2b3c4d5e6f7a8b");
+            assert_eq!(&c[5..], ["setPluginEnabled", "sb", plugin, "false"]);
+        }
+        for must in ["kdeconnect_runcommand", "kdeconnect_sftp", "kdeconnect_sms", "kdeconnect_contacts"] {
+            assert!(RISKY_PLUGINS.contains(&must), "{must}");
+        }
+        for must_stay in ["kdeconnect_mpriscontrol", "kdeconnect_mousepad", "kdeconnect_share", "kdeconnect_clipboard", "kdeconnect_ping"] {
+            assert!(!RISKY_PLUGINS.contains(&must_stay), "{must_stay} is what a remote needs");
+        }
+        assert_eq!(lockdown_calls("../../x"), None);
+        assert_eq!(lockdown_calls("short"), None);
+    }
+
+    #[test]
+    fn the_announced_name_is_set_only_for_a_sane_name() {
+        let a = set_name_args("  Living Room TV ").unwrap();
+        assert_eq!(a.last().map(String::as_str), Some("Living Room TV"));
+        assert_eq!(a[5], "setAnnouncedName");
+        for bad in ["", "   ", "line\nbreak", &"x".repeat(33)] {
+            assert_eq!(set_name_args(bad), None, "{bad:?}");
         }
     }
 

@@ -135,4 +135,14 @@ out="$(SETTOP_BIN_SRC="$T/src" run settop_install_binaries)" && grep -q 'neighbo
 grep -q 'MDE_TV_PLYMOUTH=1' "$ROOT/install/bin/mde-settop-session" && ok "launcher enables the splash hand-off" || bad "launcher missing hand-off flag"
 grep -q ' mde-tv; do' "$ROOT/crates/scripts/install-bins.sh" && ok "install-bins.sh includes mde-tv" || bad "install-bins.sh missing mde-tv"
 
+# --- W1174 KDE Connect unit
+run settop_install_kdeconnect >/dev/null
+u="$T/root/usr/lib/systemd/user/mde-kdeconnectd.service"
+[[ -s "$u" ]] && ok "kdeconnect user unit installed" || bad "kdeconnect unit missing"
+grep -q '^Environment=QT_QPA_PLATFORM=offscreen$' "$u" && ok "daemon runs on Qt offscreen (no display needed)" || bad "offscreen platform not set"
+grep -q '^BusName=org.kde.kdeconnect$' "$u" && grep -q '^Type=dbus$' "$u" && ok "unit waits for the D-Bus name" || bad "unit type/bus name wrong"
+grep -q '^NoNewPrivileges=yes$' "$u" && ok "unit cannot gain privileges" || bad "no hardening"
+[[ "$(readlink "$T/root/etc/systemd/user/default.target.wants/mde-kdeconnectd.service")" == "/usr/lib/systemd/user/mde-kdeconnectd.service" ]] && ok "unit enabled for every user session" || bad "unit not enabled"
+grep -q 'kdeconnectd' <<<"$(bash -c 'source "'"$ROOT"'/install/lib/mde-common.sh"; source "'"$ROOT"'/install/lib/settop.sh"; settop_all_pkgs')" && ok "kdeconnectd is in the package list" || bad "kdeconnectd not in the list"
+
 exit "$fail"

@@ -300,6 +300,7 @@ mde_install() {
     settop_report_forbidden
     settop_create_user
     settop_install_binaries
+    settop_install_kdeconnect
     mde_install_data_files
     settop_install_session
     settop_identity

@@ -38,6 +38,12 @@ SETTOP_DEVICE_PKGS=(
   NetworkManager NetworkManager-wifi chrony
 )
 
+# KDE Connect daemon (phone as remote, keyboard and share target). Installed WITHOUT weak dependencies in its own step
+# (settop_install_kdeconnect): it still pulls ~110 packages (Qt6, KF6), so it must not be part of the main groups.
+SETTOP_PHONE_PKGS=(
+  kdeconnectd
+)
+
 # Admin plumbing: firewall, ssh (installed, left disabled), snapshots, disk health.
 SETTOP_ADMIN_PKGS=(
   firewalld openssh-server btrfs-progs snapper smartmontools
@@ -52,7 +58,7 @@ SETTOP_BOOT_PKGS=(
 settop_all_pkgs() {
   printf '%s\n' \
     "${SETTOP_SESSION_PKGS[@]}" "${SETTOP_RUNTIME_PKGS[@]}" \
-    "${SETTOP_MEDIA_PKGS[@]}" "${SETTOP_MEDIA_HW_PKGS[@]}" "${SETTOP_DEVICE_PKGS[@]}" \
+    "${SETTOP_MEDIA_PKGS[@]}" "${SETTOP_MEDIA_HW_PKGS[@]}" "${SETTOP_PHONE_PKGS[@]}" "${SETTOP_DEVICE_PKGS[@]}" \
     "${SETTOP_ADMIN_PKGS[@]}" "${SETTOP_BOOT_PKGS[@]}"
 }
 
@@ -402,4 +408,24 @@ settop_install_binaries() {
   for b in "${SETTOP_BINS_APPS[@]}"; do
     if [[ -x "$SETTOP_BIN_SRC/$b" ]]; then install -m 0755 "$SETTOP_BIN_SRC/$b" "$dest/$b"; else warn "Settop_Box: $b not built, skipped"; fi
   done
+}
+
+# --- KDE Connect (W1174) -----------------------------------------------------------
+# The daemon is a Qt Widgets program that aborts without a Qt platform plugin, and a bare D-Bus activation gives it
+# no display, so it runs from its own user unit on Qt's offscreen platform (found by running it for real).
+# Per-device plugin settings only exist once a phone pairs, so they cannot be preset here: the risky plugins are
+# switched off after each pairing (leanback::kdeconnect::lockdown_calls).
+settop_install_kdeconnect() {
+  if is_dry_run; then
+    info "DRY-RUN: install kdeconnectd (no weak deps), user unit mde-kdeconnectd.service enabled for every user session"
+    return 0
+  fi
+  if ! rpm -q kdeconnectd >/dev/null 2>&1 && [[ -z "$SETTOP_ROOT" ]]; then
+    run_or_skip "settop-phone" dnf_yes install --setopt=install_weak_deps=False "${SETTOP_PHONE_PKGS[@]}"
+  fi
+  local unitdir="${SETTOP_ROOT}/usr/lib/systemd/user" wants="${SETTOP_ROOT}/etc/systemd/user/default.target.wants"
+  mkdir -p "$unitdir" "$wants"
+  install -m 0644 "$MDE_ROOT/data/mde-tv/kdeconnect/mde-kdeconnectd.service" "$unitdir/mde-kdeconnectd.service"
+  # Same effect as `systemctl --global enable`, and it works against a temp root too.
+  ln -sf /usr/lib/systemd/user/mde-kdeconnectd.service "$wants/mde-kdeconnectd.service"
 }

@@ -1,0 +1,18 @@
+[Unit]
+Description=MDE TV: KDE Connect daemon (your phone as a remote, keyboard and share target)
+Documentation=file:///usr/share/doc/mde-tv/EPIC-MDE-TV.md
+After=dbus.socket
+
+[Service]
+# The daemon is a Qt Widgets program, but it only talks D-Bus and the network: run it on Qt's offscreen platform so
+# it never depends on a display being up (a bare D-Bus activation has none and the daemon aborts).
+Type=dbus
+BusName=org.kde.kdeconnect
+Environment=QT_QPA_PLATFORM=offscreen
+ExecStart=/usr/bin/kdeconnectd
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target
