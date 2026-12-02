@@ -94,6 +94,13 @@ fn clear(b: &gtk::Box) {
     }
 }
 
+/// The "more above / below" cue the lists show when they scroll.
+fn more_cue(up: bool) -> gtk::Label {
+    let l = gtk::Label::builder().label(if up { "\u{25B2} more" } else { "\u{25BC} more" }).xalign(0.0).build();
+    l.add_css_class("lb-dim");
+    l
+}
+
 fn row(text: &str, focused: bool) -> gtk::Label {
     // A line too long for the screen (large text, a long title) is cut with an ellipsis, never pushed off the edge.
     let l = gtk::Label::builder().label(text).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).build();
@@ -280,12 +287,18 @@ impl Ui {
             self.panel.append(&h);
             let (start, end) = settings_view::window(lines.len(), focus, self.scroll_start.get(), self.visible_rows);
             self.scroll_start.set(start);
+            if start > 0 {
+                self.panel.append(&more_cue(true));
+            }
             for (i, line) in lines.iter().enumerate().skip(start).take(end - start) {
                 // "label  value": the label in the first column, the value in the second.
                 match line.split_once("  ") {
                     Some((k, v)) if !line.starts_with(' ') => self.panel.append(&row2(k, v, i == focus)),
                     _ => self.panel.append(&row(line.trim_start(), i == focus)),
                 }
+            }
+            if end < lines.len() {
+                self.panel.append(&more_cue(false));
             }
             return;
         }
@@ -302,8 +315,14 @@ impl Ui {
             // Scroll by the least that keeps the focused line visible, like the Settings list.
             let (start, end) = settings_view::window(lines.len(), focus, self.scroll_start.get(), self.visible_rows);
             self.scroll_start.set(start);
+            if start > 0 {
+                self.panel.append(&more_cue(true));
+            }
             for (i, line) in lines.iter().enumerate().skip(start).take(end - start) {
                 self.panel.append(&row(line, i == focus));
+            }
+            if end < lines.len() {
+                self.panel.append(&more_cue(false));
             }
             return;
         }

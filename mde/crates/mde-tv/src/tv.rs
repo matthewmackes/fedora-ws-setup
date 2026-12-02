@@ -43,6 +43,9 @@ pub struct Tv {
     first_boot: bool,
     safe: Option<Rc<RefCell<crate::safemode::SafeMode>>>,
     diag: Option<Rc<RefCell<crate::pick::PickScreen>>>,
+    /// The lines and journal text of the open Diagnostics page, for 'Save this report to a USB drive'.
+    diag_report: String,
+    usb_override: Option<Vec<std::path::PathBuf>>,
     keytest: Option<Rc<RefCell<leanback::keytest::KeyTester>>>,
     setup_list: Option<Rc<RefCell<crate::pick::PickScreen>>>,
     /// A Settings row to put the focus on when Settings next opens (the setup checklist's choices).
@@ -100,7 +103,7 @@ impl<T: Screen> Screen for SharedScreen<T> {
 impl Tv {
     /// `root` is the screen shown first (the startup screen, later Home).
     pub fn new(host: Host, root: Box<dyn Screen>) -> Self {
-        Self { host, nav: Navigator::new(root), active: AppId::Home, restricted: false, appliance: false, home_labels: Vec::new(), settings: None, pin: None, wake: Default::default(), home: None, keyboard: None, pending_toast: None, editing: None, wifi: Vec::new(), pick: None, join: None, settings_state: None, pinset: None, now_ms: 0, settings_pending: false, first_boot: false, safe: None, diag: None, keytest: None, setup_list: None, want_focus: None, net_conn: None, net_facts: None, net_draft: Vec::new(), net_menu: None, net_keep: None, net_cmds: None, net_revert_at: None, net_prev: None, safe_flag: if cfg!(test) { None } else { crate::safeflag::flag_path() }, setup_marker: if cfg!(test) { None } else { crate::firstboot::marker_path() }, pin_path: if cfg!(test) { None } else { crate::pin_store::default_path() } }
+        Self { host, nav: Navigator::new(root), active: AppId::Home, restricted: false, appliance: false, home_labels: Vec::new(), settings: None, pin: None, wake: Default::default(), home: None, keyboard: None, pending_toast: None, editing: None, wifi: Vec::new(), pick: None, join: None, settings_state: None, pinset: None, now_ms: 0, settings_pending: false, first_boot: false, safe: None, diag: None, diag_report: String::new(), usb_override: None, keytest: None, setup_list: None, want_focus: None, net_conn: None, net_facts: None, net_draft: Vec::new(), net_menu: None, net_keep: None, net_cmds: None, net_revert_at: None, net_prev: None, safe_flag: if cfg!(test) { None } else { crate::safeflag::flag_path() }, setup_marker: if cfg!(test) { None } else { crate::firstboot::marker_path() }, pin_path: if cfg!(test) { None } else { crate::pin_store::default_path() } }
     }
 
     /// A restricted profile hides rail entries the owner marked as not allowed (R7).
@@ -429,7 +432,11 @@ impl Tv {
         if self.nav.top().route() == Route::Other(DIAG_ROUTE.into()) {
             return;
         }
-        let screen = Rc::new(RefCell::new(crate::pick::PickScreen::new(DIAG_ROUTE, lines)));
+        // The report is what is on the page, written out; the last line saves it.
+        self.diag_report = lines.join("\n") + "\n";
+        let mut shown = lines;
+        shown.push(" \u{2193}  Save this report to a USB drive".into());
+        let screen = Rc::new(RefCell::new(crate::pick::PickScreen::new(DIAG_ROUTE, shown)));
         self.diag = Some(screen.clone());
         self.nav.push(Box::new(SharedScreen(screen)));
     }
@@ -442,10 +449,30 @@ impl Tv {
         self.diag.as_ref().map(|d| (d.borrow().items().to_vec(), d.borrow().index()))
     }
 
+    /// For tests: pretend these are the removable-media mounts.
+    pub fn set_usb_mounts(&mut self, m: Vec<std::path::PathBuf>) {
+        self.usb_override = Some(m);
+    }
+
+    /// Write the open Diagnostics report (plus the recent journal) to the first USB drive.
+    fn save_report(&mut self) -> Vec<Effect> {
+        let mounts = self.usb_override.clone().unwrap_or_else(crate::usbexport::current_mounts);
+        let Some(dir) = mounts.first().cloned() else {
+            return vec![Effect::Toast("Plug in a USB drive first".into())];
+        };
+        let journal = if self.usb_override.is_some() { String::new() } else { crate::diag::journal_text(300) };
+        let text = format!("MDE TV support report\n\n{}\n--- journal (recent warnings and errors) ---\n{journal}", self.diag_report);
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+        match crate::usbexport::write_report(&dir, &mounts, &text, now) {
+            Ok(p) => vec![Effect::Toast(format!("Saved {} to {}", p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(), dir.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()))],
+            Err(why) => vec![Effect::Toast(why)],
+        }
+    }
+
     /// Gather the facts and open the list.
     fn show_diagnostics(&mut self) {
         let facts = crate::settings_view::read_facts();
-        let lines = crate::diag::lines(&facts.hostname, &facts.version, facts.net.ip.as_deref(), &crate::soundfacts::read());
+        let lines = crate::diag::lines(&facts.hostname, &facts.version, facts.net.ip.as_deref(), &crate::soundfacts::read(), &crate::hwdecode::probe());
         self.open_diagnostics(lines);
     }
 
@@ -950,8 +977,15 @@ impl Tv {
                         continue;
                     }
                 }
-                if self.nav.top().route() == Route::Other(DIAG_ROUTE.into()) && key.starts_with("pick:") {
-                    continue; // a read-only list: OK does nothing
+                if self.nav.top().route() == Route::Other(DIAG_ROUTE.into()) {
+                    if let Some(i) = key.strip_prefix("pick:").and_then(|n| n.parse::<usize>().ok()) {
+                        // Only the last line does anything; the facts above it are read-only.
+                        let last = self.diag.as_ref().map(|d| d.borrow().items().len().saturating_sub(1)).unwrap_or(0);
+                        if i == last {
+                            out.extend(self.save_report());
+                        }
+                        continue;
+                    }
                 }
                 if self.nav.top().route() == Route::Other(WIFI_ROUTE.into()) {
                     if let Some(i) = key.strip_prefix("pick:").and_then(|n| n.parse::<usize>().ok()) {
@@ -1019,6 +1053,36 @@ impl Tv {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_last_diagnostics_line_saves_a_report_to_a_usb_drive_and_the_facts_above_it_do_nothing() {
+        let d = std::env::temp_dir().join(format!("mde-tv-diagusb-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let mut tv = tv_with_settings();
+        tv.open_diagnostics(vec!["Version  1".into(), "Name  tv".into()]);
+        assert_eq!(tv.diag_view().unwrap().0.len(), 3, "two facts and the save line");
+        // OK on a fact does nothing.
+        let fx = tv.handle(Action::Ok, 1);
+        assert!(tv.resolve(fx).is_empty());
+        // The last line with no drive says so.
+        tv.set_usb_mounts(vec![]);
+        tv.handle(Action::Down, 2);
+        tv.handle(Action::Down, 3);
+        let fx = tv.handle(Action::Ok, 4);
+        let fx = tv.resolve(fx);
+        assert!(matches!(fx.as_slice(), [Effect::Toast(m)] if m.contains("USB drive")), "{fx:?}");
+        // With a drive: written, named in the message, and the report holds the lines.
+        tv.set_usb_mounts(vec![d.clone()]);
+        let fx = tv.handle(Action::Ok, 5);
+        let fx = tv.resolve(fx);
+        assert!(matches!(fx.as_slice(), [Effect::Toast(m)] if m.starts_with("Saved mde-tv-report-")), "{fx:?}");
+        let files: Vec<_> = std::fs::read_dir(&d).unwrap().flatten().collect();
+        assert_eq!(files.len(), 1);
+        let text = std::fs::read_to_string(files[0].path()).unwrap();
+        assert!(text.contains("Version  1") && text.contains("Name  tv") && text.contains("support report"), "{text}");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
     fn wired() -> crate::netfacts::Net {
         crate::netfacts::Net { ethernet: Some("Wired connection 1".into()), ip: Some("172.20.0.21".into()), gateway: Some("172.20.0.1".into()), dns: Some("8.8.8.8".into()), ..Default::default() }
     }

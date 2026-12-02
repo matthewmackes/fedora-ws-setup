@@ -48,12 +48,19 @@ pub fn parse_journal(text: &str, n: usize) -> Vec<String> {
     order.into_iter().map(|(l, c)| if c > 1 { format!("{l} (x{c})") } else { l }).collect()
 }
 
+/// The recent journal warnings (this boot) for a support report: up to `n` lines, each clipped.
+pub fn journal_text(n: usize) -> String {
+    let n = n.to_string();
+    let j = Command::new("journalctl").args(["-b", "-p", "warning", "-n", &n, "--no-pager", "-o", "short"]).stdin(Stdio::null()).stderr(Stdio::null()).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+    if j.trim().is_empty() { "(the journal could not be read or is empty)\n".to_string() } else { j }
+}
+
 fn read(path: &str) -> String {
     std::fs::read_to_string(path).unwrap_or_default()
 }
 
 /// Everything, as `label  value` lines for the list. Unknowns say "unknown" rather than disappearing.
-pub fn lines(host: &str, version: &str, ip: Option<&str>, output: &str) -> Vec<String> {
+pub fn lines(host: &str, version: &str, ip: Option<&str>, output: &str, caps: &leanback::decode::Caps) -> Vec<String> {
     let unknown = || "unknown".to_string();
     let mut out = vec![
         format!("Version  {version}"),
@@ -63,7 +70,13 @@ pub fn lines(host: &str, version: &str, ip: Option<&str>, output: &str) -> Vec<S
         format!("Memory  {}", parse_meminfo(&read("/proc/meminfo")).unwrap_or_else(unknown)),
         format!("Address  {}", ip.unwrap_or("none")),
         format!("Audio output  {output}"),
+        format!("Video decoding  {}", leanback::decode::summary(caps).trim_start_matches("Hardware decoding: ")),
+        format!("Largest picture  {}p", leanback::decode::max_height(caps)),
     ];
+    // What to do about it, only when there is something to do.
+    if let Some(advice) = leanback::decode::advice(caps) {
+        out.push(format!("Advice  {advice}"));
+    }
     let j = Command::new("journalctl").args(["-b", "-p", "warning", "-n", "30", "--no-pager", "-o", "cat"]).stdin(Stdio::null()).stderr(Stdio::null()).output().ok().filter(|o| o.status.success()).map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
     let w = parse_journal(&j, 6);
     out.push(if w.is_empty() { "Warnings  none since start".to_string() } else { "Latest warnings".to_string() });
@@ -115,11 +128,20 @@ mod tests {
 
     #[test]
     fn lines_always_has_the_basic_facts_even_with_nothing_available() {
-        let l = lines("tv", "2026.0.0", None, "Default output");
+        let none = leanback::decode::Caps { h264_hw: false, hevc_hw: false, av1_hw: false, intel_gpu: false, media_driver: false };
+        let l = lines("tv", "2026.0.0", None, "Default output", &none);
         assert_eq!(l[0], "Version  2026.0.0");
         assert!(l.iter().any(|x| x.starts_with("Address  none")));
-        assert!(lines("", "1", None, "x").iter().any(|x| x == "Name  unknown"), "a blank name says unknown");
+        assert!(lines("", "1", None, "x", &none).iter().any(|x| x == "Name  unknown"), "a blank name says unknown");
         assert!(l.iter().any(|x| x.starts_with("Up for  ")) && l.iter().any(|x| x.starts_with("Memory  ")));
         assert!(l.iter().any(|x| x.starts_with("Warnings") || x.starts_with("Latest warnings")));
+        // Software only: says so, caps the picture, and gives the advice.
+        assert!(l.contains(&"Video decoding  Video decodes in software (no hardware decoder)".to_string()), "{l:?}");
+        assert!(l.contains(&"Largest picture  720p".to_string()) && l.iter().any(|x| x.starts_with("Advice  ")));
+        // With hardware decode there is nothing to advise.
+        let hw = leanback::decode::Caps { h264_hw: true, hevc_hw: true, av1_hw: false, intel_gpu: true, media_driver: true };
+        let l = lines("tv", "1", None, "x", &hw);
+        assert!(l.contains(&"Video decoding  H.264, HEVC".to_string()) && l.contains(&"Largest picture  2160p".to_string()), "{l:?}");
+        assert!(!l.iter().any(|x| x.starts_with("Advice")));
     }
 }
