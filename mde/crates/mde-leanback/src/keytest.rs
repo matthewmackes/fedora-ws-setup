@@ -49,6 +49,16 @@ pub fn unassigned_key_line(name: &str, keycode: u32) -> String {
     format!("{name}  \u{2192}  nothing assigned yet   [key {keycode}]")
 }
 
+/// Like [`describe`], but when the raw code that arrived is known the button is named by that code, so two buttons that do
+/// the same thing (Record and the Red key both act as Red) are told apart.
+pub fn describe_with_code(a: Action, code: Option<u16>) -> String {
+    let by_code = code.and_then(|c| BUTTONS.iter().find(|b| b.action == a && (b.consumer.contains(&c) || b.plain.contains(&c))));
+    match by_code {
+        Some(b) => format!("{}  \u{2192}  {}", b.name, a.name()),
+        None => describe(a),
+    }
+}
+
 #[derive(Default)]
 pub struct KeyTester {
     seen: Vec<String>,
@@ -101,8 +111,10 @@ impl Screen for KeyTester {
     }
 
     fn handle(&mut self, action: Action, now_ms: u64) -> Vec<Effect> {
-        let mut line = describe(action);
-        if let Some(raw) = self.raw.take() {
+        let raw = self.raw.take();
+        let code = raw.as_deref().and_then(|r| r.strip_prefix("code ")).and_then(|n| n.parse::<u16>().ok());
+        let mut line = describe_with_code(action, code);
+        if let Some(raw) = raw {
             line.push_str(&format!("   [{raw}]"));
         }
         if action == Action::Back {
@@ -201,5 +213,17 @@ mod tests {
         let mut t = KeyTester::new();
         t.note_unassigned_key("XF86Red", 232);
         assert_eq!(t.lines(), ["XF86Red  \u{2192}  nothing assigned yet   [key 232]"]);
+    }
+
+    #[test]
+    fn two_buttons_that_do_the_same_are_told_apart_by_the_code_that_arrived() {
+        assert!(describe_with_code(Action::Red, Some(398)).starts_with("Red  "), "{}", describe_with_code(Action::Red, Some(398)));
+        assert!(describe_with_code(Action::Red, Some(167)).starts_with("Record  "));
+        assert_eq!(describe_with_code(Action::Red, None), describe(Action::Red), "no code known: as before");
+        assert_eq!(describe_with_code(Action::Red, Some(9999)), describe(Action::Red));
+        let mut t = KeyTester::new();
+        t.note_raw("code 398".into());
+        t.handle(Action::Red, 0);
+        assert_eq!(t.lines()[0], "Red  \u{2192}  Red   [code 398]");
     }
 }
