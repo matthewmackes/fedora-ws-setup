@@ -1,7 +1,7 @@
 //! The leave prompt on MDE TV (W1146): Back at Home on the set-top box does not "return to the desktop"; it asks
 //! what the viewer wants: Sleep, Restart or Power off. Pure `Screen`; the host carries out `power:<what>`.
-//! Focus starts on Sleep (the common choice); Sleep, Restart and Power off all need a second OK within five seconds, so a
-//! stray press never takes the TV down in the middle of something. (Sleep used to act at once; a box with no keyboard
+//! Focus starts on "Stay here", so an OK pressed by accident only closes the prompt; Sleep, Restart and Power off are chosen
+//! with Up and all need a second OK within five seconds, so a stray press never takes the TV down in the middle of something. (Sleep used to act at once; a box with no keyboard
 //! cannot always be woken, and one stray OK left the test box unreachable.)
 
 use crate::action::Action;
@@ -44,10 +44,17 @@ impl Choice {
     }
 }
 
-#[derive(Default)]
 pub struct LeavePrompt {
     focus: usize,
     armed: Option<(Choice, u64)>,
+}
+
+impl Default for LeavePrompt {
+    fn default() -> Self {
+        // It opens on "Stay here": pressing OK (even twice, even by accident, even from a remote that repeats keys) must
+        // never put the TV to sleep. Sleep, Restart and Power off are one or more deliberate Up presses away.
+        Self { focus: Choice::ALL.len() - 1, armed: None }
+    }
 }
 
 impl LeavePrompt {
@@ -133,15 +140,39 @@ mod tests {
         vec![Effect::Custom(s.into())]
     }
 
+    /// Move the focus from where the prompt opens ("Stay here") up to `choice`.
+    fn focus(p: &mut LeavePrompt, choice: Choice) {
+        for _ in 0..4 {
+            if p.focused() == choice {
+                return;
+            }
+            p.handle(Action::Up, 0);
+        }
+    }
+
     #[test]
-    fn it_starts_on_sleep_and_sleep_needs_a_second_ok_like_the_others() {
+    fn it_opens_on_stay_here_so_any_number_of_stray_oks_only_close_it_and_never_sleep_the_tv() {
         let mut p = LeavePrompt::new();
+        assert_eq!(p.focused(), Choice::Cancel);
+        assert_eq!(p.handle(Action::Ok, 0), vec![Effect::Pop]);
+        // A remote that repeats OK: every press is Stay here, nothing else.
+        for t in 0..10 {
+            let mut q = LeavePrompt::new();
+            assert!(q.handle(Action::Ok, t).iter().all(|e| !matches!(e, Effect::Custom(_))));
+        }
+    }
+
+    #[test]
+    fn sleep_is_chosen_with_up_and_needs_a_second_ok_like_the_others() {
+        let mut p = LeavePrompt::new();
+        focus(&mut p, Choice::Sleep);
         assert_eq!(p.focused(), Choice::Sleep);
         assert!(p.handle(Action::Ok, 0).is_empty(), "the first OK only arms it");
         assert_eq!(p.armed(), Some(Choice::Sleep));
         assert_eq!(p.handle(Action::Ok, 500), custom("power:sleep"));
         // Too late: the second OK only arms it again.
         let mut q = LeavePrompt::new();
+        focus(&mut q, Choice::Sleep);
         q.handle(Action::Ok, 0);
         assert!(q.handle(Action::Ok, CONFIRM_MS + 1).is_empty());
     }
@@ -149,14 +180,13 @@ mod tests {
     #[test]
     fn restart_and_power_off_need_a_second_ok_within_five_seconds() {
         let mut p = LeavePrompt::new();
-        p.handle(Action::Down, 0);
+        focus(&mut p, Choice::Restart);
         assert_eq!(p.focused(), Choice::Restart);
         assert!(p.handle(Action::Ok, 1000).is_empty() && p.armed() == Some(Choice::Restart));
         assert_eq!(p.handle(Action::Ok, 1000 + CONFIRM_MS), custom("power:restart"));
         // Too late: the second OK only arms it again.
         let mut q = LeavePrompt::new();
-        q.handle(Action::Down, 0);
-        q.handle(Action::Down, 0);
+        focus(&mut q, Choice::PowerOff);
         q.handle(Action::Ok, 0);
         assert!(q.handle(Action::Ok, CONFIRM_MS + 1).is_empty(), "expired");
         assert_eq!(q.handle(Action::Ok, CONFIRM_MS + 2), custom("power:poweroff"));
@@ -165,7 +195,7 @@ mod tests {
     #[test]
     fn moving_focus_or_waiting_disarms_and_cancel_and_back_just_close() {
         let mut p = LeavePrompt::new();
-        p.handle(Action::Down, 0);
+        focus(&mut p, Choice::Restart);
         p.handle(Action::Ok, 0);
         p.handle(Action::Down, 1);
         assert_eq!(p.armed(), None, "moving disarms");

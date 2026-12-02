@@ -648,6 +648,12 @@ impl Tv {
         let mut out = self.resolve(fx);
         // A long gap between ticks means the box slept: hand the window layer the steps to redo, as `wake:<Step>` effects.
         if let Some(away) = self.wake.tick(now_ms) {
+            // Coming back from sleep, the TV is on Home: whatever was open when it went to sleep (above all the Sleep / Restart /
+            // Power off prompt, where the next OK would put it straight back to sleep) is closed. Safe mode stays.
+            if !self.nav.routes().contains(&Route::Other(crate::safemode::ROUTE_KEY.into())) {
+                self.nav.pop_to_root();
+                self.active = AppId::Home;
+            }
             for step in leanback::wake::plan(away, self.host.now_playing().is_some()) {
                 out.push(Effect::Custom(format!("wake:{step:?}")));
             }
@@ -805,6 +811,27 @@ impl Tv {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn waking_from_sleep_closes_the_power_prompt_and_settings_so_the_next_ok_cannot_sleep_the_tv_again() {
+        let mut host = Host::new();
+        host.add(Box::new(Fake { id: AppId::Video, playing: false }));
+        let mut tv = Tv::new(host, Box::new(Opener { route: Route::Home, on_ok: None }));
+        tv.set_appliance(true);
+        tv.tick(0);
+        tv.handle(Action::Back, 1000); // the prompt opens
+        assert_eq!(tv.top().route(), Route::Other(leanback::leave::ROUTE_KEY.into()));
+        // Hours pass (the TV slept); the first tick afterwards is a wake.
+        tv.tick(6 * 3_600_000);
+        assert_eq!((tv.depth(), tv.top().route()), (1, Route::Home), "back on Home");
+        // Safe mode is not something sleep may dismiss.
+        let mut tv2 = Tv::new(Host::new(), Box::new(Opener { route: Route::Home, on_ok: None }));
+        tv2.set_safe_flag(None);
+        tv2.open_safe_mode();
+        tv2.tick(0);
+        tv2.tick(6 * 3_600_000);
+        assert!(tv2.safe_active(), "still in safe mode after a wake");
+    }
+
     fn settings_row_ids(tv: &Tv) -> Vec<String> {
         tv.settings.as_ref().map(|s| s.borrow().sections().iter().flat_map(|sec| sec.rows.iter().map(|r| r.id.clone()).collect::<Vec<_>>()).collect()).unwrap_or_default()
     }
@@ -1052,7 +1079,7 @@ mod tests {
         tv.ask_power();
         tv.ask_power();
         assert_eq!((tv.depth(), tv.top().route()), (2, Route::Other(leanback::leave::ROUTE_KEY.into())));
-        assert!(tv.handle(Action::Ok, 1).is_empty(), "one OK on Sleep only arms it");
+        assert!(tv.handle(Action::Ok, 1).iter().all(|e| !matches!(e, Effect::Custom(_))), "OK on the prompt's default (Stay here) never powers anything");
     }
 
     #[test]
@@ -1250,7 +1277,10 @@ mod tests {
         let mut tv = Tv::new(host, Box::new(root));
         assert!(tv.handle(Action::Ok, 0).is_empty());
         assert_eq!(tv.top().route(), Route::Other("tv.leave".into()));
-        // Sleep is focused first and, like the others, needs a second OK.
+        // The prompt opens on "Stay here"; Sleep is three Ups away and, like the others, needs a second OK.
+        for _ in 0..3 {
+            tv.handle(Action::Up, 1);
+        }
         assert!(tv.handle(Action::Ok, 1).is_empty());
         assert_eq!(tv.handle(Action::Ok, 2), [Effect::Custom("power:sleep".into())]);
         // Asking for it twice never stacks two prompts.

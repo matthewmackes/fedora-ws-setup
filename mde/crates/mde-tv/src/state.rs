@@ -117,6 +117,6 @@ mod tests {
         let v = snapshot(&tv, "Opening Video\u{2026}");
         assert_eq!(v["screen"], "leave");
         assert_eq!(v["status"], "Opening Video\u{2026}");
-        assert_eq!(v["focus"], 0, "Sleep is focused first");
+        assert_eq!(v["focus"], 3, "the prompt opens on Stay here, the last choice, so a stray OK does nothing");
     }
 }

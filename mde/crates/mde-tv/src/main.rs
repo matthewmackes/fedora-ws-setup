@@ -371,7 +371,7 @@ impl Ui {
             for (i, c) in Choice::ALL.iter().enumerate() {
                 self.panel.append(&row(c.label(), i == focus));
             }
-            let hint = gtk::Label::builder().label("Press OK twice to confirm.").xalign(0.0).build();
+            let hint = gtk::Label::builder().label("Choose with Up and Down. Sleep, Restart and Power off need OK twice.").xalign(0.0).build();
             hint.add_css_class("lb-dim");
             self.panel.append(&hint);
         } else {
