@@ -44,10 +44,22 @@ impl HomeScreen {
     /// The shelf beside the focused entry: its lines and which one holds the focus (`None` while the rail has it).
     /// Only the first entry (Video) has one.
     pub fn shelf_view(&self) -> Option<(Vec<String>, Option<usize>)> {
-        if self.rail.focus_index() != 0 || self.shelf.is_empty() {
+        if !self.video_focused() || self.shelf.is_empty() {
             return None;
         }
         Some((self.shelf.iter().map(|i| i.label.clone()).collect(), self.in_shelf.then_some(self.idx)))
+    }
+
+    /// The Video entry holds the focus (only it has a shelf).
+    fn video_focused(&self) -> bool {
+        Rail::focused(&self.rail).is_some_and(|e| e.id == "video")
+    }
+
+    /// Take the "Set up this TV" entry off the rail (setup finished). Returns the labels now showing.
+    pub fn remove_entry(&mut self, id: &str) -> Vec<String> {
+        let entries: Vec<RailEntry> = self.rail.entries().iter().filter(|e| e.id != id).cloned().collect();
+        self.rail.set_entries(entries);
+        self.rail.entries().iter().map(|e| e.label.clone()).collect()
     }
 
     pub fn in_shelf(&self) -> bool {
@@ -82,7 +94,7 @@ impl Screen for HomeScreen {
         }
         let fx = self.rail.handle(action, now_ms);
         // Right on the rail: into the shelf when this entry has one, else the rail's own "focus the content" request.
-        if fx == [Effect::Custom(leanback::rail::FOCUS_CONTENT.into())] && self.rail.focus_index() == 0 && !self.shelf.is_empty() {
+        if fx == [Effect::Custom(leanback::rail::FOCUS_CONTENT.into())] && self.video_focused() && !self.shelf.is_empty() {
             self.in_shelf = true;
             return vec![];
         }
@@ -109,8 +121,18 @@ pub fn settings_entry() -> RailEntry {
     RailEntry { id: "settings".into(), label: "Settings".into(), app: AppId::Home, route: Route::Other(ROUTE_SETTINGS.into()), allowed_when_restricted: false }
 }
 
+/// The first-boot entry: opens Settings, where the network, the name and the PIN are.
+pub fn setup_entry() -> RailEntry {
+    RailEntry { id: "setup".into(), label: "Set up this TV".into(), app: AppId::Home, route: Route::Other(ROUTE_SETTINGS.into()), allowed_when_restricted: false }
+}
+
 /// A ready Home: the rail (apps, then Power) as the root screen.
 pub fn build(restricted: bool, appliance: bool) -> Tv {
+    build_with(restricted, appliance, false)
+}
+
+/// Like [`build`], with the "Set up this TV" entry first while the TV has not been set up yet.
+pub fn build_with(restricted: bool, appliance: bool, first_boot: bool) -> Tv {
     let host = host();
     let mut entries = host.rail(restricted);
     // A restricted profile gets no Settings (R7).
@@ -118,6 +140,11 @@ pub fn build(restricted: bool, appliance: bool) -> Tv {
         entries.push(settings_entry());
     }
     entries.push(power_entry());
+    // A restricted profile never gets the setup entry (it cannot open Settings).
+    let first_boot = first_boot && !restricted;
+    if first_boot {
+        entries.insert(0, setup_entry());
+    }
     let labels = entries.iter().map(|e| e.label.clone()).collect();
     let home = std::rc::Rc::new(std::cell::RefCell::new(HomeScreen::new(Rail::new(entries))));
     let mut tv = Tv::new(host, Box::new(crate::tv::SharedScreen(home.clone())));
@@ -125,6 +152,7 @@ pub fn build(restricted: bool, appliance: bool) -> Tv {
     tv.set_home_labels(labels);
     tv.set_restricted(restricted);
     tv.set_appliance(appliance);
+    tv.set_first_boot(first_boot);
     tv
 }
 
@@ -179,6 +207,43 @@ mod tests {
         // And Back again, now on the rail, does what it always did.
         tv.handle(Action::Back, 8);
         assert_eq!(tv.top().route(), Route::Other("tv.leave".into()));
+    }
+
+    #[test]
+    fn on_first_boot_home_starts_on_set_up_this_tv_which_opens_settings_and_the_video_shelf_still_works() {
+        let mut tv = build_with(false, true, true);
+        assert_eq!(tv.home_labels(), ["Set up this TV", "Video", "Music", "Settings", "Power"]);
+        assert!(tv.first_boot());
+        assert_eq!(tv.top().focused(), Some(0), "lands on the setup entry");
+        // OK opens Settings (the entry's route).
+        tv.handle(Action::Ok, 0);
+        assert_eq!(tv.top().route(), Route::Settings);
+        tv.handle(Action::Back, 1);
+        // The shelf belongs to the Video entry, wherever it sits.
+        tv.set_shelf(items());
+        assert!(tv.shelf_view().is_none(), "no shelf beside the setup entry");
+        tv.handle(Action::Down, 2);
+        assert_eq!(tv.shelf_view().unwrap().0.len(), 2, "Video is second now and still has it");
+        assert!(tv.handle(Action::Right, 3).is_empty());
+        assert_eq!(tv.shelf_view().unwrap().1, Some(0));
+        // Restricted profiles and a finished setup have no such entry.
+        assert_eq!(build_with(true, true, true).home_labels(), ["Video", "Music", "Power"]);
+        assert_eq!(build_with(false, true, false).home_labels(), ["Video", "Music", "Settings", "Power"]);
+    }
+
+    #[test]
+    fn finish_setup_takes_the_entry_off_home_remembers_it_and_the_row_goes_away() {
+        let dir = std::env::temp_dir().join(format!("mde-tv-finish-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let marker = dir.join("setup-done");
+        let mut tv = build_with(false, true, true);
+        tv.set_setup_marker(Some(marker.clone()));
+        tv.handle(Action::Ok, 0); // Settings
+        let fx = tv.resolve_for_test(vec![Effect::Custom("settings:run:system.finish_setup".into())]);
+        assert_eq!(fx, vec![Effect::Toast("Setup finished".into())]);
+        assert!(marker.is_file() && !tv.first_boot());
+        assert_eq!(tv.home_labels(), ["Video", "Music", "Settings", "Power"]);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

@@ -59,6 +59,8 @@ pub struct State {
     // Integrations (shown under Apps)
     /// Publish playback state and accept commands over MQTT for Home Assistant (W881). Off by default.
     pub mqtt: bool,
+    /// First boot: setup has not been finished yet, so System offers 'Finish setup'.
+    pub setup_pending: bool,
 }
 
 impl Default for State {
@@ -95,6 +97,7 @@ impl Default for State {
             kdeconnect: false,
             web_remote: false,
             mqtt: false,
+            setup_pending: false,
             ip: None,
             look_index: 0,
         }
@@ -176,6 +179,10 @@ pub fn system(s: &State) -> Vec<Row> {
         info("system.update", "Updates", &update),
         action("system.check", "Check for updates now"),
     ];
+    // Only on a TV that has not been set up yet: the first row, so it is the first thing in System.
+    if s.setup_pending {
+        rows.insert(0, action("system.finish_setup", "Finish setup (takes 'Set up this TV' off Home)"));
+    }
     if s.update_available.is_some() {
         rows.push(action("system.install", "Install the update and restart"));
     }
@@ -293,6 +300,13 @@ mod tests {
         }
         let clamped = display(&State { look_index: 99, ..State::default() });
         assert!(matches!(&clamped.iter().find(|r| r.id == "display.look").unwrap().kind, RowKind::Choice { selected: 3, .. }), "a bad index is clamped");
+    }
+
+    #[test]
+    fn finish_setup_is_offered_first_only_while_setup_is_pending() {
+        let ids = |st: &State| system(st).iter().map(|r| r.id.clone()).collect::<Vec<_>>();
+        assert_eq!(ids(&State { setup_pending: true, ..State::default() })[0], "system.finish_setup");
+        assert!(!ids(&State::default()).contains(&"system.finish_setup".to_string()));
     }
 
     #[test]

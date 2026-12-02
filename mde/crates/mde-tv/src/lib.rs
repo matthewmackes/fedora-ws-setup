@@ -3,6 +3,7 @@
 pub mod appfacts;
 pub mod clearcache;
 pub mod dnfupdate;
+pub mod firstboot;
 pub mod handoff;
 pub mod look;
 pub mod netfacts;

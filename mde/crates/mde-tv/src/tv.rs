@@ -37,6 +37,9 @@ pub struct Tv {
     now_ms: u64,
     settings_pending: bool,
     pin_path: Option<std::path::PathBuf>,
+    /// Setup is not finished: Home shows 'Set up this TV' and System offers 'Finish setup'.
+    first_boot: bool,
+    setup_marker: Option<std::path::PathBuf>,
 }
 
 /// Rail routes the host itself serves (they belong to `AppId::Home`).
@@ -71,7 +74,7 @@ impl<T: Screen> Screen for SharedScreen<T> {
 impl Tv {
     /// `root` is the screen shown first (the startup screen, later Home).
     pub fn new(host: Host, root: Box<dyn Screen>) -> Self {
-        Self { host, nav: Navigator::new(root), active: AppId::Home, restricted: false, appliance: false, home_labels: Vec::new(), settings: None, pin: None, wake: Default::default(), home: None, keyboard: None, editing: None, wifi: Vec::new(), pick: None, join: None, settings_state: None, pinset: None, now_ms: 0, settings_pending: false, pin_path: if cfg!(test) { None } else { crate::pin_store::default_path() } }
+        Self { host, nav: Navigator::new(root), active: AppId::Home, restricted: false, appliance: false, home_labels: Vec::new(), settings: None, pin: None, wake: Default::default(), home: None, keyboard: None, editing: None, wifi: Vec::new(), pick: None, join: None, settings_state: None, pinset: None, now_ms: 0, settings_pending: false, first_boot: false, setup_marker: if cfg!(test) { None } else { crate::firstboot::marker_path() }, pin_path: if cfg!(test) { None } else { crate::pin_store::default_path() } }
     }
 
     /// A restricted profile hides rail entries the owner marked as not allowed (R7).
@@ -106,6 +109,7 @@ impl Tv {
         crate::rowprefs::fill_state(&mut state, &prefs);
         let mut sections = pages::build(&state);
         crate::settings_view::mark_unconnected(&mut sections);
+        state.setup_pending = self.first_boot;
         state.pin_set = self.pin_path.as_deref().and_then(crate::pin_store::load_from).is_some();
         let gate = PinGate::new(self.pin_path.as_deref().and_then(crate::pin_store::load_from));
         let shell = Rc::new(RefCell::new(Shell::new(sections, gate)));
@@ -148,6 +152,33 @@ impl Tv {
             return None;
         }
         self.pin.as_ref().map(|p| p.borrow().view())
+    }
+
+    pub fn set_first_boot(&mut self, on: bool) {
+        self.first_boot = on;
+    }
+
+    pub fn set_setup_marker(&mut self, p: Option<std::path::PathBuf>) {
+        self.setup_marker = p;
+    }
+
+    pub fn first_boot(&self) -> bool {
+        self.first_boot
+    }
+
+    /// "Finish setup": remember it and take the entry off Home.
+    fn finish_setup(&mut self) -> Vec<Effect> {
+        self.first_boot = false;
+        let saved = self.setup_marker.as_deref().map(|p| crate::firstboot::mark_done_at(p).is_ok()).unwrap_or(true);
+        if let Some(h) = &self.home {
+            let labels = h.borrow_mut().remove_entry("setup");
+            self.home_labels = labels;
+        }
+        if let (Some(shell), Some(state)) = (self.settings.clone(), self.settings_state.as_mut()) {
+            state.setup_pending = false;
+            shell.borrow_mut().set_rows(leanback::settings::Page::System, pages::system(state));
+        }
+        vec![Effect::Toast(if saved { "Setup finished".into() } else { "Setup finished, but it could not be remembered".into() })]
     }
 
     /// Where the admin PIN is kept (tests point it at a temp file; `None` keeps it in memory only).
@@ -286,6 +317,12 @@ impl Tv {
             leanback::settings::RowKind::Slider { value, .. } => Some(value),
             _ => None,
         })
+    }
+
+    /// For tests in other modules: run effects through the host as the window layer would hand them back.
+    #[cfg(test)]
+    pub fn resolve_for_test(&mut self, effects: Vec<Effect>) -> Vec<Effect> {
+        self.resolve(effects)
     }
 
     /// For tests in other modules: open the keyboard / PIN screens as the effects would.
@@ -479,6 +516,10 @@ impl Tv {
                 if let Some(pin) = key.strip_prefix("pin-set:") {
                     let pin = pin.to_string();
                     out.extend(self.store_pin(&pin));
+                    continue;
+                }
+                if key == "settings:run:system.finish_setup" {
+                    out.extend(self.finish_setup());
                     continue;
                 }
                 if key == "settings:run:privacy.change_pin" {

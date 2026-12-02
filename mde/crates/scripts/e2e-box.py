@@ -78,8 +78,13 @@ def main():
         return 1
     crashes_before = crashes()
     s = wait_state(lambda s: s.get("screen") == "home")
-    check("starts on Home with the rail Video / Music / Settings / Power", s.get("rail") == ["Video", "Music", "Settings", "Power"], s)
-    check("Video is focused first", s.get("focused_label") == "Video", s)
+    # On a TV that has not been set up yet Home has a leading "Set up this TV" entry (and starts on it).
+    first_boot = (s.get("rail") or [None])[0] == "Set up this TV"
+    base = ["Video", "Music", "Settings", "Power"]
+    check("starts on Home with the rail Video / Music / Settings / Power" + (" (plus Set up this TV)" if first_boot else ""), s.get("rail") == (["Set up this TV"] + base if first_boot else base), s)
+    check("the first entry is focused" + (" (Set up this TV)" if first_boot else " (Video)"), s.get("focused_label") == ("Set up this TV" if first_boot else "Video"), s)
+    if first_boot:
+        print("NOTE  first-boot Home: stepping past the setup entry before the usual checks")
 
     with fake.Remote() as r:
         # the reader rescans every 3 s
@@ -89,6 +94,9 @@ def main():
         if not check("mde-tv opened the virtual remote (its reader found it)", has_device_open(pid, fake.NAME)):
             return 1
 
+        if first_boot:
+            r.press("down")
+            wait_state(lambda s: s.get("focused_label") == "Video")
         r.press("down")
         s = wait_state(lambda s: s.get("focused_label") == "Music")
         check("Down moves to Music", s.get("focused_label") == "Music", s)

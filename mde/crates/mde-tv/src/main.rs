@@ -297,6 +297,7 @@ impl Ui {
                 "Music" => "Your music library, radio and podcasts. Press OK to open.",
                 "Settings" => "Network, display, sound, system and more. Press OK.",
                 "Power" => "Sleep, restart or power off. Press OK.",
+                "Set up this TV" => "Welcome to MDE TV. Press OK to connect to your network, name this TV and set a PIN.",
                 _ => "",
             };
             let s = gtk::Label::builder().label(sub).xalign(0.0).wrap(true).build();
@@ -599,7 +600,7 @@ fn main() -> gtk::glib::ExitCode {
         let (tx, raw) = channel();
         let devices = if appliance || std::env::var("MDE_TV_EVDEV").as_deref() == Ok("1") { leanback::evdev::start_raw(tx) } else { 0 };
         let ui = Rc::new(Ui {
-            tv: RefCell::new(home::build(false, appliance)),
+            tv: RefCell::new(home::build_with(false, appliance, (appliance || std::env::var("MDE_TV_FIRSTBOOT").as_deref() == Ok("1")) && !mde_tv::firstboot::is_done())),
             rail,
             panel,
             status,
