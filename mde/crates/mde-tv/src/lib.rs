@@ -9,6 +9,7 @@ pub mod netfacts;
 pub mod rowprefs;
 pub mod home;
 pub mod pick;
+pub mod pin_store;
 pub mod power;
 pub mod preview;
 pub mod safemode;

@@ -30,6 +30,13 @@ pub struct Tv {
     wifi: Vec<crate::wifi::Network>,
     pick: Option<Rc<RefCell<crate::pick::PickScreen>>>,
     join: Option<Vec<String>>,
+    /// The state Settings was built from (so the Privacy rows can be rebuilt when the PIN changes), the PIN-set screen, the
+    /// clock of the last key/tick, and whether Settings is waiting behind the PIN screen.
+    settings_state: Option<leanback::settings::pages::State>,
+    pinset: Option<Rc<RefCell<leanback::settings::pin_set::PinSet>>>,
+    now_ms: u64,
+    settings_pending: bool,
+    pin_path: Option<std::path::PathBuf>,
 }
 
 /// Rail routes the host itself serves (they belong to `AppId::Home`).
@@ -64,7 +71,7 @@ impl<T: Screen> Screen for SharedScreen<T> {
 impl Tv {
     /// `root` is the screen shown first (the startup screen, later Home).
     pub fn new(host: Host, root: Box<dyn Screen>) -> Self {
-        Self { host, nav: Navigator::new(root), active: AppId::Home, restricted: false, appliance: false, home_labels: Vec::new(), settings: None, pin: None, wake: Default::default(), home: None, keyboard: None, editing: None, wifi: Vec::new(), pick: None, join: None }
+        Self { host, nav: Navigator::new(root), active: AppId::Home, restricted: false, appliance: false, home_labels: Vec::new(), settings: None, pin: None, wake: Default::default(), home: None, keyboard: None, editing: None, wifi: Vec::new(), pick: None, join: None, settings_state: None, pinset: None, now_ms: 0, settings_pending: false, pin_path: if cfg!(test) { None } else { crate::pin_store::default_path() } }
     }
 
     /// A restricted profile hides rail entries the owner marked as not allowed (R7).
@@ -99,9 +106,18 @@ impl Tv {
         crate::rowprefs::fill_state(&mut state, &prefs);
         let mut sections = pages::build(&state);
         crate::settings_view::mark_unconnected(&mut sections);
-        let shell = Rc::new(RefCell::new(Shell::new(sections, PinGate::new(None))));
+        state.pin_set = self.pin_path.as_deref().and_then(crate::pin_store::load_from).is_some();
+        let gate = PinGate::new(self.pin_path.as_deref().and_then(crate::pin_store::load_from));
+        let shell = Rc::new(RefCell::new(Shell::new(sections, gate)));
+        self.settings_state = Some(state);
         self.settings = Some(shell.clone());
-        self.nav.push(Box::new(SharedScreen(shell)));
+        // With a PIN set, Settings stays closed until it is typed.
+        if shell.borrow_mut().gate().is_unlocked(self.now_ms) {
+            self.nav.push(Box::new(SharedScreen(shell)));
+        } else {
+            self.settings_pending = true;
+            self.open_pin("enter");
+        }
     }
 
     /// What to draw when Settings is on top.
@@ -132,6 +148,11 @@ impl Tv {
             return None;
         }
         self.pin.as_ref().map(|p| p.borrow().view())
+    }
+
+    /// Where the admin PIN is kept (tests point it at a temp file; `None` keeps it in memory only).
+    pub fn set_pin_path(&mut self, p: Option<std::path::PathBuf>) {
+        self.pin_path = p;
     }
 
     pub fn set_home_screen(&mut self, home: Rc<RefCell<crate::home::HomeScreen>>) {
@@ -204,6 +225,58 @@ impl Tv {
         self.editing = Some(format!("wifi:{}", n.ssid));
         self.nav.push(Box::new(SharedScreen(k)));
         vec![Effect::Toast(format!("Password for {}", n.ssid))]
+    }
+
+    /// What to draw while the PIN-set screen is on top.
+    pub fn pinset_view(&self) -> Option<leanback::settings::pin_set::SetView> {
+        if self.nav.top().route() != Route::Other(leanback::settings::pin_set::ROUTE.into()) {
+            return None;
+        }
+        self.pinset.as_ref().map(|p| p.borrow().view())
+    }
+
+    fn open_pin_set(&mut self) {
+        if self.pinset_view().is_some() {
+            return;
+        }
+        let screen = Rc::new(RefCell::new(leanback::settings::pin_set::PinSet::new()));
+        self.pinset = Some(screen.clone());
+        self.nav.push(Box::new(SharedScreen(screen)));
+    }
+
+    /// Rebuild the Privacy rows after the PIN was set or removed (the rows differ: Change vs Set, Remove vs "Not set").
+    fn refresh_privacy_rows(&mut self, pin_set: bool) {
+        let (Some(shell), Some(state)) = (self.settings.clone(), self.settings_state.as_mut()) else { return };
+        state.pin_set = pin_set;
+        shell.borrow_mut().set_rows(leanback::settings::Page::Privacy, pages::privacy(state));
+    }
+
+    /// The viewer typed a new PIN twice: store a salted hash (never the digits) and say so.
+    fn store_pin(&mut self, pin: &str) -> Vec<Effect> {
+        let Some(shell) = self.settings.clone() else { return vec![] };
+        let salt = crate::pin_store::new_salt();
+        let mut sh = shell.borrow_mut();
+        if !sh.gate().set_pin(pin, &salt) {
+            return vec![Effect::Toast("That PIN is not valid".into())];
+        }
+        // The viewer just proved they know it: keep this Settings visit open.
+        let _ = sh.gate().verify(pin, self.now_ms);
+        let stored = sh.gate().stored().cloned();
+        drop(sh);
+        let saved = match (&self.pin_path, stored) {
+            (Some(p), Some(s)) => crate::pin_store::save_to(p, &s).is_ok(),
+            _ => false,
+        };
+        self.refresh_privacy_rows(true);
+        vec![Effect::Toast(if saved { "Admin PIN set".into() } else { "PIN set for now, but it could not be saved".into() })]
+    }
+
+    fn drop_pin(&mut self) -> Vec<Effect> {
+        let Some(shell) = self.settings.clone() else { return vec![] };
+        shell.borrow_mut().gate().clear();
+        let removed = self.pin_path.as_deref().map(|p| crate::pin_store::remove_at(p).is_ok()).unwrap_or(true);
+        self.refresh_privacy_rows(false);
+        vec![Effect::Toast(if removed { "Admin PIN removed".into() } else { "PIN cleared, but its file could not be removed".into() })]
     }
 
     /// The value of a Settings slider row.
@@ -344,6 +417,7 @@ impl Tv {
     /// Send a key in. Returns the effects the window layer still has to carry out (audio, OSD, leave...);
     /// opening another app or a route is handled here.
     pub fn handle(&mut self, action: Action, now_ms: u64) -> Vec<Effect> {
+        self.now_ms = now_ms;
         // On the box there is no desktop to toggle to: the remote's Home / green Start button (which the desktop apps read
         // as "toggle Lean Back") means Home.
         let action = if action == Action::ToggleLeanBack { Action::Home } else { action };
@@ -362,6 +436,7 @@ impl Tv {
 
     /// Timers (about 4 a second).
     pub fn tick(&mut self, now_ms: u64) -> Vec<Effect> {
+        self.now_ms = now_ms;
         let fx = self.nav.tick(now_ms);
         let mut out = self.resolve(fx);
         // A long gap between ticks means the box slept: hand the window layer the steps to redo, as `wake:<Step>` effects.
@@ -393,6 +468,27 @@ impl Tv {
                 }
             }
             if let Effect::Custom(key) = &e {
+                if key == "pin-ok:enter" && self.settings_pending {
+                    // The PIN opened the gate: now show Settings.
+                    self.settings_pending = false;
+                    if let Some(shell) = self.settings.clone() {
+                        self.nav.push(Box::new(SharedScreen(shell)));
+                    }
+                    continue;
+                }
+                if let Some(pin) = key.strip_prefix("pin-set:") {
+                    let pin = pin.to_string();
+                    out.extend(self.store_pin(&pin));
+                    continue;
+                }
+                if key == "settings:run:privacy.change_pin" {
+                    self.open_pin_set();
+                    continue;
+                }
+                if key == "settings:run:privacy.remove_pin" {
+                    out.extend(self.drop_pin());
+                    continue;
+                }
                 if let Some(row) = key.strip_prefix("settings:edit:") {
                     self.open_keyboard(row);
                     continue;
@@ -460,6 +556,69 @@ impl Tv {
 
 #[cfg(test)]
 mod tests {
+    fn type_digits(tv: &mut Tv, pin: &str, now: u64) {
+        for c in pin.chars() {
+            tv.handle(Action::Digit(c.to_digit(10).unwrap() as u8), now);
+        }
+    }
+
+    #[test]
+    fn setting_a_pin_stores_only_a_hash_and_from_then_on_settings_opens_only_after_the_pin() {
+        let dir = std::env::temp_dir().join(format!("mde-tv-tvpin-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let file = dir.join("pin.json");
+        let mut tv = tv_with_settings();
+        tv.set_pin_path(Some(file.clone()));
+        // Set one: the row asks for it twice.
+        tv.resolve(vec![Effect::Custom("settings:run:privacy.change_pin".into())]);
+        assert_eq!(tv.pinset_view().unwrap().dots, 0);
+        tv.resolve(vec![Effect::Custom("settings:run:privacy.change_pin".into())]);
+        assert_eq!(tv.depth(), 3, "never two PIN-set screens");
+        type_digits(&mut tv, "4829", 1);
+        tv.handle(Action::Ok, 2);
+        type_digits(&mut tv, "4829", 3);
+        let fx = tv.handle(Action::Ok, 4);
+        assert!(fx.contains(&Effect::Toast("Admin PIN set".into())), "{fx:?}");
+        assert_eq!(tv.depth(), 2, "back on Settings");
+        let saved = std::fs::read_to_string(&file).unwrap();
+        assert!(!saved.contains("4829") && saved.contains("hash"), "only the hash is stored");
+        // Close Settings and open it again: the PIN screen comes first and Settings is not on screen.
+        tv.handle(Action::Back, 5);
+        assert_eq!(tv.depth(), 1);
+        // Advance the clock past the unlock window so the gate is closed again.
+        let later = 10 * 60_000;
+        tv.handle(Action::Down, later);
+        tv.handle(Action::Down, later);
+        tv.resolve(vec![Effect::Open(AppId::Home, Route::Other(ROUTE_SETTINGS.into()))]);
+        assert_eq!(tv.top().route(), Route::Other(leanback::settings::pin_entry::ROUTE.into()));
+        assert!(tv.settings_view().is_none(), "Settings is not shown behind the PIN");
+        type_digits(&mut tv, "0000", later + 1);
+        tv.handle(Action::Ok, later + 2);
+        assert_eq!(tv.depth(), 2, "a wrong PIN keeps the PIN screen");
+        assert_eq!(tv.top().route(), Route::Other(leanback::settings::pin_entry::ROUTE.into()));
+        type_digits(&mut tv, "4829", later + 3);
+        tv.handle(Action::Ok, later + 4);
+        assert_eq!(tv.top().route(), Route::Settings, "the right PIN opens Settings");
+        // Backing out of the PIN screen never shows Settings.
+        tv.handle(Action::Back, later + 5);
+        let later2 = later * 2;
+        tv.handle(Action::Down, later2);
+        tv.resolve(vec![Effect::Open(AppId::Home, Route::Other(ROUTE_SETTINGS.into()))]);
+        tv.handle(Action::Back, later2 + 1);
+        assert_eq!((tv.depth(), tv.top().route()), (1, Route::Home));
+        // Remove it: no PIN file, and Settings opens straight away again.
+        tv.resolve(vec![Effect::Open(AppId::Home, Route::Other(ROUTE_SETTINGS.into()))]);
+        type_digits(&mut tv, "4829", later2 + 2);
+        tv.handle(Action::Ok, later2 + 3);
+        let fx = tv.resolve(vec![Effect::Custom("settings:run:privacy.remove_pin".into())]);
+        assert_eq!(fx, vec![Effect::Toast("Admin PIN removed".into())]);
+        assert!(!file.exists());
+        tv.handle(Action::Back, later2 + 4);
+        tv.resolve(vec![Effect::Open(AppId::Home, Route::Other(ROUTE_SETTINGS.into()))]);
+        assert_eq!(tv.top().route(), Route::Settings, "no PIN: straight in");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     fn nets() -> Vec<crate::wifi::Network> {
         use crate::wifi::Network;
         vec![

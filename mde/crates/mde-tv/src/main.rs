@@ -182,6 +182,28 @@ impl Ui {
             self.panel.append(self.kbd.widget());
             return;
         }
+        // Choosing a new admin PIN (twice): dots only.
+        if let Some(v) = tv.pinset_view() {
+            clear(&self.rail);
+            let title = gtk::Label::builder().label("Settings").xalign(0.0).build();
+            title.add_css_class("lb-title");
+            self.rail.append(&title);
+            clear(&self.panel);
+            let h = gtk::Label::builder().label(v.heading).xalign(0.0).build();
+            h.add_css_class("lb-heading");
+            self.panel.append(&h);
+            let dots: String = (0..v.slots).map(|i| if i < v.dots { "\u{25CF}" } else { "\u{25CB}" }).collect::<Vec<_>>().join(" ");
+            self.panel.append(&row(&dots, true));
+            let pick = gtk::Label::builder().label(format!("Digit: {}   (type digits, or Up/Down then Right to add; OK to continue; Back to delete)", v.picker)).xalign(0.0).wrap(true).build();
+            pick.add_css_class("lb-dim");
+            self.panel.append(&pick);
+            if !v.message.is_empty() {
+                let msg = gtk::Label::builder().label(v.message.as_str()).xalign(0.0).build();
+                msg.add_css_class("lb-heading");
+                self.panel.append(&msg);
+            }
+            return;
+        }
         // The admin PIN: dots only, never the digits.
         if let Some(v) = tv.pin_view() {
             clear(&self.rail);

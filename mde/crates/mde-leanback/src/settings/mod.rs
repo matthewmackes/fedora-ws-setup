@@ -5,6 +5,7 @@ pub mod page;
 pub mod pages;
 pub mod pin;
 pub mod pin_entry;
+pub mod pin_set;
 pub mod row;
 pub mod shell;
 
