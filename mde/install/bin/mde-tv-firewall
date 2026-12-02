@@ -1,0 +1,30 @@
+#!/usr/bin/bash
+# MDE TV: open or close the firewall service for one feature (W1118).
+#   mde-tv-firewall open|close|status <service>
+# Only the services below can be opened. The Settings app reaches this through
+# an mde-privileged polkit action (W1149); never open anything else by hand here.
+set -euo pipefail
+
+ZONE="${MDE_TV_ZONE:-mde-tv}"
+FW="${FIREWALL_CMD:-firewall-cmd}"
+ALLOWED="kdeconnect ssh"
+
+usage() { echo "usage: $0 open|close|status <service>  (services: $ALLOWED)" >&2; exit 2; }
+[[ $# -eq 2 ]] || usage
+action="$1"; svc="$2"
+case " $ALLOWED " in *" $svc "*) ;; *) echo "service not allowed: $svc" >&2; exit 3 ;; esac
+
+case "$action" in
+  open)
+    "$FW" --zone="$ZONE" --permanent --add-service="$svc" >/dev/null
+    "$FW" --zone="$ZONE" --add-service="$svc" >/dev/null
+    ;;
+  close)
+    "$FW" --zone="$ZONE" --permanent --remove-service="$svc" >/dev/null
+    "$FW" --zone="$ZONE" --remove-service="$svc" >/dev/null
+    ;;
+  status)
+    if "$FW" --zone="$ZONE" --query-service="$svc" >/dev/null 2>&1; then echo open; else echo closed; fi
+    ;;
+  *) usage ;;
+esac

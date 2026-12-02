@@ -332,8 +332,9 @@ Priority path if time is short: S0 → S1 (W1113, W1114) → S2 (W1121–W1124) 
 
 ## 7. Resume here / session log
 **Current state (update at every commit):**
-- Last completed tasks: W1110, W1111 (documents, rows, memory entry); W1113 (installer profile) and W1114 (session, leanback user, greetd autologin) both `verify` (dry-run + tests only).
-- Next concrete step: W1117 (system identity: os-release variant, hostname, TTY2 banner, getty on TTY2 only, sshd installed but disabled) then W1118 (firewalld baseline) and W1119 (Btrfs layout). All are installer functions in `mde/install/lib/settop.sh`, each dry-run-printed and covered by `install/tests/settop-profile.sh`. After that the priority path continues at W1121 (`[lib]` split of mde-video).
+- Last completed tasks: W1110, W1111; W1113, W1114, W1117, W1118, W1119 (installer pieces, all `verify`: dry-run + temp-root tests only).
+- Next concrete step: W1120 (`mde/scripts/smoke.sh` Settop_Box checks), then W1112 (brand assets), W1115/W1116 (Plymouth theme + GRUB), then the priority path at W1121 (`[lib]` split of mde-video).
+- Tests for the installer: `mde/install/tests/settop-profile.sh` (dry-run, package list, session files) and `settop-system.sh` (identity, firewall, storage against a temp root with fake commands). Run both before touching `mde/install/lib/settop.sh`.
 - Known gap: the settop session starts `mde-tv`, which does not exist until W1124; do not do a real install before then.
 - Findings to honour: `cec-utils` is not a Fedora package (use `libcec` + `v4l-utils`); `grub-btrfs` is not in Fedora (W1116 needs an own snapshot-entry generator or a COPR); `intel-media-driver` and `libavcodec-freeworld` come from RPM Fusion (enabled by `settop_enable_rpmfusion`).
 - Open questions: none.

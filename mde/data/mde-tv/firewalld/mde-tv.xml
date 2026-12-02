@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<zone>
+  <short>MDE TV</short>
+  <description>MDE TV set-top box. Nothing is open except DHCPv6 replies; features open their own service while enabled (see mde-tv-firewall).</description>
+  <service name="dhcpv6-client"/>
+</zone>
