@@ -7,6 +7,7 @@ the window, and checks that nothing crashed. Exit code 0 = everything passed.
 
     sudo ./e2e-box.py [--user leanback]
 """
+import glob
 import importlib.util, json, os, pwd, signal, subprocess, sys, time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -47,7 +48,7 @@ def wait_state(pred, timeout=6.0):
 
 
 def pid_of(name):
-    r = subprocess.run(["pgrep", "-u", str(UID), "-x", name], capture_output=True, text=True)
+    r = subprocess.run(["pgrep", "-u", str(UID), "-x", name[:15]], capture_output=True, text=True)
     return int(r.stdout.split()[0]) if r.stdout.split() else None
 
 
@@ -148,7 +149,13 @@ def main():
     end = time.time() + 6
     while time.time() < end and not (os.path.exists(SHOT) and os.path.getsize(SHOT) > 5000):
         time.sleep(0.3)
-    check("SIGUSR1 saves a screenshot of the window", os.path.exists(SHOT) and os.path.getsize(SHOT) > 5000)
+    shot_ok = os.path.exists(SHOT) and os.path.getsize(SHOT) > 5000
+    connected = any(open(f).read().strip() == "connected" for f in glob.glob("/sys/class/drm/card*-*/status"))
+    if not shot_ok and not connected:
+        # No display is attached: the compositor has no real output to size the window to, so GTK draws nothing.
+        print("SKIP  SIGUSR1 screenshot: no display is connected to the box (nothing can be drawn)")
+    else:
+        check("SIGUSR1 saves a screenshot of the window", shot_ok)
 
     check("mde-tv never crashed during the run", pid_of("mde-tv") == pid and crashes() == crashes_before, f"crashes {crashes_before}->{crashes()}")
     failed = [n for n, ok in results if not ok]

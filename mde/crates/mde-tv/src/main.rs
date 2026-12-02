@@ -368,7 +368,11 @@ fn main() -> gtk::glib::ExitCode {
             gtk::glib::unix_signal_add_local(10, move || {
                 match screenshot(&win, &state::runtime_dir().join(state::SCREENSHOT)) {
                     Ok(()) => eprintln!("mde-tv: screenshot saved"),
-                    Err(e) => eprintln!("mde-tv: screenshot failed: {e}"),
+                    Err(e) => {
+                        eprintln!("mde-tv: screenshot failed: {e}");
+                        // stderr is the console on the appliance: leave the reason where an ssh session can read it.
+                        let _ = std::fs::write(state::runtime_dir().join("mde-tv-screenshot.err"), e);
+                    }
                 }
                 gtk::glib::ControlFlow::Continue
             });
@@ -385,11 +389,16 @@ fn main() -> gtk::glib::ExitCode {
 /// Render the window's widget tree to a PNG (what the app draws; the compositor's own output is separate).
 fn screenshot(win: &gtk::ApplicationWindow, path: &std::path::Path) -> Result<(), String> {
     use gtk::prelude::NativeExt;
-    let (w, h) = (win.width().max(1), win.height().max(1));
-    let paintable = gtk::WidgetPaintable::new(Some(win));
+    // The window can report 0x0 before the compositor has configured it: fall back to the requested size, then 1080p.
+    let (dw, dh) = win.default_size();
+    let pick = |actual: i32, wanted: i32, fallback: i32| if actual > 0 { actual } else if wanted > 0 { wanted } else { fallback };
+    let (w, h) = (pick(win.width(), dw, 1920), pick(win.height(), dh, 1080));
+    // The window's content (a toplevel's own paintable can come out empty); the window background is the app's dark base.
+    let content = win.child();
+    let paintable = gtk::WidgetPaintable::new(content.as_ref().or(Some(win.upcast_ref::<gtk::Widget>())));
     let snap = gtk::Snapshot::new();
     paintable.snapshot(&snap, w as f64, h as f64);
-    let node = snap.to_node().ok_or("nothing drawn yet")?;
+    let node = snap.to_node().ok_or_else(|| format!("nothing drawn yet (window {w}x{h}, mapped={}, fullscreen={}, child={}, child_size={}x{}, scale={})", win.is_mapped(), win.is_fullscreen(), win.child().is_some(), win.child().map(|c| c.width()).unwrap_or(-1), win.child().map(|c| c.height()).unwrap_or(-1), win.scale_factor()))?;
     let renderer = win.native().and_then(|n| n.renderer()).ok_or("no renderer")?;
     let texture = renderer.render_texture(node, None);
     texture.save_to_png(path).map_err(|e| e.to_string())
