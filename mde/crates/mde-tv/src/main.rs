@@ -1,35 +1,155 @@
-//! `mde-tv`: the set-top Lean Back host window (W1124a). The GTK layer is thin: it shows the startup
-//! wordmark and sends keys into the model. Apps are embedded by W1124c; the Plymouth hand-off and
-//! session start are W1124b.
+//! `mde-tv`: the set-top Lean Back host window. The GTK layer is thin: it draws the model and sends keys in.
 //!
 //!   mde-tv --selftest    headless checks, prints JSON, exit 0 when ok
 //!   mde-tv --windowed    a normal window instead of fullscreen (development)
+//!
+//! Home shows the rail (Video, Music, Power). OK on Video or Music launches that app (`neighbourhood-video --leanback`);
+//! Back opens Sleep / Restart / Power off. Power commands only run in the set-top session (see `power.rs`).
 
 use gtk4 as gtk;
 use gtk::prelude::*;
+use leanback::app::AppId;
 use leanback::identity;
-use leanback::metrics::Metrics;
-use mde_tv::startup::{brand_dirs, missing_tiers, wordmark_path};
-use mde_tv::{StartupScreen, Tv};
+use leanback::launch::App;
+use leanback::leave::Choice;
+use leanback::screen::{Effect, Route};
+use mde_tv::startup::{brand_dirs, missing_tiers};
+use mde_tv::{home, power, Tv};
 use std::cell::RefCell;
+use std::process::{Command, Stdio};
 use std::rc::Rc;
 use std::time::Instant;
 
 fn selftest() -> i32 {
-    let tv = Tv::new(leanback::app::Host::new(), Box::new(StartupScreen));
-    let model_ok = tv.depth() == 1 && tv.active() == leanback::app::AppId::Home;
-    // Assets are optional on a development tree: report them, but only the model decides ok.
+    let tv = home::build(false, true);
+    let model_ok = tv.depth() == 1 && tv.active() == AppId::Home && tv.home_labels() == ["Video", "Music", "Power"];
     let dirs = brand_dirs();
-    let missing = missing_tiers(&dirs);
     let out = serde_json::json!({
         "ok": model_ok,
         "name": identity::NAME,
         "model": model_ok,
+        "rail": tv.home_labels(),
         "brand_dirs": dirs.iter().map(|d| d.display().to_string()).collect::<Vec<_>>(),
-        "wordmark_missing_tiers": missing,
+        "wordmark_missing_tiers": missing_tiers(&dirs),
     });
     println!("{out}");
     if model_ok { 0 } else { 1 }
+}
+
+struct Ui {
+    tv: RefCell<Tv>,
+    rail: gtk::Box,
+    panel: gtk::Box,
+    status: gtk::Label,
+    clock: gtk::Label,
+    started: Instant,
+    profile: Option<String>,
+}
+
+fn clear(b: &gtk::Box) {
+    while let Some(c) = b.first_child() {
+        b.remove(&c);
+    }
+}
+
+fn row(text: &str, focused: bool) -> gtk::Label {
+    let l = gtk::Label::builder().label(text).xalign(0.0).build();
+    l.add_css_class("lb-menu-item");
+    if focused {
+        l.add_css_class("lb-focused");
+    }
+    l
+}
+
+impl Ui {
+    fn now_ms(&self) -> u64 {
+        self.started.elapsed().as_millis() as u64
+    }
+
+    fn say(&self, msg: &str) {
+        self.status.set_text(msg);
+    }
+
+    fn render(&self) {
+        let tv = self.tv.borrow();
+        let on_prompt = tv.top().route() == Route::Other(leanback::leave::ROUTE_KEY.into());
+        let focus = tv.top().focused().unwrap_or(0) as usize;
+        clear(&self.rail);
+        let title = gtk::Label::builder().label(identity::NAME).xalign(0.0).build();
+        title.add_css_class("lb-title");
+        self.rail.append(&title);
+        // On the prompt the rail stays visible, but nothing in it is focused.
+        let rail_focus = if on_prompt { None } else { Some(focus) };
+        for (i, label) in tv.home_labels().iter().enumerate() {
+            self.rail.append(&row(label, rail_focus == Some(i)));
+        }
+        clear(&self.panel);
+        if on_prompt {
+            let h = gtk::Label::builder().label("What would you like to do?").xalign(0.0).build();
+            h.add_css_class("lb-heading");
+            self.panel.append(&h);
+            for (i, c) in Choice::ALL.iter().enumerate() {
+                self.panel.append(&row(c.label(), i == focus));
+            }
+            let hint = gtk::Label::builder().label("Restart and Power off ask you to press OK twice.").xalign(0.0).build();
+            hint.add_css_class("lb-dim");
+            self.panel.append(&hint);
+        } else {
+            let name = tv.home_labels().get(focus).cloned().unwrap_or_default();
+            let h = gtk::Label::builder().label(&name).xalign(0.0).build();
+            h.add_css_class("lb-title");
+            self.panel.append(&h);
+            let sub = match name.as_str() {
+                "Video" => "Movies, TV, Live TV and YouTube. Press OK to open.",
+                "Music" => "Your music library, radio and podcasts. Press OK to open.",
+                "Power" => "Sleep, restart or power off. Press OK.",
+                _ => "",
+            };
+            let s = gtk::Label::builder().label(sub).xalign(0.0).wrap(true).build();
+            s.add_css_class("lb-dim");
+            self.panel.append(&s);
+        }
+        if let Ok(now) = gtk::glib::DateTime::now_local() {
+            if let Ok(t) = now.format("%H:%M") {
+                self.clock.set_text(&t);
+            }
+        }
+    }
+
+    fn run_effects(&self, effects: Vec<Effect>) {
+        for e in effects {
+            match e {
+                Effect::Toast(m) => self.say(&m),
+                Effect::Custom(key) => {
+                    if let Some(app) = App::from_effect_key(&key) {
+                        match leanback::launch::launch(app) {
+                            Ok(()) => self.say(&format!("Opening {}\u{2026}", app.label())),
+                            Err(m) => self.say(&m),
+                        }
+                    } else if let Some(what) = key.strip_prefix("power:") {
+                        self.run_power(what);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn run_power(&self, what: &str) {
+        let Some((prog, args)) = power::command_for(what) else { return };
+        let really = power::allowed(self.profile.as_deref(), std::env::var("MDE_TV_ALLOW_POWER").ok().as_deref());
+        self.say(&power::announcement(what, really));
+        if really {
+            let _ = Command::new(prog).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+        }
+    }
+
+    fn key(&self, action: leanback::Action) {
+        let now = self.now_ms();
+        let fx = self.tv.borrow_mut().handle(action, now);
+        self.run_effects(fx);
+        self.render();
+    }
 }
 
 fn main() -> gtk::glib::ExitCode {
@@ -48,49 +168,65 @@ fn main() -> gtk::glib::ExitCode {
             win.fullscreen();
         }
         win.add_css_class("lb-root");
-        let center = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        center.set_halign(gtk::Align::Center);
-        center.set_valign(gtk::Align::Center);
-        if let Some(p) = wordmark_path(metrics_height(&metrics), &brand_dirs()) {
-            let pic = gtk::Picture::for_filename(p);
-            pic.set_can_shrink(false);
-            center.append(&pic);
-        } else {
-            let l = gtk::Label::new(Some(identity::NAME));
-            l.add_css_class("lb-title");
-            center.append(&l);
-        }
-        win.set_child(Some(&center));
 
-        let tv = Rc::new(RefCell::new(Tv::new(leanback::app::Host::new(), Box::new(StartupScreen))));
-        let started = Instant::now();
+        let profile = std::env::var("MDE_SESSION_PROFILE").ok();
+        let appliance = profile.as_deref() == Some("settop");
+        let rail = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        rail.set_width_request((380.0 * metrics.scale) as i32);
+        rail.set_margin_start(48);
+        rail.set_margin_top(48);
+        let panel = gtk::Box::new(gtk::Orientation::Vertical, 12);
+        panel.set_hexpand(true);
+        panel.set_margin_top(96);
+        panel.set_margin_start(48);
+        panel.set_margin_end(48);
+        let status = gtk::Label::builder().xalign(0.0).build();
+        status.add_css_class("lb-dim");
+        let clock = gtk::Label::builder().xalign(1.0).build();
+        clock.add_css_class("lb-heading");
+        let top = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        top.append(&rail);
+        top.append(&panel);
+        top.set_vexpand(true);
+        let strip = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+        strip.set_margin_start(48);
+        strip.set_margin_end(48);
+        strip.set_margin_bottom(24);
+        status.set_hexpand(true);
+        strip.append(&status);
+        strip.append(&clock);
+        let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        root.append(&top);
+        root.append(&strip);
+        win.set_child(Some(&root));
+
+        let ui = Rc::new(Ui { tv: RefCell::new(home::build(false, appliance)), rail, panel, status, clock, started: Instant::now(), profile });
+        ui.render();
+
         let keys = gtk::EventControllerKey::new();
-        let tv2 = tv.clone();
-        let win2 = win.clone();
+        let ui2 = ui.clone();
         keys.connect_key_pressed(move |_, key, _, state| {
             if let Some(action) = leanback::view::key_to_action(key, state.contains(gtk::gdk::ModifierType::CONTROL_MASK), false) {
-                let now = started.elapsed().as_millis() as u64;
-                for e in tv2.borrow_mut().handle(action, now) {
-                    if e == leanback::screen::Effect::LeaveLeanBack {
-                        win2.close();
-                    }
-                }
+                ui2.key(action);
                 return gtk::glib::Propagation::Stop;
             }
             gtk::glib::Propagation::Proceed
         });
         win.add_controller(keys);
+        // Timers (the leave prompt's confirmation window) and the clock.
+        let ui3 = ui.clone();
+        gtk::glib::timeout_add_local(std::time::Duration::from_millis(500), move || {
+            let now = ui3.now_ms();
+            let fx = ui3.tv.borrow_mut().tick(now);
+            ui3.run_effects(fx);
+            ui3.render();
+            gtk::glib::ControlFlow::Continue
+        });
         win.present();
-        // First frame drawn: hand the screen over from the boot splash (W1124b). One idle tick lets the
-        // window map before Plymouth lets go.
+        // First frame drawn: hand the screen over from the boot splash (W1124b).
         gtk::glib::idle_add_local_once(|| {
             mde_tv::handoff::quit_splash_if_enabled();
         });
     });
     app.run_with_args::<&str>(&[])
-}
-
-/// The output height Metrics were built for (scale is height / 1080).
-fn metrics_height(m: &Metrics) -> u32 {
-    (m.scale * 1080.0).round() as u32
 }

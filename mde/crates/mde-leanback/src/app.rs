@@ -124,6 +124,9 @@ impl std::fmt::Debug for Dispatch {
 #[derive(Default)]
 pub struct Host {
     apps: Vec<Box<dyn LeanbackApp>>,
+    /// Rail entries for apps that are launched as their own process rather than hosted here (Video and Music until
+    /// they are embedded, W1124c): Open on one of these gives `Dispatch::Spawn`.
+    external: Vec<RailEntry>,
 }
 
 /// Turn the old `launch:video` / `launch:music` custom effects into `Open` (kept while apps migrate).
@@ -149,11 +152,18 @@ impl Host {
         self.apps.iter().any(|a| a.id() == id)
     }
 
-    /// The merged rail, in the order apps were added, minus entries a restricted profile may not see.
+    /// Add rail entries for apps that run as their own process (see [`Host::rail`]).
+    pub fn add_external(&mut self, entries: Vec<RailEntry>) {
+        self.external.extend(entries);
+    }
+
+    /// The merged rail: hosted apps first in the order they were added, then the external entries, minus entries a
+    /// restricted profile may not see.
     pub fn rail(&self, restricted: bool) -> Vec<RailEntry> {
         self.apps
             .iter()
             .flat_map(|a| a.rail_entries())
+            .chain(self.external.iter().cloned())
             .filter(|e| !restricted || e.allowed_when_restricted)
             .collect()
     }
@@ -306,6 +316,21 @@ mod tests {
         assert_eq!(all, ["Video.main", "Video.extra", "Music.main", "Music.extra"]);
         let restricted: Vec<_> = h.rail(true).into_iter().map(|e| e.id).collect();
         assert_eq!(restricted, ["Video.main", "Music.main"]);
+    }
+
+    #[test]
+    fn external_entries_join_the_rail_after_hosted_ones_and_open_by_spawning() {
+        let mut h = Host::new();
+        h.add(FakeApp::new(AppId::Video));
+        h.add_external(vec![
+            RailEntry { id: "music.home".into(), label: "Music".into(), app: AppId::Music, route: Route::Home, allowed_when_restricted: true },
+            RailEntry { id: "music.radio".into(), label: "Radio".into(), app: AppId::Music, route: Route::Other("music:radio".into()), allowed_when_restricted: false },
+        ]);
+        let ids: Vec<_> = h.rail(false).into_iter().map(|e| e.id).collect();
+        assert_eq!(ids, ["Video.main", "Video.extra", "music.home", "music.radio"]);
+        let restricted: Vec<_> = h.rail(true).into_iter().map(|e| e.id).collect();
+        assert_eq!(restricted, ["Video.main", "music.home"], "the restricted filter applies to external entries too");
+        assert!(matches!(h.dispatch(&Effect::Open(AppId::Music, Route::Home)), Dispatch::Spawn(App::Music)));
     }
 
     #[test]

@@ -118,6 +118,10 @@ impl Screen for LeavePrompt {
     fn captures_back(&self) -> bool {
         false
     }
+
+    fn focused(&self) -> Option<u32> {
+        Some(self.focus as u32)
+    }
 }
 
 #[cfg(test)]

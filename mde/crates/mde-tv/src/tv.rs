@@ -11,17 +11,46 @@ pub struct Tv {
     nav: Navigator,
     active: AppId,
     restricted: bool,
+    /// The set-top box: Back at the root opens the Sleep / Restart / Power off prompt instead of "leaving".
+    appliance: bool,
+    /// The labels of the root rail, for the view (the rail itself is a screen on the stack).
+    home_labels: Vec<String>,
 }
+
+/// Rail routes the host itself serves (they belong to `AppId::Home`).
+pub const ROUTE_LEAVE: &str = "tv.leave";
 
 impl Tv {
     /// `root` is the screen shown first (the startup screen, later Home).
     pub fn new(host: Host, root: Box<dyn Screen>) -> Self {
-        Self { host, nav: Navigator::new(root), active: AppId::Home, restricted: false }
+        Self { host, nav: Navigator::new(root), active: AppId::Home, restricted: false, appliance: false, home_labels: Vec::new() }
     }
 
     /// A restricted profile hides rail entries the owner marked as not allowed (R7).
     pub fn set_restricted(&mut self, restricted: bool) {
         self.restricted = restricted;
+    }
+
+    pub fn set_home_labels(&mut self, labels: Vec<String>) {
+        self.home_labels = labels;
+    }
+
+    pub fn home_labels(&self) -> &[String] {
+        &self.home_labels
+    }
+
+    pub fn set_appliance(&mut self, appliance: bool) {
+        self.appliance = appliance;
+    }
+
+    pub fn is_appliance(&self) -> bool {
+        self.appliance
+    }
+
+    fn open_leave_prompt(&mut self) {
+        if self.nav.routes().last() != Some(&Route::Other(leanback::leave::ROUTE_KEY.into())) {
+            self.nav.push(Box::new(leanback::leave::LeavePrompt::new()));
+        }
     }
 
     pub fn active(&self) -> AppId {
@@ -55,6 +84,11 @@ impl Tv {
     /// Send a key in. Returns the effects the window layer still has to carry out (audio, OSD, leave...);
     /// opening another app or a route is handled here.
     pub fn handle(&mut self, action: Action, now_ms: u64) -> Vec<Effect> {
+        // On the box, Back at the very top asks what to do with the TV straight away (no "press Back again").
+        if self.appliance && action == Action::Back && self.nav.depth() == 1 {
+            self.open_leave_prompt();
+            return Vec::new();
+        }
         let was_home = action == Action::Home;
         let fx = self.nav.dispatch(action, now_ms);
         if was_home && self.nav.depth() == 1 {
@@ -73,6 +107,17 @@ impl Tv {
     fn resolve(&mut self, effects: Vec<Effect>) -> Vec<Effect> {
         let mut out = Vec::new();
         for e in effects {
+            // Routes the host serves itself.
+            if let Effect::Open(AppId::Home, Route::Other(key)) = &e {
+                if key == ROUTE_LEAVE {
+                    self.open_leave_prompt();
+                    continue;
+                }
+            }
+            if e == Effect::LeaveLeanBack && self.appliance {
+                self.open_leave_prompt();
+                continue;
+            }
             let request = match &e {
                 Effect::Push(route) => Some(Effect::Open(self.active, route.clone())),
                 Effect::Open(..) | Effect::Custom(_) => Some(e.clone()),
@@ -213,6 +258,38 @@ mod tests {
         assert_eq!(tv.handle(Action::Ok, 0), [Effect::Toast("Music cannot open that".into())]);
         let mut tv2 = Tv::new(Host::new(), Box::new(Opener { route: Route::Home, on_ok: Some(Effect::Custom("bookmark".into())) }));
         assert_eq!(tv2.handle(Action::Ok, 0), [Effect::Custom("bookmark".into())]);
+    }
+
+    #[test]
+    fn on_the_box_back_at_the_top_opens_the_power_prompt_straight_away_and_stay_closes_it() {
+        let mut tv = tv_with(&[AppId::Video]);
+        tv.set_appliance(true);
+        assert!(tv.handle(Action::Back, 0).is_empty());
+        assert_eq!(tv.depth(), 2);
+        assert_eq!(tv.top().route(), Route::Other("tv.leave".into()));
+        // A second Back at depth 2 just closes it again (the navigator pops it).
+        tv.handle(Action::Back, 1);
+        assert_eq!(tv.depth(), 1);
+        // Not on the box: the old two-step "press Back again to leave" is unchanged.
+        let mut desk = tv_with(&[AppId::Video]);
+        assert_eq!(desk.handle(Action::Back, 0), [Effect::AskLeave]);
+    }
+
+    #[test]
+    fn the_power_rail_entry_opens_the_prompt_and_a_choice_comes_out_as_a_power_effect() {
+        let mut host = Host::new();
+        host.add(Box::new(Fake { id: AppId::Video, playing: false }));
+        let root = Opener { route: Route::Home, on_ok: Some(Effect::Open(AppId::Home, Route::Other(ROUTE_LEAVE.into()))) };
+        let mut tv = Tv::new(host, Box::new(root));
+        assert!(tv.handle(Action::Ok, 0).is_empty());
+        assert_eq!(tv.top().route(), Route::Other("tv.leave".into()));
+        // Sleep is focused first and needs no confirmation.
+        assert_eq!(tv.handle(Action::Ok, 1), [Effect::Custom("power:sleep".into())]);
+        // Asking for it twice never stacks two prompts.
+        tv.handle(Action::Back, 2);
+        tv.handle(Action::Ok, 3);
+        tv.handle(Action::Ok, 4);
+        assert!(tv.routes().iter().filter(|r| **r == Route::Other("tv.leave".into())).count() <= 1);
     }
 
     #[test]

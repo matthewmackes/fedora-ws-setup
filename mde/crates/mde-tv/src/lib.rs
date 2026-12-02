@@ -2,6 +2,8 @@
 //! is the thin GTK window. See `mde/crates/EPIC-MDE-TV.md`.
 pub mod dnfupdate;
 pub mod handoff;
+pub mod home;
+pub mod power;
 pub mod safemode;
 pub mod selfupdate;
 pub mod share;
