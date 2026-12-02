@@ -153,6 +153,27 @@ impl Ui {
         self.panel.set_valign(gtk::Align::Fill);
         self.panel.set_margin_start(48);
         self.panel.set_margin_top(96);
+        // Diagnostics: a read-only list of facts.
+        if let Some((lines, focus)) = tv.diag_view() {
+            clear(&self.rail);
+            let title = gtk::Label::builder().label("Settings").xalign(0.0).build();
+            title.add_css_class("lb-title");
+            self.rail.append(&title);
+            clear(&self.panel);
+            let h = gtk::Label::builder().label("Diagnostics").xalign(0.0).build();
+            h.add_css_class("lb-heading");
+            self.panel.append(&h);
+            let (start, end) = settings_view::window(lines.len(), focus, self.scroll_start.get(), settings_view::VISIBLE_ROWS);
+            self.scroll_start.set(start);
+            for (i, line) in lines.iter().enumerate().skip(start).take(end - start) {
+                // "label  value": the label in the first column, the value in the second.
+                match line.split_once("  ") {
+                    Some((k, v)) if !line.starts_with(' ') => self.panel.append(&row2(k, v, i == focus)),
+                    _ => self.panel.append(&row(line.trim_start(), i == focus)),
+                }
+            }
+            return;
+        }
         // The list of Wi-Fi networks.
         if let Some((lines, focus)) = tv.pick_view() {
             clear(&self.rail);

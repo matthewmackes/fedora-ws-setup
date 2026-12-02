@@ -40,6 +40,7 @@ pub struct Tv {
     /// Setup is not finished: Home shows 'Set up this TV' and System offers 'Finish setup'.
     first_boot: bool,
     safe: Option<Rc<RefCell<crate::safemode::SafeMode>>>,
+    diag: Option<Rc<RefCell<crate::pick::PickScreen>>>,
     safe_flag: Option<std::path::PathBuf>,
     setup_marker: Option<std::path::PathBuf>,
 }
@@ -48,6 +49,7 @@ pub struct Tv {
 pub const ROUTE_LEAVE: &str = "tv.leave";
 pub const ROUTE_SETTINGS: &str = "tv.settings";
 pub const WIFI_ROUTE: &str = "tv.wifi";
+pub const DIAG_ROUTE: &str = "tv.diag";
 
 /// Lets the navigator own a screen while the host keeps a handle to read its state for drawing.
 pub struct SharedScreen<T: Screen>(pub Rc<RefCell<T>>);
@@ -76,7 +78,7 @@ impl<T: Screen> Screen for SharedScreen<T> {
 impl Tv {
     /// `root` is the screen shown first (the startup screen, later Home).
     pub fn new(host: Host, root: Box<dyn Screen>) -> Self {
-        Self { host, nav: Navigator::new(root), active: AppId::Home, restricted: false, appliance: false, home_labels: Vec::new(), settings: None, pin: None, wake: Default::default(), home: None, keyboard: None, editing: None, wifi: Vec::new(), pick: None, join: None, settings_state: None, pinset: None, now_ms: 0, settings_pending: false, first_boot: false, safe: None, safe_flag: if cfg!(test) { None } else { crate::safeflag::flag_path() }, setup_marker: if cfg!(test) { None } else { crate::firstboot::marker_path() }, pin_path: if cfg!(test) { None } else { crate::pin_store::default_path() } }
+        Self { host, nav: Navigator::new(root), active: AppId::Home, restricted: false, appliance: false, home_labels: Vec::new(), settings: None, pin: None, wake: Default::default(), home: None, keyboard: None, editing: None, wifi: Vec::new(), pick: None, join: None, settings_state: None, pinset: None, now_ms: 0, settings_pending: false, first_boot: false, safe: None, diag: None, safe_flag: if cfg!(test) { None } else { crate::safeflag::flag_path() }, setup_marker: if cfg!(test) { None } else { crate::firstboot::marker_path() }, pin_path: if cfg!(test) { None } else { crate::pin_store::default_path() } }
     }
 
     /// A restricted profile hides rail entries the owner marked as not allowed (R7).
@@ -183,6 +185,31 @@ impl Tv {
         vec![Effect::Toast(if saved { "Setup finished".into() } else { "Setup finished, but it could not be remembered".into() })]
     }
 
+    /// Open the read-only diagnostics list (from Settings or safe mode). `lines` are `label  value` rows.
+    pub fn open_diagnostics(&mut self, lines: Vec<String>) {
+        if self.nav.top().route() == Route::Other(DIAG_ROUTE.into()) {
+            return;
+        }
+        let screen = Rc::new(RefCell::new(crate::pick::PickScreen::new(DIAG_ROUTE, lines)));
+        self.diag = Some(screen.clone());
+        self.nav.push(Box::new(SharedScreen(screen)));
+    }
+
+    /// The diagnostics lines and the focused one, when that screen is on top.
+    pub fn diag_view(&self) -> Option<(Vec<String>, usize)> {
+        if self.nav.top().route() != Route::Other(DIAG_ROUTE.into()) {
+            return None;
+        }
+        self.diag.as_ref().map(|d| (d.borrow().items().to_vec(), d.borrow().index()))
+    }
+
+    /// Gather the facts and open the list.
+    fn show_diagnostics(&mut self) {
+        let facts = crate::settings_view::read_facts();
+        let lines = crate::diag::lines(&facts.hostname, &facts.version, facts.net.ip.as_deref(), &crate::soundfacts::read());
+        self.open_diagnostics(lines);
+    }
+
     /// Show the safe-mode screen over Home (the session found the host crash-looping). Back and Home cannot leave it.
     pub fn open_safe_mode(&mut self) {
         if self.safe_active() {
@@ -230,7 +257,10 @@ impl Tv {
                 self.nav.pop();
                 vec![Effect::Toast(if cleared { msg } else { "Could not clear safe mode".into() })]
             }
-            "diagnostics" => vec![Effect::Toast("Diagnostics are not available yet: use ssh and journalctl".into())],
+            "diagnostics" => {
+                self.show_diagnostics();
+                vec![]
+            }
             "ask-pin" => {
                 self.open_pin("safemode");
                 vec![]
@@ -528,7 +558,8 @@ impl Tv {
             self.open_leave_prompt();
             return Vec::new();
         }
-        if action == Action::Home && self.safe_active() {
+        // Safe mode cannot be left with Home either, even with Diagnostics open above it.
+        if action == Action::Home && self.nav.routes().contains(&Route::Other(crate::safemode::ROUTE_KEY.into())) {
             return Vec::new();
         }
         let was_home = action == Action::Home;
@@ -603,6 +634,10 @@ impl Tv {
                     out.extend(self.store_pin(&pin));
                     continue;
                 }
+                if key == "settings:run:system.diagnostics" {
+                    self.show_diagnostics();
+                    continue;
+                }
                 if key == "settings:run:system.finish_setup" {
                     out.extend(self.finish_setup());
                     continue;
@@ -618,6 +653,9 @@ impl Tv {
                 if let Some(row) = key.strip_prefix("settings:edit:") {
                     self.open_keyboard(row);
                     continue;
+                }
+                if self.nav.top().route() == Route::Other(DIAG_ROUTE.into()) && key.starts_with("pick:") {
+                    continue; // a read-only list: OK does nothing
                 }
                 if self.nav.top().route() == Route::Other(WIFI_ROUTE.into()) {
                     if let Some(i) = key.strip_prefix("pick:").and_then(|n| n.parse::<usize>().ok()) {
@@ -706,7 +744,12 @@ mod tests {
         tv.handle(Action::Down, 3);
         let fx = tv.handle(Action::Ok, 4);
         let fx = tv.resolve(fx);
-        assert!(matches!(fx.as_slice(), [Effect::Toast(m)] if m.contains("journalctl")), "{fx:?}");
+        assert!(fx.is_empty() && tv.diag_view().is_some(), "diagnostics opens a list above safe mode: {fx:?}");
+        // Home still cannot escape past safe mode from there; Back returns to the safe-mode options.
+        tv.handle(Action::Home, 4);
+        assert!(tv.diag_view().is_some());
+        tv.handle(Action::Back, 4);
+        assert!(tv.safe_active(), "back in safe mode");
         // Reset needs a second OK (no PIN is set in this test), and Back cancels the confirmation.
         tv.handle(Action::Down, 5);
         tv.handle(Action::Ok, 6);
