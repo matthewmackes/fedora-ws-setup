@@ -15,6 +15,7 @@ use leanback::leave::Choice;
 use leanback::screen::{Effect, Route};
 use mde_tv::startup::{brand_dirs, missing_tiers};
 use mde_tv::settings_view::{self, Do};
+use mde_tv::state;
 use mde_tv::{home, power, Tv};
 use leanback::hub::{InputHub, Raw};
 use std::cell::{Cell, RefCell};
@@ -54,6 +55,7 @@ struct Ui {
     held: RefCell<HashSet<leanback::Action>>,
     /// Where the Settings list started on the last frame (so it scrolls by the least it can).
     scroll_start: Cell<usize>,
+    last_state: RefCell<String>,
 }
 
 fn clear(b: &gtk::Box) {
@@ -81,6 +83,16 @@ impl Ui {
     }
 
     fn render(&self) {
+        self.draw();
+        // The state file changes only when the screen does (cheap to compare, tiny to write).
+        let json = state::snapshot(&self.tv.borrow(), &self.status.text()).to_string();
+        if *self.last_state.borrow() != json {
+            let _ = std::fs::write(state::runtime_dir().join(state::FILE), &json);
+            *self.last_state.borrow_mut() = json;
+        }
+    }
+
+    fn draw(&self) {
         let tv = self.tv.borrow();
         // Settings: the nine categories on the left, the focused category's rows (label and value) on the right.
         if let Some(v) = tv.settings_view_from(self.scroll_start.get()) {
@@ -300,6 +312,7 @@ fn main() -> gtk::glib::ExitCode {
             raw,
             held: RefCell::new(HashSet::new()),
             scroll_start: Cell::new(0),
+            last_state: RefCell::new(String::new()),
         });
         eprintln!("mde-tv: {devices} remote/gamepad device(s) opened");
         ui.render();
@@ -349,6 +362,17 @@ fn main() -> gtk::glib::ExitCode {
             ui3.render();
             gtk::glib::ControlFlow::Continue
         });
+        // SIGUSR1 saves a picture of the window to the runtime directory (end-to-end tests and support over ssh).
+        {
+            let win = win.clone();
+            gtk::glib::unix_signal_add_local(10, move || {
+                match screenshot(&win, &state::runtime_dir().join(state::SCREENSHOT)) {
+                    Ok(()) => eprintln!("mde-tv: screenshot saved"),
+                    Err(e) => eprintln!("mde-tv: screenshot failed: {e}"),
+                }
+                gtk::glib::ControlFlow::Continue
+            });
+        }
         win.present();
         // First frame drawn: hand the screen over from the boot splash (W1124b).
         gtk::glib::idle_add_local_once(|| {
@@ -356,4 +380,17 @@ fn main() -> gtk::glib::ExitCode {
         });
     });
     app.run_with_args::<&str>(&[])
+}
+
+/// Render the window's widget tree to a PNG (what the app draws; the compositor's own output is separate).
+fn screenshot(win: &gtk::ApplicationWindow, path: &std::path::Path) -> Result<(), String> {
+    use gtk::prelude::NativeExt;
+    let (w, h) = (win.width().max(1), win.height().max(1));
+    let paintable = gtk::WidgetPaintable::new(Some(win));
+    let snap = gtk::Snapshot::new();
+    paintable.snapshot(&snap, w as f64, h as f64);
+    let node = snap.to_node().ok_or("nothing drawn yet")?;
+    let renderer = win.native().and_then(|n| n.renderer()).ok_or("no renderer")?;
+    let texture = renderer.render_texture(node, None);
+    texture.save_to_png(path).map_err(|e| e.to_string())
 }

@@ -50,6 +50,10 @@ impl Context {
 /// How long after the info bar appears a second Info press means "options".
 const INFO_TO_OPTIONS_MS: u64 = 4000;
 
+/// The Media Center remote's Replay (jump back) and Skip (jump forward), in seconds.
+pub const REPLAY_SECS: i64 = 7;
+pub const SKIP_SECS: i64 = 30;
+
 pub struct PlaybackScreen {
     ctx: Context,
     playing: bool,
@@ -146,6 +150,14 @@ impl PlaybackScreen {
         vec![Effect::Seek { seconds: step }, Effect::Osd(OsdModel::Seek { position_secs: target, delta_secs: step, duration_secs: self.duration })]
     }
 
+    /// A fixed jump along the timeline (the Media Center remote's Replay and Skip). The delta is what actually happens
+    /// after clamping to the start and end, so the seek bar never shows a jump that did not occur.
+    fn jump(&mut self, secs: i64) -> Vec<Effect> {
+        let target = clamp_position(self.position + secs, self.duration);
+        let delta = target - self.position;
+        vec![Effect::Seek { seconds: delta }, Effect::Osd(OsdModel::Seek { position_secs: target, delta_secs: delta, duration_secs: self.duration })]
+    }
+
     fn pause_toggle(&mut self, now: u64) -> Vec<Effect> {
         self.playing = !self.playing;
         vec![Effect::TogglePause, self.show_info(now)]
@@ -179,6 +191,10 @@ impl Screen for PlaybackScreen {
         match action {
             Action::Up => self.step(-1, now),
             Action::Down => self.step(1, now),
+            // Windows Media Center remote standard (2005): Skip jumps forward 30 s and Replay back 7 s along a film, episode or
+            // bookmark. Channel +/- and Page keys still step to the neighbour; live TV has no timeline, so there they step too.
+            Action::Next if !self.ctx.is_live() => self.jump(SKIP_SECS),
+            Action::Previous if !self.ctx.is_live() => self.jump(-REPLAY_SECS),
             Action::ChannelUp | Action::Next | Action::PageDown => self.step(1, now),
             Action::ChannelDown | Action::Previous | Action::PageUp => self.step(-1, now),
             Action::Left | Action::SeekBack => self.do_seek(false, now),
@@ -245,6 +261,50 @@ mod tests {
         let mut s = PlaybackScreen::new(ctx).with_channels(chans());
         s.set_clock(100, Some(3600));
         Harness::new(Box::new(s))
+    }
+
+    fn seek_of(fx: &[Effect]) -> Option<i64> {
+        fx.iter().find_map(|e| if let Effect::Seek { seconds } = e { Some(*seconds) } else { None })
+    }
+
+    /// Windows Media Center remote standard (2005): Replay jumps back 7 s, Skip forward 30 s, in anything with a timeline.
+    #[test]
+    fn replay_and_skip_are_fixed_time_jumps_along_a_film_episode_or_bookmark() {
+        for ctx in [Context::Episode, Context::Bookmark, Context::Feed] {
+            let mut s = PlaybackScreen::new(ctx).with_channels(chans());
+            s.set_clock(100, Some(3600));
+            assert_eq!(seek_of(&s.handle(Action::Next, 0)), Some(30), "Skip, {ctx:?}");
+            assert_eq!(seek_of(&s.handle(Action::Previous, 10)), Some(-7), "Replay, {ctx:?}");
+            // The seek bar shows the position the jump leads to.
+            let fx = s.handle(Action::Next, 20);
+            assert!(fx.iter().any(|e| matches!(e, Effect::Osd(OsdModel::Seek { position_secs: 130, delta_secs: 30, .. }))), "{fx:?}");
+        }
+        assert_eq!((SKIP_SECS, REPLAY_SECS), (30, 7));
+    }
+
+    #[test]
+    fn a_jump_is_clamped_to_the_start_and_end_and_reports_what_really_happened() {
+        let mut s = PlaybackScreen::new(Context::Episode).with_channels(chans());
+        s.set_clock(3, Some(3600));
+        assert_eq!(seek_of(&s.handle(Action::Previous, 0)), Some(-3), "only 3 s to go back");
+        s.set_clock(3590, Some(3600));
+        assert_eq!(seek_of(&s.handle(Action::Next, 10)), Some(10), "only 10 s left");
+        s.set_clock(0, Some(3600));
+        assert_eq!(seek_of(&s.handle(Action::Previous, 20)), Some(0), "already at the start");
+    }
+
+    #[test]
+    fn channel_and_page_keys_still_step_and_live_tv_keeps_stepping_on_skip_and_replay() {
+        let mut s = PlaybackScreen::new(Context::Episode).with_channels(chans());
+        s.set_clock(100, Some(3600));
+        for a in [Action::ChannelUp, Action::ChannelDown, Action::PageUp, Action::PageDown] {
+            assert_eq!(seek_of(&s.handle(a, 0)), None, "{a:?} steps to the neighbour, it does not seek");
+        }
+        // Live TV has no timeline: Skip and Replay keep stepping to the neighbouring channel.
+        let mut live = PlaybackScreen::new(Context::Live).with_channels(chans());
+        live.set_clock(100, None);
+        assert_eq!(seek_of(&live.handle(Action::Next, 0)), None);
+        assert_eq!(seek_of(&live.handle(Action::Previous, 10)), None);
     }
 
     fn only(h: &Harness) -> Vec<Effect> {

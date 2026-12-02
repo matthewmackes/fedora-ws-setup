@@ -138,6 +138,9 @@ impl Tv {
     /// Send a key in. Returns the effects the window layer still has to carry out (audio, OSD, leave...);
     /// opening another app or a route is handled here.
     pub fn handle(&mut self, action: Action, now_ms: u64) -> Vec<Effect> {
+        // On the box there is no desktop to toggle to: the remote's Home / green Start button (which the desktop apps read
+        // as "toggle Lean Back") means Home.
+        let action = if action == Action::ToggleLeanBack { Action::Home } else { action };
         // On the box, Back at the very top asks what to do with the TV straight away (no "press Back again").
         if self.appliance && action == Action::Back && self.nav.depth() == 1 {
             self.open_leave_prompt();
@@ -348,6 +351,21 @@ mod tests {
         tv.handle(Action::Ok, 3);
         tv.handle(Action::Ok, 4);
         assert!(tv.routes().iter().filter(|r| **r == Route::Other("tv.leave".into())).count() <= 1);
+    }
+
+    #[test]
+    fn the_start_button_always_returns_home_even_when_it_arrives_as_toggle_lean_back() {
+        let mut host = Host::new();
+        host.add(Box::new(Fake { id: AppId::Video, playing: false }));
+        let root = Opener { route: Route::Home, on_ok: Some(Effect::Open(AppId::Home, Route::Other(ROUTE_SETTINGS.into()))) };
+        let mut tv = Tv::new(host, Box::new(root));
+        tv.handle(Action::Ok, 0);
+        assert_eq!(tv.depth(), 2);
+        tv.handle(Action::ToggleLeanBack, 1);
+        assert_eq!((tv.depth(), tv.active()), (1, AppId::Home), "from Settings straight back to Home");
+        tv.handle(Action::Ok, 2);
+        tv.handle(Action::Home, 3);
+        assert_eq!(tv.depth(), 1, "and the plain Home action does the same");
     }
 
     #[test]

@@ -46,6 +46,7 @@ pub mod mediadefaults;
 pub mod metrics;
 pub mod motion;
 pub mod material;
+pub mod mce;
 pub mod notify;
 pub mod offline;
 pub mod osd;

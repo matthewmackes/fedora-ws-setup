@@ -23,35 +23,15 @@ const KEY_RIGHTSHIFT: u16 = 54;
 const KEY_LEFTMETA: u16 = 125;
 const KEY_RIGHTMETA: u16 = 126;
 
-/// Buttons a Windows Media Center remote (the Vista era Microsoft multimedia remote, made by Zotac and others) sends
-/// as Ctrl (+Shift) + a letter when its receiver is in HID keyboard mode. `code` is the letter's evdev key code.
+/// Buttons a Windows Media Center remote sends as Ctrl (+Shift) + a letter when its receiver is in HID keyboard mode.
+/// `code` is the letter's evdev key code. Derived from the one layout table in [`crate::mce`].
 pub fn mce_hid(shift: bool, code: u16) -> Option<Action> {
-    Some(match (shift, code) {
-        (false, 34) => Action::Guide,         // Ctrl+G  Guide
-        (false, 32) => Action::Info,          // Ctrl+D  Details / More
-        (false, 19) => Action::Red,           // Ctrl+R  Record
-        (true, 20) => Action::Guide,          // Ctrl+Shift+T  Live TV
-        (false, 24) => Action::Menu,          // Ctrl+O  Recorded TV
-        (false, 25) => Action::Pause,         // Ctrl+P  Pause
-        (true, 25) => Action::Play,           // Ctrl+Shift+P  Play
-        (true, 31) => Action::Stop,           // Ctrl+Shift+S  Stop
-        (true, 33) => Action::SeekForward,    // Ctrl+Shift+F  Fast forward
-        (true, 48) => Action::SeekBack,       // Ctrl+Shift+B  Rewind
-        (false, 33) => Action::Next,          // Ctrl+F  Skip forward
-        (false, 48) => Action::Previous,      // Ctrl+B  Replay (skip back)
-        _ => return None,
-    })
+    crate::mce::hid_action(shift, code)
 }
 
-/// Plain keys the same remotes send in keyboard mode that the standard evdev map leaves out.
+/// Plain keys the same remotes send in keyboard mode that the standard evdev map leaves out (Backspace, F8-F10, ...).
 pub fn mce_plain(code: u16) -> Option<Action> {
-    Some(match code {
-        1 | 14 => Action::Back, // Esc, Backspace (Back / Clear)
-        66 => Action::Mute,     // F8
-        67 => Action::VolumeDown, // F9
-        68 => Action::VolumeUp, // F10
-        _ => return None,
-    })
+    crate::mce::plain_action(code)
 }
 const ABS_HAT0X: u16 = 0x10;
 const ABS_HAT0Y: u16 = 0x11;

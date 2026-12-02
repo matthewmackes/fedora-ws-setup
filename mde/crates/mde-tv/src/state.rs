@@ -1,0 +1,89 @@
+//! What the appliance is showing, as data (end-to-end testing and support). `mde-tv` writes this JSON next to its
+//! other runtime files whenever the screen changes, so a test (or a person over ssh) can ask "which screen, what is
+//! focused" without a camera pointed at the TV. Pure: [`snapshot`] builds the value, the window writes it.
+
+use crate::tv::Tv;
+use leanback::screen::Route;
+use serde_json::{json, Value};
+
+pub const FILE: &str = "mde-tv-state.json";
+pub const SCREENSHOT: &str = "mde-tv-screenshot.png";
+
+/// The directory for runtime files: `$XDG_RUNTIME_DIR`, else `/tmp`.
+pub fn runtime_dir() -> std::path::PathBuf {
+    std::env::var_os("XDG_RUNTIME_DIR").filter(|v| !v.is_empty()).map(Into::into).unwrap_or_else(|| "/tmp".into())
+}
+
+pub fn snapshot(tv: &Tv, status: &str) -> Value {
+    let top = tv.top().route();
+    let screen = match &top {
+        Route::Settings => "settings",
+        Route::Other(k) if k == leanback::leave::ROUTE_KEY => "leave",
+        Route::Other(k) if k == "tv.safemode" => "safemode",
+        _ => "home",
+    };
+    let focus = tv.top().focused().map(|f| f as usize);
+    let mut v = json!({
+        "screen": screen,
+        "depth": tv.depth(),
+        "focus": focus,
+        "rail": tv.home_labels(),
+        "status": status,
+    });
+    if screen == "home" {
+        v["focused_label"] = json!(focus.and_then(|i| tv.home_labels().get(i).cloned()));
+    }
+    if let Some(s) = tv.settings_view() {
+        v["settings"] = json!({
+            "category": s.categories.get(s.category),
+            "in_rows": s.in_rows,
+            "row": if s.in_rows { s.rows.get(s.row).map(|r| r.0.clone()) } else { None },
+            "rows": s.rows.iter().map(|r| r.0.clone()).collect::<Vec<_>>(),
+        });
+    }
+    v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::home;
+    use leanback::action::Action;
+
+    #[test]
+    fn home_reports_the_rail_and_the_focused_entry() {
+        let tv = home::build(false, true);
+        let v = snapshot(&tv, "");
+        assert_eq!(v["screen"], "home");
+        assert_eq!(v["rail"], json!(["Video", "Music", "Settings", "Power"]));
+        assert_eq!(v["focused_label"], "Video");
+        assert!(v.get("settings").is_none());
+    }
+
+    #[test]
+    fn moving_and_opening_settings_shows_up_in_the_state() {
+        let mut tv = home::build(false, true);
+        tv.handle(Action::Down, 0);
+        assert_eq!(snapshot(&tv, "")["focused_label"], "Music");
+        tv.handle(Action::Down, 1);
+        tv.handle(Action::Ok, 2);
+        let v = snapshot(&tv, "");
+        assert_eq!(v["screen"], "settings");
+        assert_eq!(v["settings"]["category"], "Network & Internet");
+        assert_eq!(v["settings"]["in_rows"], false);
+        tv.handle(Action::Right, 3);
+        let v = snapshot(&tv, "");
+        assert_eq!(v["settings"]["in_rows"], true);
+        assert_eq!(v["settings"]["row"], "Wi-Fi");
+    }
+
+    #[test]
+    fn the_power_prompt_and_the_status_line_are_reported() {
+        let mut tv = home::build(false, true);
+        tv.handle(Action::Back, 0);
+        let v = snapshot(&tv, "Opening Video\u{2026}");
+        assert_eq!(v["screen"], "leave");
+        assert_eq!(v["status"], "Opening Video\u{2026}");
+        assert_eq!(v["focus"], 0, "Sleep is focused first");
+    }
+}

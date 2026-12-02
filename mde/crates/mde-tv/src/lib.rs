@@ -9,6 +9,7 @@ pub mod selfupdate;
 pub mod settings_view;
 pub mod share;
 pub mod startup;
+pub mod state;
 pub mod tv;
 pub mod updateflow;
 pub mod wizard;

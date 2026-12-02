@@ -120,6 +120,22 @@ pub fn build_feed(channel_ids: &[String], limit: usize) -> Vec<Entry> {
     merge(all, limit)
 }
 
+/// Fetch the feed for the imported channels and cache it, exactly as opening the YouTube tab does (public RSS only, no
+/// cookies). Returns how many videos were cached. A result with no videos (offline, blocked) never replaces a good cache.
+pub fn refresh_cache(account_path: &Path, cache: &Path, now: i64) -> Result<usize> {
+    let account = crate::ytaccount::load(account_path);
+    if account.channels.is_empty() {
+        bail!("no channels are imported yet (run --import-takeout first)");
+    }
+    let entries = build_feed(&account.channel_ids(), FEED_LIMIT);
+    if entries.is_empty() {
+        bail!("YouTube returned no videos (offline?): the cached feed was left as it was");
+    }
+    let n = entries.len();
+    save_cache(cache, &Cached { fetched_at: now, entries })?;
+    Ok(n)
+}
+
 pub fn to_items(entries: &[Entry], watched: &HashSet<String>) -> Vec<Item> {
     entries
         .iter()
@@ -170,6 +186,18 @@ pub fn is_fresh(c: &Cached, now: i64) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn refreshing_with_nothing_imported_is_refused_with_a_hint_and_writes_nothing() {
+        let dir = std::env::temp_dir().join(format!("nv-feed-refresh-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let cache = dir.join("feed.json");
+        let err = refresh_cache(&dir.join("missing-account.json"), &cache, 1).unwrap_err().to_string();
+        assert!(err.contains("--import-takeout"), "{err}");
+        assert!(!cache.exists(), "no cache is written when there is nothing to fetch");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     use super::*;
 
     const RSS: &str = r#"<?xml version="1.0" encoding="UTF-8"?>

@@ -94,6 +94,13 @@ pub fn key_to_action_with(key: gtk::gdk::Key, ctrl: bool, text_focus: bool, over
         }
     }
     if ctrl {
+        // Media Center keyboard shortcuts (Ctrl [+ Shift] + letter): the same chords the remote sends in keyboard mode.
+        // With Shift held GTK reports the upper-case letter.
+        if let Some(ch) = key.to_unicode() {
+            if let Some(action) = crate::mce::chord_action(ch.is_uppercase(), ch.to_ascii_lowercase()) {
+                return Some(action);
+            }
+        }
         return match key {
             K::l | K::L => Some(A::ToggleLeanBack),
             _ => None,
@@ -141,7 +148,8 @@ pub fn key_to_action_with(key: gtk::gdk::Key, ctrl: bool, text_focus: bool, over
         K::_7 | K::KP_7 => A::Digit(7),
         K::_8 | K::KP_8 => A::Digit(8),
         K::_9 | K::KP_9 => A::Digit(9),
-        _ => return None,
+        // Everything else the Media Center layout names: F8/F9/F10 volume, Delete (Clear), the Windows key (Start), ...
+        _ => return key.name().and_then(|n| crate::mce::key_action(n.as_str())),
     })
 }
 
@@ -298,3 +306,37 @@ pub fn material_icon(name: &str, colour: &str, px: i32) -> gtk::Image {
     }
     img
 }
+
+#[cfg(test)]
+mod mce_keys_tests {
+    use super::*;
+    use crate::mce::BUTTONS;
+    use gtk::gdk::Key;
+
+    /// The keyboard path (GTK) must give every button its action, through every key name and chord the table lists.
+    #[test]
+    fn the_keyboard_follows_the_media_center_layout() {
+        let mut tested: Vec<&str> = Vec::new();
+        for b in BUTTONS {
+            for name in b.keys {
+                // Some `XF86...` names only exist at runtime (the keyboard layer supplies them); test every name GTK knows.
+                let Some(key) = Key::from_name(*name) else { continue };
+                tested.push(*name);
+                assert_eq!(key_to_action(key, false, false), Some(b.action), "{} via key {name}", b.name);
+            }
+            if let Some((shift, letter)) = b.chord {
+                let ch = if shift { letter.to_ascii_uppercase() } else { letter };
+                let key = Key::from_name(ch.to_string().as_str()).unwrap_or_else(|| panic!("no key for {ch}"));
+                assert_eq!(key_to_action(key, true, false), Some(b.action), "{} via Ctrl{}+{letter}", b.name, if shift { "+Shift" } else { "" });
+            }
+        }
+        // The essential keys must all be known to GTK and tested: the test cannot quietly skip the important ones.
+        for must in ["F8", "F9", "F10", "Delete", "Super_L", "Super_R", "BackSpace", "Escape", "Return", "Up", "Down", "Left", "Right", "F1", "F4"] {
+            assert!(tested.contains(&must), "{must} was not exercised");
+        }
+        // Ctrl+L still toggles Lean Back, and an unlisted chord does nothing.
+        assert_eq!(key_to_action(Key::l, true, false), Some(crate::Action::ToggleLeanBack));
+        assert_eq!(key_to_action(Key::x, true, false), None);
+    }
+}
+

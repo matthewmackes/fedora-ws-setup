@@ -97,6 +97,142 @@ pub fn unlink(path: &Path) -> Result<()> {
     Ok(())
 }
 
+// ---------------------------------------------------------- Google Takeout ---
+
+/// What a Takeout `subscriptions.csv` held.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct TakeoutImport {
+    pub channels: Vec<Channel>,
+    /// Rows that were not a channel (no usable `UC...` id) and were left out.
+    pub skipped: usize,
+}
+
+/// A YouTube channel id: `UC` and 22 more URL-safe characters.
+fn is_channel_id(id: &str) -> bool {
+    id.len() == 24 && id.starts_with("UC") && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+/// Split one CSV record into fields: commas separate, `"..."` quotes a field and `""` is a literal quote.
+fn csv_fields(line: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut quoted = false;
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        match (c, quoted) {
+            ('"', true) if chars.peek() == Some(&'"') => {
+                cur.push('"');
+                chars.next();
+            }
+            ('"', _) => quoted = !quoted,
+            (',', false) => out.push(std::mem::take(&mut cur)),
+            _ => cur.push(c),
+        }
+    }
+    out.push(cur);
+    out.into_iter().map(|f| f.trim().to_string()).collect()
+}
+
+/// Read a Takeout `subscriptions.csv`: `Channel ID, Channel URL, Channel title`. Columns are taken by position (Takeout
+/// translates the header words into the account's language), a header row is recognised by its first cell not being a
+/// channel id, a byte-order mark and CRLF line ends are tolerated, and a row without a valid id is counted and skipped.
+/// A channel with no title is named by its id.
+pub fn parse_takeout_csv(text: &str) -> TakeoutImport {
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    let mut out = TakeoutImport::default();
+    for line in text.lines().map(|l| l.trim_end_matches('\r')).filter(|l| !l.trim().is_empty()) {
+        let f = csv_fields(line);
+        let id = f.first().map(String::as_str).unwrap_or("");
+        if !is_channel_id(id) {
+            // The header (or junk). Only count it as skipped when it is not the first line.
+            if out.channels.is_empty() && out.skipped == 0 && !id.is_empty() && !id.starts_with("UC") {
+                out.skipped = 0;
+                continue;
+            }
+            out.skipped += 1;
+            continue;
+        }
+        let name = f.get(2).filter(|n| !n.is_empty()).cloned().unwrap_or_else(|| id.to_string());
+        if !out.channels.iter().any(|c| c.id == id) {
+            out.channels.push(Channel { id: id.to_string(), name });
+        }
+    }
+    out
+}
+
+/// Add imported channels to an account (nothing is removed). Returns (added, already_there). `synced_at` is left alone,
+/// so a Takeout import never claims the account is linked.
+pub fn merge_takeout(account: &mut Account, import: &TakeoutImport) -> (usize, usize) {
+    let (mut added, mut present) = (0, 0);
+    for c in &import.channels {
+        if account.add_channel(c.clone()) {
+            added += 1;
+        } else {
+            present += 1;
+        }
+    }
+    if added > 0 && account.browser.is_empty() {
+        account.browser = "takeout".into();
+    }
+    (added, present)
+}
+
+/// Which entry of an archive listing is the subscriptions file: `.../subscriptions/subscriptions.csv` exactly, else any
+/// `.csv` directly inside a folder named `subscriptions` (Takeout localises file names in some languages).
+pub fn pick_subscriptions_entry(listing: &[String]) -> Option<String> {
+    let norm = |e: &str| e.trim_end_matches('/').to_string();
+    let csvs: Vec<String> = listing.iter().map(|e| norm(e)).filter(|e| e.to_ascii_lowercase().ends_with(".csv")).collect();
+    let parent = |e: &str| e.rsplit_once('/').map(|(d, _)| d.rsplit('/').next().unwrap_or("").to_ascii_lowercase()).unwrap_or_default();
+    csvs.iter().find(|e| e.to_ascii_lowercase().ends_with("/subscriptions/subscriptions.csv") || e.eq_ignore_ascii_case("subscriptions.csv")).or_else(|| csvs.iter().find(|e| parent(e) == "subscriptions")).cloned()
+}
+
+/// More than any real subscriptions file; a bigger entry is not one.
+const MAX_CSV_BYTES: usize = 8 * 1024 * 1024;
+
+/// Read the subscriptions file out of a Takeout `.tgz`, `.tar.gz` or `.zip` straight to memory: nothing is extracted to
+/// disk, the entry name comes from the archive's own listing (never from outside), and the size is capped.
+pub fn read_takeout_archive(archive: &Path) -> Result<String> {
+    use std::process::{Command, Stdio};
+    let name = archive.to_string_lossy().to_ascii_lowercase();
+    let is_zip = name.ends_with(".zip");
+    let list = if is_zip { Command::new("unzip").arg("-Z1").arg(archive).output() } else { Command::new("tar").arg("-tzf").arg(archive).output() }.context("could not run tar/unzip to list the archive")?;
+    if !list.status.success() {
+        bail!("could not read the archive {}", archive.display());
+    }
+    let listing: Vec<String> = String::from_utf8_lossy(&list.stdout).lines().map(str::to_string).collect();
+    let Some(entry) = pick_subscriptions_entry(&listing) else {
+        bail!("this archive has no subscriptions file (it lists {} item(s); re-export YouTube and YouTube Music with Subscriptions ticked)", listing.len());
+    };
+    let out = if is_zip {
+        Command::new("unzip").arg("-p").arg(archive).arg(&entry).stdin(Stdio::null()).output()
+    } else {
+        Command::new("tar").arg("-xzOf").arg(archive).arg(&entry).stdin(Stdio::null()).output()
+    }
+    .context("could not read the subscriptions file from the archive")?;
+    if !out.status.success() || out.stdout.len() > MAX_CSV_BYTES {
+        bail!("could not read {entry} from the archive");
+    }
+    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+}
+
+/// `--import-takeout <file>`: a `subscriptions.csv`, or a Takeout `.tgz` / `.zip` that contains one. Merges into the
+/// account at `account_path`; returns a sentence for the user.
+pub fn import_takeout_file(input: &Path, account_path: &Path) -> Result<String> {
+    let text = if input.extension().is_some_and(|e| e.eq_ignore_ascii_case("csv")) {
+        std::fs::read_to_string(input).with_context(|| format!("reading {}", input.display()))?
+    } else {
+        read_takeout_archive(input)?
+    };
+    let import = parse_takeout_csv(&text);
+    if import.channels.is_empty() {
+        bail!("no channels were found in the file ({} row(s) skipped)", import.skipped);
+    }
+    let mut account = load(account_path);
+    let (added, present) = merge_takeout(&mut account, &import);
+    save(account_path, &account)?;
+    Ok(format!("Imported {added} channel(s) ({present} already there, {} skipped). The YouTube feed fills in the next time it refreshes.", import.skipped))
+}
+
 // --------------------------------------------------------------- Firefox ---
 
 #[derive(Debug, Clone, PartialEq)]
@@ -306,6 +442,89 @@ pub fn resolve_channel(input: &str) -> Result<Channel> {
 
 #[cfg(test)]
 mod tests {
+    const UC1: &str = "UCaaaaaaaaaaaaaaaaaaaaaa";
+    const UC2: &str = "UCbbbbbbbbbbbbbbbbbbbbbb";
+
+    #[test]
+    fn a_takeout_csv_is_read_with_quotes_bom_crlf_and_any_header_wording() {
+        let csv = format!("\u{feff}Channel ID,Channel URL,Channel title\r\n{UC1},http://www.youtube.com/channel/{UC1},Plain Name\r\n{UC2},http://www.youtube.com/channel/{UC2},\"Comma, and \"\"quotes\"\"\"\r\n");
+        let t = parse_takeout_csv(&csv);
+        assert_eq!(t.channels.len(), 2);
+        assert_eq!(t.channels[0], Channel { id: UC1.into(), name: "Plain Name".into() });
+        assert_eq!(t.channels[1].name, "Comma, and \"quotes\"");
+        assert_eq!(t.skipped, 0, "the header is not a skipped row");
+        // A translated header (the columns are read by position).
+        let fr = format!("ID de la cha\u{ee}ne,URL de la cha\u{ee}ne,Titre de la cha\u{ee}ne\n{UC1},u,Nom\n");
+        assert_eq!(parse_takeout_csv(&fr).channels[0].name, "Nom");
+    }
+
+    #[test]
+    fn bad_rows_are_skipped_counted_and_duplicates_collapse() {
+        let csv = format!("Channel ID,Channel URL,Channel title\nnot-an-id,u,Bad\n{UC1},u,One\n{UC1},u,One again\nUCshort,u,Short\n,,\n{UC2},u,\n");
+        let t = parse_takeout_csv(&csv);
+        assert_eq!(t.channels.iter().map(|c| c.id.as_str()).collect::<Vec<_>>(), [UC1, UC2]);
+        assert_eq!(t.channels[1].name, UC2, "a channel with no title is named by its id");
+        assert_eq!(t.skipped, 2, "the bad id and the short id");
+        assert_eq!(parse_takeout_csv("").channels.len() + parse_takeout_csv("   \n\n").channels.len(), 0);
+    }
+
+    #[test]
+    fn merging_adds_only_new_channels_and_never_claims_the_account_is_linked() {
+        let mut a = Account::default();
+        a.add_channel(Channel { id: UC1.into(), name: "Mine".into() });
+        let t = TakeoutImport { channels: vec![Channel { id: UC1.into(), name: "Theirs".into() }, Channel { id: UC2.into(), name: "New".into() }], skipped: 0 };
+        assert_eq!(merge_takeout(&mut a, &t), (1, 1));
+        assert_eq!(a.channels.len(), 2);
+        assert_eq!(a.channels[0].name, "Mine", "an existing channel is not renamed");
+        assert!(!a.is_linked(), "synced_at stays 0: a file import is not an account link");
+        assert_eq!(a.browser, "takeout");
+        assert_eq!(merge_takeout(&mut a, &t), (0, 2), "importing twice changes nothing");
+    }
+
+    #[test]
+    fn the_subscriptions_file_is_found_in_a_listing_even_when_localised() {
+        let l = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(pick_subscriptions_entry(&l(&["Takeout/archive_browser.html", "Takeout/YouTube and YouTube Music/subscriptions/subscriptions.csv", "Takeout/YouTube and YouTube Music/playlists/a.csv"])).as_deref(), Some("Takeout/YouTube and YouTube Music/subscriptions/subscriptions.csv"));
+        assert_eq!(pick_subscriptions_entry(&l(&["Takeout/YouTube et YouTube Music/abonnements/abonnements.csv"])).as_deref(), None, "a folder with another name is not guessed");
+        assert_eq!(pick_subscriptions_entry(&l(&["Takeout/YouTube/subscriptions/abonnements.csv", "Takeout/YouTube/playlists/p.csv"])).as_deref(), Some("Takeout/YouTube/subscriptions/abonnements.csv"));
+        assert_eq!(pick_subscriptions_entry(&l(&["Takeout/archive_browser.html"])), None, "an index-only archive has none");
+        assert_eq!(pick_subscriptions_entry(&[]), None);
+    }
+
+    #[test]
+    fn a_real_tgz_is_read_without_extracting_and_an_index_only_archive_is_refused_clearly() {
+        let dir = std::env::temp_dir().join(format!("nv-takeout-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let src = dir.join("src/Takeout/YouTube and YouTube Music/subscriptions");
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(src.join("subscriptions.csv"), format!("Channel ID,Channel URL,Channel title\n{UC1},u,One\n{UC2},u,Two\n")).unwrap();
+        std::fs::write(dir.join("src/Takeout/archive_browser.html"), "<html></html>").unwrap();
+        let tgz = dir.join("takeout-001.tgz");
+        let ok = std::process::Command::new("tar").arg("-czf").arg(&tgz).arg("-C").arg(dir.join("src")).arg("Takeout").status().map(|s| s.success()).unwrap_or(false);
+        if !ok {
+            eprintln!("tar not available; skipping");
+            return;
+        }
+        let account = dir.join("account.json");
+        let msg = import_takeout_file(&tgz, &account).unwrap();
+        assert!(msg.starts_with("Imported 2 channel(s)"), "{msg}");
+        assert_eq!(load(&account).channels.len(), 2);
+        assert!(!dir.join("Takeout").exists() && !std::path::Path::new("Takeout").exists(), "nothing was extracted to disk");
+        // The same archive again: nothing new.
+        assert!(import_takeout_file(&tgz, &account).unwrap().starts_with("Imported 0 channel(s) (2 already there"));
+        // An archive with only the index page (the one the owner actually had).
+        let idx = dir.join("index-only.tgz");
+        let _ = std::process::Command::new("tar").arg("-czf").arg(&idx).arg("-C").arg(dir.join("src")).arg("Takeout/archive_browser.html").status();
+        let err = import_takeout_file(&idx, &dir.join("other.json")).unwrap_err().to_string();
+        assert!(err.contains("no subscriptions file") && err.contains("re-export"), "{err}");
+        assert!(!dir.join("other.json").exists(), "a failed import writes nothing");
+        // A bare CSV works too.
+        let csv = dir.join("subs.csv");
+        std::fs::write(&csv, format!("Channel ID,Channel URL,Channel title\n{UC1},u,One\n")).unwrap();
+        assert!(import_takeout_file(&csv, &dir.join("third.json")).unwrap().starts_with("Imported 1 channel(s)"));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[test]
     fn watched_marks_are_local_idempotent_and_reversible() {
         let mut a = super::Account::default();

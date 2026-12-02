@@ -1,0 +1,160 @@
+#!/usr/bin/env python3
+"""End-to-end test of the MDE TV appliance, run as root ON the box (no one touches anything).
+
+A virtual remote presses real keys; the appliance's own input reader picks them up; after every step we assert on the
+state file `mde-tv` writes (which screen, what is focused). It also launches Video from the rail, takes a screenshot of
+the window, and checks that nothing crashed. Exit code 0 = everything passed.
+
+    sudo ./e2e-box.py [--user leanback]
+"""
+import importlib.util, json, os, pwd, signal, subprocess, sys, time
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+spec = importlib.util.spec_from_file_location("fake_remote", os.path.join(HERE, "fake-remote.py"))
+fake = importlib.util.module_from_spec(spec); spec.loader.exec_module(fake)
+
+USER = sys.argv[sys.argv.index("--user") + 1] if "--user" in sys.argv else "leanback"
+UID = pwd.getpwnam(USER).pw_uid
+RUN = f"/run/user/{UID}"
+STATE = f"{RUN}/mde-tv-state.json"
+SHOT = f"{RUN}/mde-tv-screenshot.png"
+CRASH = f"{pwd.getpwnam(USER).pw_dir}/.local/state/mde/crashes.log"
+results = []
+
+
+def check(name, ok, detail=""):
+    results.append((name, bool(ok)))
+    print(("PASS  " if ok else "FAIL  ") + name + (f"   [{detail}]" if detail and not ok else ""), flush=True)
+    return bool(ok)
+
+
+def state():
+    try:
+        with open(STATE) as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+def wait_state(pred, timeout=6.0):
+    end = time.time() + timeout
+    while time.time() < end:
+        s = state()
+        if s and pred(s):
+            return s
+        time.sleep(0.15)
+    return state()
+
+
+def pid_of(name):
+    r = subprocess.run(["pgrep", "-u", str(UID), "-x", name], capture_output=True, text=True)
+    return int(r.stdout.split()[0]) if r.stdout.split() else None
+
+
+def crashes():
+    try:
+        return len([l for l in open(CRASH).read().split() if l.strip()])
+    except FileNotFoundError:
+        return 0
+
+
+def has_device_open(pid, devname):
+    # find the event node of our virtual device and see whether mde-tv holds it open
+    for n in os.listdir("/sys/class/input"):
+        if not n.startswith("event"):
+            continue
+        try:
+            if open(f"/sys/class/input/{n}/device/name").read().strip() == devname:
+                return any(os.path.realpath(f"/proc/{pid}/fd/{fd}") == f"/dev/input/{n}" for fd in os.listdir(f"/proc/{pid}/fd"))
+        except Exception:
+            pass
+    return False
+
+
+def main():
+    pid = pid_of("mde-tv")
+    if not check("mde-tv is running", pid):
+        return 1
+    crashes_before = crashes()
+    s = wait_state(lambda s: s.get("screen") == "home")
+    check("starts on Home with the rail Video / Music / Settings / Power", s.get("rail") == ["Video", "Music", "Settings", "Power"], s)
+    check("Video is focused first", s.get("focused_label") == "Video", s)
+
+    with fake.Remote() as r:
+        # the reader rescans every 3 s
+        end = time.time() + 14
+        while time.time() < end and not has_device_open(pid, fake.NAME):
+            time.sleep(0.5)
+        if not check("mde-tv opened the virtual remote (its reader found it)", has_device_open(pid, fake.NAME)):
+            return 1
+
+        r.press("down")
+        s = wait_state(lambda s: s.get("focused_label") == "Music")
+        check("Down moves to Music", s.get("focused_label") == "Music", s)
+        r.press("down")
+        s = wait_state(lambda s: s.get("focused_label") == "Settings")
+        check("Down moves to Settings", s.get("focused_label") == "Settings", s)
+
+        r.press("ok")
+        s = wait_state(lambda s: s.get("screen") == "settings")
+        check("OK opens Settings", s.get("screen") == "settings", s)
+        check("Settings starts on Network & Internet", (s.get("settings") or {}).get("category") == "Network & Internet", s)
+
+        for _ in range(4):
+            r.press("down")
+        s = wait_state(lambda s: (s.get("settings") or {}).get("category") == "System")
+        check("four Downs reach System", (s.get("settings") or {}).get("category") == "System", s)
+        r.press("right")
+        s = wait_state(lambda s: (s.get("settings") or {}).get("in_rows"))
+        check("Right enters the System rows", (s.get("settings") or {}).get("in_rows") is True, s)
+        check("the first System row is the version", (s.get("settings") or {}).get("row") == "MDE TV", s)
+        r.press("back")
+        s = wait_state(lambda s: (s.get("settings") or {}).get("in_rows") is False)
+        check("Back returns to the category list, Settings stays open", s.get("screen") == "settings" and (s.get("settings") or {}).get("in_rows") is False, s)
+        r.press("back")
+        s = wait_state(lambda s: s.get("screen") == "home")
+        check("Back closes Settings", s.get("screen") == "home", s)
+
+        r.press("back")
+        s = wait_state(lambda s: s.get("screen") == "leave")
+        check("Back on Home opens the Sleep / Restart / Power off prompt", s.get("screen") == "leave", s)
+        r.press("back")
+        s = wait_state(lambda s: s.get("screen") == "home")
+        check("Back closes the prompt (nothing was powered off)", s.get("screen") == "home" and pid_of("mde-tv") == pid, s)
+
+        # Launch Video from the rail (focus is on Settings: Up, Up).
+        r.press("up"); r.press("up")
+        s = wait_state(lambda s: s.get("focused_label") == "Video")
+        check("Up, Up returns to Video", s.get("focused_label") == "Video", s)
+        r.press("ok")
+        end = time.time() + 12
+        while time.time() < end and not pid_of("neighbourhood-video"):
+            time.sleep(0.4)
+        vpid = pid_of("neighbourhood-video")
+        check("OK on Video launches Neighbourhood Video", vpid, state())
+        if vpid:
+            time.sleep(3)
+            check("Video stays up for a few seconds", pid_of("neighbourhood-video") == vpid)
+            os.kill(vpid, signal.SIGTERM)
+            time.sleep(1.5)
+        check("mde-tv is unaffected by the launch", pid_of("mde-tv") == pid and state().get("screen") == "home", state())
+
+    # A picture of the window (what the appliance draws).
+    try:
+        os.remove(SHOT)
+    except FileNotFoundError:
+        pass
+    os.kill(pid, signal.SIGUSR1)
+    end = time.time() + 6
+    while time.time() < end and not (os.path.exists(SHOT) and os.path.getsize(SHOT) > 5000):
+        time.sleep(0.3)
+    check("SIGUSR1 saves a screenshot of the window", os.path.exists(SHOT) and os.path.getsize(SHOT) > 5000)
+
+    check("mde-tv never crashed during the run", pid_of("mde-tv") == pid and crashes() == crashes_before, f"crashes {crashes_before}->{crashes()}")
+    failed = [n for n, ok in results if not ok]
+    print(f"\n{len(results) - len(failed)}/{len(results)} passed" + (f"; FAILED: {failed}" if failed else ""))
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

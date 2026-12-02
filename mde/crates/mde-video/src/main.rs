@@ -5,6 +5,37 @@ fn main() -> gtk4::glib::ExitCode {
         mde_media_core::ytdlp::set_local_dir(nv::ytupkeep::local_dir());
         std::process::exit(nv::selftest::run());
     }
+    // Fill the YouTube subscriptions from a Google Takeout export: a subscriptions.csv, or the .tgz / .zip that holds one.
+    if let Some(i) = std::env::args().position(|a| a == "--import-takeout") {
+        let Some(file) = std::env::args().nth(i + 1) else {
+            eprintln!("usage: neighbourhood-video --import-takeout <subscriptions.csv | takeout.tgz | takeout.zip>");
+            std::process::exit(2);
+        };
+        match nv::ytaccount::import_takeout_file(std::path::Path::new(&file), &nv::ytaccount::path()) {
+            Ok(msg) => {
+                println!("{msg}");
+                std::process::exit(0);
+            }
+            Err(e) => {
+                eprintln!("import failed: {e}");
+                std::process::exit(1);
+            }
+        }
+    }
+    // Fill the YouTube feed now (what opening the YouTube tab does): fetch each imported channel's public RSS and cache it.
+    if std::env::args().any(|a| a == "--refresh-youtube-feed") {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+        match nv::ytfeed::refresh_cache(&nv::ytaccount::path(), &nv::ytfeed::cache_path(), now) {
+            Ok(n) => {
+                println!("YouTube feed cached: {n} recent video(s) from your subscriptions.");
+                std::process::exit(0);
+            }
+            Err(e) => {
+                eprintln!("feed refresh failed: {e}");
+                std::process::exit(1);
+            }
+        }
+    }
     if let Some(i) = std::env::args().position(|a| a == "--remote-test") {
         let secs = std::env::args().nth(i + 1).and_then(|s| s.parse().ok()).unwrap_or(60);
         std::process::exit(nv::selftest::remote_test(secs));
