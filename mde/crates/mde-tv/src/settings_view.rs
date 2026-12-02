@@ -87,6 +87,10 @@ pub fn privileged_args(effect: &str, toggle: Option<bool>) -> Option<Vec<String>
                 v.push(name.to_string());
                 v
             }),
+            Some(("system.timezone", zone)) if valid_timezone(zone) => words(&["tv", "set-timezone"]).map(|mut v| {
+                v.push(zone.to_string());
+                v
+            }),
             _ => None,
         },
         _ => None,
@@ -98,6 +102,20 @@ pub fn valid_hostname(n: &str) -> bool {
     !n.is_empty() && n.len() <= 63 && !n.starts_with('-') && !n.ends_with('-') && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')
 }
 
+/// A time zone name the helper can look up: `Area/City` style, letters, digits, `_`, `+`, `-` and `/`, no `..`.
+pub fn valid_timezone(z: &str) -> bool {
+    !z.is_empty() && z.len() <= 64 && !z.contains("..") && !z.starts_with('/') && !z.ends_with('/') && z.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'+' | b'-' | b'/'))
+}
+
+/// Why a typed value for a Settings text row is refused, or `None` when it is fine.
+pub fn refuse_text(row_id: &str, text: &str) -> Option<&'static str> {
+    match row_id {
+        "system.hostname" if !valid_hostname(text) => Some("A name uses letters, numbers and dashes, up to 63"),
+        "system.timezone" if !valid_timezone(text) => Some("A time zone looks like America/New_York"),
+        _ => None,
+    }
+}
+
 /// How to tell the viewer a privileged action went (or did not).
 pub fn privileged_message(args: &[String], ok: bool) -> String {
     let what = match args.get(1).map(String::as_str) {
@@ -105,6 +123,7 @@ pub fn privileged_message(args: &[String], ok: bool) -> String {
         Some("firewall") => "KDE Connect access",
         Some("update-apply") => "The update",
         Some("set-hostname") => "The name of this TV",
+        Some("set-timezone") => "The time zone",
         _ => "That change",
     };
     if ok { format!("{what}: done") } else { format!("{what}: could not be changed (see the journal)") }
@@ -220,6 +239,20 @@ mod tests {
         }
         assert_eq!(privileged_args("settings:text:other.row:abc", None), None);
         assert!(valid_hostname("tv1") && valid_hostname(&"x".repeat(63)));
+    }
+
+    #[test]
+    fn a_typed_time_zone_is_checked_before_it_reaches_the_helper() {
+        let v = |w: &[&str]| Some(w.iter().map(|s| s.to_string()).collect::<Vec<_>>());
+        assert_eq!(privileged_args("settings:text:system.timezone:America/New_York", None), v(&["tv", "set-timezone", "America/New_York"]));
+        assert_eq!(privileged_args("settings:text:system.timezone:Etc/GMT+5", None), v(&["tv", "set-timezone", "Etc/GMT+5"]));
+        for bad in ["", "../etc/passwd", "/abs", "a b", "a;b", "x/", &"a".repeat(65)] {
+            assert_eq!(privileged_args(&format!("settings:text:system.timezone:{bad}"), None), None, "{bad:?}");
+            assert!(refuse_text("system.timezone", bad).is_some(), "{bad:?}");
+        }
+        assert_eq!(refuse_text("system.hostname", "bad name"), Some("A name uses letters, numbers and dashes, up to 63"));
+        assert_eq!(refuse_text("system.hostname", "ok-name"), None);
+        assert_eq!(refuse_text("other.row", "anything"), None);
     }
 
     #[test]

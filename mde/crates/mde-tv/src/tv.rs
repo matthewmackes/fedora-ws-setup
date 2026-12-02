@@ -176,8 +176,8 @@ impl Tv {
     /// The keyboard submitted: close it, store the text in the row and tell the window layer what was typed.
     fn finish_edit(&mut self, text: &str) -> Vec<Effect> {
         let Some(row) = self.editing.clone() else { return vec![] };
-        if row == "system.hostname" && !crate::settings_view::valid_hostname(text) {
-            return vec![Effect::Toast("A name uses letters, numbers and dashes, up to 63".into())];
+        if let Some(why) = crate::settings_view::refuse_text(&row, text) {
+            return vec![Effect::Toast(why.into())];
         }
         self.editing = None;
         self.nav.pop();

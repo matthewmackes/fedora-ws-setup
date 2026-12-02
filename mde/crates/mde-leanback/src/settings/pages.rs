@@ -177,7 +177,8 @@ pub fn system(s: &State) -> Vec<Row> {
     }
     rows.push(Row::new("system.channel", "Update channel", RowKind::Choice { selected: s.channel_index.min(s.channels.len().saturating_sub(1)), options: s.channels.clone() }));
     rows.push(Row::new("system.hostname", "Name of this TV", RowKind::Text { value: s.hostname.clone(), secret: false }));
-    rows.push(info("system.timezone", "Time zone", if s.timezone == "auto" { "Automatic" } else { &s.timezone }));
+    // Typed with the on-screen keyboard, e.g. America/New_York; the helper checks it against the installed zone list.
+    rows.push(Row::new("system.timezone", "Time zone", RowKind::Text { value: if s.timezone == "auto" { String::new() } else { s.timezone.clone() }, secret: false }));
     rows.push(action("system.sleep", "Sleep"));
     rows.push(action("system.restart", "Restart"));
     rows.push(action("system.poweroff", "Power off"));
@@ -333,7 +334,7 @@ mod tests {
         assert_eq!((v("sound.output").as_str(), v("sound.rate").as_str()), ("USB DAC", "96 kHz"));
         assert_eq!(v("sound.cap"), "90 %");
         assert_eq!(v("system.channel"), "Stable");
-        assert_eq!(v("system.timezone"), "Automatic");
+        assert_eq!(v("system.timezone"), "", "a text row: empty until a zone is known or typed");
     }
 
     #[test]
