@@ -5,6 +5,8 @@
 //! Rule R-T3: the cache only reads from servers. Rule R-T4: it lives in its own Btrfs subvolume and is never part
 //! of a snapshot. See `mde/crates/EPIC-MDE-TV.md` section I.
 
+pub mod api;
+pub mod dbus;
 pub mod evict;
 pub mod fetch;
 pub mod index;

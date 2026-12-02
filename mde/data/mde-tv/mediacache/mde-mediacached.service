@@ -1,0 +1,20 @@
+[Unit]
+Description=MDE TV: media cache service (org.mde.MediaCache): local copies for instant, offline playback
+Documentation=file:///usr/share/doc/mde-tv/EPIC-MDE-TV.md
+After=dbus.socket
+ConditionUser=@USER@
+ConditionPathIsDirectory=/var/lib/mde-media
+
+[Service]
+Type=dbus
+BusName=org.mde.MediaCache
+ExecStart=/usr/bin/mde-mediacached --root /var/lib/mde-media
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/mde-media
+PrivateTmp=yes
+
+[Install]
+WantedBy=default.target

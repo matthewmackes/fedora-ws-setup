@@ -390,7 +390,7 @@ SETTOP_BIN_SRC="${SETTOP_BIN_SRC:-$MDE_ROOT/crates/target-user/release}"
 # Needed for the session to start at all; a missing one stops the install.
 SETTOP_BINS_REQUIRED=(mde-comp mde-session mde-privileged mde-tv)
 # The apps run as their own processes until W1124c embeds them in mde-tv; a missing one is a warning.
-SETTOP_BINS_APPS=(neighbourhood-video neighbourhood-music)
+SETTOP_BINS_APPS=(neighbourhood-video neighbourhood-music mde-mediacached)
 
 settop_install_binaries() {
   if is_dry_run; then
@@ -431,6 +431,22 @@ settop_install_kdeconnect() {
   chmod 0644 "$unitdir/mde-kdeconnectd.service"
   # Same effect as `systemctl --global enable`, and it works against a temp root too.
   ln -sf /usr/lib/systemd/user/mde-kdeconnectd.service "$wants/mde-kdeconnectd.service"
+}
+
+# --- Media cache service (W1186) ----------------------------------------------------
+# org.mde.MediaCache on the session bus, as a user unit for the appliance user only (ConditionUser), allowed to write
+# nowhere but the cache volume. Enabled the same way as the KDE Connect unit, which also works against a temp root.
+settop_install_mediacache() {
+  if is_dry_run; then
+    info "DRY-RUN: user unit mde-mediacached.service (org.mde.MediaCache), enabled for every user session"
+    return 0
+  fi
+  local unitdir="${SETTOP_ROOT}/usr/lib/systemd/user" wants="${SETTOP_ROOT}/etc/systemd/user/default.target.wants"
+  mkdir -p "$unitdir" "$wants"
+  [[ "$SETTOP_USER" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die "SETTOP_USER is not a plain account name: $SETTOP_USER"
+  sed "s/@USER@/$SETTOP_USER/g" "$MDE_ROOT/data/mde-tv/mediacache/mde-mediacached.service" >"$unitdir/mde-mediacached.service"
+  chmod 0644 "$unitdir/mde-mediacached.service"
+  ln -sf /usr/lib/systemd/user/mde-mediacached.service "$wants/mde-mediacached.service"
 }
 
 # --- polkit: the helper's one action and the rule for the appliance user (W1149) ----

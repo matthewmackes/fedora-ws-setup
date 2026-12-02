@@ -149,6 +149,16 @@ Exec=evil' run settop_install_kdeconnect >/dev/null 2>&1; then bad "an unsafe us
 [[ "$(readlink "$T/root/etc/systemd/user/default.target.wants/mde-kdeconnectd.service")" == "/usr/lib/systemd/user/mde-kdeconnectd.service" ]] && ok "unit enabled for every user session" || bad "unit not enabled"
 grep -q 'kdeconnectd' <<<"$(bash -c 'source "'"$ROOT"'/install/lib/mde-common.sh"; source "'"$ROOT"'/install/lib/settop.sh"; settop_all_pkgs')" && ok "kdeconnectd is in the package list" || bad "kdeconnectd not in the list"
 
+# --- W1186 media cache service unit
+run settop_install_mediacache >/dev/null
+mu="$T/root/usr/lib/systemd/user/mde-mediacached.service"
+grep -q '^ConditionUser=leanback$' "$mu" && ok "mediacache unit runs for the appliance user only" || bad "mediacache ConditionUser wrong"
+! grep -q '@USER@' "$mu" && ok "no placeholder left in the mediacache unit" || bad "placeholder left"
+grep -q '^ReadWritePaths=/var/lib/mde-media$' "$mu" && grep -q '^ProtectSystem=strict$' "$mu" && ok "it can write only the cache volume" || bad "mediacache sandbox wrong"
+[[ "$(readlink "$T/root/etc/systemd/user/default.target.wants/mde-mediacached.service")" == "/usr/lib/systemd/user/mde-mediacached.service" ]] && ok "mediacache unit enabled for user sessions" || bad "mediacache unit not enabled"
+if SETTOP_USER='x"); evil(' run settop_install_mediacache >/dev/null 2>&1; then bad "an unsafe user name went into the mediacache unit"; else ok "an unsafe user name is refused for the mediacache unit"; fi
+grep -q 'mde-mediacached' <<<"$(bash -c 'source "'"$ROOT"'/install/lib/mde-common.sh"; source "'"$ROOT"'/install/lib/settop.sh"; echo "${SETTOP_BINS_APPS[*]}"')" && ok "the daemon is among the installed binaries" || bad "daemon not in the binary list"
+
 # --- ~/.config created by the seeding step is handed to the user (kdeconnectd could not store its key on the real box)
 seed() {  # seed <home-exists-config:0|1>
   local H="$T/seedhome$1"; rm -rf "$H"; mkdir -p "$H"; [[ "$1" == 1 ]] && mkdir -p "$H/.config"
