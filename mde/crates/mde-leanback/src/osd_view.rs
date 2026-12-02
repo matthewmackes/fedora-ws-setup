@@ -72,6 +72,7 @@ impl OsdView {
             self.root.set_visible(false);
             return;
         };
+        self.root.set_opacity(st.opacity(now_ms) as f64);
         self.big.set_visible(false);
         self.progress.set_visible(false);
         for l in [&self.number, &self.title, &self.subtitle, &self.now_next] {
