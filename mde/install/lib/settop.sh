@@ -425,7 +425,10 @@ settop_install_kdeconnect() {
   fi
   local unitdir="${SETTOP_ROOT}/usr/lib/systemd/user" wants="${SETTOP_ROOT}/etc/systemd/user/default.target.wants"
   mkdir -p "$unitdir" "$wants"
-  install -m 0644 "$MDE_ROOT/data/mde-tv/kdeconnect/mde-kdeconnectd.service" "$unitdir/mde-kdeconnectd.service"
+  # The user name goes into a unit file: only a plain account name is accepted (same check as the polkit rule).
+  [[ "$SETTOP_USER" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die "SETTOP_USER is not a plain account name: $SETTOP_USER"
+  sed "s/@USER@/$SETTOP_USER/g" "$MDE_ROOT/data/mde-tv/kdeconnect/mde-kdeconnectd.service" >"$unitdir/mde-kdeconnectd.service"
+  chmod 0644 "$unitdir/mde-kdeconnectd.service"
   # Same effect as `systemctl --global enable`, and it works against a temp root too.
   ln -sf /usr/lib/systemd/user/mde-kdeconnectd.service "$wants/mde-kdeconnectd.service"
 }
@@ -443,4 +446,26 @@ settop_install_polkit() {
   [[ "$SETTOP_USER" =~ ^[a-z_][a-z0-9_-]{0,31}$ ]] || die "SETTOP_USER is not a plain account name: $SETTOP_USER"
   sed "s/@USER@/$SETTOP_USER/g" "$MDE_ROOT/data/mde-tv/polkit/50-mde-tv.rules.in" >"$rules/50-mde-tv.rules"
   chmod 0644 "$rules/50-mde-tv.rules"
+}
+
+# --- Plymouth hand-off to the compositor (found on the real box) ------------------------------------------------------
+# systemd's plymouth-quit.service ends Plymouth the moment boot finishes (and starts greetd 4 ms later), so the splash
+# vanished before mde-comp drew a frame. `--retain-splash` leaves the last splash image on screen until the compositor's
+# first frame replaces it. (The `--retain-splash` call in mde-tv came too late: Plymouth was already gone.)
+settop_install_plymouth_retain() {
+  if is_dry_run; then
+    info "DRY-RUN: plymouth-quit.service drop-in: plymouth quit --retain-splash"
+    return 0
+  fi
+  local d="${SETTOP_ROOT}/etc/systemd/system/plymouth-quit.service.d"
+  mkdir -p "$d"
+  cat >"$d/10-mde-tv.conf" <<'CONF'
+# MDE TV: keep the last splash frame on screen until the compositor draws its first frame.
+[Service]
+ExecStart=
+ExecStart=-/usr/bin/plymouth quit --retain-splash
+CONF
+  if [[ -z "$SETTOP_ROOT" ]]; then
+    systemctl daemon-reload >/dev/null 2>&1 || true
+  fi
 }

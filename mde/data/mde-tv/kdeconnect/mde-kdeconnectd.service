@@ -2,6 +2,9 @@
 Description=MDE TV: KDE Connect daemon (your phone as a remote, keyboard and share target)
 Documentation=file:///usr/share/doc/mde-tv/EPIC-MDE-TV.md
 After=dbus.socket
+# Enabled for every user session, but only the appliance user runs it (found on the real box: root's own session started
+# a copy too). The installer fills in the account name.
+ConditionUser=@USER@
 
 [Service]
 # The daemon is a Qt Widgets program, but it only talks D-Bus and the network: run it on Qt's offscreen platform so

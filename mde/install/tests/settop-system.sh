@@ -142,6 +142,10 @@ u="$T/root/usr/lib/systemd/user/mde-kdeconnectd.service"
 grep -q '^Environment=QT_QPA_PLATFORM=offscreen$' "$u" && ok "daemon runs on Qt offscreen (no display needed)" || bad "offscreen platform not set"
 grep -q '^BusName=org.kde.kdeconnect$' "$u" && grep -q '^Type=dbus$' "$u" && ok "unit waits for the D-Bus name" || bad "unit type/bus name wrong"
 grep -q '^NoNewPrivileges=yes$' "$u" && ok "unit cannot gain privileges" || bad "no hardening"
+grep -q '^ConditionUser=leanback$' "$u" && ok "only the appliance user runs the daemon (not root)" || bad "unit not limited to the appliance user"
+grep -q '@USER@' "$u" && bad "placeholder left in the unit" || ok "no placeholder left in the unit"
+if SETTOP_USER='x
+Exec=evil' run settop_install_kdeconnect >/dev/null 2>&1; then bad "an unsafe user name went into the unit"; else ok "an unsafe user name is refused for the unit"; fi
 [[ "$(readlink "$T/root/etc/systemd/user/default.target.wants/mde-kdeconnectd.service")" == "/usr/lib/systemd/user/mde-kdeconnectd.service" ]] && ok "unit enabled for every user session" || bad "unit not enabled"
 grep -q 'kdeconnectd' <<<"$(bash -c 'source "'"$ROOT"'/install/lib/mde-common.sh"; source "'"$ROOT"'/install/lib/settop.sh"; settop_all_pkgs')" && ok "kdeconnectd is in the package list" || bad "kdeconnectd not in the list"
 
@@ -164,5 +168,11 @@ grep -q 'subject.user == "leanback"' "$rl" && grep -q 'subject.local' "$rl" && g
 grep -q '@USER@' "$rl" && bad "placeholder left in the rule" || ok "no placeholder left in the rule"
 [[ "$(grep -c 'polkit.Result.YES' "$rl")" == "1" ]] && ok "the rule grants exactly one thing" || bad "rule grants more than one thing"
 if SETTOP_USER='x"); evil(' run settop_install_polkit >/dev/null 2>&1; then bad "an unsafe user name was accepted"; else ok "an unsafe user name is refused"; fi
+
+# --- Plymouth keeps the splash until the compositor draws
+run settop_install_plymouth_retain >/dev/null
+dropin="$T/root/etc/systemd/system/plymouth-quit.service.d/10-mde-tv.conf"
+grep -q '^ExecStart=-/usr/bin/plymouth quit --retain-splash$' "$dropin" && ok "plymouth-quit keeps the last splash frame" || bad "retain-splash drop-in missing"
+[[ "$(grep -c '^ExecStart=$' "$dropin")" == "1" ]] && ok "the drop-in clears the original ExecStart first" || bad "original ExecStart not cleared"
 
 exit "$fail"

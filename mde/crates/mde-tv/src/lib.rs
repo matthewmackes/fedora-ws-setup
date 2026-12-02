@@ -6,6 +6,7 @@ pub mod home;
 pub mod power;
 pub mod safemode;
 pub mod selfupdate;
+pub mod settings_view;
 pub mod share;
 pub mod startup;
 pub mod tv;

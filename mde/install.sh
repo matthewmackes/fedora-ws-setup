@@ -307,6 +307,7 @@ mde_install() {
     settop_identity
     settop_install_branding
     settop_install_plymouth
+    settop_install_plymouth_retain
     settop_install_grub
     settop_firewall
     settop_storage_layout
