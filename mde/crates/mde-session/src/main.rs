@@ -13,6 +13,8 @@ use std::time::{Duration, Instant};
 
 mod chrome;
 
+mod crash;
+
 fn main() -> Result<()> {
     mde_config::supervisor::install_panic_hook();
     prepend_local_bin();
@@ -323,6 +325,23 @@ fn session_main() -> Result<()> {
         match shell.try_wait() {
             Ok(Some(status)) => {
                 chrome::session_log(&format!("mde-shell exited: {status}"));
+                // MDE TV: count the exit; three inside ten minutes raise the safe-mode flag (W1133).
+                if is_settop(profile.as_deref()) {
+                    if let Some(dir) = crash::state_dir() {
+                        let now = std::time::SystemTime::now()
+                            .duration_since(std::time::UNIX_EPOCH)
+                            .map(|d| d.as_secs())
+                            .unwrap_or(0);
+                        match crash::CrashLog::new(&dir).record(now) {
+                            Ok(n) if n >= crash::THRESHOLD => chrome::session_log(&format!(
+                                "mde-tv crash loop ({n} exits in {}s): safe-mode flag set",
+                                crash::WINDOW_SECS
+                            )),
+                            Ok(n) => chrome::session_log(&format!("mde-tv exit {n} of {} before safe mode", crash::THRESHOLD)),
+                            Err(e) => chrome::session_log(&format!("crash log: {e}")),
+                        }
+                    }
+                }
                 if shell_restarts >= SHELL_RESPAWN_MAX {
                     // Storm exhausted — wait for cooldown, reset counter, try again (W64).
                     chrome::session_log(&format!(
@@ -353,6 +372,11 @@ fn session_main() -> Result<()> {
                 {
                     chrome::session_log("mde-shell stable 60s — respawn counter reset");
                     shell_restarts = 0;
+                    if is_settop(profile.as_deref()) {
+                        if let Some(dir) = crash::state_dir() {
+                            crash::CrashLog::new(&dir).clear();
+                        }
+                    }
                 }
             }
             Err(_) => {
