@@ -84,6 +84,23 @@ fn ipv4(s: &str) -> bool {
     s.parse::<std::net::Ipv4Addr>().is_ok()
 }
 
+/// Is this `nmcli -g connection.type` answer a wired (ethernet) connection? `net-set` only ever changes those: not Wi-Fi, a VPN,
+/// a bridge or anything else, whatever name it is given.
+pub fn is_wired_type(nmcli_output: &str) -> bool {
+    nmcli_output.trim() == "802-3-ethernet"
+}
+
+/// Ask NetworkManager what kind of connection `conn` is (read-only) and refuse unless it is wired.
+pub fn require_wired(conn: &str) -> Result<(), String> {
+    let conn = net_connection(conn)?;
+    let out = std::process::Command::new("nmcli").args(["-g", "connection.type", "connection", "show", conn]).output().map_err(|e| format!("could not ask NetworkManager: {e}"))?;
+    if out.status.success() && is_wired_type(&String::from_utf8_lossy(&out.stdout)) {
+        Ok(())
+    } else {
+        Err(format!("{conn:?} is not a wired connection"))
+    }
+}
+
 /// Make a wired connection use automatic (`auto`) or fixed (`manual`) IPv4 settings, then bring it up again. The
 /// addresses are `a.b.c.d/nn` (size 8-30, at most four, comma separated; empty for `auto`), the gateway one IPv4 address
 /// (or empty) and the DNS one to three IPv4 addresses (or empty). Nothing else can reach `nmcli` through here.
@@ -189,6 +206,15 @@ mod tests {
         assert_eq!(set_timezone("America/New_York", &z).unwrap()[0].1, ["set-timezone", "America/New_York"]);
         assert!(set_timezone("../x", &z).is_err());
         let _ = std::fs::remove_dir_all(z);
+    }
+
+    #[test]
+    fn only_a_wired_connection_type_is_accepted() {
+        assert!(is_wired_type("802-3-ethernet\n"));
+        for no in ["802-11-wireless", "wireguard", "vpn", "bridge", "", "802-3-ethernet-x", "loopback"] {
+            assert!(!is_wired_type(no), "{no:?}");
+        }
+        assert!(require_wired("-x").is_err(), "a bad name is refused before anything is asked");
     }
 
     #[test]

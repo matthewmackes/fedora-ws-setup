@@ -108,7 +108,7 @@ async fn main() -> Result<()> {
                 TvCmd::Snapshot { description } => tv::snapshot(&description),
                 TvCmd::UpdateStage => Ok(tv::update_stage()),
                 TvCmd::UpdateApply => Ok(tv::update_apply()),
-                TvCmd::NetSet { conn, method, addresses, gateway, dns } => tv::net_set(&conn, &method, &addresses, &gateway, &dns),
+                TvCmd::NetSet { conn, method, addresses, gateway, dns } => tv::require_wired(&conn).and_then(|_| tv::net_set(&conn, &method, &addresses, &gateway, &dns)),
             };
             match plan {
                 Ok(p) => run_all(p),
