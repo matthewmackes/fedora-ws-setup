@@ -48,6 +48,14 @@ pub fn parse_journal(text: &str, n: usize) -> Vec<String> {
     order.into_iter().map(|(l, c)| if c > 1 { format!("{l} (x{c})") } else { l }).collect()
 }
 
+/// `received 1.2 GB, sent 340 MB (since the connection came up)`, or `unknown`.
+pub fn traffic_text(t: Option<(u64, u64)>) -> String {
+    match t {
+        Some((rx, tx)) => format!("received {}, sent {}", crate::storagefacts::human(rx), crate::storagefacts::human(tx)),
+        None => "unknown".into(),
+    }
+}
+
 /// The recent journal warnings (this boot) for a support report: up to `n` lines, each clipped.
 pub fn journal_text(n: usize) -> String {
     let n = n.to_string();
@@ -60,7 +68,7 @@ fn read(path: &str) -> String {
 }
 
 /// Everything, as `label  value` lines for the list. Unknowns say "unknown" rather than disappearing.
-pub fn lines(host: &str, version: &str, ip: Option<&str>, output: &str, caps: &leanback::decode::Caps) -> Vec<String> {
+pub fn lines(host: &str, version: &str, ip: Option<&str>, output: &str, caps: &leanback::decode::Caps, traffic: Option<(u64, u64)>) -> Vec<String> {
     let unknown = || "unknown".to_string();
     let mut out = vec![
         format!("Version  {version}"),
@@ -69,6 +77,7 @@ pub fn lines(host: &str, version: &str, ip: Option<&str>, output: &str, caps: &l
         format!("Load  {}", parse_load(&read("/proc/loadavg")).unwrap_or_else(unknown)),
         format!("Memory  {}", parse_meminfo(&read("/proc/meminfo")).unwrap_or_else(unknown)),
         format!("Address  {}", ip.unwrap_or("none")),
+        format!("Network traffic  {}", traffic_text(traffic)),
         format!("Audio output  {output}"),
         format!("Video decoding  {}", leanback::decode::summary(caps).trim_start_matches("Hardware decoding: ")),
         format!("Largest picture  {}p", leanback::decode::max_height(caps)),
@@ -129,10 +138,10 @@ mod tests {
     #[test]
     fn lines_always_has_the_basic_facts_even_with_nothing_available() {
         let none = leanback::decode::Caps { h264_hw: false, hevc_hw: false, av1_hw: false, intel_gpu: false, media_driver: false };
-        let l = lines("tv", "2026.0.0", None, "Default output", &none);
+        let l = lines("tv", "2026.0.0", None, "Default output", &none, None);
         assert_eq!(l[0], "Version  2026.0.0");
         assert!(l.iter().any(|x| x.starts_with("Address  none")));
-        assert!(lines("", "1", None, "x", &none).iter().any(|x| x == "Name  unknown"), "a blank name says unknown");
+        assert!(lines("", "1", None, "x", &none, None).iter().any(|x| x == "Name  unknown"), "a blank name says unknown");
         assert!(l.iter().any(|x| x.starts_with("Up for  ")) && l.iter().any(|x| x.starts_with("Memory  ")));
         assert!(l.iter().any(|x| x.starts_with("Warnings") || x.starts_with("Latest warnings")));
         // Software only: says so, caps the picture, and gives the advice.
@@ -140,8 +149,10 @@ mod tests {
         assert!(l.contains(&"Largest picture  720p".to_string()) && l.iter().any(|x| x.starts_with("Advice  ")));
         // With hardware decode there is nothing to advise.
         let hw = leanback::decode::Caps { h264_hw: true, hevc_hw: true, av1_hw: false, intel_gpu: true, media_driver: true };
-        let l = lines("tv", "1", None, "x", &hw);
+        let l = lines("tv", "1", None, "x", &hw, Some((1_200_000_000, 340_000_000)));
         assert!(l.contains(&"Video decoding  H.264, HEVC".to_string()) && l.contains(&"Largest picture  2160p".to_string()), "{l:?}");
         assert!(!l.iter().any(|x| x.starts_with("Advice")));
+        assert!(l.contains(&"Network traffic  received 1.2 GB, sent 340 MB".to_string()), "{l:?}");
+        assert_eq!(traffic_text(None), "unknown");
     }
 }

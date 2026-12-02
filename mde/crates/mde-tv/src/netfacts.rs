@@ -18,6 +18,8 @@ pub struct Net {
     pub gateway: Option<String>,
     pub dns: Option<String>,
     pub link: Option<String>,
+    /// Bytes received and sent on the device in use since it came up (the kernel's counters).
+    pub traffic: Option<(u64, u64)>,
 }
 
 /// Split one terse line on `:`, honouring `\:` and `\\` escapes (nmcli escapes both inside values).
@@ -64,7 +66,7 @@ pub fn parse_radio(text: &str) -> bool {
 
 pub fn from_outputs(devices: &str, radio: &str) -> Net {
     let (ethernet, ssid) = parse_devices(devices);
-    Net { ethernet, wifi_on: parse_radio(radio), ssid, ip: None, gateway: None, dns: None, link: None }
+    Net { ethernet, wifi_on: parse_radio(radio), ssid, ip: None, gateway: None, dns: None, link: None, traffic: None }
 }
 
 /// The device to ask about: the connected ethernet device, else the connected wifi one (`TYPE,STATE,DEVICE,CONNECTION`).
@@ -101,6 +103,16 @@ pub fn parse_show(text: &str) -> (Option<String>, Option<String>) {
         }
     }
     (gw, (!dns.is_empty()).then(|| dns.join(", ")))
+}
+
+/// Bytes received and sent on `dev` since it came up, from `/sys/class/net/<dev>/statistics`. The name is checked first: it
+/// goes into a path.
+pub fn traffic(dev: &str) -> Option<(u64, u64)> {
+    if dev.is_empty() || !dev.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.') {
+        return None;
+    }
+    let read = |f: &str| std::fs::read_to_string(format!("/sys/class/net/{dev}/statistics/{f}")).ok()?.trim().parse::<u64>().ok();
+    Some((read("rx_bytes")?, read("tx_bytes")?))
 }
 
 /// From `/sys/class/net/<dev>/speed` (Mb/s) and `duplex`: `1 Gbps, full duplex`, `100 Mbps, half duplex`. A link that
@@ -142,6 +154,7 @@ pub fn read() -> Net {
         let (g, d) = parse_show(&nmcli(&["-t", "-f", "IP4.GATEWAY,IP4.DNS", "dev", "show", &dev]));
         n.gateway = g;
         n.dns = d;
+        n.traffic = traffic(&dev);
         if kind == "ethernet" && dev.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.') {
             let read = |f: &str| std::fs::read_to_string(format!("/sys/class/net/{dev}/{f}")).unwrap_or_default();
             n.link = link_text(&read("speed"), &read("duplex"));
@@ -158,7 +171,7 @@ mod tests {
     fn the_boxs_real_wired_output_reads_as_ethernet_and_no_wifi() {
         let dev = "ethernet:connected:enp1s0:Wired connection 1\nloopback:connected (externally):lo:lo\n";
         let n = from_outputs(dev, "missing:enabled:missing:enabled\n");
-        assert_eq!(n, Net { ethernet: Some("Wired connection 1".into()), wifi_on: false, ssid: None, ip: None, gateway: None, dns: None, link: None });
+        assert_eq!(n, Net { ethernet: Some("Wired connection 1".into()), wifi_on: false, ssid: None, ip: None, gateway: None, dns: None, link: None, traffic: None });
     }
 
     #[test]
@@ -200,6 +213,15 @@ mod tests {
         assert_eq!(link_text("10", "unknown").as_deref(), Some("10 Mbps"));
         for none in ["-1", "0", "", "abc"] {
             assert_eq!(link_text(none, "full"), None, "{none:?}");
+        }
+    }
+
+    #[test]
+    fn traffic_counters_come_from_the_kernel_and_a_bad_device_name_never_reaches_a_path() {
+        let (rx, tx) = traffic("lo").expect("the loopback device always exists on Linux");
+        assert!(rx == tx, "loopback receives exactly what it sends ({rx} vs {tx})");
+        for bad in ["", "../etc", "lo/../../x", "a b", "lo;x", "no-such-device-xyz"] {
+            assert_eq!(traffic(bad), None, "{bad:?}");
         }
     }
 

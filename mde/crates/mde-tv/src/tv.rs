@@ -472,7 +472,7 @@ impl Tv {
     /// Gather the facts and open the list.
     fn show_diagnostics(&mut self) {
         let facts = crate::settings_view::read_facts();
-        let lines = crate::diag::lines(&facts.hostname, &facts.version, facts.net.ip.as_deref(), &crate::soundfacts::read(), &crate::hwdecode::probe());
+        let lines = crate::diag::lines(&facts.hostname, &facts.version, facts.net.ip.as_deref(), &crate::soundfacts::read(), &crate::hwdecode::probe(), facts.net.traffic);
         self.open_diagnostics(lines);
     }
 
