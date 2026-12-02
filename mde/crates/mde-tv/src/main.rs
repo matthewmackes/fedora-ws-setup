@@ -121,18 +121,38 @@ impl Ui {
 
     fn draw(&self) {
         let tv = self.tv.borrow();
-        // Screensaver: a quiet dark screen with the time, nothing to burn in.
+        // Screensaver: a quiet dark screen with a big clock, centred, drifting a little each minute so nothing is lit in the
+        // same place for long (burn-in), with no rail, status or corner clock.
         if self.idle.borrow().state(self.now_ms()) == leanback::idle::IdleState::Screensaver {
-            clear(&self.rail);
+            let (hh_mm, minute) = match gtk::glib::DateTime::now_local() {
+                Ok(now) => (now.format("%H:%M").map(|s| s.to_string()).unwrap_or_default(), now.minute() as u32),
+                Err(_) => (String::new(), 0),
+            };
+            let (dx, dy) = mde_tv::saver::drift(minute);
+            self.rail.set_visible(false);
+            self.clock.set_visible(false);
+            self.status.set_visible(false);
+            self.panel.set_halign(gtk::Align::Center);
+            self.panel.set_valign(gtk::Align::Center);
+            self.panel.set_margin_start(48 + dx);
+            self.panel.set_margin_top(96 + dy);
             clear(&self.panel);
-            let t = gtk::Label::builder().label(self.clock.text().as_str()).build();
-            t.add_css_class("lb-title");
+            let t = gtk::Label::new(None);
+            t.set_markup(&format!("<span font_size=\"110pt\" weight=\"bold\" foreground=\"#8d949e\">{hh_mm}</span>"));
             self.panel.append(&t);
             let n = gtk::Label::builder().label(identity::NAME).build();
             n.add_css_class("lb-dim");
             self.panel.append(&n);
             return;
         }
+        // Back to the normal layout (the screensaver hid and moved things).
+        self.rail.set_visible(true);
+        self.clock.set_visible(true);
+        self.status.set_visible(true);
+        self.panel.set_halign(gtk::Align::Fill);
+        self.panel.set_valign(gtk::Align::Fill);
+        self.panel.set_margin_start(48);
+        self.panel.set_margin_top(96);
         // The list of Wi-Fi networks.
         if let Some((lines, focus)) = tv.pick_view() {
             clear(&self.rail);

@@ -12,6 +12,7 @@ pub mod pick;
 pub mod power;
 pub mod preview;
 pub mod safemode;
+pub mod saver;
 pub mod selfupdate;
 pub mod settings_view;
 pub mod share;
