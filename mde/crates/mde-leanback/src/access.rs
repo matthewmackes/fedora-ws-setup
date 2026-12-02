@@ -13,6 +13,36 @@ pub enum Look {
 }
 
 impl Look {
+    /// The look the saved prefs describe.
+    pub fn from_prefs(p: &crate::prefs::Prefs) -> Look {
+        match (p.large_text, p.high_contrast) {
+            (false, false) => Look::Normal,
+            (true, false) => Look::Large,
+            (false, true) => Look::HighContrast,
+            (true, true) => Look::Both,
+        }
+    }
+
+    /// Store this look in the prefs.
+    pub fn store_in(self, p: &mut crate::prefs::Prefs) {
+        p.large_text = matches!(self, Look::Large | Look::Both);
+        p.high_contrast = matches!(self, Look::HighContrast | Look::Both);
+    }
+
+    /// Position in the Settings choice row (same order as [`Look::next`] cycles).
+    pub fn index(self) -> usize {
+        match self {
+            Look::Normal => 0,
+            Look::Large => 1,
+            Look::HighContrast => 2,
+            Look::Both => 3,
+        }
+    }
+
+    pub fn from_index(i: usize) -> Look {
+        [Look::Normal, Look::Large, Look::HighContrast, Look::Both].get(i).copied().unwrap_or(Look::Normal)
+    }
+
     pub fn label(self) -> &'static str {
         match self {
             Look::Normal => "normal",
@@ -94,6 +124,20 @@ pub fn contrast_ratio(a: (u8, u8, u8), b: (u8, u8, u8)) -> f64 {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_look_round_trips_through_the_prefs_and_the_choice_index_for_all_four_looks() {
+        for (i, look) in [Look::Normal, Look::Large, Look::HighContrast, Look::Both].into_iter().enumerate() {
+            let mut p = crate::prefs::Prefs::default();
+            look.store_in(&mut p);
+            assert_eq!(Look::from_prefs(&p), look);
+            assert_eq!((look.index(), Look::from_index(i)), (i, look));
+        }
+        assert_eq!(Look::from_index(99), Look::Normal, "a bad index is the normal look");
+        let mut p = crate::prefs::Prefs { large_text: true, high_contrast: true, ..Default::default() };
+        Look::Normal.store_in(&mut p);
+        assert!(!p.large_text && !p.high_contrast, "choosing Normal clears both");
+    }
+
     use super::*;
 
     #[test]

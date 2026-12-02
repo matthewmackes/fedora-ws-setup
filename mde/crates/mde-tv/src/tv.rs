@@ -84,7 +84,8 @@ impl Tv {
         if self.nav.top().route() == Route::Settings {
             return;
         }
-        let state = crate::settings_view::state_from(&crate::settings_view::read_facts());
+        let mut state = crate::settings_view::state_from(&crate::settings_view::read_facts());
+        state.look_index = leanback::access::Look::from_prefs(&crate::look::load()).index();
         let shell = Rc::new(RefCell::new(Shell::new(pages::build(&state), PinGate::new(None))));
         self.settings = Some(shell.clone());
         self.nav.push(Box::new(SharedScreen(shell)));
@@ -118,6 +119,15 @@ impl Tv {
             return None;
         }
         self.pin.as_ref().map(|p| p.borrow().view())
+    }
+
+    /// The selected option of a Settings choice row.
+    pub fn settings_choice(&self, row_id: &str) -> Option<usize> {
+        let shell = self.settings.as_ref()?.borrow();
+        shell.sections().iter().flat_map(|s| s.rows.iter()).find(|r| r.id == row_id).and_then(|r| match &r.kind {
+            leanback::settings::RowKind::Choice { selected, .. } => Some(*selected),
+            _ => None,
+        })
     }
 
     /// Push the PIN screen, checking against the Settings shell's own gate so its lockout and unlock window apply.

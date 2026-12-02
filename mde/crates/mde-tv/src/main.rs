@@ -59,6 +59,9 @@ struct Ui {
     last_state: RefCell<String>,
     /// Messages from privileged actions that finished on a worker thread; shown by the 500 ms timer.
     finished: Arc<Mutex<Vec<String>>>,
+    /// The accessibility look's CSS layer on top of the theme, and what it needs to be rebuilt when the look changes.
+    look_css: gtk::CssProvider,
+    metrics: leanback::metrics::Metrics,
 }
 
 fn clear(b: &gtk::Box) {
@@ -229,6 +232,14 @@ impl Ui {
                         self.say("PIN accepted. Choose it again to apply.");
                         continue;
                     }
+                    if key == "settings:changed:display.look" {
+                        if let Some(i) = self.tv.borrow().settings_choice("display.look") {
+                            let look = mde_tv::look::save(leanback::access::Look::from_index(i));
+                            self.look_css.load_from_string(&leanback::access::css(&self.metrics, look));
+                            self.say(&format!("Text size and contrast: {}", look.label()));
+                        }
+                        continue;
+                    }
                     let toggle = key.strip_prefix("settings:changed:").and_then(|id| self.tv.borrow().settings_toggle(id));
                     if let Some(args) = settings_view::privileged_args(&key, toggle) {
                         self.run_privileged(args);
@@ -329,6 +340,9 @@ fn main() -> gtk::glib::ExitCode {
         let display = gtk::gdk::Display::default().expect("a display");
         let metrics = leanback::view::metrics_for_display(&display);
         leanback::view::install_theme(&display, &metrics);
+        let look_css = gtk::CssProvider::new();
+        look_css.load_from_string(&leanback::access::css(&metrics, leanback::access::Look::from_prefs(&mde_tv::look::load())));
+        gtk::style_context_add_provider_for_display(&display, &look_css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 20);
         leanback::view::install_motion(&display);
         let win = gtk::ApplicationWindow::builder().application(app).title(identity::NAME).build();
         if !windowed {
@@ -384,6 +398,8 @@ fn main() -> gtk::glib::ExitCode {
             scroll_start: Cell::new(0),
             last_state: RefCell::new(String::new()),
             finished: Arc::new(Mutex::new(Vec::new())),
+            look_css,
+            metrics,
         });
         eprintln!("mde-tv: {devices} remote/gamepad device(s) opened");
         ui.render();
