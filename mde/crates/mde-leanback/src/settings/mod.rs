@@ -2,6 +2,7 @@
 //! them and sends keys in. The rail/detail shell and the pages arrive in W1148's second half and W1150+.
 
 pub mod page;
+pub mod pages;
 pub mod pin;
 pub mod row;
 pub mod shell;

@@ -1,0 +1,333 @@
+//! What each Settings page shows (W1148 + the page tasks W1150, W1154, W1165, W1169, W1170, W1171, W1173, W1188):
+//! pure builders that turn a snapshot of the box's state into rows. The host fills [`State`] from the system,
+//! builds the sections, and applies the `settings:changed:<id>` / `settings:run:<id>` effects the shell emits.
+//! Row ids are stable (`sound.rate`, `privacy.ssh`) because the host dispatches on them.
+//!
+//! Rule (Q30): everything destructive, and turning on remote access, needs the admin PIN. [`build`] is tested
+//! to guarantee that for every Action row marked destructive and for the remote-access toggles.
+
+use super::page::Page;
+use super::row::{Row, RowKind};
+use super::shell::Section;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct State {
+    // Network
+    pub wifi_on: bool,
+    pub ssid: Option<String>,
+    pub ethernet: bool,
+    // Display
+    pub hdr: bool,
+    pub frame_rate_matching: bool,
+    pub overscan_pct: i32,
+    /// None = screensaver off.
+    pub screensaver_mins: Option<u32>,
+    // Sound
+    pub output_label: String,
+    pub sample_rates: Vec<u32>,
+    pub sample_rate_index: usize,
+    pub volume_cap_pct: i32,
+    pub night_mode: bool,
+    pub bit_perfect: bool,
+    // Accounts & Servers
+    pub servers: Vec<String>,
+    // System
+    pub version: String,
+    pub channels: Vec<String>,
+    pub channel_index: usize,
+    pub update_available: Option<String>,
+    pub hostname: String,
+    pub timezone: String,
+    pub decode_summary: String,
+    // Remotes
+    pub paired_phones: usize,
+    // Apps
+    pub video_version: String,
+    pub music_version: String,
+    // Storage
+    pub storage_summary: String,
+    pub cache_fill_pct: i32,
+    // Privacy & Security
+    pub pin_set: bool,
+    pub ssh: bool,
+    pub kdeconnect: bool,
+    pub web_remote: bool,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        State {
+            wifi_on: true,
+            ssid: None,
+            ethernet: false,
+            hdr: false,
+            frame_rate_matching: true,
+            overscan_pct: 0,
+            screensaver_mins: Some(10),
+            output_label: "HDMI".into(),
+            sample_rates: vec![0, 44100, 48000, 96000, 192000],
+            sample_rate_index: 0,
+            volume_cap_pct: 90,
+            night_mode: false,
+            bit_perfect: false,
+            servers: Vec::new(),
+            version: "2026.0".into(),
+            channels: vec!["Stable".into(), "Beta".into()],
+            channel_index: 0,
+            update_available: None,
+            hostname: "mde-tv".into(),
+            timezone: "auto".into(),
+            decode_summary: String::new(),
+            paired_phones: 0,
+            video_version: String::new(),
+            music_version: String::new(),
+            storage_summary: String::new(),
+            cache_fill_pct: 90,
+            pin_set: false,
+            ssh: false,
+            kdeconnect: false,
+            web_remote: false,
+        }
+    }
+}
+
+fn toggle(id: &str, label: &str, on: bool) -> Row {
+    Row::new(id, label, RowKind::Toggle(on))
+}
+
+fn action(id: &str, label: &str) -> Row {
+    Row::new(id, label, RowKind::Action { destructive: false })
+}
+
+/// A destructive action always needs the PIN.
+fn destructive(id: &str, label: &str) -> Row {
+    Row::new(id, label, RowKind::Action { destructive: true }).needs_pin()
+}
+
+fn info(id: &str, label: &str, v: &str) -> Row {
+    Row::new(id, label, RowKind::Info(v.to_string()))
+}
+
+pub fn network(s: &State) -> Vec<Row> {
+    vec![
+        toggle("network.wifi", "Wi-Fi", s.wifi_on),
+        info("network.connected", "Connected to", s.ssid.as_deref().unwrap_or(if s.ethernet { "Ethernet" } else { "Not connected" })),
+        action("network.join", "Join a network\u{2026}"),
+        action("network.static", "IP address and DNS\u{2026}"),
+        action("network.vpn", "VPN\u{2026}"),
+    ]
+}
+
+pub fn display(s: &State) -> Vec<Row> {
+    let screensaver = match s.screensaver_mins {
+        None => 0,
+        Some(m) => m as i32,
+    };
+    vec![
+        action("display.mode", "Resolution and refresh rate\u{2026}"),
+        toggle("display.hdr", "HDR", s.hdr),
+        toggle("display.afr", "Match frame rate to video", s.frame_rate_matching),
+        Row::new("display.overscan", "Screen size", RowKind::Slider { min: -10, max: 10, step: 1, value: s.overscan_pct, unit: " %" }),
+        Row::new("display.screensaver", "Screensaver after", RowKind::Slider { min: 0, max: 60, step: 5, value: screensaver, unit: " min" }),
+    ]
+}
+
+pub fn sound(s: &State) -> Vec<Row> {
+    let options: Vec<String> = s.sample_rates.iter().map(|r| if *r == 0 { "Automatic".to_string() } else { format!("{} kHz", *r as f32 / 1000.0) }).collect();
+    vec![
+        info("sound.output", "Output", &s.output_label),
+        Row::new("sound.rate", "Sample rate", RowKind::Choice { selected: s.sample_rate_index.min(options.len().saturating_sub(1)), options }),
+        Row::new("sound.cap", "Volume limit", RowKind::Slider { min: 50, max: 100, step: 10, value: s.volume_cap_pct, unit: " %" }),
+        toggle("sound.night", "Night mode", s.night_mode),
+        toggle("sound.bitperfect", "Bit-perfect (no EQ or volume processing)", s.bit_perfect),
+        action("sound.eq", "Equaliser\u{2026}"),
+        action("sound.bluetooth", "Bluetooth speakers and headphones\u{2026}"),
+    ]
+}
+
+pub fn accounts(s: &State) -> Vec<Row> {
+    let mut rows: Vec<Row> = s.servers.iter().enumerate().map(|(i, n)| info(&format!("accounts.server.{i}"), "Server", n)).collect();
+    rows.push(action("accounts.add", "Add a server\u{2026}"));
+    if !s.servers.is_empty() {
+        rows.push(destructive("accounts.remove", "Remove a server\u{2026}"));
+    }
+    rows
+}
+
+pub fn system(s: &State) -> Vec<Row> {
+    let update = match &s.update_available {
+        Some(v) => format!("Version {v} is ready"),
+        None => "Up to date".to_string(),
+    };
+    let mut rows = vec![
+        info("system.version", "MDE TV", &s.version),
+        info("system.update", "Updates", &update),
+        action("system.check", "Check for updates now"),
+    ];
+    if s.update_available.is_some() {
+        rows.push(action("system.install", "Install the update and restart"));
+    }
+    rows.push(Row::new("system.channel", "Update channel", RowKind::Choice { selected: s.channel_index.min(s.channels.len().saturating_sub(1)), options: s.channels.clone() }));
+    rows.push(Row::new("system.hostname", "Name of this TV", RowKind::Text { value: s.hostname.clone(), secret: false }));
+    rows.push(info("system.timezone", "Time zone", if s.timezone == "auto" { "Automatic" } else { &s.timezone }));
+    rows.push(action("system.sleep", "Sleep"));
+    rows.push(action("system.restart", "Restart"));
+    rows.push(action("system.poweroff", "Power off"));
+    if !s.decode_summary.is_empty() {
+        rows.push(info("system.decode", "Video decoding", &s.decode_summary));
+    }
+    rows.push(action("system.diagnostics", "Diagnostics\u{2026}"));
+    rows.push(destructive("system.reset", "Reset this TV to factory settings\u{2026}"));
+    rows
+}
+
+pub fn remotes(s: &State) -> Vec<Row> {
+    vec![
+        action("remotes.keytest", "Test your remote\u{2026}"),
+        action("remotes.remap", "Remap buttons\u{2026}"),
+        action("remotes.bluetooth", "Pair a remote, controller or keyboard\u{2026}"),
+        info("remotes.phones", "Paired phones", &s.paired_phones.to_string()),
+        action("remotes.phone_pair", "Pair a phone\u{2026}"),
+    ]
+}
+
+pub fn apps(s: &State) -> Vec<Row> {
+    vec![
+        info("apps.video", "Video", if s.video_version.is_empty() { "Not installed" } else { &s.video_version }),
+        info("apps.music", "Music", if s.music_version.is_empty() { "Not installed" } else { &s.music_version }),
+        action("apps.clear_cache", "Clear cached pictures and data"),
+        action("apps.default_server", "Default server\u{2026}"),
+    ]
+}
+
+pub fn storage(s: &State) -> Vec<Row> {
+    vec![
+        info("storage.usage", "Storage", &s.storage_summary),
+        Row::new("storage.fill", "Keep up to", RowKind::Slider { min: 10, max: 95, step: 5, value: s.cache_fill_pct, unit: " % of the disk" }),
+        action("storage.smart", "Smart downloads\u{2026}"),
+        action("storage.clear_auto", "Clear automatic downloads"),
+        action("storage.usb", "USB drives\u{2026}"),
+        action("storage.shares", "Network shares\u{2026}"),
+        destructive("storage.format", "Use a drive for media (erases it)\u{2026}"),
+    ]
+}
+
+pub fn privacy(s: &State) -> Vec<Row> {
+    vec![
+        // Turning remote access ON needs the PIN (Q30). A toggle row cannot require it for on only, so both ways do.
+        toggle("privacy.ssh", "SSH access (key only)", s.ssh).needs_pin(),
+        toggle("privacy.kdeconnect", "KDE Connect (phone as remote)", s.kdeconnect).needs_pin(),
+        toggle("privacy.webremote", "Phone typing page", s.web_remote).needs_pin(),
+        action("privacy.change_pin", if s.pin_set { "Change the admin PIN\u{2026}" } else { "Set an admin PIN\u{2026}" }),
+        if s.pin_set { destructive("privacy.remove_pin", "Remove the admin PIN") } else { info("privacy.pin_state", "Admin PIN", "Not set") },
+        action("privacy.ports", "Open network ports\u{2026}"),
+    ]
+}
+
+/// All sections in the order of the Settings rail ([`super::page::CATEGORIES`]).
+pub fn build(s: &State) -> Vec<Section> {
+    vec![
+        Section { page: Page::Network, rows: network(s) },
+        Section { page: Page::Display, rows: display(s) },
+        Section { page: Page::Sound, rows: sound(s) },
+        Section { page: Page::Accounts, rows: accounts(s) },
+        Section { page: Page::System, rows: system(s) },
+        Section { page: Page::Remotes, rows: remotes(s) },
+        Section { page: Page::Apps, rows: apps(s) },
+        Section { page: Page::Storage, rows: storage(s) },
+        Section { page: Page::Privacy, rows: privacy(s) },
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::settings::page::CATEGORIES;
+    use std::collections::HashSet;
+
+    fn all_rows(s: &State) -> Vec<Row> {
+        build(s).into_iter().flat_map(|sec| sec.rows).collect()
+    }
+
+    #[test]
+    fn the_sections_follow_the_rail_order() {
+        let cats: Vec<_> = build(&State::default()).iter().map(|s| s.page.category()).collect();
+        assert_eq!(cats, CATEGORIES);
+    }
+
+    #[test]
+    fn row_ids_are_unique_across_the_whole_of_settings() {
+        for s in [State::default(), State { servers: vec!["Jellyfin".into(), "Navidrome".into()], update_available: Some("2026.1".into()), pin_set: true, decode_summary: "x".into(), ..State::default() }] {
+            let rows = all_rows(&s);
+            let ids: HashSet<_> = rows.iter().map(|r| r.id.as_str()).collect();
+            assert_eq!(ids.len(), rows.len(), "duplicate row id");
+        }
+    }
+
+    #[test]
+    fn every_destructive_action_and_every_remote_access_toggle_needs_the_pin() {
+        let s = State { servers: vec!["Jellyfin".into()], pin_set: true, update_available: Some("2026.1".into()), ..State::default() };
+        let rows = all_rows(&s);
+        let destructive_rows: Vec<_> = rows.iter().filter(|r| matches!(r.kind, RowKind::Action { destructive: true })).collect();
+        assert!(destructive_rows.len() >= 4, "reset, format, remove server, remove PIN");
+        for r in destructive_rows {
+            assert!(r.pin, "{} is destructive and must need the PIN", r.id);
+        }
+        for id in ["privacy.ssh", "privacy.kdeconnect", "privacy.webremote"] {
+            assert!(rows.iter().find(|r| r.id == id).unwrap().pin, "{id} must need the PIN");
+        }
+        // Harmless actions stay quick.
+        for id in ["network.join", "system.check", "system.restart", "apps.clear_cache"] {
+            assert!(!rows.iter().find(|r| r.id == id).unwrap().pin, "{id} should not ask for a PIN");
+        }
+    }
+
+    #[test]
+    fn values_follow_the_state() {
+        let s = State { ssid: Some("Home".into()), hdr: true, overscan_pct: -3, screensaver_mins: None, output_label: "USB DAC".into(), sample_rate_index: 3, ..State::default() };
+        let rows = all_rows(&s);
+        let v = |id: &str| rows.iter().find(|r| r.id == id).unwrap().value_text();
+        assert_eq!((v("network.connected").as_str(), v("display.hdr").as_str()), ("Home", "On"));
+        assert_eq!((v("display.overscan").as_str(), v("display.screensaver").as_str()), ("-3 %", "0 min"));
+        assert_eq!((v("sound.output").as_str(), v("sound.rate").as_str()), ("USB DAC", "96 kHz"));
+        assert_eq!(v("sound.cap"), "90 %");
+        assert_eq!(v("system.channel"), "Stable");
+        assert_eq!(v("system.timezone"), "Automatic");
+    }
+
+    #[test]
+    fn the_update_rows_depend_on_whether_one_is_waiting() {
+        let none = system(&State::default());
+        assert!(none.iter().all(|r| r.id != "system.install"));
+        assert_eq!(none.iter().find(|r| r.id == "system.update").unwrap().value_text(), "Up to date");
+        let some = system(&State { update_available: Some("2026.2".into()), ..State::default() });
+        assert!(some.iter().any(|r| r.id == "system.install"));
+        assert_eq!(some.iter().find(|r| r.id == "system.update").unwrap().value_text(), "Version 2026.2 is ready");
+    }
+
+    #[test]
+    fn the_pin_rows_change_with_whether_a_pin_exists() {
+        let off = privacy(&State::default());
+        assert!(off.iter().any(|r| r.id == "privacy.pin_state") && off.iter().all(|r| r.id != "privacy.remove_pin"));
+        assert_eq!(off.iter().find(|r| r.id == "privacy.change_pin").unwrap().label, "Set an admin PIN\u{2026}");
+        let on = privacy(&State { pin_set: true, ..State::default() });
+        assert!(on.iter().any(|r| r.id == "privacy.remove_pin"));
+        assert_eq!(on.iter().find(|r| r.id == "privacy.change_pin").unwrap().label, "Change the admin PIN\u{2026}");
+    }
+
+    #[test]
+    fn servers_list_and_remove_only_appears_when_there_is_one() {
+        assert!(accounts(&State::default()).iter().all(|r| r.id != "accounts.remove"));
+        let rows = accounts(&State { servers: vec!["A".into(), "B".into()], ..State::default() });
+        assert_eq!(rows.iter().filter(|r| r.id.starts_with("accounts.server.")).count(), 2);
+        assert!(rows.iter().any(|r| r.id == "accounts.remove"));
+    }
+
+    #[test]
+    fn a_bad_choice_index_is_clamped_not_a_panic() {
+        let s = State { sample_rate_index: 99, channel_index: 99, ..State::default() };
+        let rows = all_rows(&s);
+        assert_eq!(rows.iter().find(|r| r.id == "sound.rate").unwrap().value_text(), "192 kHz");
+        assert_eq!(rows.iter().find(|r| r.id == "system.channel").unwrap().value_text(), "Beta");
+    }
+}
