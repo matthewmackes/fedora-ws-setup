@@ -84,6 +84,78 @@ fn ipv4(s: &str) -> bool {
     s.parse::<std::net::Ipv4Addr>().is_ok()
 }
 
+/// The biggest VPN config file the TV will import (a real WireGuard or OpenVPN file is a few KB).
+pub const MAX_VPN_FILE_BYTES: u64 = 64 * 1024;
+
+/// A VPN config on removable media: `/run/media/<user>/<label>/...` or `/media/<name>/...`, a plain path (letters, digits,
+/// space and `-_./()`; no `..`, no leading dash on any part), ending `.conf` (WireGuard) or `.ovpn` (OpenVPN). Returns the
+/// NetworkManager type to import it as.
+pub fn vpn_file_type(path: &str) -> Result<&'static str, String> {
+    let plain = path.len() <= 300 && path.chars().all(|c| c.is_ascii_alphanumeric() || " -_./()".contains(c)) && !path.contains("..") && !path.contains("//") && !path.split('/').any(|p| p.starts_with('-'));
+    let on_media = (path.starts_with("/run/media/") && path.matches('/').count() >= 5) || (path.starts_with("/media/") && path.matches('/').count() >= 3);
+    if !plain || !on_media {
+        return Err(format!("not a VPN file on a USB drive: {path:?}"));
+    }
+    match path.rsplit_once('.').map(|(_, e)| e) {
+        Some("conf") => Ok("wireguard"),
+        Some("ovpn") => Ok("openvpn"),
+        _ => Err(format!("a VPN file ends in .conf or .ovpn: {path:?}")),
+    }
+}
+
+/// Import a VPN config from a USB drive as a new NetworkManager connection (it is not connected by the import).
+pub fn vpn_import(path: &str) -> Result<Vec<Command>, String> {
+    let kind = vpn_file_type(path)?;
+    Ok(vec![cmd("nmcli", &["connection", "import", "type", kind, "file", path])])
+}
+
+/// The connection name NetworkManager gives an imported file: its file name without the extension. `None` when that is not a
+/// plain connection name (then nothing is brought down afterwards).
+pub fn imported_name(path: &str) -> Option<String> {
+    let stem = Path::new(path).file_stem()?.to_str()?;
+    net_connection(stem).ok().map(str::to_string)
+}
+
+/// `nmcli connection import` brings a WireGuard connection UP at once. A full-tunnel config with an unreachable server would
+/// then cut the TV's network, so the import is followed by taking it down again: the viewer connects it on purpose.
+pub fn vpn_after_import_down(path: &str) -> Option<Command> {
+    imported_name(path).map(|n| cmd("nmcli", &["connection", "down", &n]))
+}
+
+/// Connect (`up`) or disconnect (`down`) a VPN connection that already exists.
+pub fn vpn_set(action: &str, name: &str) -> Result<Vec<Command>, String> {
+    let name = net_connection(name)?;
+    if action != "up" && action != "down" {
+        return Err(format!("action must be up or down, not {action:?}"));
+    }
+    Ok(vec![cmd("nmcli", &["connection", action, name])])
+}
+
+/// Is this `nmcli -g connection.type` answer a VPN (WireGuard or a plugin VPN)?
+pub fn is_vpn_type(nmcli_output: &str) -> bool {
+    matches!(nmcli_output.trim(), "wireguard" | "vpn")
+}
+
+fn connection_type(conn: &str) -> Result<String, String> {
+    let out = std::process::Command::new("nmcli").args(["-g", "connection.type", "connection", "show", conn]).output().map_err(|e| format!("could not ask NetworkManager: {e}"))?;
+    Ok(if out.status.success() { String::from_utf8_lossy(&out.stdout).into_owned() } else { String::new() })
+}
+
+/// Refuse unless `conn` is a VPN: connecting or disconnecting must not reach the wired or Wi-Fi connection.
+pub fn require_vpn(conn: &str) -> Result<(), String> {
+    let conn = net_connection(conn)?;
+    if is_vpn_type(&connection_type(conn)?) { Ok(()) } else { Err(format!("{conn:?} is not a VPN connection")) }
+}
+
+/// Refuse a file that is not a regular file of a sane size.
+pub fn require_small_regular_file(path: &str) -> Result<(), String> {
+    let md = std::fs::symlink_metadata(path).map_err(|e| format!("cannot read {path:?}: {e}"))?;
+    if !md.is_file() || md.len() == 0 || md.len() > MAX_VPN_FILE_BYTES {
+        return Err(format!("{path:?} is not a regular file of up to {} KB", MAX_VPN_FILE_BYTES / 1024));
+    }
+    Ok(())
+}
+
 /// Is this `nmcli -g connection.type` answer a wired (ethernet) connection? `net-set` only ever changes those: not Wi-Fi, a VPN,
 /// a bridge or anything else, whatever name it is given.
 pub fn is_wired_type(nmcli_output: &str) -> bool {
@@ -206,6 +278,62 @@ mod tests {
         assert_eq!(set_timezone("America/New_York", &z).unwrap()[0].1, ["set-timezone", "America/New_York"]);
         assert!(set_timezone("../x", &z).is_err());
         let _ = std::fs::remove_dir_all(z);
+    }
+
+    #[test]
+    fn vpn_files_are_only_accepted_from_removable_media_with_the_right_extension_and_a_plain_path() {
+        assert_eq!(vpn_file_type("/run/media/leanback/USB STICK/work.conf"), Ok("wireguard"));
+        assert_eq!(vpn_file_type("/run/media/leanback/KEY/vpn/home.ovpn"), Ok("openvpn"));
+        assert_eq!(vpn_file_type("/media/backup/wg0.conf"), Ok("wireguard"));
+        for bad in ["/etc/passwd", "/root/x.conf", "/tmp/x.conf", "/run/media/x.conf", "/run/media/leanback/x.conf", "/media/x.conf", "/media/b/../../etc/x.conf", "/media/b//x.conf",
+            "/media/b/x.txt", "/media/b/x", "/media/b/-x.conf", "/media/b/a;b.conf", "/media/b/a b$.conf", "/media/b/\u{e9}.conf", "relative/x.conf", ""] {
+            assert!(vpn_file_type(bad).is_err(), "{bad:?}");
+        }
+        assert!(vpn_file_type(&format!("/media/b/{}.conf", "a".repeat(300))).is_err());
+        let ok = vpn_import("/media/b/wg0.conf").unwrap();
+        assert_eq!(ok[0].1, ["connection", "import", "type", "wireguard", "file", "/media/b/wg0.conf"]);
+        assert!(vpn_import("/etc/shadow").is_err());
+    }
+
+    #[test]
+    fn an_imported_vpn_is_taken_down_again_by_the_name_nmcli_gives_it() {
+        assert_eq!(imported_name("/media/b/wg0.conf").as_deref(), Some("wg0"));
+        assert_eq!(imported_name("/run/media/leanback/KEY/Work VPN.ovpn").as_deref(), Some("Work VPN"));
+        assert_eq!(vpn_after_import_down("/media/b/wg0.conf").unwrap().1, ["connection", "down", "wg0"]);
+        assert_eq!(vpn_after_import_down("/media/b/-x.conf"), None, "a name that is not plain is never passed on");
+    }
+
+    #[test]
+    fn connecting_a_vpn_needs_a_plain_name_and_an_up_or_down_and_only_vpn_types_pass() {
+        assert_eq!(vpn_set("up", "Work VPN").unwrap()[0].1, ["connection", "up", "Work VPN"]);
+        assert_eq!(vpn_set("down", "wg0").unwrap()[0].1, ["connection", "down", "wg0"]);
+        for (a, n) in [("restart", "wg0"), ("up", "-x"), ("up", ""), ("up", "a;b"), ("", "wg0")] {
+            assert!(vpn_set(a, n).is_err(), "{a:?} {n:?}");
+        }
+        assert!(is_vpn_type("wireguard\n") && is_vpn_type("vpn"));
+        for no in ["802-3-ethernet", "802-11-wireless", "", "bridge", "wireguard-x"] {
+            assert!(!is_vpn_type(no), "{no:?}");
+        }
+    }
+
+    #[test]
+    fn only_a_small_regular_file_is_imported() {
+        let d = std::env::temp_dir().join(format!("mde-priv-vpn-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let ok = d.join("a.conf");
+        std::fs::write(&ok, "[Interface]\n").unwrap();
+        assert!(require_small_regular_file(ok.to_str().unwrap()).is_ok());
+        let big = d.join("big.conf");
+        std::fs::write(&big, vec![b'x'; (MAX_VPN_FILE_BYTES + 1) as usize]).unwrap();
+        assert!(require_small_regular_file(big.to_str().unwrap()).is_err());
+        let empty = d.join("empty.conf");
+        std::fs::write(&empty, "").unwrap();
+        assert!(require_small_regular_file(empty.to_str().unwrap()).is_err());
+        std::os::unix::fs::symlink("/etc/passwd", d.join("link.conf")).unwrap();
+        assert!(require_small_regular_file(d.join("link.conf").to_str().unwrap()).is_err(), "a symlink is not a regular file");
+        assert!(require_small_regular_file(d.to_str().unwrap()).is_err(), "a directory is not either");
+        let _ = std::fs::remove_dir_all(d);
     }
 
     #[test]

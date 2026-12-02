@@ -30,6 +30,7 @@ pub mod storagefacts;
 pub mod state;
 pub mod tv;
 pub mod usbexport;
+pub mod vpn;
 pub mod wifi;
 pub mod updateflow;
 pub mod wizard;

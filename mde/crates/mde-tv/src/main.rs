@@ -225,6 +225,31 @@ impl Ui {
             }
             return;
         }
+        // Network > VPN: the connections (OK connects or disconnects) and the import from a USB drive.
+        for (view, heading) in [(tv.vpn_view(), "VPN"), (tv.vpn_files_view(), "Choose a VPN file to import")] {
+            if let Some((lines, focus)) = view {
+                clear(&self.rail);
+                let title = gtk::Label::builder().label("Settings").xalign(0.0).build();
+                title.add_css_class("lb-title");
+                self.rail.append(&title);
+                clear(&self.panel);
+                let h = gtk::Label::builder().label(heading).xalign(0.0).build();
+                h.add_css_class("lb-heading");
+                self.panel.append(&h);
+                let (start, end) = settings_view::window(lines.len(), focus, self.scroll_start.get(), self.visible_rows);
+                self.scroll_start.set(start);
+                if start > 0 {
+                    self.panel.append(&more_cue(true));
+                }
+                for (i, line) in lines.iter().enumerate().skip(start).take(end - start) {
+                    self.panel.append(&row(line, i == focus));
+                }
+                if end < lines.len() {
+                    self.panel.append(&more_cue(false));
+                }
+                return;
+            }
+        }
         // Network > IP address and DNS: automatic or fixed, and the keep-or-revert countdown.
         if let Some((lines, focus)) = tv.net_menu_view() {
             clear(&self.rail);
@@ -609,6 +634,12 @@ impl Ui {
                         });
                         continue;
                     }
+                    if key == "priv:run" {
+                        if let Some((args, ok)) = self.tv.borrow_mut().take_priv() {
+                            self.run_privileged_with(args, ok);
+                        }
+                        continue;
+                    }
                     if key == "net:run" {
                         if let Some((cmds, ok)) = self.tv.borrow_mut().take_net_cmds() {
                             self.run_nmcli_seq(cmds, ok);
@@ -697,6 +728,22 @@ impl Ui {
     /// Run `nmcli <args>` (joining a network) on a worker thread; the outcome is shown by the 500 ms timer. NetworkManager lets
     /// the active local session do this without a password. The arguments were built and checked by `wifi::join_args`.
     /// Run several `nmcli` calls in order on a worker thread (stopping at the first failure); the outcome is shown later.
+    /// Run `pkexec mde-privileged <args>` on a worker thread and show `ok_message` or a failure line when it finishes.
+    fn run_privileged_with(&self, args: Vec<String>, ok_message: String) {
+        if !power::allowed(self.profile.as_deref(), std::env::var("MDE_TV_ALLOW_POWER").ok().as_deref()) {
+            self.say("That needs the set-top session (this is a development run)");
+            return;
+        }
+        self.say("Working\u{2026}");
+        let done = self.finished.clone();
+        std::thread::spawn(move || {
+            let ok = Command::new("pkexec").arg("/usr/bin/mde-privileged").args(&args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s| s.success()).unwrap_or(false);
+            if let Ok(mut q) = done.lock() {
+                q.push(if ok { ok_message } else { "That did not work (see the journal)".to_string() });
+            }
+        });
+    }
+
     fn run_nmcli_seq(&self, cmds: Vec<Vec<String>>, ok_message: String) {
         if !power::allowed(self.profile.as_deref(), std::env::var("MDE_TV_ALLOW_POWER").ok().as_deref()) {
             self.say("Changing the network needs the set-top session (this is a development run)");

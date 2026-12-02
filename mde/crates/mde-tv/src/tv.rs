@@ -61,6 +61,13 @@ pub struct Tv {
     net_revert_at: Option<u64>,
     /// What the connection was before the change, to restore on revert.
     net_prev: Option<crate::staticip::Previous>,
+    /// VPN: the connections listed, the two list screens, the files offered for import, and arguments waiting for the privileged helper.
+    vpns: Vec<crate::vpn::Vpn>,
+    vpn_override: Option<Vec<crate::vpn::Vpn>>,
+    vpn_menu: Option<Rc<RefCell<crate::pick::PickScreen>>>,
+    vpn_files: Vec<std::path::PathBuf>,
+    vpn_files_screen: Option<Rc<RefCell<crate::pick::PickScreen>>>,
+    priv_run: Option<(Vec<String>, String)>,
     safe_flag: Option<std::path::PathBuf>,
     setup_marker: Option<std::path::PathBuf>,
 }
@@ -73,6 +80,8 @@ pub const ROUTE_SETUP: &str = "tv.setup";
 const SETUP_LIST_ROUTE: &str = "tv.setup-list";
 const NET_MENU_ROUTE: &str = "tv.net-menu";
 const NET_KEEP_ROUTE: &str = "tv.net-keep";
+const VPN_ROUTE: &str = "tv.vpn";
+const VPN_FILES_ROUTE: &str = "tv.vpn-files";
 pub const WIFI_ROUTE: &str = "tv.wifi";
 pub const DIAG_ROUTE: &str = "tv.diag";
 
@@ -103,7 +112,7 @@ impl<T: Screen> Screen for SharedScreen<T> {
 impl Tv {
     /// `root` is the screen shown first (the startup screen, later Home).
     pub fn new(host: Host, root: Box<dyn Screen>) -> Self {
-        Self { host, nav: Navigator::new(root), active: AppId::Home, restricted: false, appliance: false, home_labels: Vec::new(), settings: None, pin: None, wake: Default::default(), home: None, keyboard: None, pending_toast: None, editing: None, wifi: Vec::new(), pick: None, join: None, settings_state: None, pinset: None, now_ms: 0, settings_pending: false, first_boot: false, safe: None, diag: None, diag_report: String::new(), usb_override: None, keytest: None, setup_list: None, want_focus: None, net_conn: None, net_facts: None, net_draft: Vec::new(), net_menu: None, net_keep: None, net_cmds: None, net_revert_at: None, net_prev: None, safe_flag: if cfg!(test) { None } else { crate::safeflag::flag_path() }, setup_marker: if cfg!(test) { None } else { crate::firstboot::marker_path() }, pin_path: if cfg!(test) { None } else { crate::pin_store::default_path() } }
+        Self { host, nav: Navigator::new(root), active: AppId::Home, restricted: false, appliance: false, home_labels: Vec::new(), settings: None, pin: None, wake: Default::default(), home: None, keyboard: None, pending_toast: None, editing: None, wifi: Vec::new(), pick: None, join: None, settings_state: None, pinset: None, now_ms: 0, settings_pending: false, first_boot: false, safe: None, diag: None, diag_report: String::new(), usb_override: None, keytest: None, setup_list: None, want_focus: None, net_conn: None, net_facts: None, net_draft: Vec::new(), net_menu: None, net_keep: None, net_cmds: None, net_revert_at: None, net_prev: None, vpns: Vec::new(), vpn_override: None, vpn_menu: None, vpn_files: Vec::new(), vpn_files_screen: None, priv_run: None, safe_flag: if cfg!(test) { None } else { crate::safeflag::flag_path() }, setup_marker: if cfg!(test) { None } else { crate::firstboot::marker_path() }, pin_path: if cfg!(test) { None } else { crate::pin_store::default_path() } }
     }
 
     /// A restricted profile hides rail entries the owner marked as not allowed (R7).
@@ -212,6 +221,75 @@ impl Tv {
             shell.borrow_mut().set_rows(leanback::settings::Page::System, pages::system(state));
         }
         vec![Effect::Toast(if saved { "Setup finished".into() } else { "Setup finished, but it could not be remembered".into() })]
+    }
+
+    /// For tests: pretend these VPN connections exist.
+    pub fn set_vpns(&mut self, v: Vec<crate::vpn::Vpn>) {
+        self.vpn_override = Some(v);
+    }
+
+    /// The privileged-helper arguments waiting to be run (`priv:run`), with the message to show when they succeed.
+    pub fn take_priv(&mut self) -> Option<(Vec<String>, String)> {
+        self.priv_run.take()
+    }
+
+    pub fn vpn_view(&self) -> Option<(Vec<String>, usize)> {
+        if self.nav.top().route() != Route::Other(VPN_ROUTE.into()) {
+            return None;
+        }
+        self.vpn_menu.as_ref().map(|m| (m.borrow().items().to_vec(), m.borrow().index()))
+    }
+
+    pub fn vpn_files_view(&self) -> Option<(Vec<String>, usize)> {
+        if self.nav.top().route() != Route::Other(VPN_FILES_ROUTE.into()) {
+            return None;
+        }
+        self.vpn_files_screen.as_ref().map(|m| (m.borrow().items().to_vec(), m.borrow().index()))
+    }
+
+    /// Network > VPN: the VPN connections (choose one to connect or disconnect it) and "Import from a USB drive".
+    fn open_vpn(&mut self) -> Vec<Effect> {
+        if self.nav.top().route() == Route::Other(VPN_ROUTE.into()) {
+            return vec![];
+        }
+        self.vpns = self.vpn_override.clone().unwrap_or_else(crate::vpn::list);
+        let mut items: Vec<String> = self.vpns.iter().map(crate::vpn::label).collect();
+        items.push("Import from a USB drive\u{2026}".into());
+        let menu = Rc::new(RefCell::new(crate::pick::PickScreen::new(VPN_ROUTE, items)));
+        self.vpn_menu = Some(menu.clone());
+        self.nav.push(Box::new(SharedScreen(menu)));
+        vec![]
+    }
+
+    fn vpn_choice(&mut self, i: usize) -> Vec<Effect> {
+        if let Some(v) = self.vpns.get(i).cloned() {
+            self.nav.pop();
+            self.priv_run = Some((crate::vpn::set_args(!v.active, &v.name), if v.active { format!("{} disconnected", v.name) } else { format!("{} connected", v.name) }));
+            return vec![Effect::Custom("priv:run".into())];
+        }
+        // The last line: import a config from a USB drive.
+        let mounts = self.usb_override.clone().unwrap_or_else(crate::usbexport::current_mounts);
+        if mounts.is_empty() {
+            return vec![Effect::Toast("Plug in a USB drive with a .conf or .ovpn file".into())];
+        }
+        let files = crate::vpn::find_configs(&mounts);
+        if files.is_empty() {
+            return vec![Effect::Toast("No VPN files (.conf or .ovpn) found on the drive".into())];
+        }
+        self.nav.pop(); // the VPN list
+        let items: Vec<String> = files.iter().map(|f| crate::vpn::file_label(f, &mounts)).collect();
+        self.vpn_files = files;
+        let screen = Rc::new(RefCell::new(crate::pick::PickScreen::new(VPN_FILES_ROUTE, items)));
+        self.vpn_files_screen = Some(screen.clone());
+        self.nav.push(Box::new(SharedScreen(screen)));
+        vec![]
+    }
+
+    fn vpn_import_choice(&mut self, i: usize) -> Vec<Effect> {
+        let Some(path) = self.vpn_files.get(i).cloned() else { return vec![] };
+        self.nav.pop();
+        self.priv_run = Some((crate::vpn::import_args(&path), "VPN imported (not connected). Choose it in the VPN list to connect".into()));
+        vec![Effect::Custom("priv:run".into())]
     }
 
     /// For tests: pretend the network facts are these instead of asking the machine.
@@ -925,6 +1003,22 @@ impl Tv {
                     out.extend(self.store_pin(&pin));
                     continue;
                 }
+                if key == "settings:run:network.vpn" {
+                    out.extend(self.open_vpn());
+                    continue;
+                }
+                if self.nav.top().route() == Route::Other(VPN_ROUTE.into()) {
+                    if let Some(i) = key.strip_prefix("pick:").and_then(|n| n.parse::<usize>().ok()) {
+                        out.extend(self.vpn_choice(i));
+                        continue;
+                    }
+                }
+                if self.nav.top().route() == Route::Other(VPN_FILES_ROUTE.into()) {
+                    if let Some(i) = key.strip_prefix("pick:").and_then(|n| n.parse::<usize>().ok()) {
+                        out.extend(self.vpn_import_choice(i));
+                        continue;
+                    }
+                }
                 if key == "settings:run:network.static" {
                     out.extend(self.open_net_menu());
                     continue;
@@ -1053,6 +1147,62 @@ impl Tv {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_vpn_list_connects_and_disconnects_and_imports_a_config_from_a_usb_drive() {
+        use crate::vpn::Vpn;
+        let d = std::env::temp_dir().join(format!("mde-tv-vpnflow-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("home.conf"), "[Interface]\n").unwrap();
+        let mut tv = tv_with_settings();
+        tv.set_vpns(vec![Vpn { name: "Work VPN".into(), active: false }, Vpn { name: "wg0".into(), active: true }]);
+        tv.resolve(vec![Effect::Custom("settings:run:network.vpn".into())]);
+        let (lines, _) = tv.vpn_view().unwrap();
+        assert_eq!(lines, ["Work VPN   Off", "wg0   Connected", "Import from a USB drive\u{2026}"]);
+        tv.resolve(vec![Effect::Custom("settings:run:network.vpn".into())]);
+        assert_eq!(tv.depth(), 3, "never two lists");
+        // OK on a VPN that is off connects it; the helper gets a fixed-shape request.
+        let fx = tv.handle(Action::Ok, 1);
+        let fx = tv.resolve(fx);
+        assert_eq!(fx, vec![Effect::Custom("priv:run".into())]);
+        let (args, ok) = tv.take_priv().unwrap();
+        assert_eq!((args, ok.as_str()), (vec!["tv".to_string(), "vpn-set".into(), "up".into(), "Work VPN".into()], "Work VPN connected"));
+        // A connected one is disconnected.
+        tv.resolve(vec![Effect::Custom("settings:run:network.vpn".into())]);
+        tv.handle(Action::Down, 2);
+        let fx = tv.handle(Action::Ok, 3);
+        tv.resolve(fx);
+        assert_eq!(tv.take_priv().unwrap().0[2], "down");
+        // Import: no drive says so; with a drive the files are listed and the choice goes to the helper.
+        tv.set_usb_mounts(vec![]);
+        tv.resolve(vec![Effect::Custom("settings:run:network.vpn".into())]);
+        tv.handle(Action::Down, 4);
+        tv.handle(Action::Down, 5);
+        let fx = tv.handle(Action::Ok, 6);
+        let fx = tv.resolve(fx);
+        assert!(matches!(fx.as_slice(), [Effect::Toast(m)] if m.contains("USB drive")), "{fx:?}");
+        tv.set_usb_mounts(vec![d.clone()]);
+        let fx = tv.handle(Action::Ok, 7);
+        tv.resolve(fx);
+        assert_eq!(tv.vpn_files_view().unwrap().0, ["home.conf"]);
+        let fx = tv.handle(Action::Ok, 8);
+        let fx = tv.resolve(fx);
+        assert_eq!(fx, vec![Effect::Custom("priv:run".into())]);
+        let (args, ok) = tv.take_priv().unwrap();
+        assert_eq!(args[..2], ["tv", "vpn-import"]);
+        assert!(args[2].ends_with("/home.conf") && ok.contains("imported"));
+        assert_eq!(tv.depth(), 2, "back on Settings");
+        // A drive with no VPN files says so.
+        std::fs::remove_file(d.join("home.conf")).unwrap();
+        tv.resolve(vec![Effect::Custom("settings:run:network.vpn".into())]);
+        tv.handle(Action::Down, 9);
+        tv.handle(Action::Down, 10);
+        let fx = tv.handle(Action::Ok, 11);
+        let fx = tv.resolve(fx);
+        assert!(matches!(fx.as_slice(), [Effect::Toast(m)] if m.contains("No VPN files")), "{fx:?}");
+        let _ = std::fs::remove_dir_all(d);
+    }
+
     #[test]
     fn the_last_diagnostics_line_saves_a_report_to_a_usb_drive_and_the_facts_above_it_do_nothing() {
         let d = std::env::temp_dir().join(format!("mde-tv-diagusb-{}", std::process::id()));

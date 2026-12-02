@@ -23,6 +23,8 @@ pub fn snapshot(tv: &Tv, status: &str) -> Value {
         Route::Other(k) if k == "tv.net-menu" => "net-menu",
         Route::Other(k) if k == "tv.net-keep" => "net-keep",
         Route::Other(k) if k == "tv.wifi" => "wifi",
+        Route::Other(k) if k == "tv.vpn" => "vpn",
+        Route::Other(k) if k == "tv.vpn-files" => "vpn-files",
         Route::Other(k) if k == "tv.diag" => "diagnostics",
         Route::Other(k) if k == "tv.setup-list" => "setup",
         Route::Other(k) if k == leanback::keytest::ROUTE => "keytest",

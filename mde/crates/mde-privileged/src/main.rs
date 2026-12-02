@@ -42,6 +42,10 @@ enum TvCmd {
     UpdateApply,
     /// Wired connection IPv4: <connection> <auto|manual> <addresses> <gateway> <dns> (empty strings allowed)
     NetSet { conn: String, method: String, addresses: String, gateway: String, dns: String },
+    /// Import a VPN config (.conf WireGuard / .ovpn OpenVPN) from a USB drive
+    VpnImport { path: String },
+    /// Connect or disconnect an existing VPN: up|down <name>
+    VpnSet { action: String, name: String },
 }
 
 /// Run each command in turn; stop at the first that fails.
@@ -108,6 +112,19 @@ async fn main() -> Result<()> {
                 TvCmd::Snapshot { description } => tv::snapshot(&description),
                 TvCmd::UpdateStage => Ok(tv::update_stage()),
                 TvCmd::UpdateApply => Ok(tv::update_apply()),
+                TvCmd::VpnImport { path } => {
+                    let plan = tv::vpn_file_type(&path).and_then(|_| tv::require_small_regular_file(&path)).and_then(|_| tv::vpn_import(&path));
+                    // Import first (strictly); then, best effort, take the new connection down (import brings WireGuard up).
+                    if let Ok(p) = &plan {
+                        run_all(p.clone())?;
+                        if let Some((prog, args)) = tv::vpn_after_import_down(&path) {
+                            let _ = Command::new(prog).args(args).status();
+                        }
+                        return Ok(());
+                    }
+                    plan
+                }
+                TvCmd::VpnSet { action, name } => tv::require_vpn(&name).and_then(|_| tv::vpn_set(&action, &name)),
                 TvCmd::NetSet { conn, method, addresses, gateway, dns } => tv::require_wired(&conn).and_then(|_| tv::net_set(&conn, &method, &addresses, &gateway, &dns)),
             };
             match plan {
