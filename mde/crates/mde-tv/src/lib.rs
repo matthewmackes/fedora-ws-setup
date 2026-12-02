@@ -13,6 +13,7 @@ pub mod pick;
 pub mod pin_store;
 pub mod power;
 pub mod preview;
+pub mod safeflag;
 pub mod safemode;
 pub mod saver;
 pub mod selfupdate;

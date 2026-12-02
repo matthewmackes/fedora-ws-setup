@@ -39,6 +39,8 @@ pub struct Tv {
     pin_path: Option<std::path::PathBuf>,
     /// Setup is not finished: Home shows 'Set up this TV' and System offers 'Finish setup'.
     first_boot: bool,
+    safe: Option<Rc<RefCell<crate::safemode::SafeMode>>>,
+    safe_flag: Option<std::path::PathBuf>,
     setup_marker: Option<std::path::PathBuf>,
 }
 
@@ -74,7 +76,7 @@ impl<T: Screen> Screen for SharedScreen<T> {
 impl Tv {
     /// `root` is the screen shown first (the startup screen, later Home).
     pub fn new(host: Host, root: Box<dyn Screen>) -> Self {
-        Self { host, nav: Navigator::new(root), active: AppId::Home, restricted: false, appliance: false, home_labels: Vec::new(), settings: None, pin: None, wake: Default::default(), home: None, keyboard: None, editing: None, wifi: Vec::new(), pick: None, join: None, settings_state: None, pinset: None, now_ms: 0, settings_pending: false, first_boot: false, setup_marker: if cfg!(test) { None } else { crate::firstboot::marker_path() }, pin_path: if cfg!(test) { None } else { crate::pin_store::default_path() } }
+        Self { host, nav: Navigator::new(root), active: AppId::Home, restricted: false, appliance: false, home_labels: Vec::new(), settings: None, pin: None, wake: Default::default(), home: None, keyboard: None, editing: None, wifi: Vec::new(), pick: None, join: None, settings_state: None, pinset: None, now_ms: 0, settings_pending: false, first_boot: false, safe: None, safe_flag: if cfg!(test) { None } else { crate::safeflag::flag_path() }, setup_marker: if cfg!(test) { None } else { crate::firstboot::marker_path() }, pin_path: if cfg!(test) { None } else { crate::pin_store::default_path() } }
     }
 
     /// A restricted profile hides rail entries the owner marked as not allowed (R7).
@@ -179,6 +181,62 @@ impl Tv {
             shell.borrow_mut().set_rows(leanback::settings::Page::System, pages::system(state));
         }
         vec![Effect::Toast(if saved { "Setup finished".into() } else { "Setup finished, but it could not be remembered".into() })]
+    }
+
+    /// Show the safe-mode screen over Home (the session found the host crash-looping). Back and Home cannot leave it.
+    pub fn open_safe_mode(&mut self) {
+        if self.safe_active() {
+            return;
+        }
+        let has_pin = self.pin_path.as_deref().and_then(crate::pin_store::load_from).is_some();
+        let screen = Rc::new(RefCell::new(crate::safemode::SafeMode::new(false, has_pin)));
+        self.safe = Some(screen.clone());
+        self.nav.push(Box::new(SharedScreen(screen)));
+    }
+
+    pub fn set_safe_flag(&mut self, p: Option<std::path::PathBuf>) {
+        self.safe_flag = p;
+    }
+
+    pub fn safe_active(&self) -> bool {
+        self.nav.top().route() == Route::Other(crate::safemode::ROUTE_KEY.into())
+    }
+
+    /// What to draw in safe mode: the option labels, the focused one, and a line when a confirmation or the PIN is pending.
+    pub fn safe_view(&self) -> Option<(Vec<&'static str>, usize, Option<&'static str>)> {
+        if !self.safe_active() {
+            return None;
+        }
+        let s = self.safe.as_ref()?.borrow();
+        let note = if s.waiting_for_pin() {
+            Some("Enter the admin PIN to continue")
+        } else if s.is_confirming() {
+            Some("Are you sure? Press OK to confirm, Back to cancel")
+        } else {
+            None
+        };
+        Some((s.options().iter().map(|o| o.label()).collect(), s.focused().unwrap_or(0) as usize, note))
+    }
+
+    fn safe_effect(&mut self, what: &str) -> Vec<Effect> {
+        match what {
+            "continue" | "reset" => {
+                let mut msg = "Starting normally".to_string();
+                if what == "reset" {
+                    let n = leanback::keymap_file::config_dir().filter(|_| !cfg!(test)).map(|c| crate::safeflag::reset_settings_in(&c)).unwrap_or(0);
+                    msg = format!("Settings reset ({n} file{} removed)", if n == 1 { "" } else { "s" });
+                }
+                let cleared = self.safe_flag.as_deref().map(|p| crate::safeflag::clear_at(p).is_ok()).unwrap_or(true);
+                self.nav.pop();
+                vec![Effect::Toast(if cleared { msg } else { "Could not clear safe mode".into() })]
+            }
+            "diagnostics" => vec![Effect::Toast("Diagnostics are not available yet: use ssh and journalctl".into())],
+            "ask-pin" => {
+                self.open_pin("safemode");
+                vec![]
+            }
+            _ => vec![],
+        }
     }
 
     /// Where the admin PIN is kept (tests point it at a temp file; `None` keeps it in memory only).
@@ -401,11 +459,18 @@ impl Tv {
 
     /// Push the PIN screen, checking against the Settings shell's own gate so its lockout and unlock window apply.
     fn open_pin(&mut self, purpose: &str) {
-        let Some(shell) = self.settings.clone() else { return };
         if self.nav.routes().last() == Some(&Route::Other(leanback::settings::pin_entry::ROUTE.into())) {
             return;
         }
-        let verify = Box::new(move |attempt: &str, now: u64| shell.borrow_mut().verify_pin(attempt, now));
+        // Settings' own gate when there is one (its lockout and unlock window apply); in safe mode there is no Settings, so
+        // a gate loaded from the stored PIN.
+        let verify: leanback::settings::pin_entry::Verifier = match self.settings.clone() {
+            Some(shell) if purpose != "safemode" => Box::new(move |attempt: &str, now: u64| shell.borrow_mut().verify_pin(attempt, now)),
+            _ => {
+                let gate = Rc::new(RefCell::new(PinGate::new(self.pin_path.as_deref().and_then(crate::pin_store::load_from))));
+                Box::new(move |attempt: &str, now: u64| gate.borrow_mut().verify(attempt, now))
+            }
+        };
         let screen = Rc::new(RefCell::new(leanback::settings::pin_entry::PinEntry::new(verify, purpose)));
         self.pin = Some(screen.clone());
         self.nav.push(Box::new(SharedScreen(screen)));
@@ -463,6 +528,9 @@ impl Tv {
             self.open_leave_prompt();
             return Vec::new();
         }
+        if action == Action::Home && self.safe_active() {
+            return Vec::new();
+        }
         let was_home = action == Action::Home;
         let fx = self.nav.dispatch(action, now_ms);
         if was_home && self.nav.depth() == 1 {
@@ -488,6 +556,12 @@ impl Tv {
     /// Turn `Open` and `Push` into screens on the stack; pass everything else on.
     fn resolve(&mut self, effects: Vec<Effect>) -> Vec<Effect> {
         let mut out = Vec::new();
+        // A safe-mode option that was waiting for the PIN, whose PIN screen was backed out of, is cancelled.
+        if self.nav.top().route() != Route::Other(leanback::settings::pin_entry::ROUTE.into()) {
+            if let Some(s) = &self.safe {
+                s.borrow_mut().pin_cancelled();
+            }
+        }
         // An edit the viewer backed out of (the keyboard was closed with Back) is over.
         if self.editing.is_some() && self.nav.top().route() != Route::Keyboard {
             self.editing = None;
@@ -505,6 +579,17 @@ impl Tv {
                 }
             }
             if let Effect::Custom(key) = &e {
+                if let Some(what) = key.strip_prefix("safemode:") {
+                    let what = what.to_string();
+                    out.extend(self.safe_effect(&what));
+                    continue;
+                }
+                if key == "pin-ok:safemode" {
+                    if let Some(s) = &self.safe {
+                        s.borrow_mut().pin_ok();
+                    }
+                    continue;
+                }
                 if key == "pin-ok:enter" && self.settings_pending {
                     // The PIN opened the gate: now show Settings.
                     self.settings_pending = false;
@@ -597,6 +682,52 @@ impl Tv {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn safe_mode_cannot_be_left_with_back_or_home_continue_clears_the_flag_and_reset_asks_twice() {
+        let dir = std::env::temp_dir().join(format!("mde-tv-safetv-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let flag = dir.join("tv-safe-mode");
+        std::fs::write(&flag, "1\n").unwrap();
+        let mut host = Host::new();
+        host.add(Box::new(Fake { id: AppId::Video, playing: false }));
+        let mut tv = Tv::new(host, Box::new(Opener { route: Route::Home, on_ok: None }));
+        tv.set_appliance(true);
+        tv.set_safe_flag(Some(flag.clone()));
+        tv.open_safe_mode();
+        assert!(tv.safe_active());
+        let (labels, focus, note) = tv.safe_view().unwrap();
+        assert_eq!((labels.as_slice(), focus, note), (&["Try starting normally", "View diagnostics", "Reset settings"][..], 0, None));
+        // Neither Back nor Home gets out.
+        tv.handle(Action::Back, 1);
+        tv.handle(Action::Home, 2);
+        assert!(tv.safe_active() && tv.depth() == 2);
+        // Diagnostics only says what it can do.
+        tv.handle(Action::Down, 3);
+        let fx = tv.handle(Action::Ok, 4);
+        let fx = tv.resolve(fx);
+        assert!(matches!(fx.as_slice(), [Effect::Toast(m)] if m.contains("journalctl")), "{fx:?}");
+        // Reset needs a second OK (no PIN is set in this test), and Back cancels the confirmation.
+        tv.handle(Action::Down, 5);
+        tv.handle(Action::Ok, 6);
+        assert!(tv.safe_view().unwrap().2.unwrap().contains("Are you sure"));
+        tv.handle(Action::Back, 7);
+        assert!(tv.safe_view().unwrap().2.is_none());
+        tv.handle(Action::Ok, 8);
+        let fx = tv.handle(Action::Ok, 9);
+        let fx = tv.resolve(fx);
+        assert!(matches!(fx.as_slice(), [Effect::Toast(m)] if m.starts_with("Settings reset")), "{fx:?}");
+        assert!(!flag.exists() && !tv.safe_active(), "the flag is cleared and Home is back");
+        // Continue works the same way.
+        std::fs::write(&flag, "1\n").unwrap();
+        tv.open_safe_mode();
+        let fx = tv.handle(Action::Ok, 10);
+        let fx = tv.resolve(fx);
+        assert_eq!(fx, vec![Effect::Toast("Starting normally".into())]);
+        assert!(!flag.exists() && !tv.safe_active());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     fn type_digits(tv: &mut Tv, pin: &str, now: u64) {
         for c in pin.chars() {
             tv.handle(Action::Digit(c.to_digit(10).unwrap() as u8), now);

@@ -182,6 +182,29 @@ impl Ui {
             self.panel.append(self.kbd.widget());
             return;
         }
+        // Safe mode: the few things that can get the box working again.
+        if let Some((labels, focus, note)) = tv.safe_view() {
+            clear(&self.rail);
+            let title = gtk::Label::builder().label(identity::NAME).xalign(0.0).build();
+            title.add_css_class("lb-title");
+            self.rail.append(&title);
+            clear(&self.panel);
+            let h = gtk::Label::builder().label("Safe mode").xalign(0.0).build();
+            h.add_css_class("lb-title");
+            self.panel.append(&h);
+            let why = gtk::Label::builder().label("The TV software stopped several times in a row, so it started here. Choose what to do.").xalign(0.0).wrap(true).build();
+            why.add_css_class("lb-dim");
+            self.panel.append(&why);
+            for (i, label) in labels.iter().enumerate() {
+                self.panel.append(&row(label, i == focus));
+            }
+            if let Some(note) = note {
+                let n = gtk::Label::builder().label(note).xalign(0.0).wrap(true).build();
+                n.add_css_class("lb-heading");
+                self.panel.append(&n);
+            }
+            return;
+        }
         // Choosing a new admin PIN (twice): dots only.
         if let Some(v) = tv.pinset_view() {
             clear(&self.rail);
@@ -622,6 +645,12 @@ fn main() -> gtk::glib::ExitCode {
         });
         leanback::idle::set_screensaver_minutes(mde_tv::rowprefs::saver_minutes(mde_tv::rowprefs::load().screensaver_secs));
         eprintln!("mde-tv: {devices} remote/gamepad device(s) opened");
+        // The session found the host crash-looping: start in safe mode instead of Home. (`MDE_TV_SAFEMODE=1` forces it in
+        // development, to look at; nothing is changed until an option is confirmed.)
+        let flagged = mde_tv::safeflag::flag_path().is_some_and(|p| mde_tv::safeflag::is_set_at(&p));
+        if (appliance && flagged) || std::env::var("MDE_TV_SAFEMODE").as_deref() == Ok("1") {
+            ui.tv.borrow_mut().open_safe_mode();
+        }
         ui.refresh_shelf();
         ui.render();
         // Development only: `MDE_TV_DEMO=settings` presses the keys that open Settings (and `settings-system` goes on to the
