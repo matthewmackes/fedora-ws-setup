@@ -96,6 +96,11 @@ def main():
         s = wait_state(lambda s: s.get("focused_label") == "Settings")
         check("Down moves to Settings", s.get("focused_label") == "Settings", s)
 
+        # Never press OK blind: on the wrong entry it could open the Power prompt, and a wrong OK there can suspend or
+        # reboot the box. Stop the run instead.
+        if state().get("focused_label") != "Settings" or state().get("screen") != "home":
+            print("ABORT: focus is not on Settings, refusing to press OK", state())
+            return 1
         r.press("ok")
         s = wait_state(lambda s: s.get("screen") == "settings")
         check("OK opens Settings", s.get("screen") == "settings", s)
@@ -127,6 +132,9 @@ def main():
         r.press("up"); r.press("up")
         s = wait_state(lambda s: s.get("focused_label") == "Video")
         check("Up, Up returns to Video", s.get("focused_label") == "Video", s)
+        if state().get("focused_label") != "Video" or state().get("screen") != "home":
+            print("ABORT: focus is not on Video, refusing to press OK", state())
+            return 1
         r.press("ok")
         end = time.time() + 12
         while time.time() < end and not pid_of("neighbourhood-video"):
