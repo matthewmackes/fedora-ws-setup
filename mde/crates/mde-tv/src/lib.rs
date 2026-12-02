@@ -14,6 +14,7 @@ pub mod safemode;
 pub mod selfupdate;
 pub mod settings_view;
 pub mod share;
+pub mod soundfacts;
 pub mod startup;
 pub mod storagefacts;
 pub mod state;

@@ -20,6 +20,8 @@ pub struct Facts {
     pub net: crate::netfacts::Net,
     /// One line about the media volume.
     pub storage: String,
+    /// The default audio output's name.
+    pub output: String,
 }
 
 /// Read what can be read cheaply and safely: the host name and the time zone link. Anything missing stays empty.
@@ -29,7 +31,7 @@ pub fn read_facts() -> Facts {
         .ok()
         .and_then(|p| p.to_string_lossy().split("zoneinfo/").nth(1).map(str::to_string))
         .unwrap_or_default();
-    Facts { hostname, version: env!("CARGO_PKG_VERSION").to_string(), timezone, update_available: None, net: crate::netfacts::read(), storage: crate::storagefacts::read("/var/lib/mde-media") }
+    Facts { hostname, version: env!("CARGO_PKG_VERSION").to_string(), timezone, update_available: None, net: crate::netfacts::read(), storage: crate::storagefacts::read_media_or_root(), output: crate::soundfacts::read() }
 }
 
 pub fn state_from(f: &Facts) -> State {
@@ -39,6 +41,7 @@ pub fn state_from(f: &Facts) -> State {
         timezone: if f.timezone.is_empty() { "auto".into() } else { f.timezone.clone() },
         update_available: f.update_available.clone(),
         storage_summary: f.storage.clone(),
+        output_label: if f.output.is_empty() { "Default output".into() } else { f.output.clone() },
         video_version: crate::appfacts::version_if_installed("neighbourhood-video", &std::env::var("PATH").unwrap_or_default(), &f.version),
         music_version: crate::appfacts::version_if_installed("neighbourhood-music", &std::env::var("PATH").unwrap_or_default(), &f.version),
         ethernet: f.net.ethernet.is_some(),
@@ -268,7 +271,7 @@ mod tests {
     #[test]
     fn the_network_facts_reach_the_network_page() {
         use crate::netfacts::Net;
-        let f = Facts { hostname: "h".into(), version: "1".into(), timezone: String::new(), update_available: None, storage: String::new(), net: Net { ethernet: Some("Wired connection 1".into()), wifi_on: false, ssid: None } };
+        let f = Facts { hostname: "h".into(), version: "1".into(), timezone: String::new(), update_available: None, storage: String::new(), output: String::new(), net: Net { ethernet: Some("Wired connection 1".into()), wifi_on: false, ssid: None } };
         let st = state_from(&f);
         assert!(st.ethernet && !st.wifi_on && st.ssid.is_none());
         let rows = leanback::settings::pages::network(&st);
@@ -292,12 +295,12 @@ mod tests {
     use leanback::settings::{pages, PinGate};
 
     fn shell() -> Shell {
-        Shell::new(pages::build(&state_from(&Facts { hostname: "MDE-TV-LIVINGROOM".into(), version: "2026.0.0".into(), timezone: "America/New_York".into(), update_available: None, net: Default::default(), storage: String::new() })), PinGate::new(None))
+        Shell::new(pages::build(&state_from(&Facts { hostname: "MDE-TV-LIVINGROOM".into(), version: "2026.0.0".into(), timezone: "America/New_York".into(), update_available: None, net: Default::default(), storage: String::new(), output: String::new() })), PinGate::new(None))
     }
 
     #[test]
     fn the_state_carries_the_real_facts_and_falls_back_when_unknown() {
-        let s = state_from(&Facts { hostname: "MDE-TV-LIVINGROOM".into(), version: "2026.0.0".into(), timezone: "America/New_York".into(), update_available: Some("2026.1".into()), net: Default::default(), storage: String::new() });
+        let s = state_from(&Facts { hostname: "MDE-TV-LIVINGROOM".into(), version: "2026.0.0".into(), timezone: "America/New_York".into(), update_available: Some("2026.1".into()), net: Default::default(), storage: String::new(), output: String::new() });
         assert_eq!((s.hostname.as_str(), s.timezone.as_str(), s.version.as_str()), ("MDE-TV-LIVINGROOM", "America/New_York", "MDE TV 2026.0.0"));
         assert_eq!(s.update_available.as_deref(), Some("2026.1"));
         let empty = state_from(&Facts::default());

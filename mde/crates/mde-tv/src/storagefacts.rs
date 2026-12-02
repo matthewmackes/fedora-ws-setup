@@ -42,6 +42,12 @@ pub fn read(path: &str) -> String {
     out.and_then(|o| parse_df(&String::from_utf8_lossy(&o.stdout))).map(|u| summary(&u)).unwrap_or_else(|| "Not available".into())
 }
 
+/// The media volume (`/var/lib/mde-media`), or the root volume when there is no media folder (a development machine).
+pub fn read_media_or_root() -> String {
+    let m = read("/var/lib/mde-media");
+    if m == "Not available" { read("/") } else { m }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
