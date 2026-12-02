@@ -298,6 +298,13 @@ impl Ui {
                         self.run_privileged(args);
                         continue;
                     }
+                    if let Some((app, extra)) = leanback::launch::from_deep_link_key(&key) {
+                        match leanback::launch::launch_with(app, &extra) {
+                            Ok(()) => self.say(&format!("Opening {}\u{2026}", app.label())),
+                            Err(m) => self.say(&m),
+                        }
+                        continue;
+                    }
                     if let Some(app) = App::from_effect_key(&key) {
                         match leanback::launch::launch(app) {
                             Ok(()) => self.say(&format!("Opening {}\u{2026}", app.label())),

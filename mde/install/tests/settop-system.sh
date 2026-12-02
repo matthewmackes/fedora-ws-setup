@@ -149,6 +149,9 @@ Exec=evil' run settop_install_kdeconnect >/dev/null 2>&1; then bad "an unsafe us
 [[ "$(readlink "$T/root/etc/systemd/user/default.target.wants/mde-kdeconnectd.service")" == "/usr/lib/systemd/user/mde-kdeconnectd.service" ]] && ok "unit enabled for every user session" || bad "unit not enabled"
 grep -q 'kdeconnectd' <<<"$(bash -c 'source "'"$ROOT"'/install/lib/mde-common.sh"; source "'"$ROOT"'/install/lib/settop.sh"; settop_all_pkgs')" && ok "kdeconnectd is in the package list" || bad "kdeconnectd not in the list"
 
+# --- yt-dlp is installed on the appliance (YouTube search/playback need it)
+grep -qw 'yt-dlp' <<<"$(bash -c 'source "'"$ROOT"'/install/lib/mde-common.sh"; source "'"$ROOT"'/install/lib/settop.sh"; settop_all_pkgs')" && ok "yt-dlp is in the package list" || bad "yt-dlp missing from the package list"
+
 # --- W1186 media cache service unit
 run settop_install_mediacache >/dev/null
 mu="$T/root/usr/lib/systemd/user/mde-mediacached.service"

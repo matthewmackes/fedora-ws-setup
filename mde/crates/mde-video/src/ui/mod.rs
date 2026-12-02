@@ -291,7 +291,10 @@ pub fn run() -> glib::ExitCode {
     // HANDLES_COMMAND_LINE so `--leanback` (the desktop-entry action) reaches an already running app.
     let app = adw::Application::builder().application_id(std::env::var("NV_APP_ID").ok().filter(|i| !i.is_empty()).unwrap_or_else(|| APP_ID.to_string())).flags(gio::ApplicationFlags::HANDLES_COMMAND_LINE).build();
     app.connect_command_line(|app, cmd| {
-        let want_lean = cmd.arguments().iter().any(|a| a.to_str() == Some("--leanback"));
+        let args: Vec<String> = cmd.arguments().iter().filter_map(|a| a.to_str().map(String::from)).collect();
+        let open_yt = nv::lb::mode::open_youtube(&args);
+        // Opening a video means Lean Back, whether or not the flag for it was given.
+        let want_lean = args.iter().any(|a| a == "--leanback") || open_yt.is_some();
         let existing = STATE.with(|s| s.borrow().clone());
         match existing {
             Some(state) => {
@@ -303,6 +306,15 @@ pub fn run() -> glib::ExitCode {
             None => {
                 let state = build(app, want_lean);
                 STATE.with(|s| *s.borrow_mut() = Some(state));
+            }
+        }
+        if let Some(vid) = open_yt {
+            // After the window is up and Lean Back is showing, play it as if it had been picked from the feed.
+            if let Some(state) = STATE.with(|s| s.borrow().clone()) {
+                glib::idle_add_local_once(move || {
+                    let item = nv::model::Item { id: nv::youtube::item_id(&vid), backend_id: nv::youtube::BACKEND_ID.into(), kind: nv::model::ItemKind::YouTube, ..Default::default() };
+                    player_page::start_youtube(&state, &item);
+                });
             }
         }
         0

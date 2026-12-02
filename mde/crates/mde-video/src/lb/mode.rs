@@ -17,6 +17,14 @@ impl Mode {
     }
 }
 
+/// `--open-youtube <id>`: start playing this YouTube video as soon as the app is up (a Home tile or a shared link on the
+/// set-top box). Only a plain 11-character video id is accepted (letters, digits, `-`, `_`), so nothing else can ride along.
+pub fn open_youtube<S: AsRef<str>>(args: &[S]) -> Option<String> {
+    let i = args.iter().position(|a| a.as_ref() == "--open-youtube")?;
+    let id = args.get(i + 1)?.as_ref();
+    (id.len() == 11 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')).then(|| id.to_string())
+}
+
 /// `--leanback` anywhere in the arguments.
 pub fn wants_leanback(args: &[String]) -> bool {
     args.iter().any(|a| a == "--leanback")
@@ -44,6 +52,16 @@ pub fn migrate_tv_mode(s: &mut Settings) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn open_youtube_takes_only_a_plain_video_id() {
+        let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(open_youtube(&a(&["x", "--leanback", "--open-youtube", "dQw4w9WgXcQ"])), Some("dQw4w9WgXcQ".into()));
+        assert_eq!(open_youtube(&a(&["--open-youtube", "a-b_c1234Xy"])), Some("a-b_c1234Xy".into()));
+        for bad in [&["--open-youtube"][..], &["--open-youtube", ""], &["--open-youtube", "short"], &["--open-youtube", "dQw4w9WgXcQ;rm"], &["--open-youtube", "https://youtu.be/dQw4w9WgXcQ"], &["--open-youtube", "dQw4w9WgXc "], &["--leanback"]] {
+            assert_eq!(open_youtube(&a(bad)), None, "{bad:?}");
+        }
+    }
+
     use super::*;
 
     fn args(a: &[&str]) -> Vec<String> {

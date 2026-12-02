@@ -23,6 +23,9 @@ SETTOP_RUNTIME_PKGS=(
 SETTOP_MEDIA_PKGS=(
   gstreamer1-plugins-good gstreamer1-plugins-bad-free gstreamer1-plugin-libav
   gstreamer1-vaapi libva-utils libavcodec-freeworld
+  # YouTube search and playback (Neighbourhood Video) run through yt-dlp: without it the YouTube shelf and shared links
+  # cannot play (found on the real box).
+  yt-dlp
 )
 
 # The Intel media driver (iHD) is in RPM Fusion NONFREE, unlike the codecs above (free). Installed on its own so a

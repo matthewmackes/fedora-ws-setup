@@ -333,7 +333,14 @@ impl Tv {
                     self.active = app;
                 }
                 // Not hosted here: let the window layer start the sibling binary.
-                Dispatch::Spawn(app) => out.push(Effect::Custom(app.effect_key().into())),
+                Dispatch::Spawn(app) => {
+                    // Keep the item the viewer asked for (a shared YouTube link, a Home tile) when the app can open it.
+                    let key = match &request {
+                        Effect::Open(_, Route::Other(route)) => leanback::launch::deep_link_key(app, route),
+                        _ => None,
+                    };
+                    out.push(Effect::Custom(key.unwrap_or_else(|| app.effect_key().into())));
+                }
                 Dispatch::Unhandled(Some(msg)) => out.push(Effect::Toast(msg)),
                 Dispatch::Unhandled(None) => {}
             }
@@ -344,6 +351,20 @@ impl Tv {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_shared_youtube_link_for_an_app_that_is_not_hosted_keeps_its_video_id_through_the_spawn() {
+        let host = Host::new(); // no hosted apps: Video must be spawned
+        let root = Opener { route: Route::Home, on_ok: None };
+        let mut tv = Tv::new(host, Box::new(root));
+        let fx = tv.resolve(vec![Effect::Open(AppId::Video, Route::Other("youtube:watch:dQw4w9WgXcQ".into()))]);
+        assert_eq!(fx, vec![Effect::Custom("launch:video:youtube:watch:dQw4w9WgXcQ".into())]);
+        // A route Video cannot open directly just opens Video.
+        let fx = tv.resolve(vec![Effect::Open(AppId::Video, Route::Other("youtube:watch:bad id".into()))]);
+        assert_eq!(fx, vec![Effect::Custom("launch:video".into())]);
+        let fx = tv.resolve(vec![Effect::Open(AppId::Video, Route::Home)]);
+        assert_eq!(fx, vec![Effect::Custom("launch:video".into())]);
+    }
+
     #[test]
     fn editing_the_hostname_opens_the_keyboard_on_the_current_name_and_submit_stores_it_and_asks_for_the_change() {
         let mut host = Host::new();
