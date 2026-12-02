@@ -15,6 +15,7 @@ pub mod ir;
 pub mod lb;
 pub mod model;
 pub mod notify;
+pub mod cached;
 pub mod offline;
 pub mod netinfo;
 pub mod places;

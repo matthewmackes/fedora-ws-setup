@@ -560,6 +560,14 @@ fn start_inner(app: &Rc<App>, item: &Item, start_secs: u64, force_transcode: boo
         }
         return;
     }
+    // A copy kept on this box (the media cache) plays from disk, instantly and with the network off. Playback still
+    // reports to the item's own server like any other, so Continue Watching stays right.
+    if !force_transcode {
+        if let Some(d) = nv::cached::local_copy(item, nv::cached::ask_service) {
+            begin(app, item.clone(), nv::offline::plan_for(&d), vec![], start_secs, true);
+            return;
+        }
+    }
     let Some(a) = app.backend() else { return };
     let st = app.settings.borrow().clone();
     let opts = PlayOpts {
