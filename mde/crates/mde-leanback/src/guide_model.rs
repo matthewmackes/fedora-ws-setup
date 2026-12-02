@@ -35,6 +35,9 @@ pub const REMINDER_GRACE_SECS: i64 = 600;
 const ROW_LIMIT: usize = 200;
 
 /// Start of the 30-minute column containing `t`.
+/// Digits typed for a channel number stay valid this long (ms).
+const TYPED_MS: u64 = 2000;
+
 pub fn floor_col(t: i64) -> i64 {
     t.div_euclid(COL_SECS) * COL_SECS
 }
@@ -330,6 +333,9 @@ pub struct TimelineGuide {
     max_time: i64,
     reminders: ReminderList,
     prompts: VecDeque<Reminder>,
+    /// Digits typed to jump to a channel number, and when the last one arrived (ms).
+    typed: String,
+    typed_ms: u64,
     focus_changed_ms: u64,
     last_ms: u64,
 }
@@ -361,6 +367,8 @@ impl TimelineGuide {
             max_time: floor_col(now) + 7 * DAY_SECS,
             reminders: ReminderList::default(),
             prompts: VecDeque::new(),
+            typed: String::new(),
+            typed_ms: 0,
             focus_changed_ms: 0,
             last_ms: 0,
         };
@@ -865,6 +873,24 @@ impl TimelineGuide {
         }
     }
 
+    /// Move the focus a screenful of channels up (-1) or down (+1), stopping at the first / last row.
+    fn page_rows(&mut self, dir: i32) {
+        if self.view.is_empty() {
+            return;
+        }
+        let step = self.rows.max(1) as i64;
+        let to = (self.row as i64 + dir as i64 * step).clamp(0, self.view.len() as i64 - 1) as usize;
+        if to != self.row {
+            self.set_row(to);
+        }
+    }
+
+    /// The channel number being typed, while it is fresh (for the on-screen "2 5" readout).
+    pub fn typed_number(&self, now_ms: u64) -> Option<&str> {
+        (!self.typed.is_empty() && now_ms.saturating_sub(self.typed_ms) <= TYPED_MS).then_some(self.typed.as_str())
+    }
+
+    #[allow(dead_code)]
     fn step_row_channel(&mut self, delta: i32) {
         let chans: Vec<GuideChannel> = self.view.iter().map(|&i| self.channels[i].clone()).collect();
         if let Some(i) = step_channel(&chans, self.row, delta) {
@@ -930,12 +956,25 @@ impl Screen for TimelineGuide {
                 self.move_horizontal(1);
                 vec![]
             }
+            // Channel Up / Down page a whole screen of channels (clamped at the ends).
             Action::ChannelUp => {
-                self.step_row_channel(1);
+                self.page_rows(-1);
                 vec![]
             }
             Action::ChannelDown => {
-                self.step_row_channel(-1);
+                self.page_rows(1);
+                vec![]
+            }
+            Action::Digit(d) => {
+                // Type a channel number: digits within 2 s of each other add up (25 = 2 then 5).
+                if now_ms.saturating_sub(self.typed_ms) > TYPED_MS || self.typed.len() >= 4 {
+                    self.typed.clear();
+                }
+                self.typed.push(char::from(b'0' + d.min(9)));
+                self.typed_ms = now_ms;
+                if let Ok(n) = self.typed.parse::<u32>() {
+                    self.focus_number(n);
+                }
                 vec![]
             }
             Action::PageUp => {
@@ -1796,13 +1835,14 @@ mod tests {
         src.unstreamable = vec![1, 2];
         let mut g = TimelineGuide::new(Box::new(src), T0);
         let mut ms = 0;
-        press(&mut g, Action::ChannelUp, &mut ms);
-        assert_eq!(g.focused_channel().unwrap().id, "c3", "skips two dead channels");
-        press(&mut g, Action::ChannelUp, &mut ms);
-        press(&mut g, Action::ChannelUp, &mut ms);
-        assert_eq!(g.focused_channel().unwrap().id, "c0", "wraps");
+        g.set_viewport(2, 6);
         press(&mut g, Action::ChannelDown, &mut ms);
-        assert_eq!(g.focused_channel().unwrap().id, "c4");
+        assert_eq!(g.focused_channel().unwrap().id, "c2", "pages a screen (2 rows) down");
+        press(&mut g, Action::ChannelDown, &mut ms);
+        press(&mut g, Action::ChannelDown, &mut ms);
+        assert_eq!(g.focused_channel().unwrap().id, "c4", "stops at the last channel");
+        press(&mut g, Action::ChannelUp, &mut ms);
+        assert_eq!(g.focused_channel().unwrap().id, "c2");
     })();
         (|| {
         let (mut g, _) = guide_of(2, HALF);
@@ -2356,5 +2396,22 @@ mod tests {
         let mut g = MiniGuide::new(Box::new(src), "c2", T0);
         assert_eq!(g.handle(Action::ChannelUp, 1), vec![Effect::Tune(1)]);
         assert_eq!(g.handle(Action::ChannelDown, 2), vec![Effect::Tune(3)]);
+    }
+
+    #[test]
+    fn typed_digits_jump_to_a_channel_number_and_start_over_after_a_pause() {
+        let (mut g, _) = guide_of(12, HALF);
+        let mut ms = 0;
+        press(&mut g, Action::Digit(1), &mut ms);
+        assert_eq!(g.focused_channel().unwrap().id, "c0", "1 = channel number 1");
+        press(&mut g, Action::Digit(2), &mut ms);
+        assert_eq!(g.focused_channel().unwrap().id, "c11", "1 then 2 quickly = 12");
+        assert_eq!(g.typed_number(ms), Some("12"));
+        ms += 2000;
+        press(&mut g, Action::Digit(3), &mut ms);
+        assert_eq!(g.focused_channel().unwrap().id, "c2", "after a pause the digits start over");
+        press(&mut g, Action::Digit(9), &mut ms);
+        press(&mut g, Action::Digit(9), &mut ms);
+        assert_eq!(g.focused_channel().unwrap().id, "c2", "an unknown number (399) leaves the focus alone");
     }
 }

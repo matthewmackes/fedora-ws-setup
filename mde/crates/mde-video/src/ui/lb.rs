@@ -771,9 +771,19 @@ impl Lb {
         let src = nv::lb::guide_src::PlutoGuide::new(&channels, loader, Box::new(|| chrono::Utc::now().timestamp()));
         let mut guide = leanback::guide_model::TimelineGuide::new(Box::new(src), now_unix());
         guide.set_reminders(nv::lb::hints::load_reminders(&nv::lb::hints::reminders_path()));
+        // Genre tabs: each channel's first Pluto category (only categories that have a playable channel become tabs).
+        {
+            let l = app.live.borrow();
+            let names: std::collections::HashMap<&str, &str> = l.categories.iter().map(|c| (c.id.as_str(), c.name.as_str())).collect();
+            let map: std::collections::HashMap<String, String> = l.channels.iter().filter(|c| c.stitched).filter_map(|c| c.category_ids.iter().find_map(|id| names.get(id.as_str())).map(|n| (c.id.clone(), n.to_string()))).collect();
+            eprintln!("DBG cats={} chans={} map={}", l.categories.len(), l.channels.len(), map.len());
+            guide.set_categories(map);
+        }
         let g = Rc::new(RefCell::new(guide));
         let Some(display) = gdk::Display::default() else { return false };
-        let view = Rc::new(RefCell::new(leanback::guide_view::TimelineView::new(&metrics_for_display(&display))));
+        let mut tv = leanback::guide_view::TimelineView::new(&metrics_for_display(&display));
+        tv.set_logo_loader(|url, pic| widgets::load_art_scaled(Some(url.to_string()), pic, (160, 120)));
+        let view = Rc::new(RefCell::new(tv));
         let m = metrics_for_display(&display);
         let (pw, ph) = view.borrow().preview_size();
         g.borrow_mut().set_viewport(view.borrow().rows_fit(), 6);

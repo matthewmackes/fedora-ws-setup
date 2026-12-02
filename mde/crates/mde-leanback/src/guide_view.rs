@@ -59,6 +59,9 @@ fn badge_text(b: &crate::guide::Badges) -> Vec<&'static str> {
 
 struct RowWidgets {
     root: gtk::Box,
+    /// Channel logo (loaded through the host's image loader) and the url it currently shows.
+    logo: gtk::Picture,
+    logo_url: std::cell::RefCell<Option<String>>,
     chan: gtk::Label,
     cells: gtk::Fixed,
     /// Cell widgets are pooled and re-used: creating and styling fresh widgets on every scroll step
@@ -95,6 +98,8 @@ pub struct TimelineView {
     panel: FocusPanelView,
     preview: (i32, i32),
     rows_fit: usize,
+    logo_px: i32,
+    logo_loader: Option<Box<dyn Fn(&str, &gtk::Picture)>>,
     chips: gtk::Box,
     header: gtk::Fixed,
     body: gtk::Box,
@@ -135,12 +140,18 @@ impl TimelineView {
         root.append(&header);
         root.append(&body);
         // Grid: 6 half-hour columns (3 h) share the width left of the channel column; rows fill what the band leaves.
-        let chan_px = m.menu_w * 7 / 10 + m.gap * 2;
+        let logo_px = m.row_h * 5 / 4;
+        let chan_px = m.menu_w * 7 / 10 + m.gap * 2 + logo_px;
         let col_px = ((inner_w - chan_px) / 6).max(40);
         let gap = (m.gap / 4).max(2);
         let used = preview.1 + m.row_h + m.row_h + 3 * (m.gap / 3).max(2);
         let rows_fit = (((inner_h - used) / (m.row_h + gap)).max(3)) as usize;
-        Self { root, panel, preview, rows_fit, chips, header, body, rows: Vec::new(), col_px, chan_px, row_px: m.row_h, last_sig: Default::default(), row_sigs: Default::default() }
+        Self { root, panel, preview, rows_fit, logo_px, logo_loader: None, chips, header, body, rows: Vec::new(), col_px, chan_px, row_px: m.row_h, last_sig: Default::default(), row_sigs: Default::default() }
+    }
+
+    /// How channel logos get loaded and shown (the host decodes and caches images).
+    pub fn set_logo_loader(&mut self, f: impl Fn(&str, &gtk::Picture) + 'static) {
+        self.logo_loader = Some(Box::new(f));
     }
 
     /// Size of the preview slot (px), top-left of the safe area, that the host floats the live picture over.
@@ -170,11 +181,20 @@ impl TimelineView {
     fn ensure_rows(&mut self, n: usize, cols: usize) {
         while self.rows.len() < n {
             let root = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-            let chan = label("", &["lb-guide-chan"]);
-            chan.set_size_request(self.chan_px, self.row_px);
+            let chan = label("", &[]);
+            chan.set_hexpand(true);
+            let logo = gtk::Picture::new();
+            logo.set_can_shrink(true);
+            logo.set_content_fit(gtk::ContentFit::Contain);
+            logo.set_size_request(self.logo_px, self.row_px - 26);
+            let chan_box = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+            chan_box.add_css_class("lb-guide-chan");
+            chan_box.set_size_request(self.chan_px, self.row_px);
+            chan_box.append(&logo);
+            chan_box.append(&chan);
             let cells = gtk::Fixed::new();
             cells.set_size_request(self.col_px * cols as i32, self.row_px);
-            root.append(&chan);
+            root.append(&chan_box);
             root.append(&cells);
             self.body.append(&root);
             let nowline = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -182,7 +202,7 @@ impl TimelineView {
             nowline.set_size_request(3, self.row_px);
             cells.put(&nowline, 0.0, 0.0);
             nowline.set_visible(false);
-            self.rows.push(RowWidgets { root, chan, cells, pool: Default::default(), nowline });
+            self.rows.push(RowWidgets { root, logo, logo_url: Default::default(), chan, cells, pool: Default::default(), nowline });
         }
         for r in &self.rows {
             r.cells.set_size_request(self.col_px * cols as i32, self.row_px);
@@ -242,6 +262,13 @@ impl TimelineView {
         let num = v.channel.number.map(|n| format!("{n}  ")).unwrap_or_default();
         let star = if v.favourite { "\u{2605} " } else { "" };
         rw.chan.set_text(&format!("{num}{star}{}", v.channel.name));
+        if *rw.logo_url.borrow() != v.channel.logo_url {
+            *rw.logo_url.borrow_mut() = v.channel.logo_url.clone();
+            rw.logo.set_paintable(None::<&gtk::gdk::Paintable>);
+            if let (Some(url), Some(load)) = (&v.channel.logo_url, &self.logo_loader) {
+                load(url, &rw.logo);
+            }
+        }
         if v.favourite {
             rw.chan.add_css_class("lb-guide-chan-fav");
         } else {
