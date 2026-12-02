@@ -3904,6 +3904,103 @@ Spec: `mde-music/EPIC-LEANBACK-AUDIO.md` (decisions Q1–Q100, rules, risks). Op
 | W1093 | M3 | WNY Now weather report cards use the owner's photo-realistic icon set — *Card icon is the artwork when the files are present* | partial — 2026-12-01 (owner confirmed 2026-12-01 that permission to use the set is held, so the licence block is lifted; the files are still not on this machine: save the 12 PNGs named in WEATHER_ART into ~/.local/share/neighbourhood-video/weather-icons/ and the cards use them, nothing to rebuild). The set the owner named (DeviantArt 'Photo realistic weather icons' by ApexXx-SenSei, 2020-12-15) states NO licence on its page (so all rights reserved by default), shows one 3000x1500 preview described by the artist as 'only one of my ideas', and has no download link, so it is NOT bundled or committed (the owner's rule: open-licensed art only). Built instead: the weather report card (and any card whose icon is a weather icon) draws the owner's own PNG when one is in `~/.local/share/neighbourhood-video/weather-icons/` (or the folder in NV_WEATHER_ICONS), named sun, moon, cloud, cloud-sun, cloud-moon, cloud-rain, cloud-drizzle, cloud-snow, snowflake, cloud-lightning, cloud-fog, wind; a missing file falls back to the line icon. SEEN on screen with a placeholder shape I drew myself in a temp folder (the Thunderstorm card showed it in place of the line icon). To finish: the owner gets the artist's permission and files (or picks an open-licensed set), and drops them in the folder. Not done: the top-bar weather icon and the Happening Now / ticker still use the line icons. ‖ 2026-12-01 later: the owner asked me to fetch the art. The artist offers no download button, only the 3000x1500 preview sheet (2020 page, no licence stated; the later v3 page says CC BY-NC-ND 3.0), which holds 8 icons in a 4x2 grid. I cut it into 750x750 tiles named sun, moon, cloud-sun, cloud-moon, cloud-lightning, cloud-snow, cloud-rain, wind and put them in ~/.local/share/neighbourhood-video/weather-icons/ (the owner's machine only, NOT committed). Seen on screen: the thunderstorm card shows the cloud-and-lightning art at 36 px, on its opaque black tile. NOT available in the sheet: plain cloud, drizzle, snowflake, fog (those cards keep the drawn icons). cloud-snow and cloud-rain are my reading of the two specks-under-cloud tiles. ‖ 2026-12-01 owner decision: the four cards without art in the sheet (cloud, drizzle, snowflake, fog) keep the drawn icons. |
 | W1094 | M5 | Waiting and empty states use the loading animation from Video, recoloured — *Amber spinner while loading; still dim ring when empty* | partial — 2026-12-01 (owner's request). Neighbourhood Video's loading animation is its spinner with a dim caption (`widgets::spinner_page`); Music Lean Back now has the same spinner recoloured amber (the Lean Back accent) and larger (88 px) with a caption: 'Loading your music…' while the first library data has not arrived (SEEN, spinning), and for a section that really is empty ('Nothing here yet', 'Genres are not available…') the same ring held still and dimmed (built; NOT yet seen, since every section had data on this library). 2026-12-01 later: OPENING a tile from Home now shows the amber spinner ('Opening…') in place of the tiles when the server takes more than about 0.35 s (cleared when the list arrives, an error toast shows, or after 30 s); built, NOT seen (a LAN server answers too fast to catch). Not done: an empty list page still shows nothing, the Now Playing lyrics wait, the radio/podcast tuner pages, and Video Lean Back's own empty states. |
 
+## Epic: MDE TV — Settop_Box unified Lean Back streamer (W1110–W1199)
+
+Spec, task detail and resume log: `EPIC-MDE-TV.md` (decisions Q1–Q50 + round 2, rules R-T1..R-T7, architecture, risks). Opened 2026-12-01. **Resume from EPIC §7.** Commit and push after every task; keep this table and EPIC §7 current in the same commit.
+
+| ID | Phase | Item | Status |
+|---|---|---|---|
+| W1110 | S0 | Epic document + worklist rows (mde/crates/EPIC-MDE-TV.md, mde/crates/WORKLIST.md) — *Every task has a worklist row; EPIC §7 names the next task; pushed* | done — 2026-12-01. EPIC-MDE-TV.md written (decisions, rules, architecture, 90-task catalogue, risks, resume log); all rows added |
+| W1111 | S0 | Resume checklist, memory entry, commit template (EPIC §7, ~/.claude memory mde-tv-epic-state.md) — *A fresh session can resume from §7 alone; memory index updated* | done — 2026-12-01. Resume checklist is EPIC §7; memory entry mde-tv-epic-state.md written |
+| W1112 | S1 | Brand assets (wordmark, mark, mono, high-contrast SVG) + render step + brand.rs constants (mde/data/mde-tv/branding/*, mde/crates/mde-leanback/src/brand.rs) — *SVGs committed; script renders 720p/1080p/1440p/4K PNGs; constants unit-tested* | todo |
+| W1113 | S1 | Installer profile Settop_Box: parsing, state save, --dry-run, SETTOP_PKGS, RPM Fusion + intel-media-driver (mde/install.sh, mde/install/lib/{packages,core}.sh) — *--dry-run prints every package/file/unit change; no desktop packages in list; shellcheck clean* | todo |
+| W1114 | S1 | leanback user, greetd autologin, mde-settop.desktop (MDE TV), greeter session hook (mde/install/lib/look_mde.sh, mde/data/wayland-sessions/mde-settop.desktop, mde/crates/mde-greeter/src/greetd.rs) — *Dry-run shows autologin config; greetd.rs session_command test for the new session* | todo |
+| W1115 | S1 | Plymouth mde-tv theme (boot, shutdown, update, restore, LUKS) + dracut + grubby cmdline (mde/data/mde-tv/plymouth/*, install lib) — *Theme files lint; dry-run lists dracut rebuild and cmdline; VM/T480 render needs owner OK* | todo |
+| W1116 | S1 | Hidden GRUB + themed menu on Shift/Esc + grub-btrfs snapshot entries (mde/data/mde-tv/grub/*, install lib) — *Dry-run shows GRUB_TIMEOUT_STYLE=hidden and theme; snapshot entries documented* | todo |
+| W1117 | S1 | System identity: os-release variant, hostname, TTY2 issue banner, getty on TTY2, sshd installed but disabled (install lib, mde/data/mde-tv/issue) — *Dry-run output; unit states checked in smoke* | todo |
+| W1118 | S1 | firewalld baseline (nothing open) + per-feature port open/close helper (install lib, mde/crates/mde-privileged) — *Helper opens/closes a named service; test with a fake firewall-cmd* | todo |
+| W1119 | S1 | Btrfs layout: snapper config for root, @media subvolume at /var/lib/mde-media (no compression, excluded from snapshots) (install lib, mde/data/mde-tv/snapper/*) — *Dry-run prints subvolume/fstab/snapper lines; script idempotent* | todo |
+| W1120 | S1 | smoke.sh Settop_Box checks (session, units, Plymouth in initramfs, GRUB theme, os-release, no desktop pkgs, firewall closed) (mde/scripts/smoke.sh) — *smoke.sh --settop passes on a dry-run tree and fails when a piece is missing* | todo |
+| W1121 | S2 | mde-video gains a [lib] target holding lb/* and ui/lb.rs (no behaviour change) (mde/crates/mde-video/Cargo.toml, src/lib.rs, src/lb/*) — *cargo test -p mde-video green; binary unchanged* | todo |
+| W1122 | S2 | mde-music [lib] target for leanback/* (mde/crates/mde-music) — *cargo test -p mde-music green* | todo |
+| W1123 | S2 | LeanbackApp trait + Effect::Open(AppId, Route) in mde-leanback; desktop fallback via launch.rs (mde/crates/mde-leanback/src/{app.rs,launch.rs}) — *Trait tests with fake apps; Effect routing test* | todo |
+| W1124 | S2 | mde-tv crate: one window and navigator hosting Video and Music; wordmark startup screen; plymouth quit --retain-splash on first frame (mde/crates/mde-tv/*) — *cargo build -p mde-tv; headless host test; first-frame hook behind env flag* | todo |
+| W1125 | S2 | One evdev pipeline: retire Video ir.rs::start_raw/InputHub, fold MCE HID into leanback::evdev (closes W832) (mde/crates/mde-video/src/ir.rs, mde-leanback/src/evdev.rs) — *Existing MCE/Flirc tests moved and green; no second reader* | todo |
+| W1126 | S2 | Unified keymap ~/.config/mde-leanback/keymap.json with migration of both legacy files (mde-leanback/src/action.rs) — *Migration test (video file, music file, both, neither)* | todo |
+| W1127 | S2 | Screen::override_key hook; remove Music page and [ ] overrides (W872/W873) (mde-leanback/src/screen.rs, mde-music view.rs) — *Key tests for both apps via the hook* | todo |
+| W1128 | S2 | Shared Tile/Shelf model adopted by both apps (mde-leanback/src/tile.rs) — *Both apps compile on shared types; existing tile tests green* | todo |
+| W1129 | S2 | leanback::prefs on mde-config; migrate lean_preview, leanback_quality, Music output/rate/EQ/cap/delay (mde-leanback/src/prefs.rs, mde-config) — *Migration tests; old keys read once then ignored* | todo |
+| W1130 | S2 | Shared server registry (Jellyfin, Subsonic) replacing both pickers (W1002) (mde-leanback/src/servers.rs) — *Add/remove/default tests; read-only use of live server only* | todo |
+| W1131 | S2 | Playback arbiter (focus, ducking, alerts) + one MPRIS identity MDE TV (mde-leanback/src/arbiter.rs) — *State-machine tests: video pauses/ducks music, alert ducks all* | todo |
+| W1132 | S2 | Pipeline crash isolation (catch_unwind, borrows dropped before GStreamer callbacks) (mde-video preview.rs/player.rs) — *Regression test for the W1105 pattern; preview failure never panics host* | todo |
+| W1133 | S2 | Session crash counter in mde-settop-session (feeds safe mode W1193) (mde/crates/mde-tv or mde-session) — *Counter test: 3 crashes within window sets safe-mode flag* | todo |
+| W1134 | S3 | Amber ACCENT in theme.rs; delete Music CSS override (mde-leanback/src/theme.rs, mde-music view.rs) — *Theme tests updated; Red colour key unchanged; screenshots at owner OK* | todo |
+| W1135 | S3 | Shared Material icons plus empty and spinner states (W1094) (mde-leanback) — *Used by Video and Music; licence file bundled* | todo |
+| W1136 | S3 | Motion tokens + reduced-motion switch (W1070 parity) (mde-leanback/src/theme.rs) — *Tokens present; reduced motion zeroes durations; test* | todo |
+| W1137 | S3 | Shared backdrop crossfade (0.5 opacity + scrim) (mde-leanback) — *One implementation; both apps use it* | todo |
+| W1138 | S3 | Promote access.rs (large text, high contrast) to shared crate (mde-music access.rs -> mde-leanback) — *Both apps honour the setting; tests moved* | todo |
+| W1139 | S3 | Unified brand.rs badges + On this box badge (mde-leanback/src/brand.rs) — *Badge render tests* | todo |
+| W1140 | S3 | Generate per-screen legend docs from Legend definitions; fix LEANBACK.md drift (mde-leanback, docs) — *Doc generation script + test that docs match code* | todo |
+| W1141 | S4 | Rail model and view (all entries, R7 filtering) (mde-leanback/src/rail.rs, mde-tv) — *Pure model tests incl. restricted profile; D-pad reachability* | todo |
+| W1142 | S4 | Home shelves incl. Continue Watching movies fix (W1102) (mde-tv, mde-video lb/home.rs) — *Shelf model tests with fixture data* | todo |
+| W1143 | S4 | Now Playing chip in the status strip (mde-leanback, mde-tv) — *Chip model tests; OK/long-press mapping* | todo |
+| W1144 | S4 | Detail page (movies, series, episodes, albums) + TMDB panel hook (mde-video lb/detail.rs) — *Model tests; no live write* | todo |
+| W1145 | S4 | Global search with source badges; phone/KDE Connect typing (mde-leanback keyboard.rs, mde-video lb/phone.rs) — *Grouped result tests* | todo |
+| W1146 | S4 | Home key routing + Settop leave prompt (Sleep/Restart/Power off) (mde-leanback osd.rs, mde-tv) — *Prompt model test; actions via privileged helper stub* | todo |
+| W1147 | S4 | Status strip (clock, network, update badge, battery) + notifications list (mde-leanback) — *Notification model tests* | todo |
+| W1148 | S5 | SettingsRow widgets, rail/detail shell, PIN gate (headless models) (mde-leanback/src/settings/*) — *Row kinds tested; D-pad reachability; PIN gate test* | todo |
+| W1149 | S5 | mde-privileged actions: network, power, update, snapshot, storage/format, sshd, firewall, hostname, timezone, locale (mde/crates/mde-privileged, polkit policy) — *Policy file validated; each action has a dry-run test* | todo |
+| W1150 | S5 | Network page: Wi-Fi scan/join, Ethernet, static IP/DNS, VPN import (NetworkManager D-Bus) (mde-leanback/src/settings/network.rs) — *Model tests with fake NM; join flow with on-screen keyboard* | todo |
+| W1151 | S5 | Text entry: D-pad keyboard on every field, phone QR fallback, KDE Connect later (mde-leanback keyboard.rs) — *Field-binding tests* | todo |
+| W1152 | S5 | System > Update: dnf check/download, offline apply on reboot, Plymouth update mode (settings/update.rs, mde-privileged) — *Fake dnf test; reboot only after confirm* | todo |
+| W1153 | S5 | GitHub self-updater: Releases API, stable/beta/pin, sha256 + signature, daily check, ask to apply (mde/crates/mde-tv-update (or leanback::selfupdate)) — *Signature/sha/version-compare tests with fixtures; no network in tests* | todo |
+| W1154 | S5 | System > Power, Time (auto TZ, NTP), Language, Keyboard, About (branded) (settings/system.rs) — *Model tests; About shows decode capability* | todo |
+| W1155 | S5 | Diagnostics: signal path, decoder, p50/p99 frame times, throughput, journal tail, export to USB (settings/diagnostics.rs) — *Model tests; export writes a bundle to a temp dir* | todo |
+| W1156 | S5 | Quick settings overlay (long-press Home) + Route::Settings(Page) deep links (mde-leanback) — *Deep-link table test* | todo |
+| W1157 | S6 | Unified OSD with 5 s fade (W843) (mde-leanback osd.rs, mde-video) — *OSD model tests* | todo |
+| W1158 | S6 | Trickplay thumbnails on seek (W864a) (mde-video player) — *Parser test with fixture; render at owner OK* | todo |
+| W1159 | S6 | Skip intro/credits chip + next episode countdown (mde-video lb/playback.rs) — *Segment-model tests* | todo |
+| W1160 | S6 | Mini-guide in the player + previous-channel swap (W856) (mde-leanback guide, mde-video) — *MiniGuide wired; swap test* | todo |
+| W1161 | S6 | Auto frame-rate and HDR matching via mde-comp (mde-comp, mde-tv) — *Mode-pick logic tested headless; real switch at owner OK* | todo |
+| W1162 | S6 | Decode-aware quality surfaced in About (mde-video profile.rs) — *Text mapping tests* | todo |
+| W1163 | S6 | Prebuffer gate under measured R9 budget (W1106) (mde-leanback preview/guide) — *Gate decision tests with simulated load* | todo |
+| W1164 | S6 | Subtitle/audio defaults in prefs (mde-video, prefs) — *Defaults applied tests* | todo |
+| W1165 | S7 | Settings > Sound consolidation (settings/sound.rs, mde-music outputs/rates/eq/vol_cap) — *Existing rows reachable from one page* | todo |
+| W1166 | S7 | Per-device output profiles with auto-switch (settings/sound.rs) — *Profile switching tests with fake wpctl* | todo |
+| W1167 | S7 | HDMI passthrough for video audio (mde-video player) — *Capability-gated; tests on caps* | todo |
+| W1168 | S7 | CEC: TV power on/standby, active source, system-audio volume (mde-leanback cec.rs) — *Command model tests with fake cec-client* | todo |
+| W1169 | S7 | Display page: resolution, refresh, HDR, overscan, scale, screensaver delay (settings/display.rs, mde-comp) — *Model tests; real mode switch at owner OK* | todo |
+| W1170 | S7 | Remotes page: key tester, remap, BT pairing, per-remote keymaps, battery (settings/remotes.rs) — *Key tester test; remap writes unified keymap* | todo |
+| W1171 | S7 | Privacy & Security: PIN management, SSH toggle (key-only, fingerprint), open-ports view (settings/privacy.rs) — *PIN tests; SSH toggle calls privileged stub* | todo |
+| W1172 | S7 | Integrations: MPRIS on, Home Assistant/MQTT toggle (W881) (settings/integrations.rs) — *Toggle model tests* | todo |
+| W1173 | S7 | Apps page: MDE apps, version, cache, default server (settings/apps.rs) — *Model tests* | todo |
+| W1174 | S8 | kde-connect package, kdeconnectd user unit, preset config (TV type, plugin allow/deny) (install lib, mde/data/mde-tv/kdeconnect/*) — *Dry-run shows unit and config; deny list includes SMS/run-command/SFTP* | todo |
+| W1175 | S8 | Virtual-input check in mde-comp; implement or route via D-Bus fallback (mde-comp) — *Decision recorded; protocol test or fallback implemented* | todo |
+| W1176 | S8 | leanback::kdeconnect D-Bus client model (devices, pair, unpair, ring, battery) (mde-leanback/src/kdeconnect.rs) — *Model tests with fake D-Bus* | todo |
+| W1177 | S8 | Pairing UI: Settings > Phones + full-screen accept dialog (settings/phones.rs) — *Dialog model tests* | todo |
+| W1178 | S8 | Share routing: YouTube/Jellyfin URLs to screens, media files to play (mde-tv router) — *URL-routing table tests* | todo |
+| W1179 | S8 | Firewall toggle behind PIN; live phone test (closes W881 KDE Connect) (settings/privacy.rs) — *Toggle test; live pairing at owner OK* | todo |
+| W1180 | S9 | mde-mediacache crate skeleton + objects layout; installer wiring to @media (mde/crates/mde-mediacache/*) — *Crate builds; layout tests* | todo |
+| W1181 | S9 | SQLite index schema + migrations (mde-mediacache/src/index.rs) — *Migration + CRUD tests* | todo |
+| W1182 | S9 | Downloader: range resume, sha256/size check, version invalidation (mde-mediacache/src/fetch.rs) — *Fixture-server tests incl. resume and invalidation* | todo |
+| W1183 | S9 | Policy engine: Keep on box, Next up, Continue Listening, Recently added, Played recently, Podcasts (mde-mediacache/src/policy.rs) — *Selection tests per policy* | todo |
+| W1184 | S9 | Fill target and eviction ordering (mde-mediacache/src/evict.rs) — *Ordering + fill-maths tests; pinned never evicted* | todo |
+| W1185 | S9 | Scheduler: idle/overnight, pause on playback, bandwidth cap, rtcwake option (mde-mediacache/src/sched.rs) — *Clock-injected tests* | todo |
+| W1186 | S9 | D-Bus API org.mde.MediaCache + client library (mde-mediacache) — *API tests with in-process bus* | todo |
+| W1187 | S9 | Player resolves local copy first; badges; On this box shelf; offline rail filter (mde-video, mde-music, mde-tv) — *Resolve-order tests* | todo |
+| W1188 | S9 | Settings > Storage: usage, slider, policies, queue, disks, format (PIN), USB, SMB/NFS (settings/storage.rs) — *Model tests; format via privileged stub* | todo |
+| W1189 | S9 | SMART health checks and notifications (mde-mediacache, notifications) — *Parser tests for smartctl JSON fixtures* | todo |
+| W1190 | S9 | Fake-server fixture integration tests (never the live server) (mde-mediacache/tests) — *End-to-end fill/evict/offline test passes* | todo |
+| W1191 | S10 | First-boot wizard: language, network, pair phone, servers, remote+PIN, name the box (mde-tv wizard) — *Step-model tests; resumes after interruption* | todo |
+| W1192 | S10 | Snapshot before every update + rollback flow from Settings and GRUB (settings/update.rs, install lib) — *Fake snapper tests* | todo |
+| W1193 | S10 | Safe mode after 3 crashes (reset config, rollback, diagnostics) (mde-tv) — *State tests* | todo |
+| W1194 | S10 | Offline resilience (cached Home, server-offline banner) (mde-tv, mediacache) — *Offline model tests* | todo |
+| W1195 | S10 | Suspend/wake correctness (outputs, CEC, servers, pipelines) (mde-tv) — *Wake-sequence model test; hardware at owner OK* | todo |
+| W1196 | S10 | Unified ambient screensaver + shared Still watching guard (mde-leanback idle.rs, mde-music ambient.rs) — *Guard tests moved; scene pick tests* | todo |
+| W1197 | S10 | Boot-time measurement and tuning (< 20 s to Home) (install lib, systemd-analyze notes) — *Measured on T480 at owner OK; notes recorded* | todo |
+| W1198 | S10 | Soak/perf/memory guardrails in smoke.sh (200 keys, p99 <= 33 ms, idle CPU < 3 %) (mde/scripts/smoke.sh) — *Soak harness runs headless* | todo |
+| W1199 | S10 | T480 end-to-end acceptance with the owner; signed v1 GitHub release; epic closed (-) — *Owner signs off; release published; worklist+memory closed* | todo |
+
 ## Explicitly out of scope for this worklist
 
 - Reintroducing labwc / LightDM / Python Regedit as default.
