@@ -231,6 +231,12 @@ impl Tv {
         self.nav.push(Box::new(SharedScreen(screen)));
     }
 
+    /// Ask what to do with the TV (Sleep / Restart / Power off, each confirmed with a second OK). Settings' own power rows
+    /// come here instead of acting on one press.
+    pub fn ask_power(&mut self) {
+        self.open_leave_prompt();
+    }
+
     fn open_leave_prompt(&mut self) {
         if self.nav.routes().last() != Some(&Route::Other(leanback::leave::ROUTE_KEY.into())) {
             self.nav.push(Box::new(leanback::leave::LeavePrompt::new()));
@@ -374,6 +380,17 @@ impl Tv {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn ask_power_opens_the_confirming_prompt_once() {
+        let mut host = Host::new();
+        host.add(Box::new(Fake { id: AppId::Video, playing: false }));
+        let mut tv = Tv::new(host, Box::new(Opener { route: Route::Home, on_ok: None }));
+        tv.ask_power();
+        tv.ask_power();
+        assert_eq!((tv.depth(), tv.top().route()), (2, Route::Other(leanback::leave::ROUTE_KEY.into())));
+        assert!(tv.handle(Action::Ok, 1).is_empty(), "one OK on Sleep only arms it");
+    }
+
     #[test]
     fn a_shared_youtube_link_for_an_app_that_is_not_hosted_keeps_its_video_id_through_the_spawn() {
         let host = Host::new(); // no hosted apps: Video must be spawned
@@ -569,10 +586,11 @@ mod tests {
         let mut tv = Tv::new(host, Box::new(root));
         assert!(tv.handle(Action::Ok, 0).is_empty());
         assert_eq!(tv.top().route(), Route::Other("tv.leave".into()));
-        // Sleep is focused first and needs no confirmation.
-        assert_eq!(tv.handle(Action::Ok, 1), [Effect::Custom("power:sleep".into())]);
+        // Sleep is focused first and, like the others, needs a second OK.
+        assert!(tv.handle(Action::Ok, 1).is_empty());
+        assert_eq!(tv.handle(Action::Ok, 2), [Effect::Custom("power:sleep".into())]);
         // Asking for it twice never stacks two prompts.
-        tv.handle(Action::Back, 2);
+        tv.handle(Action::Back, 3);
         tv.handle(Action::Ok, 3);
         tv.handle(Action::Ok, 4);
         assert!(tv.routes().iter().filter(|r| **r == Route::Other("tv.leave".into())).count() <= 1);

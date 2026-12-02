@@ -221,7 +221,7 @@ impl Ui {
             for (i, c) in Choice::ALL.iter().enumerate() {
                 self.panel.append(&row(c.label(), i == focus));
             }
-            let hint = gtk::Label::builder().label("Restart and Power off ask you to press OK twice.").xalign(0.0).build();
+            let hint = gtk::Label::builder().label("Press OK twice to confirm.").xalign(0.0).build();
             hint.add_css_class("lb-dim");
             self.panel.append(&hint);
         } else {
@@ -340,7 +340,8 @@ impl Ui {
                         self.run_power(what);
                     } else if let Some(act) = settings_view::action_for(&key) {
                         match act {
-                            Do::Power(what) => self.run_power(what),
+                            // A power row in Settings opens the confirming prompt: nothing powers the TV off on one press.
+                            Do::Power(_) => self.tv.borrow_mut().ask_power(),
                             Do::NotConnected(msg) => self.say(&msg),
                             Do::AskPin => self.say("Enter the admin PIN (not built yet)"),
                         }

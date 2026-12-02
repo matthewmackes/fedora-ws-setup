@@ -205,7 +205,8 @@ mod tests {
         }
         assert!(tv.handle(Action::Ok, 1).is_empty());
         assert_eq!(tv.top().route(), Route::Other("tv.leave".into()));
-        assert_eq!(tv.handle(Action::Ok, 2), [Effect::Custom("power:sleep".into())]);
+        assert!(tv.handle(Action::Ok, 2).is_empty(), "Sleep only arms on the first OK");
+        assert_eq!(tv.handle(Action::Ok, 3), [Effect::Custom("power:sleep".into())]);
     }
 
     #[test]

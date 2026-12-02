@@ -1,7 +1,8 @@
 //! The leave prompt on MDE TV (W1146): Back at Home on the set-top box does not "return to the desktop"; it asks
 //! what the viewer wants: Sleep, Restart or Power off. Pure `Screen`; the host carries out `power:<what>`.
-//! Focus starts on Sleep (the common choice and the safe one); Restart and Power off need a second OK within five
-//! seconds so a stray press never takes the TV down in the middle of something.
+//! Focus starts on Sleep (the common choice); Sleep, Restart and Power off all need a second OK within five seconds, so a
+//! stray press never takes the TV down in the middle of something. (Sleep used to act at once; a box with no keyboard
+//! cannot always be woken, and one stray OK left the test box unreachable.)
 
 use crate::action::Action;
 use crate::screen::{Effect, Route, Screen};
@@ -39,7 +40,7 @@ impl Choice {
     }
 
     fn needs_confirm(self) -> bool {
-        matches!(self, Choice::Restart | Choice::PowerOff)
+        matches!(self, Choice::Sleep | Choice::Restart | Choice::PowerOff)
     }
 }
 
@@ -133,10 +134,16 @@ mod tests {
     }
 
     #[test]
-    fn it_starts_on_sleep_and_sleep_needs_no_confirmation() {
+    fn it_starts_on_sleep_and_sleep_needs_a_second_ok_like_the_others() {
         let mut p = LeavePrompt::new();
         assert_eq!(p.focused(), Choice::Sleep);
-        assert_eq!(p.handle(Action::Ok, 0), custom("power:sleep"));
+        assert!(p.handle(Action::Ok, 0).is_empty(), "the first OK only arms it");
+        assert_eq!(p.armed(), Some(Choice::Sleep));
+        assert_eq!(p.handle(Action::Ok, 500), custom("power:sleep"));
+        // Too late: the second OK only arms it again.
+        let mut q = LeavePrompt::new();
+        q.handle(Action::Ok, 0);
+        assert!(q.handle(Action::Ok, CONFIRM_MS + 1).is_empty());
     }
 
     #[test]
