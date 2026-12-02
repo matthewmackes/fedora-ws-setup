@@ -397,6 +397,15 @@ impl Tv {
         self.settings.as_ref()?.borrow().focused_row().map(|r| r.id.clone())
     }
 
+    /// The raw key code of the press about to arrive, for the remote tester (ignored anywhere else).
+    pub fn note_raw(&mut self, raw: String) {
+        if self.keytest_view().is_some() {
+            if let Some(k) = &self.keytest {
+                k.borrow_mut().note_raw(raw);
+            }
+        }
+    }
+
     /// Open the remote tester (Settings > Remotes > Test your remote).
     pub fn open_keytest(&mut self) {
         if self.keytest_view().is_some() {

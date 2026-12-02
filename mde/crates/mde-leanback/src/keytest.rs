@@ -22,6 +22,8 @@ pub fn describe(a: Action) -> String {
 pub struct KeyTester {
     seen: Vec<String>,
     last_back_ms: Option<u64>,
+    /// The raw key code that arrived just before the next action (`code 352`), shown beside what the TV made of it.
+    raw: Option<String>,
 }
 
 impl KeyTester {
@@ -32,6 +34,11 @@ impl KeyTester {
     /// Newest first, at most eight.
     pub fn lines(&self) -> Vec<String> {
         self.seen.iter().rev().cloned().collect()
+    }
+
+    /// The raw code of the key about to be reported (kept until the action for it arrives).
+    pub fn note_raw(&mut self, raw: String) {
+        self.raw = Some(raw);
     }
 
     pub fn count(&self) -> usize {
@@ -46,6 +53,9 @@ impl Screen for KeyTester {
 
     fn handle(&mut self, action: Action, now_ms: u64) -> Vec<Effect> {
         let mut line = describe(action);
+        if let Some(raw) = self.raw.take() {
+            line.push_str(&format!("   [{raw}]"));
+        }
         if action == Action::Back {
             if self.last_back_ms.is_some_and(|t| now_ms.saturating_sub(t) <= LEAVE_WITHIN_MS) {
                 return vec![Effect::Pop];
@@ -83,6 +93,17 @@ mod tests {
         assert!(l[0].contains("Digit5") && !l[0].contains('\u{2192}'), "a digit has no named button: {}", l[0]);
         assert!(l[1].contains("Skip") && l[1].contains("Next"), "{}", l[1]);
         assert!(l[2].contains("OK") && l[2].contains("Ok"), "{}", l[2]);
+    }
+
+    #[test]
+    fn the_raw_code_is_shown_beside_what_the_tv_understood_and_only_once() {
+        let mut t = KeyTester::new();
+        t.note_raw("code 352".into());
+        t.handle(Action::Ok, 0);
+        t.handle(Action::Down, 1); // no raw this time (a keyboard, say)
+        let l = t.lines();
+        assert!(l[1].contains("OK / Enter") && l[1].ends_with("[code 352]"), "{}", l[1]);
+        assert!(!l[0].contains('['), "{}", l[0]);
     }
 
     #[test]

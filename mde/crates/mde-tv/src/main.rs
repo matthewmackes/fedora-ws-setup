@@ -757,6 +757,10 @@ impl Ui {
     fn poll_input(&self) {
         let now = self.now_ms();
         while let Ok(r) = self.raw.try_recv() {
+            // A key going down: tell the remote tester which raw code it was (it shows it beside what the TV made of it).
+            if r.ev.ty == 1 && r.ev.value == 1 {
+                self.tv.borrow_mut().note_raw(format!("code {}", r.ev.code));
+            }
             let acts = self.hub.borrow_mut().raw(r, now);
             self.actions(acts);
         }
