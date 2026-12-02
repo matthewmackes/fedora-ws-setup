@@ -41,6 +41,7 @@ pub fn snapshot(tv: &Tv, status: &str) -> Value {
             "in_rows": s.in_rows,
             "row": if s.in_rows { s.rows.get(s.row).map(|r| r.0.clone()) } else { None },
             "rows": s.rows.iter().map(|r| r.0.clone()).collect::<Vec<_>>(),
+            "values": s.rows.iter().map(|r| r.1.clone()).collect::<Vec<_>>(),
         });
     }
     v
@@ -92,6 +93,18 @@ mod tests {
         with_kbd.handle(Action::Back, 3);
         with_kbd.test_open_pin("privacy.ssh");
         assert_eq!(snapshot(&with_kbd, "")["screen"], "pin");
+    }
+
+    #[test]
+    fn settings_state_carries_each_rows_value_next_to_its_label() {
+        let mut tv = home::build(false, true);
+        tv.handle(Action::Down, 0);
+        tv.handle(Action::Down, 1);
+        tv.handle(Action::Ok, 2);
+        let v = snapshot(&tv, "");
+        let (rows, values) = (v["settings"]["rows"].as_array().unwrap(), v["settings"]["values"].as_array().unwrap());
+        assert_eq!(rows.len(), values.len());
+        assert!(rows.len() >= 4);
     }
 
     #[test]

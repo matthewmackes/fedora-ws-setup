@@ -3,6 +3,7 @@
 pub mod dnfupdate;
 pub mod handoff;
 pub mod look;
+pub mod netfacts;
 pub mod rowprefs;
 pub mod home;
 pub mod power;
