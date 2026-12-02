@@ -326,6 +326,10 @@ mde_install() {
     info "Done. Use greetd session “Mackes Desktop Environment” (mde-session)."
   fi
   info "Applied=$WS_APPLIED skipped=$WS_SKIPPED failed=$WS_FAILED"
+  # An appliance with a missing piece must not look like a good install (the desktop profiles keep their old exit code).
+  if is_settop_profile && ((WS_FAILED > 0)); then
+    die "Settop_Box install finished with $WS_FAILED failed step(s); see the log above"
+  fi
 }
 
 mde_backup_user_config() {

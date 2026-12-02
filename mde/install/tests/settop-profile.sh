@@ -21,7 +21,7 @@ out="$(bash -c '
 
 # 2. Required pieces are present.
 pk="$(bash -c 'source "'"$ROOT"'/install/lib/mde-common.sh"; source "'"$ROOT"'/install/lib/settop.sh"; settop_all_pkgs')"
-for p in intel-media-driver libcec v4l-utils pipewire wireplumber bluez firewalld openssh-server btrfs-progs snapper plymouth-plugin-script seatd greetd; do
+for p in libwayland-server intel-media-driver libcec v4l-utils pipewire wireplumber bluez firewalld openssh-server btrfs-progs snapper plymouth-plugin-script seatd greetd; do
   grep -qx "$p" <<<"$pk" && ok "list has $p" || bad "list missing $p"
 done
 
@@ -30,6 +30,16 @@ log="$("$ROOT/install.sh" --dry-run --profile=Settop_Box 2>&1)" || bad "dry-run 
 grep -q "profile=Settop_Box" <<<"$log" && ok "dry-run reports profile" || bad "dry-run did not report profile"
 grep -q "Settop_Box package set" <<<"$log" && ok "dry-run prints the package set" || bad "dry-run missing package set"
 grep -q "install Rust platform helpers" <<<"$log" && bad "desktop helpers would be installed" || ok "desktop helpers skipped"
+
+# 3b. Both RPM Fusion flavours are enabled (intel-media-driver is nonfree) and the driver is its own step. Run against a
+# stub `rpm` that reports nothing installed, so the result does not depend on what this machine already has.
+STUB="$(mktemp -d)"; trap 'rm -rf "$STUB"' EXIT
+printf '#!/bin/sh\nif [ "$1" = "-E" ]; then echo 44; exit 0; fi\nexit 1\n' >"$STUB/rpm"; chmod +x "$STUB/rpm"
+log="$(PATH="$STUB:$PATH" "$ROOT/install.sh" --dry-run --profile=Settop_Box 2>&1)" || bad "stubbed dry-run exited non-zero"
+grep -q 'rpmfusion-free-release' <<<"$log" && ok "dry-run enables RPM Fusion free" || bad "RPM Fusion free not enabled"
+grep -q 'rpmfusion-nonfree-release' <<<"$log" && ok "dry-run enables RPM Fusion nonfree" || bad "RPM Fusion nonfree not enabled"
+grep -q '\[settop-media-hw\] dnf_yes install intel-media-driver' <<<"$log" && ok "intel-media-driver is its own step" || bad "intel-media-driver not a separate step"
+grep -E '\[settop-media\] ' <<<"$log" | grep -q 'intel-media-driver' && bad "intel-media-driver is still in the codec group" || ok "codec group does not include intel-media-driver"
 
 # 4. An unknown profile is rejected.
 if "$ROOT/install.sh" --dry-run --profile=bogus >/dev/null 2>&1; then bad "bogus profile accepted"; else ok "bogus profile rejected"; fi

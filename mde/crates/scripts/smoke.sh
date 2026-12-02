@@ -31,8 +31,16 @@ if [[ "${1:-}" == "--settop" ]]; then
     chk "launcher installed" test -x /usr/bin/mde-settop-session
     chk "greetd autologin to leanback" grep -q 'user = "leanback"' /etc/greetd/config.toml
     chk "mde-tv-release present" grep -q 'VARIANT_ID=mde-tv' /etc/mde-tv-release
-    chk "default firewall zone is mde-tv" bash -c '[[ "$(firewall-cmd --get-default-zone)" == "mde-tv" ]]'
-    chk "sshd is not enabled" bash -c '! systemctl is-enabled --quiet sshd.service'
+    if [[ "${SETTOP_SAFE_REMOTE:-0}" == "1" ]]; then
+      echo "skip - firewall zone and sshd checks (SETTOP_SAFE_REMOTE=1: left alone on purpose)"
+    else
+      chk "default firewall zone is mde-tv" bash -c '[[ "$(firewall-cmd --get-default-zone)" == "mde-tv" ]]'
+      chk "sshd is not enabled" bash -c '! systemctl is-enabled --quiet sshd.service'
+    fi
+    # Every installed binary must find all its shared libraries (a clean machine lacks what the build machine had).
+    for b in mde-comp mde-session mde-privileged mde-tv neighbourhood-video neighbourhood-music; do
+      chk "$b has all shared libraries" bash -c "! ldd /usr/bin/$b 2>&1 | grep -q 'not found'"
+    done
     chk "Plymouth default is mde-tv" bash -c '[[ "$(plymouth-set-default-theme)" == "mde-tv" ]]'
     chk "Plymouth theme is in the initramfs" bash -c 'lsinitrd 2>/dev/null | grep -q mde-tv'
     chk "media directory exists" test -d /var/lib/mde-media

@@ -25,11 +25,19 @@ impl Screen for StartupScreen {
 /// Directories that may hold the rendered brand PNGs, most specific first: an override, the installed
 /// location, then the source tree (development).
 pub fn brand_dirs() -> Vec<PathBuf> {
+    brand_dirs_with(std::env::var_os("MDE_TV_BRAND_DIR").map(PathBuf::from))
+}
+
+/// [`brand_dirs`] for a given override (pure, so tests never touch the process environment).
+pub fn brand_dirs_with(override_dir: Option<PathBuf>) -> Vec<PathBuf> {
+    let installed = PathBuf::from("/usr/share/mde-tv/branding/png");
     let mut v = Vec::new();
-    if let Some(d) = std::env::var_os("MDE_TV_BRAND_DIR") {
-        v.push(PathBuf::from(d));
+    if let Some(d) = override_dir {
+        v.push(d);
     }
-    v.push(PathBuf::from("/usr/share/mde-tv/branding/png"));
+    if !v.contains(&installed) {
+        v.push(installed);
+    }
     v
 }
 
@@ -88,11 +96,10 @@ mod tests {
     }
 
     #[test]
-    fn the_override_directory_comes_first() {
-        std::env::set_var("MDE_TV_BRAND_DIR", "/tmp/override-brand");
-        let dirs = brand_dirs();
-        std::env::remove_var("MDE_TV_BRAND_DIR");
-        assert_eq!(dirs[0], PathBuf::from("/tmp/override-brand"));
-        assert!(dirs.contains(&PathBuf::from("/usr/share/mde-tv/branding/png")));
+    fn the_override_directory_comes_first_and_the_installed_one_is_never_listed_twice() {
+        let dirs = brand_dirs_with(Some(PathBuf::from("/tmp/override-brand")));
+        assert_eq!(dirs, [PathBuf::from("/tmp/override-brand"), PathBuf::from("/usr/share/mde-tv/branding/png")]);
+        assert_eq!(brand_dirs_with(None), [PathBuf::from("/usr/share/mde-tv/branding/png")]);
+        assert_eq!(brand_dirs_with(Some(PathBuf::from("/usr/share/mde-tv/branding/png"))).len(), 1, "same directory twice");
     }
 }

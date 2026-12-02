@@ -13,7 +13,7 @@ SETTOP_SESSION_PKGS=(
 # Runtime libraries for mde-comp and the GTK4 Lean Back host (binaries are
 # prebuilt; nothing here pulls a compiler or -devel package).
 SETTOP_RUNTIME_PKGS=(
-  gtk4 libadwaita libseat libinput mesa-libgbm libxkbcommon mesa-dri-drivers
+  gtk4 libadwaita libseat libinput mesa-libgbm libxkbcommon mesa-dri-drivers libwayland-server
   mesa-vulkan-drivers xdg-desktop-portal glib-networking sqlite libsecret
   gnome-keyring
 )
@@ -22,7 +22,13 @@ SETTOP_RUNTIME_PKGS=(
 # libavcodec-freeworld (H.264/HEVC); see t480-no-h264-hevc-hwdecode.
 SETTOP_MEDIA_PKGS=(
   gstreamer1-plugins-good gstreamer1-plugins-bad-free gstreamer1-plugin-libav
-  gstreamer1-vaapi libva-utils intel-media-driver libavcodec-freeworld
+  gstreamer1-vaapi libva-utils libavcodec-freeworld
+)
+
+# The Intel media driver (iHD) is in RPM Fusion NONFREE, unlike the codecs above (free). Installed on its own so a
+# machine where nonfree cannot be enabled still gets everything else, with a warning instead of a failed group.
+SETTOP_MEDIA_HW_PKGS=(
+  intel-media-driver
 )
 
 # Remote control, CEC, IR, audio, Bluetooth, network.
@@ -46,7 +52,7 @@ SETTOP_BOOT_PKGS=(
 settop_all_pkgs() {
   printf '%s\n' \
     "${SETTOP_SESSION_PKGS[@]}" "${SETTOP_RUNTIME_PKGS[@]}" \
-    "${SETTOP_MEDIA_PKGS[@]}" "${SETTOP_DEVICE_PKGS[@]}" \
+    "${SETTOP_MEDIA_PKGS[@]}" "${SETTOP_MEDIA_HW_PKGS[@]}" "${SETTOP_DEVICE_PKGS[@]}" \
     "${SETTOP_ADMIN_PKGS[@]}" "${SETTOP_BOOT_PKGS[@]}"
 }
 
@@ -59,16 +65,18 @@ SETTOP_FORBIDDEN_PKGS=(
 
 is_settop_profile() { [[ "${MDE_PROFILE:-}" == "Settop_Box" ]]; }
 
-# RPM Fusion free carries intel-media-driver and libavcodec-freeworld.
+# RPM Fusion: FREE carries libavcodec-freeworld (H.264/HEVC for GStreamer), NONFREE carries intel-media-driver.
 settop_enable_rpmfusion() {
-  if rpm -q rpmfusion-free-release >/dev/null 2>&1; then
-    info "RPM Fusion free already enabled"
-    return 0
-  fi
-  local ver
+  local ver flavour
   ver="${WS_FEDORA_VER:-$(rpm -E %fedora 2>/dev/null || echo 0)}"
-  run_or_skip "rpmfusion-free" dnf_yes install \
-    "https://mirrors.rpmfusion.org/free/fedora/rpmfusion-free-release-${ver}.noarch.rpm"
+  for flavour in free nonfree; do
+    if rpm -q "rpmfusion-${flavour}-release" >/dev/null 2>&1; then
+      info "RPM Fusion $flavour already enabled"
+      continue
+    fi
+    run_or_skip "rpmfusion-$flavour" dnf_yes install \
+      "https://mirrors.rpmfusion.org/$flavour/fedora/rpmfusion-${flavour}-release-${ver}.noarch.rpm"
+  done
 }
 
 settop_install_packages() {
@@ -77,6 +85,8 @@ settop_install_packages() {
   mde_ensure_pkgs "settop-session" "${SETTOP_SESSION_PKGS[@]}"
   mde_ensure_pkgs "settop-runtime" "${SETTOP_RUNTIME_PKGS[@]}"
   mde_ensure_pkgs "settop-media" "${SETTOP_MEDIA_PKGS[@]}"
+  # Hardware decode driver: its own step, so a failure is a warning, not the loss of every codec above.
+  mde_ensure_pkgs "settop-media-hw" "${SETTOP_MEDIA_HW_PKGS[@]}" || warn "Settop_Box: no hardware video decode driver installed (software decode only, 720p)"
   mde_ensure_pkgs "settop-devices" "${SETTOP_DEVICE_PKGS[@]}"
   mde_ensure_pkgs "settop-admin" "${SETTOP_ADMIN_PKGS[@]}"
   mde_ensure_pkgs "settop-boot" "${SETTOP_BOOT_PKGS[@]}"
@@ -175,6 +185,9 @@ SETTOP_ROOT="${SETTOP_ROOT:-}"
 SETTOP_HOSTNAME_DEFAULT="mde-tv"
 SETTOP_MEDIA_DIR="${SETTOP_MEDIA_DIR:-/var/lib/mde-media}"
 
+# Remote-test mode: do not lock the machine out (keep sshd, leave the firewall as it was).
+settop_safe_remote() { [[ "${SETTOP_SAFE_REMOTE:-0}" == "1" ]]; }
+
 settop_write() {  # settop_write <path> ; content on stdin
   local path="${SETTOP_ROOT}$1"
   mkdir -p "$(dirname "$path")"
@@ -211,7 +224,12 @@ EOF
       ""|localhost|localhost.localdomain|fedora) hostnamectl set-hostname "$SETTOP_HOSTNAME_DEFAULT" 2>/dev/null || true ;;
     esac
     # sshd is installed but stays off until the owner enables it behind the PIN.
-    systemctl disable --now sshd.service >/dev/null 2>&1 || true
+    # SETTOP_SAFE_REMOTE=1 (remote testing on a machine you reach over ssh) keeps it running.
+    if settop_safe_remote; then
+      warn "SETTOP_SAFE_REMOTE=1: sshd left enabled (an appliance would disable it)"
+    else
+      systemctl disable --now sshd.service >/dev/null 2>&1 || true
+    fi
   fi
 }
 
@@ -227,8 +245,14 @@ settop_firewall() {
     "${SETTOP_ROOT}/etc/firewalld/zones/mde-tv.xml"
   install -m 0755 "$MDE_ROOT/install/bin/mde-tv-firewall" "${SETTOP_ROOT}$MDE_BIN/mde-tv-firewall"
   if [[ -z "$SETTOP_ROOT" ]]; then
-    firewall-offline-cmd --set-default-zone=mde-tv >/dev/null 2>&1 || warn "could not set the default firewall zone"
-    systemctl enable firewalld.service >/dev/null 2>&1 || true
+    if settop_safe_remote; then
+      # The zone file is installed (so it can be tried by hand) but nothing is switched on: a closed firewall on a
+      # machine you reach over ssh, or that serves other things, would cut it off at the next boot.
+      warn "SETTOP_SAFE_REMOTE=1: firewalld not enabled and the default zone left alone"
+    else
+      firewall-offline-cmd --set-default-zone=mde-tv >/dev/null 2>&1 || warn "could not set the default firewall zone"
+      systemctl enable firewalld.service >/dev/null 2>&1 || true
+    fi
   fi
 }
 
