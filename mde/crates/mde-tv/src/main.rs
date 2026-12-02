@@ -211,6 +211,38 @@ impl Ui {
             }
             return;
         }
+        // Network > IP address and DNS: automatic or fixed, and the keep-or-revert countdown.
+        if let Some((lines, focus)) = tv.net_menu_view() {
+            clear(&self.rail);
+            let title = gtk::Label::builder().label("Settings").xalign(0.0).build();
+            title.add_css_class("lb-title");
+            self.rail.append(&title);
+            clear(&self.panel);
+            let h = gtk::Label::builder().label("IP address and DNS").xalign(0.0).build();
+            h.add_css_class("lb-heading");
+            self.panel.append(&h);
+            for (i, line) in lines.iter().enumerate() {
+                self.panel.append(&row(line, i == focus));
+            }
+            return;
+        }
+        if let Some((lines, focus, left)) = tv.net_keep_view() {
+            clear(&self.rail);
+            let title = gtk::Label::builder().label("Settings").xalign(0.0).build();
+            title.add_css_class("lb-title");
+            self.rail.append(&title);
+            clear(&self.panel);
+            let h = gtk::Label::builder().label("Keep these network settings?").xalign(0.0).build();
+            h.add_css_class("lb-title");
+            self.panel.append(&h);
+            let n = gtk::Label::builder().label(format!("Going back to your previous settings in {left} seconds unless you keep these.")).xalign(0.0).wrap(true).build();
+            n.add_css_class("lb-dim");
+            self.panel.append(&n);
+            for (i, line) in lines.iter().enumerate() {
+                self.panel.append(&row(line, i == focus));
+            }
+            return;
+        }
         // First boot: the guided checklist.
         if let Some((lines, focus)) = tv.setup_view() {
             clear(&self.rail);
@@ -551,6 +583,12 @@ impl Ui {
                         });
                         continue;
                     }
+                    if key == "net:run" {
+                        if let Some((cmds, ok)) = self.tv.borrow_mut().take_net_cmds() {
+                            self.run_nmcli_seq(cmds, ok);
+                        }
+                        continue;
+                    }
                     if key == "wifi:join" {
                         if let Some(args) = self.tv.borrow_mut().take_join() {
                             self.run_nmcli(args);
@@ -632,6 +670,26 @@ impl Ui {
 
     /// Run `nmcli <args>` (joining a network) on a worker thread; the outcome is shown by the 500 ms timer. NetworkManager lets
     /// the active local session do this without a password. The arguments were built and checked by `wifi::join_args`.
+    /// Run several `nmcli` calls in order on a worker thread (stopping at the first failure); the outcome is shown later.
+    fn run_nmcli_seq(&self, cmds: Vec<Vec<String>>, ok_message: String) {
+        if !power::allowed(self.profile.as_deref(), std::env::var("MDE_TV_ALLOW_POWER").ok().as_deref()) {
+            self.say("Changing the network needs the set-top session (this is a development run)");
+            return;
+        }
+        // Changing a system connection needs the privileged helper (the TV's own user may not), which re-checks every value.
+        let Some(args) = mde_tv::staticip::helper_args(&cmds) else {
+            self.say("Could not change the network settings");
+            return;
+        };
+        let done = self.finished.clone();
+        std::thread::spawn(move || {
+            let ok = Command::new("pkexec").arg("/usr/bin/mde-privileged").args(&args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).status().map(|s| s.success()).unwrap_or(false);
+            if let Ok(mut q) = done.lock() {
+                q.push(if ok { ok_message } else { "Could not change the network settings".to_string() });
+            }
+        });
+    }
+
     fn run_nmcli_labelled(&self, args: Vec<String>, ok_message: &'static str) {
         if !power::allowed(self.profile.as_deref(), std::env::var("MDE_TV_ALLOW_POWER").ok().as_deref()) {
             self.say("That needs the set-top session (this is a development run)");

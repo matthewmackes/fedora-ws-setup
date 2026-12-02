@@ -74,6 +74,42 @@ pub fn set_timezone(zone: &str, zoneinfo: &Path) -> Result<Vec<Command>, String>
     Ok(vec![("timedatectl".to_string(), vec!["set-timezone".to_string(), z])])
 }
 
+/// A NetworkManager connection name: 1-64 plain characters (letters, digits, space, `-_.()`), not starting with a dash.
+fn net_connection(name: &str) -> Result<&str, String> {
+    let ok = (1..=64).contains(&name.len()) && !name.starts_with('-') && name.chars().all(|c| c.is_ascii_alphanumeric() || " -_.()".contains(c));
+    if ok { Ok(name) } else { Err(format!("not a valid connection name: {name:?}")) }
+}
+
+fn ipv4(s: &str) -> bool {
+    s.parse::<std::net::Ipv4Addr>().is_ok()
+}
+
+/// Make a wired connection use automatic (`auto`) or fixed (`manual`) IPv4 settings, then bring it up again. The
+/// addresses are `a.b.c.d/nn` (size 8-30, at most four, comma separated; empty for `auto`), the gateway one IPv4 address
+/// (or empty) and the DNS one to three IPv4 addresses (or empty). Nothing else can reach `nmcli` through here.
+pub fn net_set(conn: &str, method: &str, addresses: &str, gateway: &str, dns: &str) -> Result<Vec<Command>, String> {
+    let conn = net_connection(conn)?;
+    if method != "auto" && method != "manual" {
+        return Err(format!("method must be auto or manual, not {method:?}"));
+    }
+    let addrs: Vec<&str> = addresses.split(',').filter(|a| !a.is_empty()).collect();
+    let addr_ok = |a: &&str| a.split_once('/').is_some_and(|(ip, p)| ipv4(ip) && p.parse::<u8>().is_ok_and(|p| (8..=30).contains(&p)));
+    if addrs.len() > 4 || !addrs.iter().all(addr_ok) {
+        return Err(format!("not valid addresses: {addresses:?}"));
+    }
+    if !gateway.is_empty() && !ipv4(gateway) {
+        return Err(format!("not a valid gateway: {gateway:?}"));
+    }
+    let servers: Vec<&str> = dns.split(',').filter(|a| !a.is_empty()).collect();
+    if servers.len() > 3 || !servers.iter().all(|d| ipv4(d)) {
+        return Err(format!("not valid DNS servers: {dns:?}"));
+    }
+    if method == "manual" && addrs.is_empty() {
+        return Err("a fixed address needs an address".into());
+    }
+    Ok(vec![cmd("nmcli", &["connection", "modify", conn, "ipv4.method", method, "ipv4.addresses", &addrs.join(","), "ipv4.gateway", gateway, "ipv4.dns", &servers.join(",")]), cmd("nmcli", &["connection", "up", conn])])
+}
+
 /// A restore point before an update. The description is printable text without control characters, at most 64 chars.
 pub fn snapshot(description: &str) -> Result<Vec<Command>, String> {
     let d = description.trim();
@@ -153,6 +189,24 @@ mod tests {
         assert_eq!(set_timezone("America/New_York", &z).unwrap()[0].1, ["set-timezone", "America/New_York"]);
         assert!(set_timezone("../x", &z).is_err());
         let _ = std::fs::remove_dir_all(z);
+    }
+
+    #[test]
+    fn net_set_builds_exact_nmcli_calls_and_refuses_anything_that_is_not_plainly_an_address() {
+        let ok = net_set("Wired connection 1", "manual", "172.20.0.21/16", "172.20.0.1", "8.8.8.8,172.20.0.1").unwrap();
+        assert_eq!(ok[0].0, "nmcli");
+        assert_eq!(ok[0].1, ["connection", "modify", "Wired connection 1", "ipv4.method", "manual", "ipv4.addresses", "172.20.0.21/16", "ipv4.gateway", "172.20.0.1", "ipv4.dns", "8.8.8.8,172.20.0.1"]);
+        assert_eq!(ok[1].1, ["connection", "up", "Wired connection 1"]);
+        let auto = net_set("Wired connection 1", "auto", "", "", "").unwrap();
+        assert_eq!(auto[0].1[3..], ["ipv4.method", "auto", "ipv4.addresses", "", "ipv4.gateway", "", "ipv4.dns", ""]);
+        for (c, m, a, g, d) in [
+            ("-x", "auto", "", "", ""), ("", "auto", "", "", ""), ("a;b", "auto", "", "", ""), ("a\nb", "auto", "", "", ""), (&"x".repeat(65)[..], "auto", "", "", ""),
+            ("c", "dhcp", "", "", ""), ("c", "manual", "", "", ""), ("c", "manual", "1.2.3.4", "", ""), ("c", "manual", "1.2.3.4/31", "", ""), ("c", "manual", "1.2.3.4/7", "", ""),
+            ("c", "manual", "1.2.3.4/24;reboot", "", ""), ("c", "manual", "1.2.3.4/24,2.3.4.5/24,3.4.5.6/24,4.5.6.7/24,5.6.7.8/24", "", ""),
+            ("c", "manual", "1.2.3.4/24", "gw", ""), ("c", "manual", "1.2.3.4/24", "1.2.3.1", "dns.example"), ("c", "manual", "1.2.3.4/24", "1.2.3.1", "1.1.1.1,2.2.2.2,3.3.3.3,4.4.4.4"),
+        ] {
+            assert!(net_set(c, m, a, g, d).is_err(), "{c:?} {m:?} {a:?} {g:?} {d:?}");
+        }
     }
 
     #[test]

@@ -40,6 +40,8 @@ enum TvCmd {
     Snapshot { description: String },
     UpdateStage,
     UpdateApply,
+    /// Wired connection IPv4: <connection> <auto|manual> <addresses> <gateway> <dns> (empty strings allowed)
+    NetSet { conn: String, method: String, addresses: String, gateway: String, dns: String },
 }
 
 /// Run each command in turn; stop at the first that fails.
@@ -106,6 +108,7 @@ async fn main() -> Result<()> {
                 TvCmd::Snapshot { description } => tv::snapshot(&description),
                 TvCmd::UpdateStage => Ok(tv::update_stage()),
                 TvCmd::UpdateApply => Ok(tv::update_apply()),
+                TvCmd::NetSet { conn, method, addresses, gateway, dns } => tv::net_set(&conn, &method, &addresses, &gateway, &dns),
             };
             match plan {
                 Ok(p) => run_all(p),

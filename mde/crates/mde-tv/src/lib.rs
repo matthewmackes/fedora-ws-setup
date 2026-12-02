@@ -23,6 +23,7 @@ pub mod settings_view;
 pub mod share;
 pub mod soundfacts;
 pub mod startup;
+pub mod staticip;
 pub mod storagefacts;
 pub mod state;
 pub mod tv;

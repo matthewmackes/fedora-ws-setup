@@ -24,6 +24,8 @@ pub struct Tv {
     wake: leanback::wake::WakeDetector,
     home: Option<Rc<RefCell<crate::home::HomeScreen>>>,
     keyboard: Option<Rc<RefCell<leanback::keyboard::KeyboardScreen>>>,
+    /// A hint to show once when a keyboard step opens.
+    pending_toast: Option<String>,
     /// The Settings text row the keyboard is editing.
     editing: Option<String>,
     /// The Wi-Fi networks the picker lists, the picker itself, and a join waiting for the window layer to run.
@@ -45,6 +47,17 @@ pub struct Tv {
     setup_list: Option<Rc<RefCell<crate::pick::PickScreen>>>,
     /// A Settings row to put the focus on when Settings next opens (the setup checklist's choices).
     want_focus: Option<String>,
+    /// Fixed IP: the wired connection's name, what has been typed so far (address, router, DNS), the checks' network facts, the
+    /// menu and keep screens, the commands waiting for the window layer, and when an unconfirmed change reverts.
+    net_conn: Option<String>,
+    net_facts: Option<crate::netfacts::Net>,
+    net_draft: Vec<String>,
+    net_menu: Option<Rc<RefCell<crate::pick::PickScreen>>>,
+    net_keep: Option<Rc<RefCell<crate::pick::PickScreen>>>,
+    net_cmds: Option<(Vec<Vec<String>>, String)>,
+    net_revert_at: Option<u64>,
+    /// What the connection was before the change, to restore on revert.
+    net_prev: Option<crate::staticip::Previous>,
     safe_flag: Option<std::path::PathBuf>,
     setup_marker: Option<std::path::PathBuf>,
 }
@@ -55,6 +68,8 @@ pub const ROUTE_SETTINGS: &str = "tv.settings";
 /// The first-boot entry on Home: opens the guided checklist.
 pub const ROUTE_SETUP: &str = "tv.setup";
 const SETUP_LIST_ROUTE: &str = "tv.setup-list";
+const NET_MENU_ROUTE: &str = "tv.net-menu";
+const NET_KEEP_ROUTE: &str = "tv.net-keep";
 pub const WIFI_ROUTE: &str = "tv.wifi";
 pub const DIAG_ROUTE: &str = "tv.diag";
 
@@ -85,7 +100,7 @@ impl<T: Screen> Screen for SharedScreen<T> {
 impl Tv {
     /// `root` is the screen shown first (the startup screen, later Home).
     pub fn new(host: Host, root: Box<dyn Screen>) -> Self {
-        Self { host, nav: Navigator::new(root), active: AppId::Home, restricted: false, appliance: false, home_labels: Vec::new(), settings: None, pin: None, wake: Default::default(), home: None, keyboard: None, editing: None, wifi: Vec::new(), pick: None, join: None, settings_state: None, pinset: None, now_ms: 0, settings_pending: false, first_boot: false, safe: None, diag: None, keytest: None, setup_list: None, want_focus: None, safe_flag: if cfg!(test) { None } else { crate::safeflag::flag_path() }, setup_marker: if cfg!(test) { None } else { crate::firstboot::marker_path() }, pin_path: if cfg!(test) { None } else { crate::pin_store::default_path() } }
+        Self { host, nav: Navigator::new(root), active: AppId::Home, restricted: false, appliance: false, home_labels: Vec::new(), settings: None, pin: None, wake: Default::default(), home: None, keyboard: None, pending_toast: None, editing: None, wifi: Vec::new(), pick: None, join: None, settings_state: None, pinset: None, now_ms: 0, settings_pending: false, first_boot: false, safe: None, diag: None, keytest: None, setup_list: None, want_focus: None, net_conn: None, net_facts: None, net_draft: Vec::new(), net_menu: None, net_keep: None, net_cmds: None, net_revert_at: None, net_prev: None, safe_flag: if cfg!(test) { None } else { crate::safeflag::flag_path() }, setup_marker: if cfg!(test) { None } else { crate::firstboot::marker_path() }, pin_path: if cfg!(test) { None } else { crate::pin_store::default_path() } }
     }
 
     /// A restricted profile hides rail entries the owner marked as not allowed (R7).
@@ -194,6 +209,150 @@ impl Tv {
             shell.borrow_mut().set_rows(leanback::settings::Page::System, pages::system(state));
         }
         vec![Effect::Toast(if saved { "Setup finished".into() } else { "Setup finished, but it could not be remembered".into() })]
+    }
+
+    /// For tests: pretend the network facts are these instead of asking the machine.
+    pub fn set_net_facts(&mut self, n: crate::netfacts::Net) {
+        self.net_facts = Some(n);
+    }
+
+    /// The commands the window layer should run now (`net:run`), with the message to show when they succeed.
+    pub fn take_net_cmds(&mut self) -> Option<(Vec<Vec<String>>, String)> {
+        self.net_cmds.take()
+    }
+
+    /// For tests: the settings the connection had before a change.
+    pub fn set_net_prev(&mut self, p: Option<crate::staticip::Previous>) {
+        self.net_prev = p;
+    }
+
+    pub fn net_menu_view(&self) -> Option<(Vec<String>, usize)> {
+        if self.nav.top().route() != Route::Other(NET_MENU_ROUTE.into()) {
+            return None;
+        }
+        self.net_menu.as_ref().map(|m| (m.borrow().items().to_vec(), m.borrow().index()))
+    }
+
+    /// The keep-or-revert screen: its lines, the focus and the seconds left before the TV goes back to automatic.
+    pub fn net_keep_view(&self) -> Option<(Vec<String>, usize, u64)> {
+        if self.nav.top().route() != Route::Other(NET_KEEP_ROUTE.into()) {
+            return None;
+        }
+        let left = self.net_revert_at.map(|t| t.saturating_sub(self.now_ms).div_ceil(1000)).unwrap_or(0);
+        self.net_keep.as_ref().map(|m| (m.borrow().items().to_vec(), m.borrow().index(), left))
+    }
+
+    fn net(&self) -> crate::netfacts::Net {
+        self.net_facts.clone().unwrap_or_else(crate::netfacts::read)
+    }
+
+    /// Network > IP address and DNS: automatic or a fixed address. Needs a cable (the connection to change).
+    fn open_net_menu(&mut self) -> Vec<Effect> {
+        if self.nav.top().route() == Route::Other(NET_MENU_ROUTE.into()) {
+            return vec![];
+        }
+        let n = self.net();
+        let Some(conn) = n.ethernet.clone() else {
+            return vec![Effect::Toast("A fixed address is for the network cable: plug it in first".into())];
+        };
+        if self.net_prev.is_none() || !cfg!(test) {
+            self.net_prev = crate::staticip::read_previous(&conn);
+        }
+        self.net_conn = Some(conn);
+        self.net_facts = Some(n);
+        let menu = Rc::new(RefCell::new(crate::pick::PickScreen::new(NET_MENU_ROUTE, vec!["Use automatic settings (DHCP)".to_string(), "Set a fixed address\u{2026}".to_string()])));
+        self.net_menu = Some(menu.clone());
+        self.nav.push(Box::new(SharedScreen(menu)));
+        vec![]
+    }
+
+    fn net_menu_choice(&mut self, i: usize) -> Vec<Effect> {
+        self.nav.pop(); // the menu
+        let Some(conn) = self.net_conn.clone() else { return vec![] };
+        if i == 0 {
+            return match crate::staticip::automatic_commands(&conn) {
+                Ok(c) => {
+                    self.net_cmds = Some((c, "Using automatic network settings".into()));
+                    vec![Effect::Custom("net:run".into())]
+                }
+                Err(why) => vec![Effect::Toast(why.into())],
+            };
+        }
+        self.net_draft.clear();
+        self.open_static_step(0);
+        vec![]
+    }
+
+    /// The keyboard for one step of the fixed address: 0 address, 1 router, 2 DNS, each starting from what the TV has now.
+    fn open_static_step(&mut self, step: usize) {
+        let n = self.net();
+        let (label, prefill) = match step {
+            // The connection's own address (with its real size) when it has a fixed one; else the current address guessed as /24.
+            0 => ("IP address (with its size, like 192.168.1.50/24)", self.net_prev.as_ref().and_then(|p| p.addresses.split(',').next().filter(|a| !a.is_empty())).map(str::to_string).or_else(|| n.ip.as_ref().map(|i| format!("{i}/24"))).unwrap_or_default()),
+            1 => ("Router", n.gateway.clone().unwrap_or_default()),
+            _ => ("DNS servers", n.dns.clone().unwrap_or_default()),
+        };
+        let mut k = leanback::keyboard::KeyboardScreen::new(Box::new(|_| Vec::new()));
+        k.set_text(&prefill);
+        k.set_submit_label(if step == 2 { "Apply" } else { "Next" });
+        let k = Rc::new(RefCell::new(k));
+        self.keyboard = Some(k.clone());
+        self.editing = Some(format!("static:{step}"));
+        self.nav.push(Box::new(SharedScreen(k)));
+        self.pending_toast = Some(format!("Type the {label}"));
+    }
+
+    /// One step of the fixed address was submitted: check it, then go on to the next, or apply after the last.
+    fn static_step_done(&mut self, step: usize, text: &str) -> Vec<Effect> {
+        use crate::staticip as ip;
+        let checked = match step {
+            0 => ip::parse_address(text).map(|_| ()),
+            1 => ip::parse_address(self.net_draft.first().map(String::as_str).unwrap_or("")).and_then(|a| ip::parse_gateway(text, a).map(|_| ())),
+            _ => ip::parse_dns(text).map(|_| ()),
+        };
+        if let Err(why) = checked {
+            return vec![Effect::Toast(why.into())]; // the keyboard stays open
+        }
+        self.editing = None;
+        self.nav.pop(); // the keyboard
+        self.net_draft.truncate(step);
+        self.net_draft.push(text.trim().to_string());
+        if step < 2 {
+            self.open_static_step(step + 1);
+            return vec![];
+        }
+        let fixed = ip::validate(&self.net_draft[0], &self.net_draft[1], &self.net_draft[2]);
+        let (Some(conn), Ok(f)) = (self.net_conn.clone(), fixed) else { return vec![Effect::Toast("Those settings do not fit together".into())] };
+        match ip::apply_commands(&conn, &f) {
+            Ok(c) => {
+                self.net_cmds = Some((c, "New network settings applied".into()));
+                // The safety net: nothing sticks unless the viewer says so within the countdown.
+                let keep = Rc::new(RefCell::new(crate::pick::PickScreen::new(NET_KEEP_ROUTE, vec!["Keep these settings".to_string(), "Go back to the previous settings now".to_string()])));
+                self.net_keep = Some(keep.clone());
+                self.nav.push(Box::new(SharedScreen(keep)));
+                self.net_revert_at = Some(self.now_ms + crate::staticip::KEEP_SECS * 1000);
+                vec![Effect::Custom("net:run".into())]
+            }
+            Err(why) => vec![Effect::Toast(why.into())],
+        }
+    }
+
+    /// Put the wired connection back on automatic settings (the countdown ran out, or the viewer chose it, or backed out).
+    fn net_revert(&mut self, why: &str) -> Vec<Effect> {
+        self.net_revert_at = None;
+        let Some(conn) = self.net_conn.clone() else { return vec![] };
+        // Put back exactly what was there before; if that could not be read, automatic is the safe default.
+        let cmds = match &self.net_prev {
+            Some(p) => crate::staticip::restore_commands(&conn, p),
+            None => crate::staticip::automatic_commands(&conn),
+        };
+        match cmds {
+            Ok(c) => {
+                self.net_cmds = Some((c, why.to_string()));
+                vec![Effect::Custom("net:run".into())]
+            }
+            Err(e) => vec![Effect::Toast(e.into())],
+        }
     }
 
     /// First boot: the guided checklist. Each item jumps to the right Settings row; the last one finishes setup.
@@ -526,6 +685,9 @@ impl Tv {
     /// The keyboard submitted: close it, store the text in the row and tell the window layer what was typed.
     fn finish_edit(&mut self, text: &str) -> Vec<Effect> {
         let Some(row) = self.editing.clone() else { return vec![] };
+        if let Some(step) = row.strip_prefix("static:").and_then(|s| s.parse::<usize>().ok()) {
+            return self.static_step_done(step, text);
+        }
         if let Some(ssid) = row.strip_prefix("wifi:") {
             return match crate::wifi::join_args(ssid, true, text) {
                 Ok(args) => {
@@ -658,18 +820,30 @@ impl Tv {
                 out.push(Effect::Custom(format!("wake:{step:?}")));
             }
         }
+        // An unconfirmed fixed address goes back to automatic when the countdown runs out.
+        if self.net_revert_at.is_some_and(|at| now_ms >= at) && self.nav.top().route() == Route::Other(NET_KEEP_ROUTE.into()) {
+            self.nav.pop();
+            out.extend(self.net_revert("No answer in time: went back to your previous network settings"));
+        }
         out
     }
 
     /// Turn `Open` and `Push` into screens on the stack; pass everything else on.
     fn resolve(&mut self, effects: Vec<Effect>) -> Vec<Effect> {
         let mut out = Vec::new();
+        let mut effects_pre: Vec<Effect> = Vec::new();
         // A safe-mode option that was waiting for the PIN, whose PIN screen was backed out of, is cancelled.
         if self.nav.top().route() != Route::Other(leanback::settings::pin_entry::ROUTE.into()) {
             if let Some(s) = &self.safe {
                 s.borrow_mut().pin_cancelled();
             }
         }
+        // Leaving the keep-or-revert screen any other way than choosing (Back, Home) is not a confirmation: go back to automatic.
+        if self.net_revert_at.is_some() && self.nav.top().route() != Route::Other(NET_KEEP_ROUTE.into()) {
+            let r = self.net_revert("Went back to your previous network settings");
+            effects_pre = r;
+        }
+        out.extend(effects_pre);
         // An edit the viewer backed out of (the keyboard was closed with Back) is over.
         if self.editing.is_some() && self.nav.top().route() != Route::Keyboard {
             self.editing = None;
@@ -714,6 +888,28 @@ impl Tv {
                     let pin = pin.to_string();
                     out.extend(self.store_pin(&pin));
                     continue;
+                }
+                if key == "settings:run:network.static" {
+                    out.extend(self.open_net_menu());
+                    continue;
+                }
+                if self.nav.top().route() == Route::Other(NET_MENU_ROUTE.into()) {
+                    if let Some(i) = key.strip_prefix("pick:").and_then(|n| n.parse::<usize>().ok()) {
+                        out.extend(self.net_menu_choice(i));
+                        continue;
+                    }
+                }
+                if self.nav.top().route() == Route::Other(NET_KEEP_ROUTE.into()) {
+                    if let Some(i) = key.strip_prefix("pick:").and_then(|n| n.parse::<usize>().ok()) {
+                        self.nav.pop();
+                        if i == 0 {
+                            self.net_revert_at = None;
+                            out.push(Effect::Toast("Network settings kept".into()));
+                        } else {
+                            out.extend(self.net_revert("Went back to your previous network settings"));
+                        }
+                        continue;
+                    }
                 }
                 if key == "settings:run:remotes.keytest" {
                     self.open_keytest();
@@ -805,12 +1001,144 @@ impl Tv {
                 Dispatch::Unhandled(None) => {}
             }
         }
+        if let Some(m) = self.pending_toast.take() {
+            out.push(Effect::Toast(m));
+        }
         out
     }
 }
 
 #[cfg(test)]
 mod tests {
+    fn wired() -> crate::netfacts::Net {
+        crate::netfacts::Net { ethernet: Some("Wired connection 1".into()), ip: Some("172.20.0.21".into()), gateway: Some("172.20.0.1".into()), dns: Some("8.8.8.8".into()), ..Default::default() }
+    }
+
+    fn type_text(tv: &mut Tv, text: &str, now: u64) -> Vec<Effect> {
+        let k = tv.keyboard().expect("keyboard is up");
+        k.borrow_mut().set_text(text);
+        let fx = tv.resolve(vec![Effect::Custom(format!("submit:{text}"))]);
+        let _ = now;
+        fx
+    }
+
+    #[test]
+    fn a_fixed_address_is_checked_step_by_step_applied_with_a_countdown_and_reverts_unless_kept() {
+        let mut tv = tv_with_settings();
+        tv.set_net_facts(wired());
+        tv.resolve(vec![Effect::Custom("settings:run:network.static".into())]);
+        assert_eq!(tv.net_menu_view().unwrap().0.len(), 2);
+        tv.resolve(vec![Effect::Custom("settings:run:network.static".into())]);
+        assert_eq!(tv.depth(), 3, "never two menus");
+        // Choose "Set a fixed address": the first keyboard starts from what the TV has now.
+        tv.handle(Action::Down, 1);
+        let fx = tv.handle(Action::Ok, 2);
+        let fx = tv.resolve(fx);
+        assert!(fx.iter().any(|e| matches!(e, Effect::Toast(m) if m.contains("IP address"))), "{fx:?}");
+        assert_eq!(tv.keyboard().unwrap().borrow().text(), "172.20.0.21/24");
+        // Bad input keeps the keyboard and says why; nothing is run.
+        let fx = type_text(&mut tv, "172.20.0.21", 3);
+        assert!(matches!(fx.as_slice(), [Effect::Toast(m)] if m.contains("size")), "{fx:?}");
+        assert!(tv.take_net_cmds().is_none());
+        type_text(&mut tv, "172.20.0.50/16", 4);
+        assert_eq!(tv.keyboard().unwrap().borrow().text(), "172.20.0.1", "step 2 starts from the current router");
+        let fx = type_text(&mut tv, "10.0.0.1", 5);
+        assert!(matches!(fx.as_slice(), [Effect::Toast(m)] if m.contains("same network")), "{fx:?}");
+        type_text(&mut tv, "172.20.0.1", 6);
+        assert_eq!(tv.keyboard().unwrap().borrow().text(), "8.8.8.8");
+        assert_eq!(tv.keyboard().unwrap().borrow().submit_label(), "Apply");
+        // The last step applies and starts the countdown.
+        tv.handle(Action::Back, 7);
+        let fx = type_text(&mut tv, "8.8.8.8, 172.20.0.1", 8);
+        assert_eq!(fx, vec![Effect::Custom("net:run".into())]);
+        let (cmds, ok) = tv.take_net_cmds().unwrap();
+        assert_eq!(cmds[0][..6], ["connection", "modify", "Wired connection 1", "ipv4.method", "manual", "ipv4.addresses"]);
+        assert!(cmds[0].contains(&"172.20.0.50/16".to_string()) && cmds[0].contains(&"8.8.8.8,172.20.0.1".to_string()));
+        assert_eq!(ok, "New network settings applied");
+        assert_eq!(tv.net_keep_view().unwrap().2, 30);
+        // Nobody answers: after 30 s it goes back to automatic by itself.
+        // (the timer ticks about twice a second: a bigger jump would count as waking from sleep)
+        let mut now = 8;
+        let mut fx = vec![];
+        while now < 8 + 29_000 {
+            now += 500;
+            fx.extend(tv.tick(now));
+        }
+        assert!(tv.net_keep_view().is_some() && fx.is_empty(), "still counting at 29 s: {fx:?}");
+        let fx = tv.tick(now + 1_500);
+        assert!(fx.contains(&Effect::Custom("net:run".into())), "{fx:?}");
+        let (back, _) = tv.take_net_cmds().unwrap();
+        assert_eq!(back[0][3..5], ["ipv4.method", "auto"]);
+        assert!(tv.net_keep_view().is_none());
+    }
+
+    #[test]
+    fn the_safety_net_restores_the_previous_fixed_settings_not_automatic_and_the_first_step_offers_its_real_size() {
+        let mut tv = tv_with_settings();
+        tv.set_net_facts(wired());
+        tv.set_net_prev(Some(crate::staticip::Previous { method: "manual".into(), addresses: "172.20.0.21/16".into(), gateway: "172.20.0.1".into(), dns: "8.8.8.8".into() }));
+        tv.resolve(vec![Effect::Custom("settings:run:network.static".into())]);
+        tv.handle(Action::Down, 1);
+        let fx = tv.handle(Action::Ok, 2);
+        tv.resolve(fx);
+        assert_eq!(tv.keyboard().unwrap().borrow().text(), "172.20.0.21/16", "the real size, not a guessed /24");
+        type_text(&mut tv, "172.20.0.50/16", 3);
+        type_text(&mut tv, "172.20.0.1", 4);
+        type_text(&mut tv, "8.8.8.8", 5);
+        tv.take_net_cmds().unwrap();
+        tv.handle(Action::Back, 6); // not confirmed
+        let (cmds, _) = tv.take_net_cmds().unwrap();
+        assert_eq!(cmds[0], ["connection", "modify", "Wired connection 1", "ipv4.method", "manual", "ipv4.addresses", "172.20.0.21/16", "ipv4.gateway", "172.20.0.1", "ipv4.dns", "8.8.8.8"], "put back exactly as it was");
+    }
+
+    #[test]
+    fn keeping_confirms_and_backing_out_or_choosing_automatic_reverts_and_automatic_works_from_the_menu() {
+        let setup = |tv: &mut Tv| {
+            tv.set_net_facts(wired());
+            tv.resolve(vec![Effect::Custom("settings:run:network.static".into())]);
+            tv.handle(Action::Down, 1);
+            let fx = tv.handle(Action::Ok, 2);
+            tv.resolve(fx);
+            type_text(tv, "172.20.0.50/16", 3);
+            type_text(tv, "172.20.0.1", 4);
+            type_text(tv, "8.8.8.8", 5);
+            tv.take_net_cmds().unwrap();
+        };
+        // Keep.
+        let mut tv = tv_with_settings();
+        setup(&mut tv);
+        let fx = tv.handle(Action::Ok, 6);
+        let fx = tv.resolve(fx);
+        assert!(fx.contains(&Effect::Toast("Network settings kept".into())) && tv.take_net_cmds().is_none());
+        assert_eq!(tv.depth(), 2);
+        tv.tick(100_000);
+        assert!(tv.take_net_cmds().is_none(), "kept means kept: the countdown is over");
+        // Back reverts.
+        let mut tv = tv_with_settings();
+        setup(&mut tv);
+        tv.handle(Action::Back, 7);
+        assert_eq!(tv.take_net_cmds().unwrap().0[0][3..5], ["ipv4.method", "auto"]);
+        // "Go back to the previous settings now".
+        let mut tv = tv_with_settings();
+        setup(&mut tv);
+        tv.handle(Action::Down, 6);
+        let fx = tv.handle(Action::Ok, 7);
+        tv.resolve(fx);
+        assert_eq!(tv.take_net_cmds().unwrap().0[0][3..5], ["ipv4.method", "auto"]);
+        // Automatic from the menu, and no cable: nothing to change.
+        let mut tv = tv_with_settings();
+        tv.set_net_facts(wired());
+        tv.resolve(vec![Effect::Custom("settings:run:network.static".into())]);
+        let fx = tv.handle(Action::Ok, 1);
+        let fx = tv.resolve(fx);
+        assert_eq!(fx, vec![Effect::Custom("net:run".into())]);
+        assert_eq!(tv.take_net_cmds().unwrap().1, "Using automatic network settings");
+        let mut tv = tv_with_settings();
+        tv.set_net_facts(crate::netfacts::Net::default());
+        let fx = tv.resolve(vec![Effect::Custom("settings:run:network.static".into())]);
+        assert!(matches!(fx.as_slice(), [Effect::Toast(m)] if m.contains("cable")), "{fx:?}");
+    }
+
     #[test]
     fn waking_from_sleep_closes_the_power_prompt_and_settings_so_the_next_ok_cannot_sleep_the_tv_again() {
         let mut host = Host::new();
@@ -958,7 +1286,12 @@ mod tests {
         assert!(fx.contains(&Effect::Toast("Admin PIN set".into())), "{fx:?}");
         assert_eq!(tv.depth(), 2, "back on Settings");
         let saved = std::fs::read_to_string(&file).unwrap();
-        assert!(!saved.contains("4829") && saved.contains("hash"), "only the hash is stored");
+        // Only a salt and a hash are stored: parse it, and the PIN itself is neither value (a bare substring test is flaky,
+        // since a random hex string can contain any four digits).
+        let v: serde_json::Value = serde_json::from_str(&saved).unwrap();
+        let keys: Vec<&String> = v.as_object().unwrap().keys().collect();
+        assert_eq!(keys.len(), 2, "{saved}");
+        assert!(v["salt"].as_str().unwrap() != "4829" && v["hash"].as_str().unwrap() != "4829" && v["hash"].as_str().unwrap().len() == 64);
         // Close Settings and open it again: the PIN screen comes first and Settings is not on screen.
         tv.handle(Action::Back, 5);
         assert_eq!(tv.depth(), 1);

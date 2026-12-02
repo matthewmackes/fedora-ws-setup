@@ -62,7 +62,7 @@ pub const NOT_CONNECTED_YET: &[&str] = &[
     // switches and sliders
     "display.hdr", "display.afr", "display.overscan", "sound.night", "sound.bitperfect", "sound.rate", "storage.fill",
     // actions and counts that open nothing yet
-    "display.mode", "sound.eq", "sound.bluetooth", "network.static", "network.vpn", "accounts.add", "remotes.remap", "remotes.bluetooth",
+    "display.mode", "sound.eq", "sound.bluetooth", "network.vpn", "accounts.add", "remotes.remap", "remotes.bluetooth",
     "remotes.phones", "remotes.phone_pair", "storage.smart", "storage.clear_auto", "storage.usb", "storage.shares", "storage.format",
     "apps.default_server", "privacy.ports", "system.check", "system.reset",
 ];
