@@ -6,10 +6,8 @@
 //! `Custom("pin-ok:<purpose>")` and pops itself, so the host runs the guarded action the PIN was asked for; on
 //! cancel it just pops.
 
-use super::pin::{PinGate, Verify, MAX_DIGITS, MIN_DIGITS};
+use super::pin::{Verify, MAX_DIGITS, MIN_DIGITS};
 use crate::{Action, Effect, Route, Screen};
-use std::cell::RefCell;
-use std::rc::Rc;
 
 /// Checks an attempt at a time (milliseconds); the Settings shell's own gate in the host.
 pub type Verifier = Box<dyn FnMut(&str, u64) -> Verify>;
@@ -117,6 +115,8 @@ impl Screen for PinEntry {
 mod tests {
     use super::*;
     use crate::settings::pin::PinGate;
+    use std::cell::RefCell;
+    use std::rc::Rc;
 
     fn entry(g: &Rc<RefCell<PinGate>>, purpose: &str) -> PinEntry {
         let g = g.clone();
