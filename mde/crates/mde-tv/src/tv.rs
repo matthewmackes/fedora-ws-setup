@@ -449,7 +449,7 @@ impl Tv {
         };
         let pin = if self.pin_path.as_deref().and_then(crate::pin_store::load_from).is_some() { "Set" } else { "Not set" };
         let name = if facts.hostname.is_empty() { "mde-tv".to_string() } else { facts.hostname.clone() };
-        let items = vec![format!("1. Connect to Wi-Fi   ({net})"), format!("2. Name this TV   ({name})"), format!("3. Set the time zone"), "4. Add your media servers".to_string(), "5. Pair your phone".to_string(), format!("6. Set an admin PIN   ({pin})"), "7. Finish setup".to_string()];
+        let items = vec![format!("1. Connect to Wi-Fi   ({net})"), format!("2. Name this TV   ({name})"), "3. Set the time zone".to_string(), format!("4. Set an admin PIN   ({pin})"), "5. Finish setup".to_string()];
         let screen = Rc::new(RefCell::new(crate::pick::PickScreen::new(SETUP_LIST_ROUTE, items)));
         self.setup_list = Some(screen.clone());
         self.nav.push(Box::new(SharedScreen(screen)));
@@ -465,10 +465,11 @@ impl Tv {
 
     fn setup_choice(&mut self, i: usize) -> Vec<Effect> {
         self.nav.pop(); // the checklist
-        if i == 6 {
+        if i == 4 {
             return self.finish_setup();
         }
-        self.want_focus = Some(["network.join", "system.hostname", "system.timezone", "accounts.add", "remotes.phone_pair", "privacy.change_pin"][i.min(5)].to_string());
+        // Only steps that lead to a working row belong here (adding servers and pairing a phone are not connected yet).
+        self.want_focus = Some(["network.join", "system.hostname", "system.timezone", "privacy.change_pin"][i.min(3)].to_string());
         self.open_settings();
         vec![]
     }

@@ -218,7 +218,7 @@ mod tests {
         // OK opens the guided checklist.
         tv.handle(Action::Ok, 0);
         assert_eq!(tv.top().route(), Route::Other("tv.setup-list".into()));
-        assert_eq!(tv.setup_view().unwrap().0.len(), 7);
+        assert_eq!(tv.setup_view().unwrap().0.len(), 5);
         tv.handle(Action::Back, 1);
         assert_eq!(tv.depth(), 1);
         // The shelf belongs to the Video entry, wherever it sits.
@@ -234,8 +234,15 @@ mod tests {
     }
 
     #[test]
+    fn no_checklist_step_leads_to_a_row_that_says_not_available_yet() {
+        for id in ["network.join", "system.hostname", "system.timezone", "privacy.change_pin"] {
+            assert!(!crate::settings_view::NOT_CONNECTED_YET.contains(&id), "{id}");
+        }
+    }
+
+    #[test]
     fn each_checklist_item_opens_settings_on_its_row() {
-        for (down, row) in [(0usize, "network.join"), (1, "system.hostname"), (2, "system.timezone"), (3, "accounts.add"), (4, "remotes.phone_pair"), (5, "privacy.change_pin")] {
+        for (down, row) in [(0usize, "network.join"), (1, "system.hostname"), (2, "system.timezone"), (3, "privacy.change_pin")] {
             let mut tv = build_with(false, true, true);
             tv.handle(Action::Ok, 0); // the checklist
             for i in 0..down {
@@ -258,10 +265,10 @@ mod tests {
         let mut tv = build_with(false, true, true);
         tv.set_setup_marker(Some(marker.clone()));
         tv.handle(Action::Ok, 0); // the checklist
-        for n in 1..=6 {
+        for n in 1..=4 {
             tv.handle(Action::Down, n);
         }
-        let fx = tv.handle(Action::Ok, 7); // "7. Finish setup"
+        let fx = tv.handle(Action::Ok, 5); // "5. Finish setup"
         let fx = tv.resolve_for_test(fx);
         assert_eq!(fx, vec![Effect::Toast("Setup finished".into())]);
         assert!(marker.is_file() && !tv.first_boot());
