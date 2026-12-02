@@ -1783,6 +1783,26 @@ fn on_eos(app: &Rc<App>, v: &Rc<PlayerView>) {
             return;
         }
     }
+    // A YouTube video ends: go on to the channel's next unwatched video (television-style), else leave.
+    let yt = v.pb.borrow().as_ref().filter(|p| p.item.kind == ItemKind::YouTube).map(|p| p.item.clone());
+    if let Some(cur) = yt {
+        if let Some(vid) = nv::youtube::video_id(&cur.id).map(str::to_string) {
+            let mut acct = nv::ytaccount::load(&nv::ytaccount::path());
+            if acct.set_watched(&vid, true) {
+                let _ = nv::ytaccount::save(&nv::ytaccount::path(), &acct);
+            }
+            let entries = nv::ytfeed::load_cache(&nv::ytfeed::cache_path()).map(|c| c.entries).unwrap_or_default();
+            let watched: std::collections::HashSet<String> = acct.watched.iter().cloned().collect();
+            if let Some(next) = nv::ytfeed::next_on_channel(&entries, &watched, &vid) {
+                if let Some(it) = nv::ytfeed::to_items(std::slice::from_ref(next), &watched).into_iter().next() {
+                    start(app, &it, 0);
+                    return;
+                }
+            }
+        }
+        leave(app, v);
+        return;
+    }
     let (item, next_ok) = {
         let pb = v.pb.borrow();
         let Some(p) = pb.as_ref() else { return };

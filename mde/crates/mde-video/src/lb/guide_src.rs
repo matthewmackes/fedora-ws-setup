@@ -146,12 +146,21 @@ pub struct YouTubeShelf {
 }
 
 impl YouTubeShelf {
+    /// Rows are the channels that have videos (Shorts are hidden), the channel with the newest video first, numbered by
+    /// position like TV channels. A channel with nothing new is simply not a channel on this TV.
     pub fn new(account: &Account, entries: Vec<Entry>) -> Self {
-        let channels = account
-            .channels
-            .iter()
+        let entries: Vec<Entry> = entries.into_iter().filter(|e| !e.short).collect();
+        let mut newest: HashMap<&str, i64> = HashMap::new();
+        for e in &entries {
+            let t = newest.entry(e.channel_id.as_str()).or_insert(i64::MIN);
+            *t = (*t).max(e.published);
+        }
+        let mut active: Vec<(i64, &crate::ytaccount::Channel)> = account.channels.iter().filter_map(|c| newest.get(c.id.as_str()).map(|t| (*t, c))).collect();
+        active.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.name.cmp(&b.1.name)));
+        let channels = active
+            .into_iter()
             .enumerate()
-            .map(|(i, c)| GuideChannel { id: c.id.clone(), number: Some(i as u32 + 1), name: c.name.clone(), logo_url: None, streamable: true, source: "YouTube".into() })
+            .map(|(i, (_, c))| GuideChannel { id: c.id.clone(), number: Some(i as u32 + 1), name: c.name.clone(), logo_url: None, streamable: true, source: "YouTube".into() })
             .collect();
         Self { channels, entries, watched: account.watched.iter().cloned().collect() }
     }
@@ -433,7 +442,7 @@ mod tests {
     }
 
     fn entry(vid: &str, ch: &str, t: i64) -> Entry {
-        Entry { video_id: vid.into(), title: format!("V {vid}"), channel: ch.into(), channel_id: ch.into(), published: t, views: None }
+        Entry { video_id: vid.into(), title: format!("V {vid}"), channel: ch.into(), channel_id: ch.into(), published: t, views: None, short: false }
     }
 
     fn shelf() -> YouTubeShelf {
@@ -545,5 +554,25 @@ mod tests {
         }
         println!("{} channels listed, {} with programmes, {:?}", listed.len(), with_programmes, t0.elapsed());
         assert!(with_programmes >= 4, "most channels should have a guide");
+    }
+
+    #[test]
+    fn the_shelf_hides_shorts_and_channels_with_nothing_and_puts_the_newest_channel_first() {
+        let acct = Account {
+            channels: vec![
+                YtChannel { id: "old".into(), name: "Old".into() },
+                YtChannel { id: "empty".into(), name: "Empty".into() },
+                YtChannel { id: "fresh".into(), name: "Fresh".into() },
+                YtChannel { id: "shortsonly".into(), name: "Shorts only".into() },
+            ],
+            ..Default::default()
+        };
+        let mut sh = entry("s1", "shortsonly", 900);
+        sh.short = true;
+        let s = YouTubeShelf::new(&acct, vec![entry("o1", "old", 100), entry("f1", "fresh", 500), sh]);
+        let ch = s.channels();
+        assert_eq!(ch.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Fresh", "Old"], "no empty channel, no channel with only Shorts, newest first");
+        assert_eq!((ch[0].number, ch[1].number), (Some(1), Some(2)));
+        assert!(s.programmes("shortsonly", 0, 0, 10).is_empty());
     }
 }

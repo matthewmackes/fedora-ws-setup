@@ -10,6 +10,10 @@ use std::time::Duration;
 
 /// Newest videos each channel's feed offers is about 15; the merged feed keeps this many.
 pub const FEED_LIMIT: usize = 60;
+/// The TV keeps every channel's newest videos (a channel's feed offers about 15), not a short list of the newest overall.
+pub const DEFAULT_PER_CHANNEL: usize = 15;
+/// And nothing older than this (days); 0 means no age limit.
+pub const DEFAULT_MAX_AGE_DAYS: u32 = 90;
 /// A cached feed younger than this is shown as-is.
 pub const MAX_AGE_SECS: i64 = 30 * 60;
 
@@ -22,6 +26,9 @@ pub struct Entry {
     /// Unix seconds.
     pub published: i64,
     pub views: Option<u64>,
+    /// A YouTube Short (its link says `/shorts/`): the TV hides these.
+    #[serde(default)]
+    pub short: bool,
 }
 
 pub fn rss_url(channel_id: &str) -> String {
@@ -72,6 +79,7 @@ pub fn parse_rss(xml: &str) -> Vec<Entry> {
                 channel_id: tag(e, "yt:channelId").unwrap_or("").trim().to_string(),
                 published: parse_time(tag(e, "published")?)?,
                 views: attr(e, "media:statistics", "views").and_then(|v| v.parse().ok()),
+                short: attr(e, "link", "href").is_some_and(|h| h.contains("/shorts/")),
             })
         })
         .collect()
@@ -120,6 +128,28 @@ pub fn build_feed(channel_ids: &[String], limit: usize) -> Vec<Entry> {
     merge(all, limit)
 }
 
+/// Keep at most `per_channel` newest videos of each channel, none older than `max_age_days` (0 = no limit) before `now`,
+/// merged newest-first with one entry per video.
+pub fn limit_per_channel(all: Vec<Entry>, per_channel: usize, max_age_days: u32, now: i64) -> Vec<Entry> {
+    let mut all = merge(all, usize::MAX);
+    if max_age_days > 0 {
+        let oldest = now - i64::from(max_age_days) * 86_400;
+        all.retain(|e| e.published >= oldest);
+    }
+    let mut count: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    all.retain(|e| {
+        let n = count.entry(e.channel_id.clone()).or_insert(0);
+        *n += 1;
+        *n <= per_channel
+    });
+    all
+}
+
+/// Like [`build_feed`] but every channel keeps its own newest videos (see [`limit_per_channel`]).
+pub fn build_feed_per_channel(channel_ids: &[String], per_channel: usize, max_age_days: u32, now: i64) -> Vec<Entry> {
+    limit_per_channel(build_feed(channel_ids, usize::MAX), per_channel, max_age_days, now)
+}
+
 /// Fetch the feed for the imported channels and cache it, exactly as opening the YouTube tab does (public RSS only, no
 /// cookies). Returns how many videos were cached. A result with no videos (offline, blocked) never replaces a good cache.
 pub fn refresh_cache(account_path: &Path, cache: &Path, now: i64) -> Result<usize> {
@@ -127,7 +157,7 @@ pub fn refresh_cache(account_path: &Path, cache: &Path, now: i64) -> Result<usiz
     if account.channels.is_empty() {
         bail!("no channels are imported yet (run --import-takeout first)");
     }
-    let entries = build_feed(&account.channel_ids(), FEED_LIMIT);
+    let entries = build_feed_per_channel(&account.channel_ids(), DEFAULT_PER_CHANNEL, DEFAULT_MAX_AGE_DAYS, now);
     if entries.is_empty() {
         bail!("YouTube returned no videos (offline?): the cached feed was left as it was");
     }
@@ -152,6 +182,13 @@ pub fn to_items(entries: &[Entry], watched: &HashSet<String>) -> Vec<Item> {
             ..Default::default()
         })
         .collect()
+}
+
+/// The video to play after `current` on the same channel: the newest unwatched one that is not `current` (Shorts never
+/// count). `None` when the channel has nothing else unwatched, so playback ends instead of looping.
+pub fn next_on_channel<'a>(entries: &'a [Entry], watched: &HashSet<String>, current_id: &str) -> Option<&'a Entry> {
+    let channel = entries.iter().find(|e| e.video_id == current_id)?.channel_id.as_str();
+    entries.iter().filter(|e| e.channel_id == channel && !e.short && e.video_id != current_id && !watched.contains(&e.video_id)).max_by_key(|e| e.published)
 }
 
 // ------------------------------------------------------------------- cache ---
@@ -245,7 +282,7 @@ mod tests {
         assert!(parse_rss("junk").is_empty() && parse_rss("").is_empty());
     })();
         (|| {
-        let mk = |id: &str, t: i64| Entry { video_id: id.into(), title: id.into(), channel: "c".into(), channel_id: "u".into(), published: t, views: None };
+        let mk = |id: &str, t: i64| Entry { video_id: id.into(), title: id.into(), channel: "c".into(), channel_id: "u".into(), published: t, views: None, short: false };
         let m = merge(vec![mk("a", 10), mk("b", 30), mk("a", 10), mk("c", 20), mk("d", 5)], 3);
         assert_eq!(m.iter().map(|e| e.video_id.as_str()).collect::<Vec<_>>(), vec!["b", "c", "a"], "newest first, one per video, capped at 3");
         assert!(merge(vec![], 5).is_empty());
@@ -283,5 +320,43 @@ mod tests {
         assert!(!is_fresh(&Cached { fetched_at: 1000, entries: vec![] }, 1001), "an empty feed is never 'fresh'");
         std::fs::write(&p, "garbage").unwrap();
         assert!(load_cache(&p).is_none(), "a corrupt cache is ignored");
+    }
+
+    #[test]
+    fn every_channel_keeps_its_own_newest_videos_and_old_ones_drop_out() {
+        let mk = |id: &str, ch: &str, t: i64| Entry { video_id: id.into(), title: id.into(), channel: ch.into(), channel_id: ch.into(), published: t, views: None, short: false };
+        let day = 86_400;
+        let now = 100 * day;
+        let all = vec![mk("a1", "A", now - day), mk("a2", "A", now - 2 * day), mk("a3", "A", now - 3 * day), mk("b1", "B", now - 50 * day), mk("b2", "B", now - 200 * day)];
+        let v = limit_per_channel(all.clone(), 2, 90, now);
+        assert_eq!(v.iter().map(|e| e.video_id.as_str()).collect::<Vec<_>>(), ["a1", "a2", "b1"], "two per channel, newest first, b2 is too old");
+        assert_eq!(limit_per_channel(all.clone(), 15, 0, now).len(), 5, "no age limit");
+        assert!(limit_per_channel(vec![], 15, 90, now).is_empty());
+        // a quiet channel is never crowded out by a busy one (the old overall cap did exactly that)
+        let busy: Vec<Entry> = (0..100).map(|i| mk(&format!("x{i}"), "Busy", now - i)).collect();
+        let mut both = busy;
+        both.push(mk("q1", "Quiet", now - 40 * day));
+        assert!(limit_per_channel(both, 15, 90, now).iter().any(|e| e.video_id == "q1"));
+    }
+
+    #[test]
+    fn a_shorts_link_marks_the_entry_as_a_short() {
+        let xml = "<feed><entry><yt:videoId>s1</yt:videoId><yt:channelId>UC1</yt:channelId><title>t</title><link rel=\"alternate\" href=\"https://www.youtube.com/shorts/s1\"/><author><name>N</name></author><published>2026-11-15T10:00:00+00:00</published></entry><entry><yt:videoId>w1</yt:videoId><yt:channelId>UC1</yt:channelId><title>t</title><link rel=\"alternate\" href=\"https://www.youtube.com/watch?v=w1\"/><author><name>N</name></author><published>2026-11-15T10:00:00+00:00</published></entry></feed>";
+        let v = parse_rss(xml);
+        assert_eq!((v[0].short, v[1].short), (true, false));
+    }
+
+    #[test]
+    fn after_a_video_the_channels_newest_unwatched_other_video_plays_and_nothing_loops() {
+        let mk = |id: &str, ch: &str, t: i64, short: bool| Entry { video_id: id.into(), title: id.into(), channel: ch.into(), channel_id: ch.into(), published: t, views: None, short };
+        let all = vec![mk("a3", "A", 30, false), mk("a2", "A", 20, false), mk("a1", "A", 10, false), mk("as", "A", 40, true), mk("b1", "B", 50, false)];
+        let none: HashSet<String> = HashSet::new();
+        assert_eq!(next_on_channel(&all, &none, "a3").map(|e| e.video_id.as_str()), Some("a2"), "next newest, Short skipped, other channel ignored");
+        let seen: HashSet<String> = ["a2".to_string()].into();
+        assert_eq!(next_on_channel(&all, &seen, "a3").map(|e| e.video_id.as_str()), Some("a1"), "watched ones are skipped");
+        let all_seen: HashSet<String> = ["a1".to_string(), "a2".to_string()].into();
+        assert!(next_on_channel(&all, &all_seen, "a3").is_none(), "nothing left: stop");
+        assert!(next_on_channel(&all, &none, "unknown").is_none());
+        assert!(next_on_channel(&all, &none, "b1").is_none(), "a channel with one video has no next");
     }
 }
