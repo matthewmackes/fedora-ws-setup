@@ -113,6 +113,62 @@ pub fn summary(pkgs: &[Package]) -> String {
     s
 }
 
+/// The last check's answer, kept for the Settings page (set by [`run_check`]).
+static LATEST: std::sync::Mutex<Option<Check>> = std::sync::Mutex::new(None);
+
+/// `(update sentence, note)` for the Updates row from the last check: a sentence when updates are ready, else a note.
+pub fn texts_for(c: Option<&Check>) -> (Option<String>, Option<String>) {
+    match c {
+        None => (None, None),
+        Some(Check::UpToDate) => (None, Some("Up to date".into())),
+        Some(Check::Available(p)) => (Some(summary(p)), None),
+        Some(Check::Failed(_)) => (None, Some("Could not check".into())),
+    }
+}
+
+pub fn latest_texts() -> (Option<String>, Option<String>) {
+    texts_for(LATEST.lock().ok().and_then(|g| g.clone()).as_ref())
+}
+
+/// Run `dnf5 check-upgrade` (it needs no root), at most three minutes, remember the answer and return it.
+pub fn run_check() -> Check {
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+    let (prog, args) = check_command();
+    let result = match Command::new(prog).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn() {
+        Err(e) => Check::Failed(format!("could not run dnf: {e}")),
+        Ok(mut child) => {
+            // Read on another thread so a full pipe cannot stall the child while we wait.
+            let mut out = child.stdout.take();
+            let reader = std::thread::spawn(move || {
+                let mut s = String::new();
+                if let Some(o) = out.as_mut() {
+                    use std::io::Read;
+                    let _ = o.read_to_string(&mut s);
+                }
+                s
+            });
+            let start = Instant::now();
+            let code = loop {
+                match child.try_wait() {
+                    Ok(Some(st)) => break st.code().unwrap_or(-1),
+                    Ok(None) if start.elapsed() < Duration::from_secs(180) => std::thread::sleep(Duration::from_millis(200)),
+                    _ => {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        break -1;
+                    }
+                }
+            };
+            parse_check(&reader.join().unwrap_or_default(), code)
+        }
+    };
+    if let Ok(mut g) = LATEST.lock() {
+        *g = Some(result.clone());
+    }
+    result
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -196,5 +252,14 @@ vim-enhanced.x86_64                       2:9.2.1302-3.fc44                     
             Check::Available(p) => assert_eq!(p.len(), expected, "{expected} rows in the capture"),
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn the_updates_row_text_follows_the_last_check() {
+        assert_eq!(texts_for(None), (None, None), "never checked");
+        assert_eq!(texts_for(Some(&Check::UpToDate)), (None, Some("Up to date".into())));
+        assert_eq!(texts_for(Some(&Check::Failed("x".into()))), (None, Some("Could not check".into())));
+        let p = Package { name: "kernel".into(), arch: "x86_64".into(), version: "1".into(), repo: "updates".into() };
+        assert_eq!(texts_for(Some(&Check::Available(vec![p]))), (Some("1 update ready, including a new kernel".into()), None));
     }
 }

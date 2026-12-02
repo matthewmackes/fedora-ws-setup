@@ -45,7 +45,10 @@ pub struct State {
     pub version: String,
     pub channels: Vec<String>,
     pub channel_index: usize,
+    /// The sentence for the Updates row when one is ready (`3 updates ready`); `None` when none is known to be.
     pub update_available: Option<String>,
+    /// What to say instead when none is ready: `Up to date`, `Could not check`, or nothing (never checked).
+    pub update_note: Option<String>,
     pub hostname: String,
     pub timezone: String,
     pub decode_summary: String,
@@ -90,6 +93,7 @@ impl Default for State {
             channels: vec!["Stable".into(), "Beta".into()],
             channel_index: 0,
             update_available: None,
+            update_note: None,
             hostname: "mde-tv".into(),
             timezone: "auto".into(),
             decode_summary: String::new(),
@@ -191,9 +195,10 @@ pub fn accounts(s: &State) -> Vec<Row> {
 }
 
 pub fn system(s: &State) -> Vec<Row> {
-    let update = match &s.update_available {
-        Some(v) => format!("Version {v} is ready"),
-        None => "Not checked yet".to_string(),
+    let update = match (&s.update_available, &s.update_note) {
+        (Some(v), _) => v.clone(),
+        (None, Some(n)) => n.clone(),
+        (None, None) => "Not checked yet".to_string(),
     };
     let mut rows = vec![
         info("system.version", "MDE TV", &s.version),
@@ -398,7 +403,7 @@ mod tests {
         assert_eq!(none.iter().find(|r| r.id == "system.update").unwrap().value_text(), "Not checked yet");
         let some = system(&State { update_available: Some("2026.2".into()), ..State::default() });
         assert!(some.iter().any(|r| r.id == "system.install"));
-        assert_eq!(some.iter().find(|r| r.id == "system.update").unwrap().value_text(), "Version 2026.2 is ready");
+        assert_eq!(some.iter().find(|r| r.id == "system.update").unwrap().value_text(), "2026.2");
     }
 
     #[test]

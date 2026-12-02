@@ -658,6 +658,21 @@ impl Ui {
                         }
                         continue;
                     }
+                    if key == "settings:run:system.check" {
+                        self.say("Checking for updates\u{2026}");
+                        let done = self.finished.clone();
+                        std::thread::spawn(move || {
+                            let msg = match mde_tv::dnfupdate::run_check() {
+                                mde_tv::dnfupdate::Check::UpToDate => "Up to date".to_string(),
+                                mde_tv::dnfupdate::Check::Available(p) => mde_tv::dnfupdate::summary(&p),
+                                mde_tv::dnfupdate::Check::Failed(_) => "Could not check for updates".to_string(),
+                            };
+                            if let Ok(mut q) = done.lock() {
+                                q.push(msg);
+                            }
+                        });
+                        continue;
+                    }
                     if key == "settings:run:apps.clear_cache" {
                         self.say(&mde_tv::clearcache::run());
                         continue;
@@ -965,7 +980,15 @@ fn main() -> gtk::glib::ExitCode {
         // Remotes (CEC, IR, MCE, Flirc) and gamepads straight from /dev/input, on the box (or with MDE_TV_EVDEV=1).
         let (tx, raw) = channel();
         let devices = if appliance || std::env::var("MDE_TV_EVDEV").as_deref() == Ok("1") { leanback::evdev::start_raw(tx) } else { 0 };
-        let ui = Rc::new(Ui {
+        // One update check a minute after start (the network is up by then), so the Updates row can say something true; the
+    // viewer can check again from Settings. Not in a development run, and never in safe mode.
+    if power::allowed(profile.as_deref(), std::env::var("MDE_TV_ALLOW_POWER").ok().as_deref()) {
+        std::thread::spawn(|| {
+            std::thread::sleep(std::time::Duration::from_secs(60));
+            let _ = mde_tv::dnfupdate::run_check();
+        });
+    }
+    let ui = Rc::new(Ui {
             tv: RefCell::new(home::build_with(false, appliance, (appliance || std::env::var("MDE_TV_FIRSTBOOT").as_deref() == Ok("1")) && !mde_tv::firstboot::is_done())),
             rail,
             panel,

@@ -16,6 +16,7 @@ pub struct Facts {
     /// `Area/City`, or empty when unknown.
     pub timezone: String,
     pub update_available: Option<String>,
+    pub update_note: Option<String>,
     /// Wired / Wi-Fi state from NetworkManager.
     pub net: crate::netfacts::Net,
     /// One line about the media volume.
@@ -31,7 +32,8 @@ pub fn read_facts() -> Facts {
         .ok()
         .and_then(|p| p.to_string_lossy().split("zoneinfo/").nth(1).map(str::to_string))
         .unwrap_or_default();
-    Facts { hostname, version: env!("CARGO_PKG_VERSION").to_string(), timezone, update_available: None, net: crate::netfacts::read(), storage: crate::storagefacts::read_media_or_root(), output: crate::soundfacts::read() }
+    let upd = crate::dnfupdate::latest_texts();
+    Facts { hostname, version: env!("CARGO_PKG_VERSION").to_string(), timezone, update_available: upd.0, update_note: upd.1, net: crate::netfacts::read(), storage: crate::storagefacts::read_media_or_root(), output: crate::soundfacts::read() }
 }
 
 pub fn state_from(f: &Facts) -> State {
@@ -40,6 +42,7 @@ pub fn state_from(f: &Facts) -> State {
         version: format!("{} {}", leanback::identity::NAME, f.version),
         timezone: if f.timezone.is_empty() { "auto".into() } else { f.timezone.clone() },
         update_available: f.update_available.clone(),
+        update_note: f.update_note.clone(),
         storage_summary: f.storage.clone(),
         output_label: if f.output.is_empty() { "Default output".into() } else { f.output.clone() },
         video_version: crate::appfacts::version_if_installed("neighbourhood-video", &std::env::var("PATH").unwrap_or_default(), &f.version),
@@ -64,7 +67,7 @@ pub const NOT_CONNECTED_YET: &[&str] = &[
     // actions and counts that open nothing yet
     "display.mode", "sound.eq", "sound.bluetooth", "accounts.add", "remotes.remap", "remotes.bluetooth",
     "remotes.phones", "remotes.phone_pair", "storage.smart", "storage.clear_auto", "storage.usb", "storage.shares", "storage.format",
-    "apps.default_server", "privacy.ports", "system.check", "system.reset",
+    "apps.default_server", "privacy.ports", "system.reset",
 ];
 
 /// Replace the rows in [`NOT_CONNECTED_YET`] by information rows with the same label.
@@ -298,7 +301,7 @@ mod tests {
     #[test]
     fn the_network_facts_reach_the_network_page() {
         use crate::netfacts::Net;
-        let f = Facts { hostname: "h".into(), version: "1".into(), timezone: String::new(), update_available: None, storage: String::new(), output: String::new(), net: Net { ethernet: Some("Wired connection 1".into()), wifi_on: false, ssid: None, ip: Some("172.20.0.21".into()), gateway: Some("172.20.0.1".into()), dns: Some("8.8.8.8".into()), link: Some("1 Gbps, full duplex".into()), traffic: None } };
+        let f = Facts { hostname: "h".into(), version: "1".into(), timezone: String::new(), update_available: None, update_note: None, storage: String::new(), output: String::new(), net: Net { ethernet: Some("Wired connection 1".into()), wifi_on: false, ssid: None, ip: Some("172.20.0.21".into()), gateway: Some("172.20.0.1".into()), dns: Some("8.8.8.8".into()), link: Some("1 Gbps, full duplex".into()), traffic: None } };
         let st = state_from(&f);
         assert!(st.ethernet && !st.wifi_on && st.ssid.is_none());
         let rows = leanback::settings::pages::network(&st);
@@ -349,12 +352,12 @@ mod tests {
     use leanback::settings::{pages, PinGate};
 
     fn shell() -> Shell {
-        Shell::new(pages::build(&state_from(&Facts { hostname: "MDE-TV-LIVINGROOM".into(), version: "2026.0.0".into(), timezone: "America/New_York".into(), update_available: None, net: Default::default(), storage: String::new(), output: String::new() })), PinGate::new(None))
+        Shell::new(pages::build(&state_from(&Facts { hostname: "MDE-TV-LIVINGROOM".into(), version: "2026.0.0".into(), timezone: "America/New_York".into(), update_available: None, update_note: None, net: Default::default(), storage: String::new(), output: String::new() })), PinGate::new(None))
     }
 
     #[test]
     fn the_state_carries_the_real_facts_and_falls_back_when_unknown() {
-        let s = state_from(&Facts { hostname: "MDE-TV-LIVINGROOM".into(), version: "2026.0.0".into(), timezone: "America/New_York".into(), update_available: Some("2026.1".into()), net: Default::default(), storage: String::new(), output: String::new() });
+        let s = state_from(&Facts { hostname: "MDE-TV-LIVINGROOM".into(), version: "2026.0.0".into(), timezone: "America/New_York".into(), update_available: Some("2026.1".into()), update_note: None, net: Default::default(), storage: String::new(), output: String::new() });
         assert_eq!((s.hostname.as_str(), s.timezone.as_str(), s.version.as_str()), ("MDE-TV-LIVINGROOM", "America/New_York", "MDE TV 2026.0.0"));
         assert_eq!(s.update_available.as_deref(), Some("2026.1"));
         let empty = state_from(&Facts::default());
