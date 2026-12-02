@@ -153,6 +153,10 @@ impl Ui {
         let on_home = tv.depth() == 1 && tv.top().route() == Route::Home && self.idle.borrow().state(self.now_ms()) != leanback::idle::IdleState::Screensaver && self.has_wallpaper.get() && self.wp_enabled.get();
         self.wallpaper.set_visible(on_home);
         self.scrim.set_visible(on_home);
+        // Labels get a shadow only while the picture is behind them.
+        if let Some(root) = self.win.child() {
+            if on_home { root.add_css_class("lb-over-wallpaper") } else { root.remove_css_class("lb-over-wallpaper") }
+        }
         self.credit.set_visible(on_home && !self.credit.text().is_empty());
         // Screensaver: a quiet dark screen with a big clock, centred, drifting a little each minute so nothing is lit in the
         // same place for long (burn-in), with no rail, status or corner clock.
@@ -869,7 +873,12 @@ fn main() -> gtk::glib::ExitCode {
         overlay.add_overlay(&root);
         win.set_child(Some(&overlay));
         let scrim_css = gtk::CssProvider::new();
-        scrim_css.load_from_string(".lb-wallpaper-scrim { background-image: linear-gradient(to right, rgba(11,13,16,0.94) 0%, rgba(11,13,16,0.80) 45%, rgba(11,13,16,0.50) 100%); }");
+        scrim_css.load_from_string(
+            // Darker on the left (the menu), darker along the bottom (the credit and the clock), and a soft shadow behind every
+            // label while the picture is showing, so text stays readable on a bright photo too.
+            ".lb-wallpaper-scrim { background-image: linear-gradient(to top, rgba(11,13,16,0.72) 0%, rgba(11,13,16,0) 24%), linear-gradient(to right, rgba(11,13,16,0.94) 0%, rgba(11,13,16,0.80) 45%, rgba(11,13,16,0.50) 100%); } \
+             .lb-over-wallpaper label { text-shadow: 0 1px 4px rgba(0,0,0,0.9), 0 0 14px rgba(0,0,0,0.55); }",
+        );
         gtk::style_context_add_provider_for_display(&display, &scrim_css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 15);
 
         // Remotes (CEC, IR, MCE, Flirc) and gamepads straight from /dev/input, on the box (or with MDE_TV_EVDEV=1).
