@@ -52,6 +52,8 @@ struct Ui {
     profile: Option<String>,
     /// One pipeline for every input: GTK keys, remotes and gamepads (evdev). De-duplicates a remote that shows up as both.
     hub: RefCell<InputHub>,
+    /// The remap file as loaded at start, to tell which raw codes have an action.
+    keymap: leanback::action::KeyMap,
     raw: Receiver<Raw>,
     held: RefCell<HashSet<leanback::Action>>,
     /// Where the Settings list started on the last frame (so it scrolls by the least it can).
@@ -850,6 +852,10 @@ impl Ui {
             // A key going down: tell the remote tester which raw code it was (it shows it beside what the TV made of it).
             if r.ev.ty == 1 && r.ev.value == 1 {
                 self.tv.borrow_mut().note_raw(format!("code {}", r.ev.code));
+                // A remote button nothing is assigned to would otherwise show nothing at all in the tester.
+                if r.source == leanback::input::Source::Evdev && self.keymap.map(r.ev.code).is_none() {
+                    self.tv.borrow_mut().note_unassigned(r.ev.code);
+                }
             }
             let acts = self.hub.borrow_mut().raw(r, now);
             self.actions(acts);
@@ -997,6 +1003,7 @@ fn main() -> gtk::glib::ExitCode {
             started: Instant::now(),
             profile,
             hub: RefCell::new(InputHub::new(leanback::evdev::load_keymap())),
+            keymap: leanback::evdev::load_keymap(),
             raw,
             held: RefCell::new(HashSet::new()),
             scroll_start: Cell::new(0),
@@ -1052,11 +1059,15 @@ fn main() -> gtk::glib::ExitCode {
 
         let keys = gtk::EventControllerKey::new();
         let ui2 = ui.clone();
-        keys.connect_key_pressed(move |_, key, _, state| {
+        keys.connect_key_pressed(move |_, key, keycode, state| {
             if let Some(action) = leanback::view::key_to_action(key, state.contains(gtk::gdk::ModifierType::CONTROL_MASK), false) {
                 ui2.gtk_key(action, true);
                 return gtk::glib::Propagation::Stop;
             }
+            // In the remote tester, a button nothing is assigned to is still listed (with its name and keycode).
+            let name = key.name().map(|n| n.to_string()).unwrap_or_else(|| "unnamed key".into());
+            ui2.tv.borrow_mut().note_unassigned_key(&name, keycode);
+            ui2.render();
             gtk::glib::Propagation::Proceed
         });
         let ui2 = ui.clone();

@@ -479,6 +479,24 @@ impl Tv {
         self.settings.as_ref()?.borrow().focused_row().map(|r| r.id.clone())
     }
 
+    /// A remote key the TV has nothing assigned to, for the remote tester (ignored anywhere else).
+    pub fn note_unassigned(&mut self, code: u16) {
+        if self.keytest_view().is_some() {
+            if let Some(k) = &self.keytest {
+                k.borrow_mut().note_unassigned(code);
+            }
+        }
+    }
+
+    /// A keyboard-style key with nothing assigned, for the remote tester (ignored anywhere else).
+    pub fn note_unassigned_key(&mut self, name: &str, keycode: u32) {
+        if self.keytest_view().is_some() {
+            if let Some(k) = &self.keytest {
+                k.borrow_mut().note_unassigned_key(name, keycode);
+            }
+        }
+    }
+
     /// The raw key code of the press about to arrive, for the remote tester (ignored anywhere else).
     pub fn note_raw(&mut self, raw: String) {
         if self.keytest_view().is_some() {

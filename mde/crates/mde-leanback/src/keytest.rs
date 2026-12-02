@@ -18,6 +18,34 @@ pub fn describe(a: Action) -> String {
     }
 }
 
+/// Linux names for keys a media remote sends that the TV has nothing assigned to (from `linux/input-event-codes.h`),
+/// so the tester can say which button it was instead of staying silent.
+pub fn code_name(code: u16) -> &'static str {
+    match code {
+        167 => "Record", 168 => "Rewind", 163 => "Next track", 165 => "Previous track", 164 => "Play/Pause", 166 => "Stop",
+        207 => "Play", 208 => "Fast forward", 200 => "Play", 201 => "Pause", 226 => "Media", 365 => "Guide (EPG)", 377 => "TV",
+        385 => "Radio", 370 => "Subtitle", 372 => "Zoom", 389 => "DVD menu", 392 => "Audio", 393 => "Video", 398 => "Red",
+        399 => "Green", 400 => "Yellow", 401 => "Blue", 402 => "Channel up", 403 => "Channel down", 407 => "Next",
+        412 => "Previous", 358 => "Info", 362 => "Programs", 353 => "OK/Select", 352 => "OK", 369 => "Language",
+        212 => "Camera/Pictures", 217 => "Search", 174 => "Exit", 172 => "Home", 113 => "Mute", 114 => "Volume down",
+        115 => "Volume up", 142 => "Sleep", 128 => "Stop", 130 => "Again", 138 => "Help", 139 => "Menu", 28 => "Enter",
+        10 => "9", 11 => "0", 2..=9 => "Number", 14 => "Backspace", 15 => "Tab", 1 => "Esc",
+        521 => "Context menu", 0x160 => "OK", 0x161 => "Select", 0x1a1 => "Recorded TV", 0x1a2 => "Playlist",
+        0x1a5 => "Photos", 0x1a6 => "Music", 0x1a7 => "Movies",
+        _ => "unknown button",
+    }
+}
+
+/// The line for a key the TV has no action for.
+pub fn unassigned_line(code: u16) -> String {
+    format!("{}  \u{2192}  nothing assigned yet   [code {code}]", code_name(code))
+}
+
+/// The line for a key that arrived as a keyboard key (not a raw remote code) with nothing assigned: its name and keycode.
+pub fn unassigned_key_line(name: &str, keycode: u32) -> String {
+    format!("{name}  \u{2192}  nothing assigned yet   [key {keycode}]")
+}
+
 #[derive(Default)]
 pub struct KeyTester {
     seen: Vec<String>,
@@ -39,6 +67,24 @@ impl KeyTester {
     /// The raw code of the key about to be reported (kept until the action for it arrives).
     pub fn note_raw(&mut self, raw: String) {
         self.raw = Some(raw);
+    }
+
+    /// A key was pressed that the TV has nothing assigned to: list it anyway, with its code, so it can be assigned.
+    pub fn note_unassigned(&mut self, code: u16) {
+        self.raw = None;
+        self.seen.push(unassigned_line(code));
+        if self.seen.len() > KEEP {
+            self.seen.remove(0);
+        }
+    }
+
+    /// A keyboard-style key with nothing assigned (the receiver's keyboard interface sends many remote buttons this way).
+    pub fn note_unassigned_key(&mut self, name: &str, keycode: u32) {
+        self.raw = None;
+        self.seen.push(unassigned_key_line(name, keycode));
+        if self.seen.len() > KEEP {
+            self.seen.remove(0);
+        }
     }
 
     pub fn count(&self) -> usize {
@@ -133,5 +179,24 @@ mod tests {
         assert!(u.handle(Action::Back, 200).is_empty());
         assert!(u.captures_back());
         assert_eq!(u.route(), Route::Other(ROUTE.into()));
+    }
+
+    #[test]
+    fn a_key_with_nothing_assigned_is_still_listed_with_its_name_and_code() {
+        let mut t = KeyTester::new();
+        t.note_unassigned(167);
+        t.note_unassigned(9999);
+        assert_eq!(t.lines(), ["unknown button  \u{2192}  nothing assigned yet   [code 9999]", "Record  \u{2192}  nothing assigned yet   [code 167]"]);
+        for i in 0..12 {
+            t.note_unassigned(1000 + i);
+        }
+        assert_eq!(t.count(), KEEP, "only the newest are kept");
+    }
+
+    #[test]
+    fn a_keyboard_style_key_with_nothing_assigned_is_listed_with_its_name_and_keycode() {
+        let mut t = KeyTester::new();
+        t.note_unassigned_key("XF86Red", 232);
+        assert_eq!(t.lines(), ["XF86Red  \u{2192}  nothing assigned yet   [key 232]"]);
     }
 }

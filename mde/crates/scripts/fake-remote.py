@@ -12,7 +12,8 @@ import fcntl, os, struct, sys, time
 
 EV_SYN, EV_KEY = 0, 1
 KEYS = {"up": 103, "down": 108, "left": 105, "right": 106, "ok": 28, "back": 158, "home": 172, "menu": 139, "info": 358,
-        "red": 398, "green": 399, "yellow": 400, "blue": 401, "play": 207, "pause": 119, "stop": 166}
+        "red": 398, "green": 399, "yellow": 400, "blue": 401, "play": 207, "pause": 119, "stop": 166,
+        "photos": 421}  # 421 has no action: the tester must still list it
 # ioctl numbers from <linux/uinput.h>
 UI_SET_EVBIT, UI_SET_KEYBIT = 0x40045564, 0x40045565
 UI_DEV_SETUP, UI_DEV_CREATE, UI_DEV_DESTROY = 0x405C5503, 0x5501, 0x5502
