@@ -52,6 +52,9 @@ pub struct State {
     pub ssh: bool,
     pub kdeconnect: bool,
     pub web_remote: bool,
+    // Integrations (shown under Apps)
+    /// Publish playback state and accept commands over MQTT for Home Assistant (W881). Off by default.
+    pub mqtt: bool,
 }
 
 impl Default for State {
@@ -87,6 +90,7 @@ impl Default for State {
             ssh: false,
             kdeconnect: false,
             web_remote: false,
+            mqtt: false,
         }
     }
 }
@@ -195,6 +199,9 @@ pub fn apps(s: &State) -> Vec<Row> {
     vec![
         info("apps.video", "Video", if s.video_version.is_empty() { "Not installed" } else { &s.video_version }),
         info("apps.music", "Music", if s.music_version.is_empty() { "Not installed" } else { &s.music_version }),
+        // Integrations (W1172): other apps and phones control the box through standard interfaces, not a custom app (Q37).
+        info("apps.mpris", "Media control (MPRIS)", "Always on: phones and desktops see one player, \"MDE TV\""),
+        toggle("apps.mqtt", "Home Assistant (MQTT)", s.mqtt),
         action("apps.clear_cache", "Clear cached pictures and data"),
         action("apps.default_server", "Default server\u{2026}"),
     ]
@@ -247,6 +254,18 @@ mod tests {
 
     fn all_rows(s: &State) -> Vec<Row> {
         build(s).into_iter().flat_map(|sec| sec.rows).collect()
+    }
+
+    #[test]
+    fn integrations_show_mpris_as_always_on_and_home_assistant_as_an_off_by_default_toggle() {
+        let off = apps(&State::default());
+        let mpris = off.iter().find(|r| r.id == "apps.mpris").expect("mpris row");
+        assert!(matches!(&mpris.kind, RowKind::Info(value) if value.contains("Always on")), "{mpris:?}");
+        let mqtt = off.iter().find(|r| r.id == "apps.mqtt").expect("mqtt row");
+        assert!(matches!(mqtt.kind, RowKind::Toggle(false)), "off until the owner turns it on: {mqtt:?}");
+        let on = apps(&State { mqtt: true, ..State::default() });
+        assert!(matches!(on.iter().find(|r| r.id == "apps.mqtt").unwrap().kind, RowKind::Toggle(true)));
+        assert!(!mqtt.pin, "MQTT only connects out to the owner's own broker; no port opens, so no PIN");
     }
 
     #[test]
