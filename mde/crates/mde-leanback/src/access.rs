@@ -1,7 +1,7 @@
 //! Accessibility looks (W1070): large text and high contrast, as a small CSS layer over the shared Lean Back theme. Pure: the
 //! GTK layer installs the string it returns.
 
-use ::leanback::metrics::Metrics;
+use crate::metrics::Metrics;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum Look {

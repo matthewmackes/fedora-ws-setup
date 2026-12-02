@@ -8,7 +8,7 @@
 //! Note: inside this crate the toolkit is always spelled `::leanback` to avoid a clash with this
 //! module's own name.
 
-mod access;
+use ::leanback::access;
 mod alerting;
 mod ambient;
 mod radar_view;

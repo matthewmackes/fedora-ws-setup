@@ -22,6 +22,8 @@ pub struct State {
     pub overscan_pct: i32,
     /// None = screensaver off.
     pub screensaver_mins: Option<u32>,
+    /// 0 Normal, 1 Large text, 2 High contrast, 3 Both (the order of [`crate::access::Look::next`]).
+    pub look_index: usize,
     // Sound
     pub output_label: String,
     pub sample_rates: Vec<u32>,
@@ -91,6 +93,7 @@ impl Default for State {
             kdeconnect: false,
             web_remote: false,
             mqtt: false,
+            look_index: 0,
         }
     }
 }
@@ -129,6 +132,7 @@ pub fn display(s: &State) -> Vec<Row> {
     };
     vec![
         action("display.mode", "Resolution and refresh rate\u{2026}"),
+        Row::new("display.look", "Text size and contrast", RowKind::Choice { options: ["Normal", "Large text", "High contrast", "Large text and high contrast"].iter().map(|o| o.to_string()).collect(), selected: s.look_index.min(3) }),
         toggle("display.hdr", "HDR", s.hdr),
         toggle("display.afr", "Match frame rate to video", s.frame_rate_matching),
         Row::new("display.overscan", "Screen size", RowKind::Slider { min: -10, max: 10, step: 1, value: s.overscan_pct, unit: " %" }),
@@ -266,6 +270,24 @@ mod tests {
         let on = apps(&State { mqtt: true, ..State::default() });
         assert!(matches!(on.iter().find(|r| r.id == "apps.mqtt").unwrap().kind, RowKind::Toggle(true)));
         assert!(!mqtt.pin, "MQTT only connects out to the owner's own broker; no port opens, so no PIN");
+    }
+
+    #[test]
+    fn the_display_page_offers_every_accessibility_look_in_the_order_the_look_enum_cycles() {
+        use crate::access::Look;
+        let rows = display(&State { look_index: 2, ..State::default() });
+        let look = rows.iter().find(|r| r.id == "display.look").expect("look row");
+        let RowKind::Choice { options, selected } = &look.kind else { panic!("{look:?}") };
+        assert_eq!((options.len(), *selected), (4, 2));
+        // The row's options follow Look's own cycle: Normal, Large, HighContrast, Both.
+        let mut l = Look::Normal;
+        let cycle: Vec<&str> = (0..4).map(|_| { let n = l.label(); l = l.next(); n }).collect();
+        assert_eq!(cycle, ["normal", "large text", "high contrast", "large text and high contrast"]);
+        for (opt, label) in options.iter().zip(cycle) {
+            assert!(opt.to_ascii_lowercase().replace("text size and ", "").starts_with(label.split(' ').next().unwrap()), "{opt} vs {label}");
+        }
+        let clamped = display(&State { look_index: 99, ..State::default() });
+        assert!(matches!(&clamped.iter().find(|r| r.id == "display.look").unwrap().kind, RowKind::Choice { selected: 3, .. }), "a bad index is clamped");
     }
 
     #[test]
