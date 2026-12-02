@@ -53,13 +53,23 @@ pub struct KeyboardScreen {
     suggestions: Vec<String>,
     suggest: SuggestFn,
     graph: FocusGraph,
+    /// What the submit key says: "Search" for a search box, "Done" when editing a setting.
+    submit_label: String,
 }
 
 impl KeyboardScreen {
     pub fn new(suggest: SuggestFn) -> Self {
-        let mut k = Self { text: String::new(), shifted: false, symbols: false, cells: Vec::new(), cols: 7, suggestions: Vec::new(), suggest, graph: FocusGraph::new() };
+        let mut k = Self { text: String::new(), shifted: false, symbols: false, cells: Vec::new(), cols: 7, suggestions: Vec::new(), suggest, graph: FocusGraph::new(), submit_label: "Search".into() };
         k.rebuild(Some(0));
         k
+    }
+
+    pub fn submit_label(&self) -> &str {
+        &self.submit_label
+    }
+
+    pub fn set_submit_label(&mut self, label: &str) {
+        self.submit_label = label.to_string();
     }
 
     pub fn text(&self) -> &str {
@@ -241,6 +251,14 @@ impl Screen for KeyboardScreen {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_submit_key_says_search_unless_told_otherwise() {
+        let mut k = KeyboardScreen::new(Box::new(|_| Vec::new()));
+        assert_eq!(k.submit_label(), "Search");
+        k.set_submit_label("Done");
+        assert_eq!(k.submit_label(), "Done");
+    }
+
     #[test]
     fn the_bottom_row_keys_fill_the_seven_columns_without_overlapping() {
         let mut next = 0;

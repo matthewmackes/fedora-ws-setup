@@ -51,7 +51,8 @@ impl KeyboardView {
         }
         let cols = k.columns();
         for (i, cell) in k.cells().iter().enumerate() {
-            let cap = gtk::Label::new(Some(&cell.label(k.is_shifted())));
+            let text = if matches!(cell, crate::keyboard::Cell::Submit) { k.submit_label().to_string() } else { cell.label(k.is_shifted()) };
+            let cap = gtk::Label::new(Some(&text));
             cap.add_css_class("lb-key-cap");
             if focused == Some(i as u32) {
                 cap.add_css_class("lb-focused");

@@ -207,7 +207,9 @@ impl Ui {
         title.add_css_class("lb-title");
         self.rail.append(&title);
         // On the prompt the rail stays visible, but nothing in it is focused.
-        let rail_focus = if on_prompt { None } else { Some(focus) };
+        // Only one thing holds the focus: not the rail while the viewer is inside the video shelf either.
+        let in_shelf = tv.shelf_view().is_some_and(|(_, f)| f.is_some());
+        let rail_focus = if on_prompt || in_shelf { None } else { Some(focus) };
         for (i, label) in tv.home_labels().iter().enumerate() {
             self.rail.append(&row(label, rail_focus == Some(i)));
         }
@@ -498,6 +500,7 @@ fn main() -> gtk::glib::ExitCode {
         });
         leanback::idle::set_screensaver_minutes(mde_tv::rowprefs::saver_minutes(mde_tv::rowprefs::load().screensaver_secs));
         eprintln!("mde-tv: {devices} remote/gamepad device(s) opened");
+        ui.refresh_shelf();
         ui.render();
         // Development only: `MDE_TV_DEMO=settings` presses the keys that open Settings (and `settings-system` goes on to the
         // System page), so a screenshot can be taken without a remote or `xdotool`.
@@ -507,7 +510,8 @@ fn main() -> gtk::glib::ExitCode {
                 "settings" => vec![A::Down, A::Down, A::Ok],
                 "settings-system" => vec![A::Down, A::Down, A::Ok, A::Down, A::Down, A::Down, A::Down, A::Right],
                 "power" => vec![A::Down, A::Down, A::Down, A::Ok],
-                _ => vec![],
+                // `keys:Down,Right,Ok`: any sequence of action names (development only).
+                other => other.strip_prefix("keys:").map(|l| l.split(',').filter_map(|n| n.trim().parse::<A>().ok()).collect()).unwrap_or_default(),
             };
             for a in steps {
                 ui.key(a);

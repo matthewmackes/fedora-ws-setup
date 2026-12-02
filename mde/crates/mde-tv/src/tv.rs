@@ -187,6 +187,7 @@ impl Tv {
         let Some(current) = self.settings_text(row_id) else { return };
         let mut k = leanback::keyboard::KeyboardScreen::new(Box::new(|_| Vec::new()));
         k.set_text(&current);
+        k.set_submit_label("Done");
         let k = Rc::new(RefCell::new(k));
         self.keyboard = Some(k.clone());
         self.editing = Some(row_id.to_string());
