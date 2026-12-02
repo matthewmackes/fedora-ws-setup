@@ -39,6 +39,8 @@ pub fn state_from(f: &Facts) -> State {
         timezone: if f.timezone.is_empty() { "auto".into() } else { f.timezone.clone() },
         update_available: f.update_available.clone(),
         storage_summary: f.storage.clone(),
+        video_version: crate::appfacts::version_if_installed("neighbourhood-video", &std::env::var("PATH").unwrap_or_default(), &f.version),
+        music_version: crate::appfacts::version_if_installed("neighbourhood-music", &std::env::var("PATH").unwrap_or_default(), &f.version),
         ethernet: f.net.ethernet.is_some(),
         wifi_on: f.net.wifi_on,
         ssid: f.net.ssid.clone(),
