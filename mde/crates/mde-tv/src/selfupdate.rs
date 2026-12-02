@@ -11,6 +11,16 @@ use ring::signature::{UnparsedPublicKey, ED25519};
 use sha2::{Digest, Sha256};
 use std::cmp::Ordering;
 
+/// The release signing key's PUBLIC half (Ed25519, 32 bytes as hex), generated 2026-12-01 with
+/// `cargo run -p mde-tv --example keygen`. The private half lives only on the owner's machine (see RELEASE-KEY.md).
+/// A release signed with any other key is refused by [`verify_download`] when called with [`pinned_public_key`].
+pub const RELEASE_PUBLIC_KEY_HEX: &str = "24f6bf98ec1c76a917d2f0c9ce9485271da7b3e85dc06280b7ffc6566db37eaf";
+
+/// The pinned key as bytes (always 32; checked by a test).
+pub fn pinned_public_key() -> Vec<u8> {
+    (0..RELEASE_PUBLIC_KEY_HEX.len()).step_by(2).filter_map(|i| u8::from_str_radix(&RELEASE_PUBLIC_KEY_HEX[i..i + 2], 16).ok()).collect()
+}
+
 /// Check at most once a day (Q18).
 pub const CHECK_INTERVAL_MS: u64 = 24 * 60 * 60 * 1000;
 
@@ -290,6 +300,18 @@ mod tests {
         assert!(p.sha256.name.ends_with(".sha256") && p.sig.name.ends_with(".sig"));
         assert!(package_for(&r[1], "aarch64").is_none(), "no checksum or signature for aarch64: not installable");
         assert!(package_for(&r[1], "riscv64").is_none());
+    }
+
+    #[test]
+    fn the_pinned_key_is_a_well_formed_ed25519_public_key_and_refuses_a_foreign_signature() {
+        let k = pinned_public_key();
+        assert_eq!(k.len(), 32, "64 hex characters");
+        assert!(RELEASE_PUBLIC_KEY_HEX.bytes().all(|b| b.is_ascii_hexdigit()) && RELEASE_PUBLIC_KEY_HEX == RELEASE_PUBLIC_KEY_HEX.to_ascii_lowercase());
+        // A signature made with a different key must be refused when checked against the pinned one.
+        let (kp, _) = keypair();
+        let sha = format!("{}  f\n", sha256_hex(b"x")).into_bytes();
+        let sig = kp.sign(&sha).as_ref().to_vec();
+        assert_eq!(verify_download(b"x", &sha, &sig, &k), Err(VerifyError::BadSignature));
     }
 
     #[test]
