@@ -625,6 +625,9 @@ fn begin(app: &Rc<App>, item: Item, plan: PlaybackPlan, segments: Vec<Segment>, 
     }
     // A previous playback (e.g. autoplay) must be reported before this one replaces it.
     finish_playback(app, false);
+    // Always Null the pipeline between titles. finish_playback(false) only reports; leaving a
+    // YouTube split pipeline at EOS/Playing made the next set_av_uris hang on the buffering cover.
+    app.player.stop();
 
     let view = {
         let mut slot = app.player_view.borrow_mut();
@@ -1001,7 +1004,9 @@ fn update_buffer_signals(app: &Rc<App>, v: &Rc<PlayerView>) {
     let buffering = app.player.is_buffering();
     // Paused by the viewer once it has started: not a wait.
     let user_paused = started && state == PlayState::Paused && !buffering;
-    let waiting = !user_paused && (!advancing || buffering);
+    // A stale buffering flag must not cover a picture that is already moving (seen when starting a
+    // second YouTube video without tearing the split pipeline down first).
+    let waiting = !user_paused && !advancing && (buffering || !playing || !started);
     let l = app.live.borrow();
     let buffered = l.health.as_ref().and_then(|h| h.buffered_secs);
     let is_pluto = item.backend_id == nv::pluto::BACKEND_ID;
@@ -2096,6 +2101,11 @@ pub fn start_youtube(app: &Rc<App>, item: &Item) {
     let sponsorblock = app.settings.borrow().sponsorblock;
     // Local resume: pick up where this video was left.
     let resume = nv::youtube::video_id(&item.id).and_then(|id| nv::ytresume::Store::load(&nv::ytresume::path()).resume_at(id)).unwrap_or(0);
+    let gen = {
+        let g = app.yt_play_gen.get().wrapping_add(1);
+        app.yt_play_gen.set(g);
+        g
+    };
     let (app2, item2) = (app.clone(), item.clone());
     bg(move || {
         let plan = nv::youtube::plan(&cache, &it, &PlayOpts::default(), &policy).map_err(|e| format!("{e:#}"))?;
@@ -2106,14 +2116,20 @@ pub fn start_youtube(app: &Rc<App>, item: &Item) {
             vec![]
         };
         Ok::<_, String>((plan, segs))
-    }, move |res| match res {
-        Ok((plan, segs)) => begin(&app2, item2, plan, segs, resume, false),
-        Err(e) if e.contains("yt-dlp needs updating") => {
-            // YouTube changed: offer the fix right where it is needed.
-            let a3 = app2.clone();
-            app2.toast_action("YouTube changed and yt-dlp needs updating.", "Update now", move || update_ytdlp(&a3));
+    }, move |res| {
+        if app2.yt_play_gen.get() != gen {
+            tracing::info!("dropping a stale YouTube resolve (a newer video was chosen)");
+            return;
         }
-        Err(e) => app2.toast(&e),
+        match res {
+            Ok((plan, segs)) => begin(&app2, item2, plan, segs, resume, false),
+            Err(e) if e.contains("yt-dlp needs updating") => {
+                // YouTube changed: offer the fix right where it is needed.
+                let a3 = app2.clone();
+                app2.toast_action("YouTube changed and yt-dlp needs updating.", "Update now", move || update_ytdlp(&a3));
+            }
+            Err(e) => app2.toast(&e),
+        }
     });
 }
 

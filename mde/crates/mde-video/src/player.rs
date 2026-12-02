@@ -416,17 +416,26 @@ impl Player {
 
     /// Play a video-only URL together with an audio-only URL (needs `enable_split` first).
     pub fn set_av_uris(&self, video: &str, audio: &str) -> Result<()> {
+        // Always fully stop both pipelines first. Changing uridecodebin's URI after EOS/Playing without a
+        // settled NULL state is what left the TV stuck on the buffering cover for the second YouTube video.
         let _ = self.pb().set_state(gst::State::Null);
         let g = self.split.lock();
         let sp = g.as_ref().context("the two-source pipeline is not enabled")?;
         let _ = sp.pipeline.set_state(gst::State::Null);
+        let _ = sp.pipeline.state(gst::ClockTime::from_seconds(2));
         sp.video_dec.set_property("uri", video);
         sp.audio_dec.set_property("uri", audio);
         drop(g);
-        self.buffers.lock().clear();
+        self.clear_buffering();
         self.split_active.store(true, std::sync::atomic::Ordering::Relaxed);
         self.apply_volume();
         Ok(())
+    }
+
+    /// Drop any remembered buffering percents (call when switching titles so a stale <100% cannot pin the cover).
+    fn clear_buffering(&self) {
+        self.buffers.lock().clear();
+        self.buffering.store(false, std::sync::atomic::Ordering::Relaxed);
     }
 
     /// Select (or clear) a WebVTT caption for the two-source pipeline. The pipeline must be stopped
@@ -540,10 +549,12 @@ impl Player {
     pub fn set_uri(&self, uri: &str) {
         if let Some(sp) = self.split.lock().as_ref() {
             let _ = sp.pipeline.set_state(gst::State::Null);
+            let _ = sp.pipeline.state(gst::ClockTime::from_seconds(2));
         }
         self.split_active.store(false, std::sync::atomic::Ordering::Relaxed);
-        self.buffers.lock().clear();
+        self.clear_buffering();
         let _ = self.pb().set_state(gst::State::Null);
+        let _ = self.pb().state(gst::ClockTime::from_seconds(2));
         self.ensure_engine();
         self.pb().set_property("uri", uri);
         self.apply_volume();
@@ -569,6 +580,8 @@ impl Player {
 
     pub fn stop(&self) {
         let _ = self.root().set_state(gst::State::Null);
+        let _ = self.root().state(gst::ClockTime::from_seconds(2));
+        self.clear_buffering();
     }
 
     pub fn state(&self) -> PlayState {
@@ -796,6 +809,10 @@ impl Player {
                 }
                 M::StateChanged(s) if msg.src().map(|x| x == self.root().upcast_ref::<gst::Object>()).unwrap_or(false) => {
                     tracing::info!("player state {:?} -> {:?}", s.old(), s.current());
+                    if s.current() == gst::State::Playing {
+                        // Playing means the buffer is usable; drop any leftover <100% from the previous title.
+                        self.clear_buffering();
+                    }
                     out.push(PlayerEvent::State(match s.current() {
                         gst::State::Playing => PlayState::Playing,
                         gst::State::Paused => PlayState::Paused,

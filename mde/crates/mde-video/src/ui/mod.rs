@@ -88,6 +88,8 @@ pub struct App {
     pub settings_unlocked: std::cell::Cell<bool>,
     /// Automatic reconnect attempts used for the current playback (reset once it plays again).
     pub net_retries: std::cell::Cell<u32>,
+    /// Bumps each time a YouTube resolve is requested; stale resolves must not call `begin`.
+    pub yt_play_gen: std::cell::Cell<u64>,
     /// Cookie of the active idle inhibit (0 = none): the screen must not lock while a video plays.
     pub idle_cookie: std::cell::Cell<u32>,
     /// The server socket (other clients can control us; SyncPlay commands arrive here).
@@ -239,6 +241,7 @@ fn build(app: &adw::Application, start_lean: bool) -> Rc<App> {
         tuning_nudged: std::cell::Cell::new(false),
         settings_unlocked: std::cell::Cell::new(false),
         net_retries: std::cell::Cell::new(0),
+        yt_play_gen: std::cell::Cell::new(0),
         idle_cookie: std::cell::Cell::new(0),
         socket_rx: RefCell::new(None),
         group: RefCell::new(None),
