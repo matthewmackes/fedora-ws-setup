@@ -77,6 +77,7 @@ pub mod keyboard_view;
 pub mod osd_view;
 #[cfg(feature = "gtk")]
 pub mod view;
+pub mod wake;
 
 #[cfg(feature = "gtk")]
 pub mod art_view;

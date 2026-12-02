@@ -202,11 +202,29 @@ impl Ui {
         }
     }
 
+    fn update_clock(&self) {
+        if let Ok(now) = gtk::glib::DateTime::now_local() {
+            if let Ok(t) = now.format("%H:%M") {
+                self.clock.set_text(&t);
+            }
+        }
+    }
+
     fn run_effects(&self, effects: Vec<Effect>) {
         for e in effects {
             match e {
                 Effect::Toast(m) => self.say(&m),
                 Effect::Custom(key) => {
+                    if let Some(step) = key.strip_prefix("wake:") {
+                        // RefreshFacts: redraw with the current time and facts. The rest need the apps and the output/CEC probes
+                        // that are not in this window yet (W1195 stays partial); they are logged so a wake is visible in the journal.
+                        if step == "RefreshFacts" {
+                            self.update_clock();
+                        } else {
+                            eprintln!("mde-tv: woke from sleep, step {step} (not connected yet)");
+                        }
+                        continue;
+                    }
                     if key.starts_with("pin-ok:") {
                         self.say("PIN accepted. Choose it again to apply.");
                         continue;

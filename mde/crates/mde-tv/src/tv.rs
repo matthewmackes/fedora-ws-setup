@@ -21,6 +21,7 @@ pub struct Tv {
     /// The Settings screen while it is open, so the window can draw it.
     settings: Option<Rc<RefCell<Shell>>>,
     pin: Option<Rc<RefCell<leanback::settings::pin_entry::PinEntry>>>,
+    wake: leanback::wake::WakeDetector,
 }
 
 /// Rail routes the host itself serves (they belong to `AppId::Home`).
@@ -54,7 +55,7 @@ impl<T: Screen> Screen for SharedScreen<T> {
 impl Tv {
     /// `root` is the screen shown first (the startup screen, later Home).
     pub fn new(host: Host, root: Box<dyn Screen>) -> Self {
-        Self { host, nav: Navigator::new(root), active: AppId::Home, restricted: false, appliance: false, home_labels: Vec::new(), settings: None, pin: None }
+        Self { host, nav: Navigator::new(root), active: AppId::Home, restricted: false, appliance: false, home_labels: Vec::new(), settings: None, pin: None, wake: Default::default() }
     }
 
     /// A restricted profile hides rail entries the owner marked as not allowed (R7).
@@ -187,7 +188,14 @@ impl Tv {
     /// Timers (about 4 a second).
     pub fn tick(&mut self, now_ms: u64) -> Vec<Effect> {
         let fx = self.nav.tick(now_ms);
-        self.resolve(fx)
+        let mut out = self.resolve(fx);
+        // A long gap between ticks means the box slept: hand the window layer the steps to redo, as `wake:<Step>` effects.
+        if let Some(away) = self.wake.tick(now_ms) {
+            for step in leanback::wake::plan(away, self.host.now_playing().is_some()) {
+                out.push(Effect::Custom(format!("wake:{step:?}")));
+            }
+        }
+        out
     }
 
     /// Turn `Open` and `Push` into screens on the stack; pass everything else on.
@@ -246,6 +254,24 @@ impl Tv {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_long_gap_between_ticks_asks_for_the_wake_steps_and_normal_ticks_do_not() {
+        let mut host = Host::new();
+        host.add(Box::new(Fake { id: AppId::Video, playing: false }));
+        let root = Opener { route: Route::Home, on_ok: None };
+        let mut tv = Tv::new(host, Box::new(root));
+        assert!(tv.tick(0).is_empty());
+        assert!(tv.tick(500).is_empty());
+        let fx = tv.tick(30_000);
+        assert!(fx.contains(&Effect::Custom("wake:RefreshFacts".into())), "{fx:?}");
+        assert!(!fx.contains(&Effect::Custom("wake:ReprobeOutputs".into())), "30 s is a nap, not a sleep");
+        assert!(tv.tick(30_500).is_empty());
+        let fx = tv.tick(30_500 + 3_600_000);
+        for step in ["ReprobeOutputs", "AnnounceCec", "ReconnectServers", "RefreshFacts"] {
+            assert!(fx.contains(&Effect::Custom(format!("wake:{step}"))), "{step}: {fx:?}");
+        }
+    }
+
     use super::*;
     use crate::startup::StartupScreen;
     use leanback::app::{LeanbackApp, SettingsPageRef};
