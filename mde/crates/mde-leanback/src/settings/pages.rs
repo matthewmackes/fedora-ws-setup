@@ -17,6 +17,10 @@ pub struct State {
     pub ssid: Option<String>,
     /// The address the TV is reachable on.
     pub ip: Option<String>,
+    pub gateway: Option<String>,
+    pub dns: Option<String>,
+    /// The wired link, e.g. `1 Gbps, full duplex`.
+    pub link: Option<String>,
     pub ethernet: bool,
     // Display
     pub hdr: bool,
@@ -102,6 +106,9 @@ impl Default for State {
             wallpaper: true,
             setup_pending: false,
             ip: None,
+            gateway: None,
+            dns: None,
+            link: None,
             look_index: 0,
         }
     }
@@ -125,14 +132,21 @@ fn info(id: &str, label: &str, v: &str) -> Row {
 }
 
 pub fn network(s: &State) -> Vec<Row> {
-    vec![
+    let mut rows = vec![
         toggle("network.wifi", "Wi-Fi", s.wifi_on),
         info("network.connected", "Connected to", s.ssid.as_deref().unwrap_or(if s.ethernet { "Ethernet" } else { "Not connected" })),
         info("network.ip", "IP address", s.ip.as_deref().unwrap_or("None")),
-        action("network.join", "Join a network\u{2026}"),
-        action("network.static", "IP address and DNS\u{2026}"),
-        action("network.vpn", "VPN\u{2026}"),
-    ]
+    ];
+    // Only what is known: a TV with no router or DNS yet shows no empty lines.
+    for (id, label, v) in [("network.gateway", "Router", &s.gateway), ("network.dns", "DNS", &s.dns), ("network.link", "Cable speed", &s.link)] {
+        if let Some(v) = v.as_deref() {
+            rows.push(info(id, label, v));
+        }
+    }
+    rows.push(action("network.join", "Join a network\u{2026}"));
+    rows.push(action("network.static", "IP address and DNS\u{2026}"));
+    rows.push(action("network.vpn", "VPN\u{2026}"));
+    rows
 }
 
 pub fn display(s: &State) -> Vec<Row> {
@@ -314,6 +328,21 @@ mod tests {
         let ids = |st: &State| system(st).iter().map(|r| r.id.clone()).collect::<Vec<_>>();
         assert_eq!(ids(&State { setup_pending: true, ..State::default() })[0], "system.finish_setup");
         assert!(!ids(&State::default()).contains(&"system.finish_setup".to_string()));
+    }
+
+    #[test]
+    fn the_network_page_lists_router_dns_and_cable_speed_only_when_they_are_known() {
+        let ids = |s: &State| network(s).iter().map(|r| r.id.clone()).collect::<Vec<_>>();
+        let bare = ids(&State::default());
+        assert!(!bare.contains(&"network.gateway".to_string()) && !bare.contains(&"network.dns".to_string()) && !bare.contains(&"network.link".to_string()));
+        let full = State { gateway: Some("172.20.0.1".into()), dns: Some("8.8.8.8".into()), link: Some("1 Gbps, full duplex".into()), ..State::default() };
+        let rows = network(&full);
+        let v = |id: &str| rows.iter().find(|r| r.id == id).map(|r| r.value_text());
+        assert_eq!((v("network.gateway").as_deref(), v("network.dns").as_deref(), v("network.link").as_deref()), (Some("172.20.0.1"), Some("8.8.8.8"), Some("1 Gbps, full duplex")));
+        // They sit between the address and the join action.
+        let order = ids(&full);
+        let pos = |id: &str| order.iter().position(|x| x == id).unwrap();
+        assert!(pos("network.ip") < pos("network.gateway") && pos("network.link") < pos("network.join"));
     }
 
     #[test]

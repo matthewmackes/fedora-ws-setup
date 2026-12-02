@@ -14,6 +14,10 @@ pub struct Net {
     pub ssid: Option<String>,
     /// The address the TV is reachable on (first real interface).
     pub ip: Option<String>,
+    /// The router, the DNS servers (comma separated) and the wired link speed (`1 Gbps, full duplex`).
+    pub gateway: Option<String>,
+    pub dns: Option<String>,
+    pub link: Option<String>,
 }
 
 /// Split one terse line on `:`, honouring `\:` and `\\` escapes (nmcli escapes both inside values).
@@ -60,7 +64,54 @@ pub fn parse_radio(text: &str) -> bool {
 
 pub fn from_outputs(devices: &str, radio: &str) -> Net {
     let (ethernet, ssid) = parse_devices(devices);
-    Net { ethernet, wifi_on: parse_radio(radio), ssid, ip: None }
+    Net { ethernet, wifi_on: parse_radio(radio), ssid, ip: None, gateway: None, dns: None, link: None }
+}
+
+/// The device to ask about: the connected ethernet device, else the connected wifi one (`TYPE,STATE,DEVICE,CONNECTION`).
+pub fn active_device(text: &str) -> Option<(String, String)> {
+    let mut wifi = None;
+    for line in text.lines() {
+        let f = fields(line);
+        if f.len() < 3 || !f[1].starts_with("connected") || f[2].is_empty() {
+            continue;
+        }
+        match f[0].as_str() {
+            "ethernet" => return Some(("ethernet".into(), f[2].clone())),
+            "wifi" if wifi.is_none() => wifi = Some(("wifi".into(), f[2].clone())),
+            _ => {}
+        }
+    }
+    wifi
+}
+
+/// From `nmcli -t -f IP4.GATEWAY,IP4.DNS dev show <dev>`: the router and the DNS servers.
+pub fn parse_show(text: &str) -> (Option<String>, Option<String>) {
+    let mut gw = None;
+    let mut dns: Vec<String> = Vec::new();
+    for line in text.lines() {
+        let Some((k, v)) = line.split_once(':') else { continue };
+        let v = v.trim();
+        if v.parse::<std::net::Ipv4Addr>().is_err() {
+            continue;
+        }
+        if k == "IP4.GATEWAY" {
+            gw = Some(v.to_string());
+        } else if k.starts_with("IP4.DNS") && !dns.iter().any(|d| d == v) {
+            dns.push(v.to_string());
+        }
+    }
+    (gw, (!dns.is_empty()).then(|| dns.join(", ")))
+}
+
+/// From `/sys/class/net/<dev>/speed` (Mb/s) and `duplex`: `1 Gbps, full duplex`, `100 Mbps, half duplex`. A link that
+/// reports no speed (-1, 0, unreadable: Wi-Fi, a cable that is out) says nothing.
+pub fn link_text(speed: &str, duplex: &str) -> Option<String> {
+    let mbps = speed.trim().parse::<i64>().ok().filter(|m| *m > 0)? as u64;
+    let rate = if mbps >= 1000 && mbps % 1000 == 0 { format!("{} Gbps", mbps / 1000) } else if mbps >= 1000 { format!("{:.1} Gbps", mbps as f64 / 1000.0) } else { format!("{mbps} Mbps") };
+    Some(match duplex.trim() {
+        d @ ("full" | "half") => format!("{rate}, {d} duplex"),
+        _ => rate,
+    })
 }
 
 /// From `ip -4 -o addr show scope global`: the first address on a real interface (not a phone-tether, bridge, container
@@ -82,9 +133,20 @@ fn nmcli(args: &[&str]) -> String {
 }
 
 pub fn read() -> Net {
-    let mut n = from_outputs(&nmcli(&["-t", "-f", "TYPE,STATE,DEVICE,CONNECTION", "dev"]), &nmcli(&["-t", "radio"]));
+    let devices = nmcli(&["-t", "-f", "TYPE,STATE,DEVICE,CONNECTION", "dev"]);
+    let mut n = from_outputs(&devices, &nmcli(&["-t", "radio"]));
     let ip = Command::new("ip").args(["-4", "-o", "addr", "show", "scope", "global"]).stdin(Stdio::null()).stderr(Stdio::null()).output().ok().filter(|o| o.status.success());
     n.ip = ip.and_then(|o| parse_ip(&String::from_utf8_lossy(&o.stdout)));
+    // Router, DNS and (for a cable) the link speed of the device in use.
+    if let Some((kind, dev)) = active_device(&devices) {
+        let (g, d) = parse_show(&nmcli(&["-t", "-f", "IP4.GATEWAY,IP4.DNS", "dev", "show", &dev]));
+        n.gateway = g;
+        n.dns = d;
+        if kind == "ethernet" && dev.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.') {
+            let read = |f: &str| std::fs::read_to_string(format!("/sys/class/net/{dev}/{f}")).unwrap_or_default();
+            n.link = link_text(&read("speed"), &read("duplex"));
+        }
+    }
     n
 }
 
@@ -96,7 +158,7 @@ mod tests {
     fn the_boxs_real_wired_output_reads_as_ethernet_and_no_wifi() {
         let dev = "ethernet:connected:enp1s0:Wired connection 1\nloopback:connected (externally):lo:lo\n";
         let n = from_outputs(dev, "missing:enabled:missing:enabled\n");
-        assert_eq!(n, Net { ethernet: Some("Wired connection 1".into()), wifi_on: false, ssid: None, ip: None });
+        assert_eq!(n, Net { ethernet: Some("Wired connection 1".into()), wifi_on: false, ssid: None, ip: None, gateway: None, dns: None, link: None });
     }
 
     #[test]
@@ -119,6 +181,25 @@ mod tests {
         assert_eq!(parse_ip(tether_first).as_deref(), Some("172.20.0.21"));
         for junk in ["", "garbage", "2: lo    inet6 ::1/128", "2: enp1s0    inet notanip/24", "2: docker0    inet 172.17.0.1/16"] {
             assert_eq!(parse_ip(junk), None, "{junk:?}");
+        }
+    }
+
+    #[test]
+    fn the_device_in_use_the_router_dns_and_link_speed_read_from_real_output() {
+        let dev = "ethernet:connected:enp1s0:Wired connection 1\nwifi:connected:wlp2s0:Home\nloopback:connected (externally):lo:lo\n";
+        assert_eq!(active_device(dev), Some(("ethernet".into(), "enp1s0".into())), "a cable wins over Wi-Fi");
+        assert_eq!(active_device("wifi:connected:wlp2s0:Home\nethernet:unavailable:enp1s0:--\n"), Some(("wifi".into(), "wlp2s0".into())));
+        assert_eq!(active_device("wifi:disconnected:wlp2s0:--\n"), None);
+        let show = "IP4.GATEWAY:172.20.0.1\nIP4.DNS[1]:8.8.8.8\nIP4.DNS[2]:172.20.0.1\nIP4.DNS[3]:8.8.8.8\n";
+        assert_eq!(parse_show(show), (Some("172.20.0.1".into()), Some("8.8.8.8, 172.20.0.1".into())), "duplicates collapse");
+        assert_eq!(parse_show("IP4.GATEWAY:\nIP4.DNS[1]:not-an-ip\n"), (None, None));
+        assert_eq!(parse_show(""), (None, None));
+        assert_eq!(link_text("1000\n", "full\n").as_deref(), Some("1 Gbps, full duplex"));
+        assert_eq!(link_text("100", "half").as_deref(), Some("100 Mbps, half duplex"));
+        assert_eq!(link_text("2500", "full").as_deref(), Some("2.5 Gbps, full duplex"));
+        assert_eq!(link_text("10", "unknown").as_deref(), Some("10 Mbps"));
+        for none in ["-1", "0", "", "abc"] {
+            assert_eq!(link_text(none, "full"), None, "{none:?}");
         }
     }
 
