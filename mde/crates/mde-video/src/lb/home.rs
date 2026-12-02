@@ -59,6 +59,10 @@ pub struct Tile {
     pub live: bool,
     /// Disc / picture badges for the poster corner (DVD, Blu-ray, 4K, HDR...): what the server reports about the file.
     pub brands: Vec<leanback::brand::Brand>,
+    /// Already watched: shown dimmed with a check mark (YouTube).
+    pub played: bool,
+    /// Published within the last day: a small NEW badge on the YouTube card.
+    pub is_new: bool,
 }
 
 impl Tile {
@@ -95,6 +99,8 @@ impl Tile {
             progress: it.progress(),
             live: it.live || it.kind == ItemKind::Channel,
             brands: it.media.brands().into_iter().filter(|b| matches!(b.family, leanback::brand::Family::Disc | leanback::brand::Family::Picture)).take(3).collect(),
+            played: it.kind == ItemKind::YouTube && it.played,
+            is_new: false,
         }
     }
 
@@ -486,6 +492,8 @@ mod tests {
             progress: Some(0.5),
             live: false,
             brands: vec![],
+            played: false,
+            is_new: false,
         };
         let s = t.into_shared();
         assert_eq!(s.key(), "jf:1:42");
@@ -502,7 +510,7 @@ mod tests {
     use leanback::testkit::{dpad_reachability_failures, Harness};
 
     fn tile(backend: &str, id: &str) -> Tile {
-        Tile { backend_id: backend.into(), id: id.into(), title: id.into(), subtitle: None, source: Source::from_backend(backend), art_url: None, fanart_url: Some(format!("fan-{id}")), summary: format!("about {id}"), progress: None, live: backend == "pluto", brands: vec![] }
+        Tile { backend_id: backend.into(), id: id.into(), title: id.into(), subtitle: None, source: Source::from_backend(backend), art_url: None, fanart_url: Some(format!("fan-{id}")), summary: format!("about {id}"), progress: None, live: backend == "pluto", brands: vec![], played: false, is_new: false }
     }
 
     fn inputs() -> HomeInputs {

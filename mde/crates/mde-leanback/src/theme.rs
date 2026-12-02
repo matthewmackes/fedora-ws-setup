@@ -34,6 +34,12 @@ window.lb-window, .lb-root {{ background: {BG}; color: {TEXT}; font-family: {FON
 .lb-menu-item:selected, .lb-menu-item.lb-focused {{ background: alpha({ACCENT}, 0.28); }}
 .lb-tile {{ min-width: {tw}px; min-height: {th}px; border-radius: {rad}px; background: #1a1e24; }}
 .lb-tile-caption {{ font-size: {small}px; }}
+.lb-yt-card {{ border-radius: {rad}px; background: #1a1e24; padding: 0; }}
+.lb-yt-card.lb-played {{ opacity: 0.5; }}
+.lb-yt-card .lb-tile-caption-box {{ background: linear-gradient(to bottom, rgba(0,0,0,0), rgba(0,0,0,0.92) 60%); padding: 36px 12px 10px 12px; }}
+.lb-yt-card .lb-tile-caption {{ font-weight: bold; text-shadow: 0 1px 3px rgba(0,0,0,0.9); }}
+.lb-yt-check {{ background: rgba(0,0,0,0.65); color: #ff9a1f; border-radius: 999px; padding: 2px 9px; font-weight: bold; }}
+.lb-yt-new {{ background: #e5484d; color: white; border-radius: 4px; padding: 1px 8px; font-weight: bold; font-size: {small}px; }}
 /* Focus: thick ring on a dark scrim so it reads against any fanart (R10: contrast >= 3:1). */
 .lb-focusable:focus, .lb-focusable.lb-focused, .lb-tile:focus, .lb-menu-item:focus {{
   outline: {ring}px solid {ACCENT}; outline-offset: {ring}px;

@@ -73,6 +73,13 @@ impl Store {
         }
     }
 
+    /// Videos started and not finished, most recently watched first: `(video id, fraction watched, when)`.
+    pub fn in_progress(&self) -> Vec<(String, f32, i64)> {
+        let mut v: Vec<(String, f32, i64)> = self.videos.iter().filter(|(_, e)| e.duration > 0).map(|(id, e)| (id.clone(), (e.position as f64 / e.duration as f64).clamp(0.0, 1.0) as f32, e.at)).collect();
+        v.sort_by(|a, b| b.2.cmp(&a.2).then_with(|| a.0.cmp(&b.0)));
+        v
+    }
+
     pub fn len(&self) -> usize {
         self.videos.len()
     }
@@ -124,5 +131,16 @@ mod tests {
         assert_eq!(s.len(), MAX_ENTRIES);
         assert_eq!(s.resume_at("v0"), None, "the oldest went first");
         assert_eq!(s.resume_at(&format!("v{}", MAX_ENTRIES + 19)), Some(100));
+    }
+
+    #[test]
+    fn in_progress_lists_started_videos_most_recent_first_with_their_fraction() {
+        let mut s = Store::default();
+        s.record("old", 100, 1000, 10);
+        s.record("new", 500, 1000, 20);
+        s.record("done", 990, 1000, 30); // finished videos are forgotten, not listed
+        let v = s.in_progress();
+        assert_eq!(v.iter().map(|x| x.0.as_str()).collect::<Vec<_>>(), ["new", "old"]);
+        assert!((v[0].1 - 0.5).abs() < 1e-6 && (v[1].1 - 0.1).abs() < 1e-6);
     }
 }

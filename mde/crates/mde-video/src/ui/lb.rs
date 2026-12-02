@@ -90,6 +90,8 @@ enum View {
     Timeline(Rc<RefCell<leanback::guide_model::TimelineGuide>>, Rc<RefCell<leanback::guide_view::TimelineView>>),
     /// YouTube subscriptions (W858): a row per channel, newest videos beside it.
     Shelf(Rc<RefCell<leanback::guide_model::ShelfGuide>>, Rc<RefCell<leanback::guide_view::ShelfView>>),
+    /// The YouTube TV screen: rows of thumbnail cards (new, continue, watch later, one row per channel).
+    YouTube(Rc<RefCell<nv::lb::yt_screen::YouTubeScreen>>, Rc<YtWidgets>),
     /// The Cameras map (W921): the same screen model and view as the desktop tab.
     Cameras(Rc<RefCell<WnyScreen>>, Rc<super::wnynow::live::WnyTab>),
 }
@@ -104,6 +106,7 @@ impl View {
             View::Playback(_) => None,
             View::Timeline(_, v) => Some(v.borrow().widget().clone().upcast()),
             View::Shelf(_, v) => Some(v.borrow().widget().clone().upcast()),
+            View::YouTube(_, w) => Some(w.root.clone().upcast()),
             View::Cameras(_, v) => Some(v.widget.clone()),
         }
     }
@@ -438,6 +441,8 @@ impl Lb {
                     self.toggle_bookmark(app, &it);
                 }
             }
+            "ytlater" => self.yt_toggle_later(app, rest),
+            "ytwatched" => self.yt_toggle_watched(app, rest),
             "bookmark-current" => {
                 if let Some(n) = player_page::lb_now(app) {
                     self.toggle_bookmark(app, &n.item);
@@ -800,7 +805,131 @@ impl Lb {
         true
     }
 
+    /// The rows of the YouTube screen as tiles: planned from the feed, the watched marks, the resume store and the
+    /// Watch-later list (all read from disk here, none from the network).
+    fn yt_rows(&self, app: &Rc<App>) -> Vec<nv::lb::yt_screen::TileRow> {
+        let now = now_unix();
+        let entries = self.feed.borrow().clone();
+        let acct = nv::ytaccount::load(&nv::ytaccount::path());
+        let watched: HashSet<String> = acct.watched.iter().cloned().collect();
+        let progress = nv::ytresume::Store::load(&nv::ytresume::path()).in_progress();
+        let later = nv::ytlater::Later::load(&nv::ytlater::path());
+        nv::lb::yt_screen::plan(&entries, &watched, &progress, later.items())
+            .into_iter()
+            .map(|row| {
+                let items: Vec<Item> = row
+                    .videos
+                    .iter()
+                    .map(|v| Item {
+                        id: nv::youtube::item_id(&v.video_id),
+                        backend_id: nv::youtube::BACKEND_ID.into(),
+                        kind: ItemKind::YouTube,
+                        title: v.title.clone(),
+                        overview: v.channel.clone(),
+                        series_name: Some(v.channel.clone()),
+                        has_primary: true,
+                        played: v.watched,
+                        added: v.published,
+                        ..Default::default()
+                    })
+                    .collect();
+                let mut tiles = self.tiles_for(app, &items);
+                for (t, v) in tiles.iter_mut().zip(&row.videos) {
+                    t.subtitle = Some(if v.published > 0 { format!("{} \u{b7} {}", v.channel, nv::lb::yt_screen::time_ago(v.published, now)) } else { v.channel.clone() });
+                    t.progress = v.progress;
+                    t.played = v.watched;
+                    t.is_new = nv::lb::yt_screen::is_new(v.published, now) && !v.watched;
+                }
+                nv::lb::yt_screen::TileRow { kind: row.kind, title: row.title, tiles }
+            })
+            .collect()
+    }
+
+    /// Open the YouTube screen on the saved feed at once; if the saved feed is old, refresh it in the background and
+    /// slide the new videos in when they arrive. False when there is nothing to show.
+    fn push_youtube(self: &Rc<Self>, app: &Rc<App>) -> bool {
+        let cached = nv::ytfeed::load_cache(&nv::ytfeed::cache_path());
+        let fetched_at = cached.as_ref().map(|c| c.fetched_at).unwrap_or(0);
+        *self.feed.borrow_mut() = cached.map(|c| c.entries).unwrap_or_default();
+        let rows = self.yt_rows(app);
+        if rows.is_empty() {
+            return false;
+        }
+        let screen = Rc::new(RefCell::new(nv::lb::yt_screen::YouTubeScreen::new(rows)));
+        let w = build_yt_widgets();
+        fill_yt(&screen.borrow(), &w);
+        self.push_screen(screen.clone(), View::YouTube(screen, w));
+        if now_unix() - fetched_at > nv::ytfeed::MAX_AGE_SECS {
+            let app2 = app.clone();
+            bg(
+                || nv::ytfeed::refresh_cache(&nv::ytaccount::path(), &nv::ytfeed::cache_path(), now_unix()).is_ok(),
+                move |ok| {
+                    let Some(lb) = app2.lb.borrow().clone() else { return };
+                    if ok {
+                        *lb.feed.borrow_mut() = nv::ytfeed::load_cache(&nv::ytfeed::cache_path()).map(|c| c.entries).unwrap_or_default();
+                        lb.refresh_yt(&app2);
+                    }
+                },
+            );
+        }
+        true
+    }
+
+    /// Rebuild the rows of an open YouTube screen (new data, a Watch-later or watched change); focus stays put.
+    fn refresh_yt(self: &Rc<Self>, app: &Rc<App>) {
+        let rows = self.yt_rows(app);
+        for v in self.views.borrow().iter() {
+            if let View::YouTube(y, w) = v {
+                y.borrow_mut().set_rows(rows);
+                fill_yt(&y.borrow(), w);
+                break;
+            }
+        }
+        self.render(app);
+    }
+
+    /// Red on a video: add it to Watch later, or take it off. Kept on this box only.
+    fn yt_toggle_later(self: &Rc<Self>, app: &Rc<App>, key: &str) {
+        let Some(vid) = self.items.borrow().get(key).and_then(|it| nv::youtube::video_id(&it.id).map(str::to_string)) else { return };
+        let entry = self.feed.borrow().iter().find(|e| e.video_id == vid).cloned();
+        let path = nv::ytlater::path();
+        let mut later = nv::ytlater::Later::load(&path);
+        let saved = match &entry {
+            Some(e) => nv::ytlater::Saved { video_id: vid.clone(), title: e.title.clone(), channel: e.channel.clone(), channel_id: e.channel_id.clone(), at: now_unix(), published: e.published },
+            None => {
+                let it = self.items.borrow().get(key).cloned().unwrap_or_default();
+                nv::ytlater::Saved { video_id: vid.clone(), title: it.title.clone(), channel: it.series_name.clone().unwrap_or_default(), channel_id: String::new(), at: now_unix(), published: it.added }
+            }
+        };
+        let on = later.toggle(saved);
+        let _ = later.save(&path);
+        self.toast(if on { "Added to Watch later" } else { "Removed from Watch later" });
+        self.refresh_yt(app);
+    }
+
+    /// Yellow on a video: mark it watched, or unwatched. A local mark; YouTube is not told.
+    fn yt_toggle_watched(self: &Rc<Self>, app: &Rc<App>, key: &str) {
+        let Some(vid) = self.items.borrow().get(key).and_then(|it| nv::youtube::video_id(&it.id).map(str::to_string)) else { return };
+        let path = nv::ytaccount::path();
+        let mut acct = nv::ytaccount::load(&path);
+        let now_watched = !acct.watched.iter().any(|w| w == &vid);
+        if acct.set_watched(&vid, now_watched) {
+            let _ = nv::ytaccount::save(&path, &acct);
+        }
+        if now_watched {
+            // A watched video is no longer "watch later".
+            let lpath = nv::ytlater::path();
+            let mut later = nv::ytlater::Later::load(&lpath);
+            if later.remove(&vid) {
+                let _ = later.save(&lpath);
+            }
+        }
+        self.toast(if now_watched { "Marked watched" } else { "Marked unwatched" });
+        self.refresh_yt(app);
+    }
+
     /// Push the YouTube subscriptions shelf (W858). False when there are no subscriptions or no videos yet.
+    #[allow(dead_code)]
     fn push_shelf(self: &Rc<Self>) -> bool {
         let account = nv::ytaccount::load(&nv::ytaccount::path());
         let entries: Vec<nv::ytfeed::Entry> = self.feed.borrow().clone();
@@ -894,14 +1023,9 @@ impl Lb {
                 }
             }
             Route::YouTubeGuide if allow => {
-                // Subscriptions as a shelf when there are channels and videos; the plain grid otherwise.
-                if !self.push_shelf() {
-                    let tiles = self.youtube_tiles(app, 60);
-                    if tiles.is_empty() {
-                        self.toast(nv::lb::hints::empty_message("youtube"));
-                        return;
-                    }
-                    self.push_browse(Route::YouTubeGuide, tiles);
+                // Television-style rows of thumbnail cards (new, continue, watch later, one row per channel).
+                if !self.push_youtube(app) {
+                    self.toast(nv::lb::hints::empty_message("youtube"));
                 }
             }
             Route::Bookmarks if allow => {
@@ -1381,6 +1505,10 @@ impl Lb {
                 v.borrow_mut().update(&g.borrow(), SHELF_ROWS);
                 g.borrow().legend()
             }
+            View::YouTube(y, w) => {
+                render_yt(self, &y.borrow(), w);
+                y.borrow().legend()
+            }
             View::Cameras(g, _) => g.borrow().legend(),
         };
         self.legend.set(&legend);
@@ -1554,6 +1682,174 @@ fn tile_button(t: &Tile, size: (i32, i32)) -> gtk::Button {
     // Screen-reader label (R10, W745 pattern).
     b.update_property(&[gtk::accessible::Property::Label(&format!("{}, {}", t.title, t.source.label()))]);
     b
+}
+
+struct YtWidgets {
+    root: gtk::Box,
+    rows_box: gtk::Box,
+    cards: RefCell<HashMap<u32, gtk::Button>>,
+    /// The focused video's full title and its line below (channel, when, views).
+    title: gtk::Label,
+    sub: gtk::Label,
+    note: gtk::Label,
+}
+
+/// Landscape thumbnail card (16:9): the picture, the title over a dark strip at its foot, a check mark when watched, a
+/// progress bar when part-watched.
+fn yt_card(t: &Tile, size: (i32, i32)) -> gtk::Button {
+    let b = gtk::Button::new();
+    b.set_size_request(size.0, size.1);
+    b.set_hexpand(false);
+    b.set_vexpand(false);
+    b.add_css_class("lb-yt-card");
+    b.add_css_class("lb-focusable");
+    if t.played {
+        b.add_css_class("lb-played");
+    }
+    b.set_can_focus(true);
+    let ov = gtk::Overlay::new();
+    let pic = widgets::art_picture(1, 1);
+    pic.set_can_shrink(true);
+    pic.set_content_fit(gtk::ContentFit::Cover);
+    widgets::load_art_scaled(t.art_url.clone(), &pic, (size.0 * 2, size.1 * 2));
+    ov.set_child(Some(&pic));
+    let cap = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    cap.add_css_class("lb-tile-caption-box");
+    cap.set_valign(gtk::Align::End);
+    let title = gtk::Label::new(Some(&t.title));
+    title.set_xalign(0.0);
+    title.set_wrap(true);
+    title.set_lines(2);
+    title.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    title.set_max_width_chars(30);
+    title.add_css_class("lb-tile-caption");
+    cap.append(&title);
+    if let Some(s) = &t.subtitle {
+        let sub = gtk::Label::new(Some(s));
+        sub.set_xalign(0.0);
+        sub.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        sub.add_css_class("lb-dim");
+        sub.add_css_class("lb-small");
+        cap.append(&sub);
+    }
+    if let Some(p) = t.progress.filter(|p| *p > 0.0) {
+        let bar = gtk::ProgressBar::new();
+        bar.set_fraction(p as f64);
+        bar.add_css_class("lb-progress");
+        cap.append(&bar);
+    }
+    ov.add_overlay(&cap);
+    if t.played {
+        let check = gtk::Label::new(Some("\u{2713} Watched"));
+        check.add_css_class("lb-yt-check");
+        check.set_halign(gtk::Align::End);
+        check.set_valign(gtk::Align::Start);
+        check.set_margin_end(8);
+        check.set_margin_top(8);
+        ov.add_overlay(&check);
+    } else if t.is_new {
+        let badge = gtk::Label::new(Some("NEW"));
+        badge.add_css_class("lb-yt-new");
+        badge.set_halign(gtk::Align::Start);
+        badge.set_valign(gtk::Align::Start);
+        badge.set_margin_start(8);
+        badge.set_margin_top(8);
+        ov.add_overlay(&badge);
+    }
+    let sw = gtk::ScrolledWindow::new();
+    sw.set_policy(gtk::PolicyType::External, gtk::PolicyType::External);
+    sw.set_size_request(size.0, size.1);
+    sw.set_child(Some(&ov));
+    b.set_child(Some(&sw));
+    b.update_property(&[gtk::accessible::Property::Label(&format!("{}{}", t.title, if t.played { ", watched" } else { "" }))]);
+    b
+}
+
+fn build_yt_widgets() -> Rc<YtWidgets> {
+    let root = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    root.add_css_class("lb-root");
+    let head = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    let heading = widgets::label("YouTube", &["lb-title"]);
+    heading.set_xalign(0.0);
+    let title = gtk::Label::new(None);
+    title.set_xalign(0.0);
+    title.set_wrap(true);
+    title.set_lines(2);
+    title.set_ellipsize(gtk::pango::EllipsizeMode::End);
+    title.add_css_class("lb-heading");
+    let sub = gtk::Label::new(None);
+    sub.set_xalign(0.0);
+    sub.add_css_class("lb-dim");
+    head.append(&heading);
+    head.append(&title);
+    head.append(&sub);
+    let rows_box = gtk::Box::new(gtk::Orientation::Vertical, 14);
+    let sw = gtk::ScrolledWindow::new();
+    sw.set_policy(gtk::PolicyType::Never, gtk::PolicyType::Automatic);
+    sw.set_vexpand(true);
+    sw.set_child(Some(&rows_box));
+    let note = gtk::Label::new(None);
+    note.set_xalign(0.0);
+    note.add_css_class("lb-dim");
+    root.append(&head);
+    root.append(&sw);
+    root.append(&note);
+    Rc::new(YtWidgets { root, rows_box, cards: RefCell::new(HashMap::new()), title, sub, note })
+}
+
+/// Card size for the YouTube screen: five across a 1080p screen.
+const YT_CARD: (i32, i32) = (330, 186);
+
+fn fill_yt(y: &nv::lb::yt_screen::YouTubeScreen, w: &YtWidgets) {
+    while let Some(c) = w.rows_box.first_child() {
+        w.rows_box.remove(&c);
+    }
+    let mut map = HashMap::new();
+    for (r, row) in y.rows().iter().enumerate() {
+        let col = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        col.append(&widgets::label(&row.title, &["lb-heading", "lb-row-title"]));
+        let strip = gtk::Box::new(gtk::Orientation::Horizontal, 20);
+        // Room around the cards: the focus ring is drawn outside a card and the scroll areas clip at their edge.
+        strip.set_margin_start(14);
+        strip.set_margin_end(14);
+        strip.set_margin_top(14);
+        strip.set_margin_bottom(14);
+        for (c, t) in row.tiles.iter().enumerate() {
+            let b = yt_card(t, YT_CARD);
+            map.insert(1000 + (r * 100 + c) as u32, b.clone());
+            strip.append(&b);
+        }
+        let hs = gtk::ScrolledWindow::new();
+        hs.set_policy(gtk::PolicyType::Automatic, gtk::PolicyType::Never);
+        hs.set_child(Some(&strip));
+        col.append(&hs);
+        w.rows_box.append(&col);
+    }
+    *w.cards.borrow_mut() = map;
+    w.note.set_text(if y.rows().is_empty() { "No videos yet. Re-import your subscriptions or check the network." } else { "" });
+}
+
+fn render_yt(lb: &Rc<Lb>, y: &nv::lb::yt_screen::YouTubeScreen, w: &YtWidgets) {
+    let focused = y.graph().focused();
+    for (id, b) in w.cards.borrow().iter() {
+        if Some(*id) == focused {
+            b.add_css_class("lb-focused");
+            b.grab_focus();
+        } else {
+            b.remove_css_class("lb-focused");
+        }
+    }
+    match y.focused_tile() {
+        Some(t) => {
+            w.title.set_text(&t.title);
+            w.sub.set_text(t.subtitle.as_deref().unwrap_or(""));
+        }
+        None => {
+            w.title.set_text("");
+            w.sub.set_text("");
+        }
+    }
+    let _ = lb;
 }
 
 fn build_home_widgets(h: &HomeScreen) -> Rc<HomeWidgets> {

@@ -18,3 +18,4 @@ pub mod quality;
 pub mod search;
 pub mod still;
 pub mod volume_glue;
+pub mod yt_screen;
