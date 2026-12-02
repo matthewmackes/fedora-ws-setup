@@ -13,6 +13,7 @@ pub mod selfupdate;
 pub mod settings_view;
 pub mod share;
 pub mod startup;
+pub mod storagefacts;
 pub mod state;
 pub mod tv;
 pub mod updateflow;
