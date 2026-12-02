@@ -274,6 +274,10 @@ impl Ui {
                         self.say("PIN accepted. Choose it again to apply.");
                         continue;
                     }
+                    if key == "settings:run:apps.clear_cache" {
+                        self.say(&mde_tv::clearcache::run());
+                        continue;
+                    }
                     if key == "settings:changed:display.look" {
                         if let Some(i) = self.tv.borrow().settings_choice("display.look") {
                             let look = mde_tv::look::save(leanback::access::Look::from_index(i));
