@@ -149,6 +149,19 @@ Exec=evil' run settop_install_kdeconnect >/dev/null 2>&1; then bad "an unsafe us
 [[ "$(readlink "$T/root/etc/systemd/user/default.target.wants/mde-kdeconnectd.service")" == "/usr/lib/systemd/user/mde-kdeconnectd.service" ]] && ok "unit enabled for every user session" || bad "unit not enabled"
 grep -q 'kdeconnectd' <<<"$(bash -c 'source "'"$ROOT"'/install/lib/mde-common.sh"; source "'"$ROOT"'/install/lib/settop.sh"; settop_all_pkgs')" && ok "kdeconnectd is in the package list" || bad "kdeconnectd not in the list"
 
+# --- ~/.config created by the seeding step is handed to the user (kdeconnectd could not store its key on the real box)
+seed() {  # seed <home-exists-config:0|1>
+  local H="$T/seedhome$1"; rm -rf "$H"; mkdir -p "$H"; [[ "$1" == 1 ]] && mkdir -p "$H/.config"
+  : >"$T/chown.log"
+  printf '#!/bin/sh\necho "chown $*" >>"%s/chown.log"\n' "$T" >"$T/fakebin/chown"; chmod +x "$T/fakebin/chown"
+  printf '#!/bin/sh\necho "leanback:x:1001:1001::%s:/bin/bash"\n' "$H" >"$T/fakebin/getent"; chmod +x "$T/fakebin/getent"
+  bash -c 'info(){ :; }; is_dry_run(){ return 1; }; '"$(sed -n '/^mde_seed_user() {/,/^}/p' "$ROOT/install.sh")"'; mde_seed_user leanback'
+  rm -f "$T/fakebin/chown" "$T/fakebin/getent"
+  grep -c "chown leanback:leanback $H/.config\$" "$T/chown.log" || true
+}
+[[ "$(seed 0)" == 1 ]] && ok ".config the installer created is handed to the user" || bad ".config left root-owned"
+[[ "$(seed 1)" == 0 ]] && ok "an existing .config is not touched" || bad "an existing .config was chowned"
+
 # --- W1197 fast boot: wait-online is masked, in a temp root, and dry-run changes nothing
 run settop_fast_boot >/dev/null
 [[ "$(readlink "$T/root/etc/systemd/system/NetworkManager-wait-online.service")" == "/dev/null" ]] && ok "NetworkManager-wait-online is masked" || bad "wait-online not masked"

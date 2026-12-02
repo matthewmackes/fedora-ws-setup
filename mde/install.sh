@@ -208,7 +208,12 @@ mde_seed_user() {
     return 0
   fi
 
+  # If ~/.config does not exist yet, creating it as root would leave the user unable to create anything else in it (found on
+  # the real box: kdeconnectd could not store its key). Hand it to the user when this script is what created it.
+  local made_config=0
+  [[ -d "$home/.config" ]] || made_config=1
   mkdir -p "$home/.config/mde/profiles"
+  ((made_config)) && chown "$user:$user" "$home/.config" 2>/dev/null || true
   if [[ ! -f "$home/.config/mde/config.toml" ]]; then
     # First login migrates legacy ws-* JSON via mde-session / mde-config.
     cat >"$home/.config/mde/config.toml" <<'EOF'
@@ -308,6 +313,7 @@ mde_install() {
     settop_install_branding
     settop_install_plymouth
     settop_install_plymouth_retain
+    settop_fast_boot
     settop_install_grub
     settop_firewall
     settop_storage_layout
