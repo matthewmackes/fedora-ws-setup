@@ -35,6 +35,9 @@ pub fn snapshot(tv: &Tv, status: &str) -> Value {
     if screen == "home" {
         v["focused_label"] = json!(focus.and_then(|i| tv.home_labels().get(i).cloned()));
     }
+    if let Some((lines, focus)) = tv.shelf_view() {
+        v["shelf"] = json!({ "items": lines, "focus": focus });
+    }
     if let Some(s) = tv.settings_view() {
         v["settings"] = json!({
             "category": s.categories.get(s.category),

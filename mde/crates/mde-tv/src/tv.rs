@@ -22,6 +22,7 @@ pub struct Tv {
     settings: Option<Rc<RefCell<Shell>>>,
     pin: Option<Rc<RefCell<leanback::settings::pin_entry::PinEntry>>>,
     wake: leanback::wake::WakeDetector,
+    home: Option<Rc<RefCell<crate::home::HomeScreen>>>,
     keyboard: Option<Rc<RefCell<leanback::keyboard::KeyboardScreen>>>,
     /// The Settings text row the keyboard is editing.
     editing: Option<String>,
@@ -58,7 +59,7 @@ impl<T: Screen> Screen for SharedScreen<T> {
 impl Tv {
     /// `root` is the screen shown first (the startup screen, later Home).
     pub fn new(host: Host, root: Box<dyn Screen>) -> Self {
-        Self { host, nav: Navigator::new(root), active: AppId::Home, restricted: false, appliance: false, home_labels: Vec::new(), settings: None, pin: None, wake: Default::default(), keyboard: None, editing: None }
+        Self { host, nav: Navigator::new(root), active: AppId::Home, restricted: false, appliance: false, home_labels: Vec::new(), settings: None, pin: None, wake: Default::default(), home: None, keyboard: None, editing: None }
     }
 
     /// A restricted profile hides rail entries the owner marked as not allowed (R7).
@@ -124,6 +125,25 @@ impl Tv {
             return None;
         }
         self.pin.as_ref().map(|p| p.borrow().view())
+    }
+
+    pub fn set_home_screen(&mut self, home: Rc<RefCell<crate::home::HomeScreen>>) {
+        self.home = Some(home);
+    }
+
+    /// Give Home the newest videos to show beside the Video entry.
+    pub fn set_shelf(&mut self, items: Vec<crate::preview::Item>) {
+        if let Some(h) = &self.home {
+            h.borrow_mut().set_shelf(items);
+        }
+    }
+
+    /// The Video shelf and where the focus is in it, when Home is on top and Video is the focused entry.
+    pub fn shelf_view(&self) -> Option<(Vec<String>, Option<usize>)> {
+        if self.nav.top().route() != Route::Home || self.depth() != 1 {
+            return None;
+        }
+        self.home.as_ref().and_then(|h| h.borrow().shelf_view())
     }
 
     /// The value of a Settings slider row.
@@ -249,7 +269,7 @@ impl Tv {
         // as "toggle Lean Back") means Home.
         let action = if action == Action::ToggleLeanBack { Action::Home } else { action };
         // On the box, Back at the very top asks what to do with the TV straight away (no "press Back again").
-        if self.appliance && action == Action::Back && self.nav.depth() == 1 {
+        if self.appliance && action == Action::Back && self.nav.depth() == 1 && !self.nav.top().captures_back() {
             self.open_leave_prompt();
             return Vec::new();
         }

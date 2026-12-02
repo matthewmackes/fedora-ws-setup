@@ -223,20 +223,19 @@ impl Ui {
             let s = gtk::Label::builder().label(sub).xalign(0.0).wrap(true).build();
             s.add_css_class("lb-dim");
             self.panel.append(&s);
-            // The newest videos from the viewer's subscriptions, when the Video app has fetched them.
-            if name == "Video" {
-                let now_s = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
-                let mut p = self.preview.borrow_mut();
-                let lines = p.video(now_s, 60);
-                if !lines.is_empty() {
-                    let h = gtk::Label::builder().label("New from your subscriptions").xalign(0.0).build();
-                    h.add_css_class("lb-heading");
-                    self.panel.append(&h);
-                    for line in lines {
-                        let l = gtk::Label::builder().label(line.as_str()).xalign(0.0).wrap(true).build();
-                        l.add_css_class("lb-small");
-                        self.panel.append(&l);
-                    }
+            // The newest videos from the viewer's subscriptions, when the Video app has fetched them: a column the
+            // viewer can move into (Right) and open (OK).
+            if let Some((lines, focused)) = tv.shelf_view() {
+                let h = gtk::Label::builder().label("New from your subscriptions").xalign(0.0).build();
+                h.add_css_class("lb-heading");
+                self.panel.append(&h);
+                for (i, line) in lines.iter().enumerate() {
+                    self.panel.append(&row(line, focused == Some(i)));
+                }
+                if focused.is_none() {
+                    let hint = gtk::Label::builder().label("Press Right to choose one").xalign(0.0).build();
+                    hint.add_css_class("lb-dim");
+                    self.panel.append(&hint);
                 }
             }
         }
@@ -244,6 +243,17 @@ impl Ui {
             if let Ok(t) = now.format("%H:%M") {
                 self.clock.set_text(&t);
             }
+        }
+    }
+
+    /// Re-read the subscription feed once a minute and hand Home the newest videos.
+    fn refresh_shelf(&self) {
+        let now_s = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+        let mut p = self.preview.borrow_mut();
+        let (items, due) = p.video(now_s, 60);
+        if due {
+            let items = items.to_vec();
+            self.tv.borrow_mut().set_shelf(items);
         }
     }
 
@@ -515,6 +525,7 @@ fn main() -> gtk::glib::ExitCode {
             if let Some(msg) = ui3.finished.lock().ok().and_then(|mut q| if q.is_empty() { None } else { Some(q.remove(0)) }) {
                 ui3.say(&msg);
             }
+            ui3.refresh_shelf();
             let now = ui3.now_ms();
             let fx = ui3.tv.borrow_mut().tick(now);
             ui3.run_effects(fx);

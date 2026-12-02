@@ -29,6 +29,26 @@ pub fn video_lines(json: &str, now_s: i64) -> Vec<String> {
     entries.into_iter().take(LINES).map(|(t, ch, title)| format!("{ch}: {}  ({})", clip(&title, 70), age(now_s, t))).collect()
 }
 
+/// One selectable line: the video to open and what to show.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Item {
+    pub video_id: String,
+    pub label: String,
+}
+
+/// Like [`video_lines`] but keeps each video's id (only plain 11-character ids, the same rule Video's deep link applies),
+/// so a line can be opened.
+pub fn video_items(json: &str, now_s: i64) -> Vec<Item> {
+    let Ok(v) = serde_json::from_str::<Value>(json) else { return vec![] };
+    let mut entries: Vec<(i64, String, String, String)> = v["entries"]
+        .as_array()
+        .map(|a| a.iter().filter_map(|e| Some((e["published"].as_i64()?, e["channel"].as_str()?.to_string(), e["title"].as_str()?.to_string(), e["video_id"].as_str()?.to_string()))).collect())
+        .unwrap_or_default();
+    entries.retain(|e| e.3.len() == 11 && e.3.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_'));
+    entries.sort_by(|a, b| b.0.cmp(&a.0));
+    entries.into_iter().take(LINES).map(|(t, ch, title, id)| Item { video_id: id, label: format!("{ch}: {}  ({})", clip(&title, 70), age(now_s, t)) }).collect()
+}
+
 /// Shorten a title to `max` characters with an ellipsis, on a character boundary.
 fn clip(s: &str, max: usize) -> String {
     let s = s.trim();
@@ -50,16 +70,18 @@ pub fn feed_path() -> Option<std::path::PathBuf> {
 #[derive(Debug, Default)]
 pub struct Preview {
     read_at: Option<i64>,
-    lines: Vec<String>,
+    items: Vec<Item>,
 }
 
 impl Preview {
-    pub fn video(&mut self, now_s: i64, every_s: i64) -> &[String] {
-        if self.read_at.map_or(true, |t| now_s - t >= every_s) {
-            self.lines = feed_path().and_then(|p| std::fs::read_to_string(p).ok()).map(|j| video_lines(&j, now_s)).unwrap_or_default();
+    /// The items, re-read when `every_s` seconds have passed. The second value is true when this call re-read them.
+    pub fn video(&mut self, now_s: i64, every_s: i64) -> (&[Item], bool) {
+        let due = self.read_at.map_or(true, |t| now_s - t >= every_s);
+        if due {
+            self.items = feed_path().and_then(|p| std::fs::read_to_string(p).ok()).map(|j| video_items(&j, now_s)).unwrap_or_default();
             self.read_at = Some(now_s);
         }
-        &self.lines
+        (&self.items, due)
     }
 }
 
@@ -99,6 +121,18 @@ mod tests {
         assert_eq!(age(10_000, 10_000 - 600), "10 min ago");
         assert_eq!(age(200_000, 200_000 - 90_000), "1 d ago");
         assert_eq!(clip("héllo wörld", 5), "héll\u{2026}", "cuts on a character boundary");
+    }
+
+    #[test]
+    fn items_keep_the_video_id_and_drop_entries_without_a_plain_one() {
+        let j = r#"{"entries":[
+            {"video_id":"dQw4w9WgXcQ","title":"Good","channel":"C","published":10},
+            {"video_id":"bad id","title":"Odd","channel":"C","published":20},
+            {"video_id":"short","title":"Short","channel":"C","published":30}]}"#;
+        let items = video_items(j, 100);
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].video_id, "dQw4w9WgXcQ");
+        assert!(items[0].label.starts_with("C: Good"));
     }
 
     #[test]
