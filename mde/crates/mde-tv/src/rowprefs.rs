@@ -40,6 +40,15 @@ pub fn apply_row(row_id: &str, slider: Option<i32>, p: &mut Prefs) -> bool {
     }
 }
 
+/// What `leanback::idle::set_screensaver_minutes` takes for the saved delay: `u64::MAX` = off, otherwise whole minutes
+/// (at least one; `0` would mean "use the default" to that setter).
+pub fn saver_minutes(secs: Option<u32>) -> u64 {
+    match secs {
+        None => u64::MAX,
+        Some(s) => (s as u64 / 60).max(1),
+    }
+}
+
 /// Apply and save. Returns true when something was saved.
 pub fn change(row_id: &str, slider: Option<i32>) -> bool {
     let mut p = load();
@@ -75,6 +84,14 @@ mod tests {
         assert_eq!(p.volume_cap, Some(0.5));
         assert!(!apply_row("sound.cap", None, &mut p), "no value read: nothing changes");
         assert!(!apply_row("sound.night", Some(1), &mut p), "other rows are not prefs");
+    }
+
+    #[test]
+    fn the_saved_delay_becomes_the_idle_setters_minutes_with_never_as_max() {
+        assert_eq!(saver_minutes(None), u64::MAX);
+        assert_eq!(saver_minutes(Some(600)), 10);
+        assert_eq!(saver_minutes(Some(1500)), 25);
+        assert_eq!(saver_minutes(Some(10)), 1, "never 0, which would mean the default");
     }
 
     #[test]

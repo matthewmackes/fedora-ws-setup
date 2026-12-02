@@ -60,6 +60,7 @@ struct Ui {
     /// Messages from privileged actions that finished on a worker thread; shown by the 500 ms timer.
     finished: Arc<Mutex<Vec<String>>>,
     /// The accessibility look's CSS layer on top of the theme, and what it needs to be rebuilt when the look changes.
+    idle: RefCell<leanback::idle::Idle>,
     look_css: gtk::CssProvider,
     metrics: leanback::metrics::Metrics,
 }
@@ -100,6 +101,18 @@ impl Ui {
 
     fn draw(&self) {
         let tv = self.tv.borrow();
+        // Screensaver: a quiet dark screen with the time, nothing to burn in.
+        if self.idle.borrow().state(self.now_ms()) == leanback::idle::IdleState::Screensaver {
+            clear(&self.rail);
+            clear(&self.panel);
+            let t = gtk::Label::builder().label(self.clock.text().as_str()).build();
+            t.add_css_class("lb-title");
+            self.panel.append(&t);
+            let n = gtk::Label::builder().label(identity::NAME).build();
+            n.add_css_class("lb-dim");
+            self.panel.append(&n);
+            return;
+        }
         // The admin PIN: dots only, never the digits.
         if let Some(v) = tv.pin_view() {
             clear(&self.rail);
@@ -243,6 +256,7 @@ impl Ui {
                     if let Some(id) = key.strip_prefix("settings:changed:") {
                         let slider = self.tv.borrow().settings_slider(id);
                         if mde_tv::rowprefs::change(id, slider) {
+                            leanback::idle::set_screensaver_minutes(mde_tv::rowprefs::saver_minutes(mde_tv::rowprefs::load().screensaver_secs));
                             continue;
                         }
                     }
@@ -330,6 +344,11 @@ impl Ui {
 
     fn key(&self, action: leanback::Action) {
         let now = self.now_ms();
+        // The first key after the screensaver only wakes the screen; it must not also act.
+        if !self.idle.borrow_mut().input(now) {
+            self.render();
+            return;
+        }
         let fx = self.tv.borrow_mut().handle(action, now);
         self.run_effects(fx);
         self.render();
@@ -404,9 +423,11 @@ fn main() -> gtk::glib::ExitCode {
             scroll_start: Cell::new(0),
             last_state: RefCell::new(String::new()),
             finished: Arc::new(Mutex::new(Vec::new())),
+            idle: RefCell::new(leanback::idle::Idle::new(0)),
             look_css,
             metrics,
         });
+        leanback::idle::set_screensaver_minutes(mde_tv::rowprefs::saver_minutes(mde_tv::rowprefs::load().screensaver_secs));
         eprintln!("mde-tv: {devices} remote/gamepad device(s) opened");
         ui.render();
         // Development only: `MDE_TV_DEMO=settings` presses the keys that open Settings (and `settings-system` goes on to the
