@@ -1,6 +1,7 @@
 //! MDE TV host (W1124a). The pure model lives here so it is tested without a display (R5); `main.rs`
 //! is the thin GTK window. See `mde/crates/EPIC-MDE-TV.md`.
 pub mod appfacts;
+pub mod bing;
 pub mod clearcache;
 pub mod diag;
 pub mod dnfupdate;

@@ -266,17 +266,21 @@ impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
     }
 
     fn fullscreen_request(&mut self, surface: ToplevelSurface, mut wl_output: Option<wl_output::WlOutput>) {
-        if surface
-            .current_state()
-            .capabilities
-            .contains(xdg_toplevel::WmCapabilities::Fullscreen)
-        {
+        // The capability is checked on the PENDING state: a client that asks for fullscreen before its first frame (as a TV
+        // app does) has not acknowledged a configure yet, so its *current* state is still the empty default and the request
+        // was silently dropped (the window then stayed a normal window: wrong size, wrong place).
+        if surface.with_pending_state(|state| state.capabilities.contains(xdg_toplevel::WmCapabilities::Fullscreen)) {
             // NOTE: This is only one part of the solution. We can set the
             // location and configure size here, but the surface should be rendered fullscreen
             // independently from its buffer size
             let wl_surface = surface.wl_surface();
 
-            let output_geometry = fullscreen_output_geometry(wl_surface, wl_output.as_ref(), &mut self.space);
+            // A window that has not been mapped on an output yet (a client asking before its first frame) has no output of
+            // its own to look up: use the primary output rather than dropping the request.
+            let output_geometry = fullscreen_output_geometry(wl_surface, wl_output.as_ref(), &mut self.space).or_else(|| {
+                let o = self.space.outputs().next().cloned()?;
+                self.space.output_geometry(&o)
+            });
 
             if let Some(geometry) = output_geometry {
                 let output = wl_output
@@ -294,13 +298,16 @@ impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
                     .space
                     .elements()
                     .find(|window| window.wl_surface().map(|s| &*s == wl_surface).unwrap_or(false))
-                    .unwrap();
+                    .unwrap()
+                    .clone();
 
                 surface.with_pending_state(|state| {
                     state.states.set(xdg_toplevel::State::Fullscreen);
                     state.size = Some(geometry.size);
                     state.fullscreen_output = wl_output;
                 });
+                // Anchor it to the output's origin so it fills the screen exactly, wherever it was first placed.
+                self.space.map_element(window.clone(), geometry.loc, true);
                 output.user_data().insert_if_missing(FullscreenSurface::default);
                 output
                     .user_data()
@@ -349,11 +356,8 @@ impl<BackendData: Backend> XdgShellHandler for AnvilState<BackendData> {
     fn maximize_request(&mut self, surface: ToplevelSurface) {
         // NOTE: This should use layer-shell when it is implemented to
         // get the correct maximum size
-        if surface
-            .current_state()
-            .capabilities
-            .contains(xdg_toplevel::WmCapabilities::Maximize)
-        {
+        // Pending state, for the same reason as fullscreen_request.
+        if surface.with_pending_state(|state| state.capabilities.contains(xdg_toplevel::WmCapabilities::Maximize)) {
             let window = self.window_for_surface(surface.wl_surface()).unwrap();
             let outputs_for_window = self.space.outputs_for_element(&window);
             let output = outputs_for_window

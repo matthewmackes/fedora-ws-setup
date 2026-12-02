@@ -66,6 +66,12 @@ pub fn install_badge_theme(display: &gtk::gdk::Display) -> gtk::CssProvider {
 }
 
 /// Metrics for the monitor a window is on (falls back to 1080p).
+/// The first monitor's size in logical pixels, if it reports one.
+pub fn monitor_size(display: &gtk::gdk::Display) -> Option<(i32, i32)> {
+    let g = display.monitors().item(0).and_then(|o| o.downcast::<gtk::gdk::Monitor>().ok()).map(|m| m.geometry())?;
+    (g.width() > 0 && g.height() > 0).then_some((g.width(), g.height()))
+}
+
 pub fn metrics_for_display(display: &gtk::gdk::Display) -> Metrics {
     let monitors = display.monitors();
     let geo = monitors.item(0).and_then(|o| o.downcast::<gtk::gdk::Monitor>().ok()).map(|m| m.geometry());

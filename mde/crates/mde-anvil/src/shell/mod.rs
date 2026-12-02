@@ -479,9 +479,8 @@ fn place_new_window(
     window: &WindowElement,
     activate: bool,
 ) {
-    // place the window at a random location on same output as pointer
-    // or if there is not output in a [0;800]x[0;800] square
-    use rand::distributions::{Distribution, Uniform};
+    // Place the window at the origin of the usable area of the output under the pointer (or the first output), or of an
+    // [0;800]x[0;800] square if there is no output yet.
 
     let output = space
         .output_under(pointer_location)
@@ -505,13 +504,10 @@ fn place_new_window(
         });
     }
 
-    let max_x = output_geometry.loc.x + (((output_geometry.size.w as f32) / 3.0) * 2.0) as i32;
-    let max_y = output_geometry.loc.y + (((output_geometry.size.h as f32) / 3.0) * 2.0) as i32;
-    let x_range = Uniform::new(output_geometry.loc.x, max_x);
-    let y_range = Uniform::new(output_geometry.loc.y, max_y);
-    let mut rng = rand::thread_rng();
-    let x = x_range.sample(&mut rng);
-    let y = y_range.sample(&mut rng);
+    // Windows go to the top-left of the usable area, always. (This used to pick a random spot in the top-left two thirds of
+    // the output, a leftover from the smithay demo compositor: on the set-top box the Home screen then landed off-centre
+    // with an empty field around it.) A fullscreen window is anchored to the output origin again when it is fullscreened.
+    let (x, y) = (output_geometry.loc.x, output_geometry.loc.y);
 
     space.map_element(window.clone(), (x, y), activate);
 }

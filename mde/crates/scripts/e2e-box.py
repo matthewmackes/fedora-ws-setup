@@ -121,7 +121,9 @@ def main():
         r.press("right")
         s = wait_state(lambda s: (s.get("settings") or {}).get("in_rows"))
         check("Right enters the System rows", (s.get("settings") or {}).get("in_rows") is True, s)
-        check("the first System row is the version", (s.get("settings") or {}).get("row") == "MDE TV", s)
+        # On a TV that has not been set up yet, 'Finish setup' comes first.
+        first_row = (s.get("settings") or {}).get("row") or ""
+        check("the first System row is the version" + (" (after Finish setup)" if first_boot else ""), first_row == "MDE TV" or (first_boot and first_row.startswith("Finish setup")), s)
         r.press("back")
         s = wait_state(lambda s: (s.get("settings") or {}).get("in_rows") is False)
         check("Back returns to the category list, Settings stays open", s.get("screen") == "settings" and (s.get("settings") or {}).get("in_rows") is False, s)

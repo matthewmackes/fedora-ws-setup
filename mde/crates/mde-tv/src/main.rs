@@ -65,6 +65,18 @@ struct Ui {
     /// A Wi-Fi scan that finished on its worker thread, waiting for the timer to show it.
     scanned: Arc<Mutex<Option<Vec<mde_tv::wifi::Network>>>>,
     kbd: leanback::keyboard_view::KeyboardView,
+    win: gtk::ApplicationWindow,
+    monitor: Option<(i32, i32)>,
+    wallpaper: gtk::Picture,
+    scrim: gtk::Box,
+    credit: gtk::Label,
+    /// A wallpaper is on disk and loaded.
+    has_wallpaper: Cell<bool>,
+    wp_dir: Option<std::path::PathBuf>,
+    /// A download is running / finished (the timer reloads the picture) / when to look again.
+    wp_busy: Arc<std::sync::atomic::AtomicBool>,
+    wp_done: Arc<std::sync::atomic::AtomicBool>,
+    wp_next_check: Cell<i64>,
     look_css: gtk::CssProvider,
     metrics: leanback::metrics::Metrics,
 }
@@ -112,7 +124,11 @@ impl Ui {
     fn render(&self) {
         self.draw();
         // The state file changes only when the screen does (cheap to compare, tiny to write).
-        let json = state::snapshot(&self.tv.borrow(), &self.status.text()).to_string();
+        let mut snap = state::snapshot(&self.tv.borrow(), &self.status.text());
+        // Where the window really is, so a window that does not fill the screen is visible from outside.
+        snap["monitor"] = serde_json::json!(self.monitor.map(|(w, h)| format!("{w}x{h}")));
+        snap["window"] = serde_json::json!(format!("{}x{}", self.win.width(), self.win.height()));
+        let json = snap.to_string();
         if *self.last_state.borrow() != json {
             let _ = std::fs::write(state::runtime_dir().join(state::FILE), &json);
             *self.last_state.borrow_mut() = json;
@@ -121,6 +137,11 @@ impl Ui {
 
     fn draw(&self) {
         let tv = self.tv.borrow();
+        // The wallpaper shows on Home itself (not in Settings, a prompt, the keyboard or the screensaver).
+        let on_home = tv.depth() == 1 && tv.top().route() == Route::Home && self.idle.borrow().state(self.now_ms()) != leanback::idle::IdleState::Screensaver && self.has_wallpaper.get();
+        self.wallpaper.set_visible(on_home);
+        self.scrim.set_visible(on_home);
+        self.credit.set_visible(on_home && !self.credit.text().is_empty());
         // Screensaver: a quiet dark screen with a big clock, centred, drifting a little each minute so nothing is lit in the
         // same place for long (burn-in), with no rail, status or corner clock.
         if self.idle.borrow().state(self.now_ms()) == leanback::idle::IdleState::Screensaver {
@@ -413,6 +434,52 @@ impl Ui {
         }
     }
 
+    /// Load the cached wallpaper (if any) into the picture and the credit line.
+    fn load_wallpaper(&self) {
+        let Some(dir) = &self.wp_dir else { return };
+        match mde_tv::bing::current(dir) {
+            Some((path, meta)) => {
+                self.wallpaper.set_filename(Some(&path));
+                self.credit.set_text(&meta.credit());
+                self.has_wallpaper.set(true);
+            }
+            None => self.has_wallpaper.set(false),
+        }
+    }
+
+    /// Keep the wallpaper fresh: look at most every ten minutes (a failed attempt waits half an hour), fetch in the
+    /// background when the picture is missing or a day old, and show the new one when it lands. Never blocks the screen.
+    fn tick_wallpaper(&self) {
+        use std::sync::atomic::Ordering;
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+        if self.wp_done.swap(false, Ordering::SeqCst) {
+            self.load_wallpaper();
+        }
+        let Some(dir) = self.wp_dir.clone() else { return };
+        if self.wp_busy.load(Ordering::SeqCst) || now < self.wp_next_check.get() {
+            return;
+        }
+        self.wp_next_check.set(now + 600);
+        let fetched = mde_tv::bing::load_meta(&dir).map(|m| m.fetched_at);
+        if !mde_tv::bing::needs_refresh(fetched, now) {
+            return;
+        }
+        self.wp_busy.store(true, Ordering::SeqCst);
+        let (busy, done) = (self.wp_busy.clone(), self.wp_done.clone());
+        std::thread::spawn(move || {
+            match mde_tv::bing::fetch(&dir, now) {
+                Ok(meta) => {
+                    eprintln!("mde-tv: wallpaper updated: {}", meta.credit());
+                    done.store(true, Ordering::SeqCst);
+                }
+                Err(e) => eprintln!("mde-tv: wallpaper not updated: {e}"),
+            }
+            busy.store(false, Ordering::SeqCst);
+        });
+        // If it failed, look again in half an hour rather than ten minutes.
+        self.wp_next_check.set(now + 1800);
+    }
+
     /// Re-read the subscription feed once a minute and hand Home the newest videos.
     fn refresh_shelf(&self) {
         let now_s = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
@@ -630,6 +697,24 @@ impl Ui {
 }
 
 fn main() -> gtk::glib::ExitCode {
+    // `mde-tv --fetch-wallpaper`: fetch today's Bing picture now (support / first boot), print what it got.
+    if std::env::args().any(|a| a == "--fetch-wallpaper") {
+        let Some(dir) = mde_tv::bing::cache_dir() else {
+            eprintln!("no cache directory");
+            std::process::exit(1);
+        };
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+        match mde_tv::bing::fetch(&dir, now) {
+            Ok(meta) => {
+                println!("{}", meta.credit());
+                std::process::exit(0);
+            }
+            Err(e) => {
+                eprintln!("wallpaper not fetched: {e}");
+                std::process::exit(1);
+            }
+        }
+    }
     if std::env::args().any(|a| a == "--selftest") {
         std::process::exit(selftest());
     }
@@ -645,6 +730,11 @@ fn main() -> gtk::glib::ExitCode {
         leanback::view::install_motion(&display);
         let win = gtk::ApplicationWindow::builder().application(app).title(identity::NAME).build();
         if !windowed {
+            // Ask for the whole monitor explicitly: left to itself the window took its content's width (1366 px on a
+            // 1920 px screen, leaving an empty strip down the right side).
+            if let Some((w, h)) = leanback::view::monitor_size(&display) {
+                win.set_default_size(w, h);
+            }
             win.fullscreen();
         } else {
             // A development window the size of a 720p TV, so a screenshot looks like the real thing.
@@ -676,12 +766,34 @@ fn main() -> gtk::glib::ExitCode {
         strip.set_margin_end(48);
         strip.set_margin_bottom(24);
         status.set_hexpand(true);
+        let credit = gtk::Label::builder().xalign(1.0).ellipsize(gtk::pango::EllipsizeMode::End).max_width_chars(90).build();
+        credit.add_css_class("lb-dim");
+        credit.set_visible(false);
         strip.append(&status);
+        strip.append(&credit);
         strip.append(&clock);
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
         root.append(&top);
         root.append(&strip);
-        win.set_child(Some(&root));
+        // The Home wallpaper (Bing's image of the day) sits behind everything, with a dark gradient over it for legibility.
+        let wallpaper = gtk::Picture::new();
+        wallpaper.set_content_fit(gtk::ContentFit::Cover);
+        wallpaper.set_can_shrink(true);
+        wallpaper.set_hexpand(true);
+        wallpaper.set_vexpand(true);
+        wallpaper.set_visible(false);
+        let scrim = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        scrim.add_css_class("lb-wallpaper-scrim");
+        scrim.set_can_target(false);
+        scrim.set_visible(false);
+        let overlay = gtk::Overlay::new();
+        overlay.set_child(Some(&wallpaper));
+        overlay.add_overlay(&scrim);
+        overlay.add_overlay(&root);
+        win.set_child(Some(&overlay));
+        let scrim_css = gtk::CssProvider::new();
+        scrim_css.load_from_string(".lb-wallpaper-scrim { background-image: linear-gradient(to right, rgba(11,13,16,0.94) 0%, rgba(11,13,16,0.80) 45%, rgba(11,13,16,0.50) 100%); }");
+        gtk::style_context_add_provider_for_display(&display, &scrim_css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 15);
 
         // Remotes (CEC, IR, MCE, Flirc) and gamepads straight from /dev/input, on the box (or with MDE_TV_EVDEV=1).
         let (tx, raw) = channel();
@@ -704,6 +816,16 @@ fn main() -> gtk::glib::ExitCode {
             preview: RefCell::new(Default::default()),
             scanned: Arc::new(Mutex::new(None)),
             kbd: leanback::keyboard_view::KeyboardView::new(),
+            win: win.clone(),
+            monitor: leanback::view::monitor_size(&display),
+            wallpaper,
+            scrim,
+            credit,
+            has_wallpaper: Cell::new(false),
+            wp_dir: mde_tv::bing::cache_dir(),
+            wp_busy: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            wp_done: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            wp_next_check: Cell::new(0),
             look_css,
             metrics,
         });
@@ -715,6 +837,7 @@ fn main() -> gtk::glib::ExitCode {
         if (appliance && flagged) || std::env::var("MDE_TV_SAFEMODE").as_deref() == Ok("1") {
             ui.tv.borrow_mut().open_safe_mode();
         }
+        ui.load_wallpaper();
         ui.refresh_shelf();
         ui.render();
         // Development only: `MDE_TV_DEMO=settings` presses the keys that open Settings (and `settings-system` goes on to the
@@ -762,6 +885,7 @@ fn main() -> gtk::glib::ExitCode {
                 ui3.say(&msg);
             }
             ui3.refresh_shelf();
+            ui3.tick_wallpaper();
             if let Some(found) = ui3.scanned.lock().ok().and_then(|mut s| s.take()) {
                 if found.is_empty() {
                     ui3.say("No Wi-Fi networks found");
