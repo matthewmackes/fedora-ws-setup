@@ -6,6 +6,7 @@ pub mod look;
 pub mod rowprefs;
 pub mod home;
 pub mod power;
+pub mod preview;
 pub mod safemode;
 pub mod selfupdate;
 pub mod settings_view;

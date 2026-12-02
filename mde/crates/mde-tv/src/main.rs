@@ -61,6 +61,7 @@ struct Ui {
     finished: Arc<Mutex<Vec<String>>>,
     /// The accessibility look's CSS layer on top of the theme, and what it needs to be rebuilt when the look changes.
     idle: RefCell<leanback::idle::Idle>,
+    preview: RefCell<mde_tv::preview::Preview>,
     kbd: leanback::keyboard_view::KeyboardView,
     look_css: gtk::CssProvider,
     metrics: leanback::metrics::Metrics,
@@ -222,6 +223,22 @@ impl Ui {
             let s = gtk::Label::builder().label(sub).xalign(0.0).wrap(true).build();
             s.add_css_class("lb-dim");
             self.panel.append(&s);
+            // The newest videos from the viewer's subscriptions, when the Video app has fetched them.
+            if name == "Video" {
+                let now_s = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+                let mut p = self.preview.borrow_mut();
+                let lines = p.video(now_s, 60);
+                if !lines.is_empty() {
+                    let h = gtk::Label::builder().label("New from your subscriptions").xalign(0.0).build();
+                    h.add_css_class("lb-heading");
+                    self.panel.append(&h);
+                    for line in lines {
+                        let l = gtk::Label::builder().label(line.as_str()).xalign(0.0).wrap(true).build();
+                        l.add_css_class("lb-small");
+                        self.panel.append(&l);
+                    }
+                }
+            }
         }
         if let Ok(now) = gtk::glib::DateTime::now_local() {
             if let Ok(t) = now.format("%H:%M") {
@@ -436,6 +453,7 @@ fn main() -> gtk::glib::ExitCode {
             last_state: RefCell::new(String::new()),
             finished: Arc::new(Mutex::new(Vec::new())),
             idle: RefCell::new(leanback::idle::Idle::new(0)),
+            preview: RefCell::new(Default::default()),
             kbd: leanback::keyboard_view::KeyboardView::new(),
             look_css,
             metrics,
