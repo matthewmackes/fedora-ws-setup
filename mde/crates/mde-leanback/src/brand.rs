@@ -22,6 +22,8 @@ pub enum Family {
     Disc,
     /// Containers (MKV, MP4).
     Container,
+    /// Where the copy lives: "On this box" (a stored copy in the media cache).
+    Local,
 }
 
 impl Family {
@@ -33,6 +35,7 @@ impl Family {
             Family::Surround => "audio-speakers-symbolic",
             Family::Codec | Family::Picture | Family::Container => "video-x-generic-symbolic",
             Family::Disc => "media-optical-symbolic",
+            Family::Local => "drive-harddisk-symbolic",
         }
     }
 
@@ -46,6 +49,7 @@ impl Family {
             Family::Picture => "picture",
             Family::Disc => "disc",
             Family::Container => "container",
+            Family::Local => "local",
         }
     }
 }
@@ -73,9 +77,14 @@ impl Brand {
             Family::Picture => "lb-fmt-picture",
             Family::Disc => "lb-fmt-disc",
             Family::Container => "lb-fmt-container",
+            Family::Local => "lb-fmt-local",
         }
     }
 }
+
+/// The badge for a title whose copy is stored on this box (W1139/W1187). It says where the copy is, not what format it is,
+/// so it sits first and is drawn in the brand amber.
+pub const ON_THIS_BOX: Brand = Brand { label: "On this box", family: Family::Local };
 
 const fn b(label: &'static str, family: Family) -> Option<Brand> {
     Some(Brand { label, family })
@@ -194,6 +203,7 @@ pub fn css() -> &'static str {
 .lb-fmt-picture   { background: #1f6fd1; color: #ffffff; }
 .lb-fmt-disc      { background: #1c3a8a; color: #ffffff; box-shadow: 0 0 0 1px #7da2ff inset; }
 .lb-fmt-container { background: #2b2f36; color: #c8d0da; }
+.lb-fmt-local     { background: #ff9a1f; color: #1a1000; }
 /* A light plate behind a logo, so dark logos read on the dark theme. */
 .lb-logo-plate { background: #eef1f5; border-radius: 6px; padding: 3px 8px; }
 "#

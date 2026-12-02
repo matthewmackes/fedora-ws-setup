@@ -57,6 +57,22 @@ impl Tile {
         }
     }
 
+    /// The badges to draw, at most `limit`: "On this box" first when a copy is stored, then the format badges in their order,
+    /// each label once.
+    pub fn badges(&self, limit: usize) -> Vec<Brand> {
+        let mut out: Vec<Brand> = Vec::new();
+        if self.on_this_box {
+            out.push(crate::brand::ON_THIS_BOX);
+        }
+        for b in &self.brands {
+            if !out.iter().any(|o| o.label == b.label) {
+                out.push(*b);
+            }
+        }
+        out.truncate(limit);
+        out
+    }
+
     /// Progress clamped to 0..=1 and ignoring NaN, for drawing a bar.
     pub fn progress_fraction(&self) -> Option<f32> {
         self.progress.filter(|p| p.is_finite()).map(|p| p.clamp(0.0, 1.0))
@@ -99,6 +115,22 @@ pub fn visible(shelves: Vec<Shelf>) -> Vec<Shelf> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_stored_copy_gets_the_on_this_box_badge_first_and_the_limit_and_duplicates_are_respected() {
+        use crate::brand::{brand_for, Family, ON_THIS_BOX};
+        let fmt = |n: &str| brand_for(n).unwrap();
+        let mut t = Tile { brands: vec![fmt("4K"), fmt("HDR10"), fmt("4K")], ..Default::default() };
+        assert_eq!(t.badges(5).iter().map(|b| b.label).collect::<Vec<_>>(), ["4K", "HDR10"], "no badge twice, none for a copy that is not stored");
+        t.on_this_box = true;
+        assert_eq!(t.badges(5).iter().map(|b| b.label).collect::<Vec<_>>(), ["On this box", "4K", "HDR10"]);
+        assert_eq!(t.badges(2).iter().map(|b| b.label).collect::<Vec<_>>(), ["On this box", "4K"], "the limit cuts the formats, never the location");
+        assert_eq!(t.badges(0).len(), 0);
+        assert_eq!(ON_THIS_BOX.family, Family::Local);
+        assert_eq!(ON_THIS_BOX.css_classes(), ["lb-badge", "lb-fmt", "lb-fmt-local"]);
+        assert!(crate::brand::css().contains(".lb-fmt-local") && Family::Local.icon_name().ends_with("-symbolic"));
+        assert_eq!(Family::Local.key(), "local");
+    }
+
     use super::*;
 
     fn tile(backend: &str, id: &str) -> Tile {
