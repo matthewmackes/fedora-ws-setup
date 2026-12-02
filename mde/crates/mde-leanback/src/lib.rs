@@ -27,6 +27,7 @@ pub mod digits;
 pub mod displaymode;
 pub mod evdev;
 pub mod focus;
+pub mod guard;
 pub mod guide;
 pub mod guide_model;
 pub mod identity;

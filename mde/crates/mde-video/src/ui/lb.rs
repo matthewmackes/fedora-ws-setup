@@ -184,6 +184,8 @@ pub struct Lb {
     preview_pic: gtk::Picture,
     preview_box: gtk::ScrolledWindow,
     preview_player: RefCell<Option<Rc<nv::player::Player>>>,
+    /// Three failed previews in five minutes turn previews off for a while (fetch-only fallback, W1132/W1163).
+    preview_breaker: RefCell<leanback::guard::Breaker>,
 }
 
 type Arc2 = std::sync::Arc<std::sync::atomic::AtomicBool>;
@@ -275,6 +277,7 @@ impl Lb {
             preview_pic,
             preview_box,
             preview_player: RefCell::new(None),
+            preview_breaker: RefCell::new(leanback::guard::Breaker::new(3, 5 * 60_000)),
         });
         // Timer: held-OK detection, digit commit, OSD expiry, phone text, playback clock.
         let (a, l) = (app.clone(), lb.clone());
@@ -1395,30 +1398,51 @@ impl Lb {
                 self.preview_pic.set_visible(false);
             }
             Some(C::Start(channel)) => {
-                let url = app.live.borrow().session.clone().filter(|s| s.is_fresh(chrono::Utc::now().timestamp())).map(|s| s.stream_url(&channel));
-                let Some(url) = url else { return };
-                // Copy the handle out first: the closure below writes to the same cell, and a live borrow here panicked.
-                let existing = self.preview_player.borrow().clone();
-                let player = existing.or_else(|| {
-                    let sink = gstreamer::ElementFactory::make("gtk4paintablesink").build().ok()?;
-                    let paintable = sink.property::<gdk::Paintable>("paintable");
-                    // The preview has no sound: a fake audio sink, and volume 0 as well.
-                    let audio = gstreamer::ElementFactory::make("fakesink").build().ok()?;
-                    let p = Rc::new(nv::player::Player::new(Some(sink), Some(audio)).ok()?);
-                    p.set_volume(0.0);
-                    p.set_video_only(true);
-                    self.preview_pic.set_paintable(Some(&paintable));
-                    *self.preview_player.borrow_mut() = Some(p.clone());
-                    Some(p)
-                });
-                if let Some(p) = player {
-                    p.set_live(true);
-                    p.set_uri(&url);
-                    let _ = p.play();
-                    self.preview_pic.set_visible(true);
+                let now = self.now_ms();
+                // A preview that keeps failing is switched off for a while: the guide still works without it.
+                if self.preview_breaker.borrow().is_open(now) {
+                    return;
+                }
+                // The preview is a nicety: whatever goes wrong inside it (a RefCell double borrow in a callback, W1105)
+                // must never take the whole app down.
+                if let Err(f) = leanback::guard::run("channel preview", || self.start_preview(app, &channel)) {
+                    tracing::warn!("{f}");
+                    if let Some(p) = self.preview_player.borrow().as_ref() {
+                        p.stop();
+                    }
+                    self.preview_pic.set_visible(false);
+                    if self.preview_breaker.borrow_mut().record(now) {
+                        self.osd.show(OsdModel::Toast("Previews are turned off for now: they kept failing".into()), now);
+                    }
                 }
             }
             None => {}
+        }
+    }
+
+    /// Start the muted preview of `channel` (the body of `apply_preview`'s Start, run inside the crash guard).
+    fn start_preview(self: &Rc<Self>, app: &Rc<App>, channel: &str) {
+        let url = app.live.borrow().session.clone().filter(|s| s.is_fresh(chrono::Utc::now().timestamp())).map(|s| s.stream_url(channel));
+        let Some(url) = url else { return };
+        // Copy the handle out first: the closure below writes to the same cell, and a live borrow here panicked.
+        let existing = self.preview_player.borrow().clone();
+        let player = existing.or_else(|| {
+            let sink = gstreamer::ElementFactory::make("gtk4paintablesink").build().ok()?;
+            let paintable = sink.property::<gdk::Paintable>("paintable");
+            // The preview has no sound: a fake audio sink, and volume 0 as well.
+            let audio = gstreamer::ElementFactory::make("fakesink").build().ok()?;
+            let p = Rc::new(nv::player::Player::new(Some(sink), Some(audio)).ok()?);
+            p.set_volume(0.0);
+            p.set_video_only(true);
+            self.preview_pic.set_paintable(Some(&paintable));
+            *self.preview_player.borrow_mut() = Some(p.clone());
+            Some(p)
+        });
+        if let Some(p) = player {
+            p.set_live(true);
+            p.set_uri(&url);
+            let _ = p.play();
+            self.preview_pic.set_visible(true);
         }
     }
 
