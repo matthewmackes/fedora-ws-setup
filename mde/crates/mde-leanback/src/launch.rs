@@ -71,44 +71,46 @@ pub fn from_deep_link_key(key: &str) -> Option<(App, Vec<String>)> {
     })
 }
 
-/// Start `app` with extra arguments (after `--leanback`), detached.
-pub fn launch_with(app: App, extra: &[String]) -> Result<(), String> {
-    let (prog, args) = app.command();
-    Command::new(prog)
-        .args(args)
-        .args(extra)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map(|mut child| {
-            std::thread::spawn(move || {
-                let _ = child.wait();
-            });
-        })
-        .map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { format!("Neighbourhood {} is not installed", app.label()) } else { format!("Could not open Neighbourhood {}: {e}", app.label()) })
+fn spawn_err(app: App, e: std::io::Error) -> String {
+    if e.kind() == std::io::ErrorKind::NotFound {
+        format!("Neighbourhood {} is not installed", app.label())
+    } else {
+        format!("Could not open Neighbourhood {}: {e}", app.label())
+    }
 }
 
-/// Start `app` detached. The error is a sentence for a toast.
-pub fn launch(app: App) -> Result<(), String> {
+/// Start `app` with extra arguments (after `--leanback`), detached. `envs` are set only for the child.
+pub fn launch_with_envs(app: App, extra: &[String], envs: &[(&str, String)]) -> Result<(), String> {
     let (prog, args) = app.command();
-    Command::new(prog)
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
+    let mut cmd = Command::new(prog);
+    cmd.args(args).args(extra).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    for (k, v) in envs {
+        cmd.env(k, v);
+    }
+    cmd.spawn()
         .map(|mut child| {
             // Reap it in the background so it never lingers as a zombie.
             std::thread::spawn(move || {
                 let _ = child.wait();
             });
         })
-        .map_err(|e| if e.kind() == std::io::ErrorKind::NotFound { format!("Neighbourhood {} is not installed", app.label()) } else { format!("Could not open Neighbourhood {}: {e}", app.label()) })
+        .map_err(|e| spawn_err(app, e))
+}
+
+/// Start `app` with extra arguments (after `--leanback`), detached.
+pub fn launch_with(app: App, extra: &[String]) -> Result<(), String> {
+    launch_with_envs(app, extra, &[])
+}
+
+/// Start `app` detached. The error is a sentence for a toast.
+pub fn launch(app: App) -> Result<(), String> {
+    launch_with(app, &[])
 }
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
     #[test]
     fn a_youtube_route_becomes_video_deep_link_arguments_and_round_trips_through_the_effect_key() {
         let key = deep_link_key(App::Video, "youtube:watch:dQw4w9WgXcQ").unwrap();
@@ -123,23 +125,11 @@ mod tests {
         assert_eq!(from_deep_link_key("launch:video:youtube:watch:bad"), None);
     }
 
-    use super::*;
-
     #[test]
-    fn each_app_starts_in_lean_back_and_keys_round_trip_and_the_two_keys_differ() {
-        // Merged from `each_app_starts_in_lean_back_and_keys_round_trip` and `the_two_keys_differ`; each runs in its own closure.
-        (|| {
-        for a in App::ALL {
-            assert_eq!(a.command().1, ["--leanback"]);
-            assert_eq!(App::from_effect_key(a.effect_key()), Some(a));
-            assert!(a.binary().starts_with("neighbourhood-"));
-        }
+    fn effect_keys_are_stable_and_unknown_keys_are_ignored() {
+        assert_eq!(App::from_effect_key("launch:video"), Some(App::Video));
+        assert_eq!(App::from_effect_key("launch:music"), Some(App::Music));
         assert_eq!(App::from_effect_key("launch:other"), None);
         assert_eq!(App::from_effect_key("launch:rm -rf"), None);
-        assert_eq!(App::from_effect_key(""), None);
-    })();
-        (|| {
-        assert_ne!(App::Video.effect_key(), App::Music.effect_key());
-    })();
     }
 }

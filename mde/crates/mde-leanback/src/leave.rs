@@ -89,7 +89,8 @@ impl Screen for LeavePrompt {
                 self.armed = None;
                 Vec::new()
             }
-            Action::Back => {
+            Action::Back | Action::Home => {
+                // Home (and Back) close the prompt without powering anything; the viewer is already "home".
                 self.armed = None;
                 vec![Effect::Pop]
             }
@@ -210,6 +211,7 @@ mod tests {
         assert_eq!(c.focused(), Choice::Cancel, "focus stops at the last choice");
         assert_eq!(c.handle(Action::Ok, 0), vec![Effect::Pop]);
         assert_eq!(LeavePrompt::new().handle(Action::Back, 0), vec![Effect::Pop]);
+        assert_eq!(LeavePrompt::new().handle(Action::Home, 0), vec![Effect::Pop], "Home dismisses without powering off");
         assert_eq!(LeavePrompt::new().route(), Route::Other("tv.leave".into()));
     }
 }

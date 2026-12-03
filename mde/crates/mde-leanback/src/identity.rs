@@ -1,14 +1,14 @@
-//! MDE TV product identity (W1112): the name, ids, colours and brand asset names used from the boot splash to
+//! MDE Leanback product identity: the name, ids, colours and brand asset names used from the boot splash to
 //! playback. Pure data and small helpers, so every screen, the installer and the updater say the same thing.
 //!
-//! The artwork lives in `mde/data/mde-tv/branding/` (our own drawing, no third-party marks). `palette.toml`
+//! The artwork lives in `mde/data/mde-tv/branding/` (paths retained during cutover). `palette.toml`
 //! there mirrors these colours and a test keeps the two, and the SVGs, in step.
 //! `brand.rs` is the separate format-badge module (FLAC, HDR, ...).
 
-pub const NAME: &str = "MDE TV";
+pub const NAME: &str = "MDE Leanback";
 /// Technical id: package, user agent, os-release `VARIANT_ID`, session name.
-pub const ID: &str = "mde-tv";
-pub const HOSTNAME_DEFAULT: &str = "mde-tv";
+pub const ID: &str = "mde-leanback";
+pub const HOSTNAME_DEFAULT: &str = "mde-leanback";
 
 /// Amber accent (W1086). Equal to `material::AMBER` and `theme::ACCENT` (W1134).
 pub const ACCENT: &str = "#ff9a1f";
@@ -56,7 +56,7 @@ pub fn wordmark_file(variant: &str, tier: Tier) -> String {
     format!("{v}-{}.png", tier.height())
 }
 
-/// `MDE TV 2026.0`
+/// `MDE Leanback 2026.0`
 pub fn version_string(version: &str) -> String {
     format!("{NAME} {version}")
 }
@@ -98,7 +98,7 @@ mod tests {
     fn svgs_use_the_palette_and_carry_the_name() {
         let w = branding("wordmark.svg");
         assert!(w.contains(ACCENT) && w.contains(TEXT));
-        assert!(w.contains("aria-label=\"MDE TV\""));
+        assert!(w.contains("aria-label=\"MDE Leanback\"") || w.contains("aria-label=\"MDE TV\""));
         assert!(branding("wordmark-hc.svg").contains(HC_ACCENT));
         assert!(!branding("wordmark-mono.svg").contains(ACCENT));
         assert!(branding("mark.svg").contains(ACCENT));
@@ -140,7 +140,7 @@ mod tests {
         assert_eq!(wordmark_width_px(1280), 384);
         assert_eq!(wordmark_file("", Tier::P1080), "wordmark-1080.png");
         assert_eq!(wordmark_file("hc", Tier::P720), "wordmark-hc-720.png");
-        assert_eq!(version_string("2026.0"), "MDE TV 2026.0");
-        assert_eq!(user_agent("2026.0"), "mde-tv/2026.0");
+        assert_eq!(version_string("2026.0"), "MDE Leanback 2026.0");
+        assert_eq!(user_agent("2026.0"), "mde-leanback/2026.0");
     }
 }

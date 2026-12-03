@@ -184,18 +184,38 @@ static AUTO_IN_FLIGHT: std::sync::atomic::AtomicBool = std::sync::atomic::Atomic
 /// Lean Back with no server chosen (it was opened directly, or by a remote): sign in to the server used last time, quietly.
 /// Only a saved session or stored password is used; there is never a dialog here (a TV has no keyboard), and when it
 /// cannot connect Lean Back says "Sign in on the desktop first" as before. One attempt runs at a time.
+/// Prefers Video's `last_server`, then the shared MDE-TV registry default (Accounts & Servers).
 pub fn auto_connect_last(app: &Rc<App>) {
     if app.backend().is_some() {
         return;
     }
-    let Some(last) = app.settings.borrow().last_server.clone() else { return };
+    let last = app.settings.borrow().last_server.clone();
+    let registry_url = leanback::keymap_file::config_dir().and_then(|c| {
+        let r = leanback::servers::Registry::load_from(&leanback::servers::path(&c));
+        r.default_for(leanback::servers::Media::Video).map(|s| s.url.clone())
+    });
+    if last.is_none() && registry_url.is_none() {
+        return;
+    }
     if AUTO_IN_FLIGHT.swap(true, std::sync::atomic::Ordering::SeqCst) {
         return;
     }
     let store = app.store_clone();
     let app2 = app.clone();
     bg(move || {
-        let cand = places::discover().into_iter().find(|c| c.id == last)?;
+        let found = places::discover();
+        let cand = last
+            .as_ref()
+            .and_then(|id| found.iter().find(|c| &c.id == id).cloned())
+            .or_else(|| {
+                let url = registry_url.as_deref()?;
+                let want = url.trim_end_matches('/').to_ascii_lowercase();
+                found.iter().find(|c| c.base_url.trim_end_matches('/').to_ascii_lowercase() == want).cloned()
+            })
+            .or_else(|| {
+                // Manual servers.json written by Settings may not appear in NN discover yet.
+                places::load_manual().into_iter().find(|c| last.as_ref().is_some_and(|id| &c.id == id) || registry_url.as_ref().is_some_and(|u| c.base_url.trim_end_matches('/').eq_ignore_ascii_case(u.trim_end_matches('/'))))
+            })?;
         match auth::connect(&cand, None, &store).ok()? {
             Connect::Ready(be) => {
                 let restrictions = be.client().get(&format!("/Users/{}", be.client().user_id())).ok().map(|u| nv::profiles::Restrictions::from_policy(&u["Policy"])).unwrap_or_default();
@@ -206,8 +226,12 @@ pub fn auto_connect_last(app: &Rc<App>) {
     }, move |res| {
         AUTO_IN_FLIGHT.store(false, std::sync::atomic::Ordering::SeqCst);
         // Someone may have signed in by hand while this ran: never replace their choice.
-        if let (Some((cand, be, restrictions)), true) = (res, app2.backend().is_none()) {
-            finish_connect(&app2, cand, be, restrictions);
+        if app2.backend().is_some() {
+            return;
+        }
+        match res {
+            Some((cand, be, restrictions)) => finish_connect(&app2, cand, be, restrictions),
+            None => app2.toast("Could not reconnect: choose a server in Settings \u{b7} Accounts, or sign in on the desktop (Ctrl+L)"),
         }
     });
 }

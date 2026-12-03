@@ -12,7 +12,7 @@ use super::{clock, Tile};
 use crate::model::{Track, RepeatMode};
 use crate::ui::{play_track, AppState};
 use ::leanback::idle::IdleState;
-use ::leanback::evdev::Edge;
+use ::leanback::hub::{InputHub, Raw};
 use ::leanback::input::{Dedupe, LongPress, Source};
 use ::leanback::keyboard_view::KeyboardView;
 use ::leanback::metrics::Metrics;
@@ -367,8 +367,10 @@ struct Inner {
     rx: mpsc::Receiver<Msg>,
     tx: mpsc::Sender<Msg>,
     long: RefCell<LongPress>,
-    /// One press, one action: a remote that is also a keyboard arrives through GTK and evdev (R4).
+    /// One press, one action across GTK + remotes (R4). Remotes go through [`InputHub`]; GTK still uses these.
     dedupe: RefCell<Dedupe>,
+    /// Shared remote/gamepad pipeline (same as Video and the settop host).
+    hub: RefCell<InputHub>,
     active: Cell<bool>,
     /// Lean Back came up before a server was connected (the desktop's reconnect is still running): the tick loads the
     /// library as soon as a backend arrives, instead of leaving Home empty until a key is pressed (W1001).
@@ -431,6 +433,8 @@ struct Inner {
     output_name: RefCell<Option<String>>,
     viz_timer: RefCell<Option<gtk::glib::SourceId>>,
     tick_timer: RefCell<Option<gtk::glib::SourceId>>,
+    /// Counts main leanback ticks so idle (not playing) can run heavy work every other beat.
+    tick_n: Cell<u32>,
     shown_osd: RefCell<Option<::leanback::osd::OsdModel>>,
     lyrics_asked: RefCell<Option<String>>,
     liked: Cell<bool>,
@@ -540,6 +544,7 @@ impl LeanbackUi {
             tx,
             long: RefCell::new(LongPress::new(500)),
             dedupe: RefCell::new(Dedupe::new(80)),
+            hub: RefCell::new(InputHub::new(::leanback::evdev::load_keymap())),
             active: Cell::new(false),
             waiting_for_server: ServerWait::default(),
             server_choices: RefCell::default(),
@@ -579,6 +584,7 @@ impl LeanbackUi {
             output_name: RefCell::default(),
             viz_timer: RefCell::default(),
             tick_timer: RefCell::default(),
+            tick_n: Cell::new(0),
             shown_osd: RefCell::default(),
             lyrics_asked: RefCell::default(),
             liked: Cell::new(false),
@@ -757,7 +763,12 @@ impl LeanbackUi {
             });
         }
         // The maximum volume is remembered across runs (W1026).
-        if let Some(cap) = inner.state.history.get_setting("lb_volume_cap").and_then(|v| super::vol_cap::from_setting(&v)) {
+        // Shared Settings "Volume limit" first; Music history as a fallback for older installs.
+        let cap = leanback::keymap_file::config_dir()
+            .map(|c| leanback::prefs::Prefs::load_from(&leanback::prefs::path(&c)))
+            .and_then(|p| p.volume_cap)
+            .or_else(|| inner.state.history.get_setting("lb_volume_cap").and_then(|v| super::vol_cap::from_setting(&v)));
+        if let Some(cap) = cap {
             inner.core.borrow_mut().set_volume_cap(Some(cap));
         }
         // Bit-perfect mode is remembered across runs (W1021): switch the EQ to bypass again, remembering it was on.
@@ -791,7 +802,16 @@ impl LeanbackUi {
                 inner.stage.borrow_mut().shaders = shaders;
             }
         }
-        ::leanback::idle::set_screensaver_minutes(inner.state.history.get_setting("lb_saver_min").and_then(|v| v.parse().ok()).unwrap_or(0));
+        // Prefer the shared Settings prefs (same file mde-tv writes); fall back to Music's own history key.
+        let mins = leanback::keymap_file::config_dir()
+            .map(|c| leanback::prefs::Prefs::load_from(&leanback::prefs::path(&c)))
+            .map(|p| match p.screensaver_secs {
+                None => u64::MAX,
+                Some(s) => (s as u64 / 60).max(1),
+            })
+            .or_else(|| inner.state.history.get_setting("lb_saver_min").and_then(|v| v.parse().ok()))
+            .unwrap_or(0);
+        ::leanback::idle::set_screensaver_minutes(mins);
         inner.cover_mode.set(inner.state.history.get_setting("lb_cover_mode").and_then(|v| v.parse().ok()).filter(|m| *m < 3).unwrap_or(0));
         inner.apply_cover_mode();
         inner.stage_lyrics.set(inner.state.history.get_setting("lb_stage_lyrics").as_deref() == Some("on"));
@@ -973,28 +993,35 @@ impl LeanbackUi {
         true
     }
 
-    /// An evdev remote or gamepad event while Lean Back is on (W832). Home and the gamepad Guide
-    /// button toggle; OK long-press works; held directions repeat but OK does not.
-    pub fn remote_edge(&self, e: Edge, leave: &Rc<dyn Fn()>) {
+    /// A raw remotes/gamepad event through the shared [`InputHub`] (W1125 / Q13).
+    /// When Lean Back is off, only Home / Guide toggles the mode.
+    pub fn remote_raw(&self, r: Raw, leave: &Rc<dyn Fn()>) {
         let i = &self.inner;
         let now = now_ms();
-        if e.down {
-            if matches!(e.action, Action::Home | Action::ToggleLeanBack) {
-                if !e.repeat {
-                    leave();
-                }
-                return;
+        let acts = i.hub.borrow_mut().raw(r, now);
+        if !i.active.get() {
+            if acts.iter().any(|a| matches!(a, Action::Home | Action::ToggleLeanBack)) {
+                leave();
             }
-            if !e.repeat && !i.dedupe.borrow_mut().accept(e.action, Source::Evdev, now) {
-                return;
+            return;
+        }
+        for a in acts {
+            if matches!(a, Action::Home | Action::ToggleLeanBack) {
+                leave();
+                continue;
             }
-            if e.repeat && e.action == Action::Ok {
-                return;
+            i.press(a, leave);
+        }
+    }
+
+    /// Long-press timer for the shared hub (call from the input poll).
+    pub fn remote_tick(&self, leave: &Rc<dyn Fn()>) {
+        let i = &self.inner;
+        for a in i.hub.borrow_mut().tick(now_ms()) {
+            if matches!(a, Action::Home | Action::ToggleLeanBack) {
+                leave();
+                continue;
             }
-            if let Some(a) = i.long.borrow_mut().down(e.action, now) {
-                i.press(a, leave);
-            }
-        } else if let Some(a) = i.long.borrow_mut().up(e.action) {
             i.press(a, leave);
         }
     }
@@ -1137,7 +1164,10 @@ impl Inner {
             }
             return;
         }
-        let Some(be) = self.backend() else { return };
+        let Some(be) = self.backend() else {
+            self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast("No server is connected".into()), now_ms());
+            return;
+        };
         let (kind, id) = key.split_once(':').unwrap_or((key, ""));
         let (kind, id, key) = (kind.to_string(), id.to_string(), key.to_string());
         let show = if kind == "podcast" { self.shows.borrow().iter().find(|s| s.id == id).cloned() } else { None };
@@ -1218,6 +1248,7 @@ impl Inner {
 
     fn play_queue(&self, tracks: Vec<Track>, start: usize) {
         if let Some(t) = tracks.get(start).cloned() {
+            self.liked.set(t.liked);
             self.state.player.set_queue(tracks, start);
             play_track(&self.state, t);
             self.core.borrow_mut().show_now_playing();
@@ -1635,10 +1666,12 @@ impl Inner {
                 std::thread::spawn(move || {
                     let _ = tx.send(mix_message(None, be.instant_mix(&id)));
                 });
+            } else {
+                self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast("No server is connected".into()), now_ms());
             }
         } else if c == "instant-mix" {
             if let (Some(t), Some(be)) = (p.current(), self.backend()) {
-                self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast("Building an Instant Mix...".into()), now_ms());
+                self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast("Building an Instant Mix\u{2026}".into()), now_ms());
                 let tx = self.tx.clone();
                 std::thread::spawn(move || {
                     let res = be.instant_mix(&t.id);
@@ -1742,18 +1775,37 @@ impl Inner {
 
     fn tick(self: &Rc<Self>, leave: &Rc<dyn Fn()>) {
         let now = now_ms();
+        let playing = self.state.player.is_playing();
+        let n = self.tick_n.get().wrapping_add(1);
+        self.tick_n.set(n);
+        // Idle Home: do the expensive redraw / hologram path every other tick (~2 Hz) so a background Music
+        // window on the appliance does not sit at ~20 % of a core with nothing playing.
+        let heavy = playing || n % 2 == 0;
         {
-            let now_id = self.state.now.read().clone().or_else(|| self.state.player.current()).map(|t| t.id).unwrap_or_default();
-            let seen = (now_id, self.state.player.is_playing());
-            if *self.home_seen.borrow() != seen {
+            let cur = self.state.now.read().clone().or_else(|| self.state.player.current());
+            let now_id = cur.as_ref().map(|t| t.id.clone()).unwrap_or_default();
+            let seen = (now_id, playing);
+            if heavy && *self.home_seen.borrow() != seen {
+                if let Some(t) = cur {
+                    self.liked.set(t.liked);
+                }
                 *self.home_seen.borrow_mut() = seen;
                 self.render();
             }
         }
-        if self.opening.get().is_some_and(|t| t.elapsed() < std::time::Duration::from_secs(30)) {
-            self.render();
-        } else if self.opening.get().is_some() {
-            self.opening.set(None);
+        // While a list is still opening, refresh at ~1 Hz (not every 250 ms tick) so Home stays honest without a CPU soak.
+        if heavy {
+            if let Some(t) = self.opening.get() {
+                if t.elapsed() < std::time::Duration::from_secs(30) {
+                    if t.elapsed().as_millis() % 1000 < 260 {
+                        self.render();
+                    }
+                } else {
+                    self.opening.set(None);
+                    self.core.borrow_mut().show_osd(::leanback::osd::OsdModel::Toast("That took too long\u{2014}try again".into()), now);
+                    self.render();
+                }
+            }
         }
         if let Some(a) = self.long.borrow_mut().tick(now) {
             self.press(a, leave);
@@ -1785,17 +1837,20 @@ impl Inner {
             }
         }
         // The aircraft scene: pick the aircraft overhead and show or hide its hologram (only while that scene is the one drawn).
-        {
+        // Skip the lock + nearest scan entirely when Now Playing is hidden — idle Home was burning CPU on every 250 ms tick.
+        if heavy && self.now.root.is_visible() && self.now.viz.is_visible() {
             let nearest = super::overhead::nearest_focus(&self.stage.borrow().aircraft.lock());
             let (show, focus) = {
                 let mut st = self.stage.borrow_mut();
                 st.nearest = nearest;
-                (st.current_scene == Some(stage::SceneId::Aircraft) && self.now.viz.is_visible() && self.now.root.is_visible(), st.nearest.clone())
+                (st.current_scene == Some(stage::SceneId::Aircraft), st.nearest.clone())
             };
             match (show, focus) {
                 (true, Some(f)) => self.now.aircraft.show(&f),
                 _ => self.now.aircraft.hide(),
             }
+        } else if self.now.aircraft.widget.is_visible() {
+            self.now.aircraft.hide();
         }
         // A server that connected after Lean Back opened: load the library now (W1001).
         if self.waiting_for_server.should_load(self.backend().is_some()) {
@@ -1940,7 +1995,7 @@ impl Inner {
             queue: p.queue().into_iter().map(|q| QueueItem { title: q.title, artist: q.artist }).collect(),
             index: p.index(),
             shuffle: p.shuffle(),
-            liked: t.liked != self.liked.get() && false || t.liked,
+            liked: self.liked.get(),
         }
     }
 
@@ -2451,7 +2506,7 @@ impl Inner {
         Self::clear(&self.options_page);
         let title = label(t.title(), "lb-title");
         title.set_wrap(true);
-        title.set_ellipsize(gtk::pango::EllipsizeMode::None);
+        title.set_ellipsize(gtk::pango::EllipsizeMode::End);
         title.set_max_width_chars(48);
         self.options_page.append(&title);
         if !t.byline().is_empty() {
@@ -2929,19 +2984,18 @@ pub fn install(win: &gtk::ApplicationWindow, root_stack: &gtk::Stack, hide: Vec<
         });
     }
     win.add_controller(keys);
-    // Remotes and gamepads straight from /dev/input (a silent no-op with none or no permission).
+    // Remotes and gamepads through the shared InputHub (same pipeline as Video / mde-leanback host).
     {
-        let (tx, rx) = std::sync::mpsc::channel::<Edge>();
-        let keymap = ::leanback::evdev::load_keymap();
-        if ::leanback::evdev::start(tx, keymap) > 0 {
+        let (tx, rx) = std::sync::mpsc::channel::<Raw>();
+        if ::leanback::evdev::start_raw(tx) > 0 {
             let (ui, toggle) = (ui.clone(), toggle.clone());
-            gtk::glib::timeout_add_local(std::time::Duration::from_millis(16), move || {
-                while let Ok(e) = rx.try_recv() {
-                    if ui.is_active() {
-                        ui.remote_edge(e, &toggle);
-                    } else if e.down && !e.repeat && matches!(e.action, Action::Home | Action::ToggleLeanBack) {
-                        toggle();
-                    }
+            // 40 ms is enough for remotes; 16 ms (~60 Hz) burned idle CPU with an empty channel.
+            gtk::glib::timeout_add_local(std::time::Duration::from_millis(40), move || {
+                while let Ok(r) = rx.try_recv() {
+                    ui.remote_raw(r, &toggle);
+                }
+                if ui.is_active() {
+                    ui.remote_tick(&toggle);
                 }
                 gtk::glib::ControlFlow::Continue
             });

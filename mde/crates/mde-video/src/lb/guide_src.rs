@@ -442,7 +442,7 @@ mod tests {
     }
 
     fn entry(vid: &str, ch: &str, t: i64) -> Entry {
-        Entry { video_id: vid.into(), title: format!("V {vid}"), channel: ch.into(), channel_id: ch.into(), published: t, views: None, short: false }
+        Entry { video_id: vid.into(), title: format!("V {vid}"), channel: ch.into(), channel_id: ch.into(), published: t, views: None, short: false, live: false }
     }
 
     fn shelf() -> YouTubeShelf {

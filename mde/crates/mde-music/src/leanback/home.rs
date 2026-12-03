@@ -345,8 +345,7 @@ impl MusicHome {
         }
     }
 
-    /// Tests: start on a library section's tab strip, as the screen did before Home had shelves.
-    #[cfg(test)]
+    /// Start on a library section's tab strip (rail deep-links: Radio / Podcasts).
     pub fn start_in(&mut self, s: Section) {
         self.section = s;
         self.rebuild(Some(MENU_BASE + s.index() as u32));

@@ -1,14 +1,14 @@
 #!/usr/bin/bash
-# MDE TV session entry (greetd autologin -> this -> mde-session -> mde-comp + mde-tv).
-# The Rust mde-session reads MDE_SESSION_PROFILE=settop and keeps mde-tv alive
-# instead of the desktop shell. Crash counting and safe mode arrive in W1133/W1193.
+# MDE Leanback session entry (greetd autologin -> this -> mde-session -> mde-comp + mde-leanback).
+# The Rust mde-session reads MDE_SESSION_PROFILE=settop and keeps mde-leanback alive
+# instead of the desktop shell.
 set -euo pipefail
 
 export MDE_SESSION_PROFILE=settop
-export XDG_CURRENT_DESKTOP="MDE:MDE-TV"
-export XDG_SESSION_DESKTOP="mde-tv"
+export XDG_CURRENT_DESKTOP="MDE:MDE-Leanback"
+export XDG_SESSION_DESKTOP="mde-leanback"
 export XDG_SESSION_TYPE="${XDG_SESSION_TYPE:-wayland}"
-# mde-tv ends the boot splash itself, after its first frame (W1124b).
+# Host ends the boot splash itself after its first frame.
 export MDE_TV_PLYMOUTH=1
 
 exec /usr/bin/mde-session "$@"

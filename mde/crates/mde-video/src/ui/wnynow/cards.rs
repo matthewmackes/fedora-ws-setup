@@ -151,8 +151,8 @@ pub fn draw(snap: &gtk::Snapshot, ctx: &pango::Context, view: &CardView, w: f64,
         snap.restore();
         let b = gsk::PathBuilder::new();
         for (i, (px, py)) in view.card.spark.iter().enumerate() {
-            let (X, Y) = ((x + pad + px * sw) as f32, (top + (1.0 - py) * sh) as f32);
-            if i == 0 { b.move_to(X, Y) } else { b.line_to(X, Y) }
+            let (sx, sy) = ((x + pad + px * sw) as f32, (top + (1.0 - py) * sh) as f32);
+            if i == 0 { b.move_to(sx, sy) } else { b.line_to(sx, sy) }
         }
         snap.append_stroke(&b.to_path(), &gsk::Stroke::new((ty.hairline() * 2.0) as f32), &rgba(edge, appear));
         if let Some((px, py)) = view.card.spark.last() {

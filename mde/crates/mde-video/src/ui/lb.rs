@@ -89,6 +89,8 @@ enum View {
     /// The Pluto programme guide (W850): a time grid with a sticky channel column.
     Timeline(Rc<RefCell<leanback::guide_model::TimelineGuide>>, Rc<RefCell<leanback::guide_view::TimelineView>>),
     /// YouTube subscriptions (W858): a row per channel, newest videos beside it.
+    /// Kept for match arms / guide view until the old shelf path is fully deleted; Y1 uses `YouTube` cards.
+    #[allow(dead_code)]
     Shelf(Rc<RefCell<leanback::guide_model::ShelfGuide>>, Rc<RefCell<leanback::guide_view::ShelfView>>),
     /// The YouTube TV screen: rows of thumbnail cards (new, continue, watch later, one row per channel).
     YouTube(Rc<RefCell<nv::lb::yt_screen::YouTubeScreen>>, Rc<YtWidgets>),
@@ -243,6 +245,15 @@ impl Lb {
         root.add_overlay(&preview_box);
 
         let allow = app.external_sources_allowed();
+        // Honour the shared Settings prefs (same file mde-tv writes for Display → Screensaver after).
+        if let Some(cfg) = leanback::keymap_file::config_dir() {
+            let p = leanback::prefs::Prefs::load_from(&leanback::prefs::path(&cfg));
+            let mins = match p.screensaver_secs {
+                None => u64::MAX,
+                Some(s) => (s as u64 / 60).max(1),
+            };
+            leanback::idle::set_screensaver_minutes(mins);
+        }
         let home_rc = Rc::new(RefCell::new(HomeScreen::new(&HomeInputs::default(), allow)));
         let nav = Navigator::new(Box::new(Shared(home_rc.clone())));
         let hw = build_home_widgets(&home_rc.borrow());
@@ -373,6 +384,11 @@ impl Lb {
     }
 
     fn dispatch(self: &Rc<Self>, app: &Rc<App>, a: Action) {
+        // YouTube "next in Ns" overlay: OK starts now, Back cancels; do not pop Playback underneath.
+        if self.nav.borrow().top().route() == Route::Playback && player_page::lb_autonext_action(app, a) {
+            self.render(app);
+            return;
+        }
         let was_playback = self.nav.borrow().top().route() == Route::Playback;
         let fx = self.nav.borrow_mut().dispatch(a, self.now_ms());
         let still = self.nav.borrow().top().route() == Route::Playback;
@@ -703,6 +719,8 @@ impl Lb {
                 let cand = pick.and_then(|i| self.server_choices.borrow().get(i).cloned());
                 if let Some(c) = cand {
                     super::servers::connect_quiet(app, c);
+                } else {
+                    self.toast("Pick a server first, then press Connect");
                 }
                 return;
             }
@@ -817,20 +835,25 @@ impl Lb {
         nv::lb::yt_screen::plan(&entries, &watched, &progress, later.items())
             .into_iter()
             .map(|row| {
+                let live_ids: std::collections::HashSet<String> = self.feed.borrow().iter().filter(|e| e.live).map(|e| e.video_id.clone()).collect();
                 let items: Vec<Item> = row
                     .videos
                     .iter()
-                    .map(|v| Item {
-                        id: nv::youtube::item_id(&v.video_id),
-                        backend_id: nv::youtube::BACKEND_ID.into(),
-                        kind: ItemKind::YouTube,
-                        title: v.title.clone(),
-                        overview: v.channel.clone(),
-                        series_name: Some(v.channel.clone()),
-                        has_primary: true,
-                        played: v.watched,
-                        added: v.published,
-                        ..Default::default()
+                    .map(|v| {
+                        let is_live = row.kind == nv::lb::yt_screen::RowKind::Live || live_ids.contains(&v.video_id);
+                        Item {
+                            id: nv::youtube::item_id(&v.video_id),
+                            backend_id: nv::youtube::BACKEND_ID.into(),
+                            kind: ItemKind::YouTube,
+                            title: v.title.clone(),
+                            overview: v.channel.clone(),
+                            series_name: Some(v.channel.clone()),
+                            has_primary: true,
+                            played: v.watched,
+                            added: v.published,
+                            live: is_live,
+                            ..Default::default()
+                        }
                     })
                     .collect();
                 let mut tiles = self.tiles_for(app, &items);
@@ -838,9 +861,10 @@ impl Lb {
                     t.subtitle = Some(if v.published > 0 { format!("{} \u{b7} {}", v.channel, nv::lb::yt_screen::time_ago(v.published, now)) } else { v.channel.clone() });
                     t.progress = v.progress;
                     t.played = v.watched;
-                    t.is_new = nv::lb::yt_screen::is_new(v.published, now) && !v.watched;
+                    t.is_new = nv::lb::yt_screen::is_new(v.published, now) && !v.watched && row.kind != nv::lb::yt_screen::RowKind::Live;
+                    t.live = row.kind == nv::lb::yt_screen::RowKind::Live || live_ids.contains(&v.video_id);
                 }
-                nv::lb::yt_screen::TileRow { kind: row.kind, title: row.title, tiles }
+                nv::lb::yt_screen::TileRow { kind: row.kind, title: row.title, channel_id: row.channel_id, tiles }
             })
             .collect()
     }
@@ -928,37 +952,28 @@ impl Lb {
         self.refresh_yt(app);
     }
 
-    /// Push the YouTube subscriptions shelf (W858). False when there are no subscriptions or no videos yet.
-    #[allow(dead_code)]
-    fn push_shelf(self: &Rc<Self>) -> bool {
-        let account = nv::ytaccount::load(&nv::ytaccount::path());
-        let entries: Vec<nv::ytfeed::Entry> = self.feed.borrow().clone();
-        if account.channels.is_empty() || entries.is_empty() {
-            return false;
-        }
-        let Some(display) = gdk::Display::default() else { return false };
-        let src = nv::lb::guide_src::YouTubeShelf::new(&account, entries);
-        let mut guide = leanback::guide_model::ShelfGuide::new(Box::new(src));
-        guide.set_viewport(SHELF_ROWS, 5);
-        let g = Rc::new(RefCell::new(guide));
-        let view = Rc::new(RefCell::new(leanback::guide_view::ShelfView::new(&metrics_for_display(&display))));
-        self.push_screen(g.clone(), View::Shelf(g, view));
-        true
-    }
-
     /// The Cameras map. One screen and view are kept for the session so the live layers start once; the
     /// map takes the whole content area.
     fn push_cameras(self: &Rc<Self>) {
-        let tab = {
+        let (tab, first) = {
             let mut slot = self.cameras.borrow_mut();
-            if slot.is_none() {
+            let first = slot.is_none();
+            if first {
                 *slot = Some(super::wnynow::live::build());
             }
-            slot.as_ref().unwrap().clone()
+            match slot.as_ref() {
+                Some(t) => (t.clone(), first),
+                None => {
+                    self.toast("Cameras could not open");
+                    return;
+                }
+            }
         };
         tab.ensure_loaded();
-        // Opening the map starts the tour (a key on a past visit may have paused it).
-        tab.canvas().tour_restart();
+        // Restart the tour only the first time this session; later visits resume where they left off.
+        if first {
+            tab.canvas().tour_restart();
+        }
         let screen = Rc::new(RefCell::new(WnyScreen { canvas: tab.canvas().clone() }));
         self.push_screen(screen.clone(), View::Cameras(screen, tab));
     }
@@ -978,34 +993,48 @@ impl Lb {
                 };
                 let kinds = if r == Route::Movies { vec![ItemKind::Movie] } else { vec![ItemKind::Series] };
                 let (be, app2, r2) = (a.be.clone(), app.clone(), r.clone());
-                self.osd.show(OsdModel::Toast("Loading…".into()), self.now_ms());
-                bg(move || be.items(&ItemQuery { kinds, sort_by: Some("DateCreated".into()), descending: true, limit: 60, ..Default::default() }).map(|p| p.items).unwrap_or_default(), move |items| {
-                    if let Some(lb) = app2.lb.borrow().clone() {
-                        if items.is_empty() {
-                            lb.toast(nv::lb::hints::empty_message(if r2 == Route::Movies { "movies" } else { "shows" }));
-                            return;
+                self.osd.show(OsdModel::Toast("Loading\u{2026}".into()), self.now_ms());
+                let label = if r == Route::Movies { "movies" } else { "shows" };
+                bg(
+                    move || be.items(&ItemQuery { kinds, sort_by: Some("DateCreated".into()), descending: true, limit: 60, ..Default::default() }).map(|p| p.items),
+                    move |res| {
+                        if let Some(lb) = app2.lb.borrow().clone() {
+                            match res {
+                                Err(e) => {
+                                    lb.toast(&format!("Could not load {label}: {e:#}"));
+                                }
+                                Ok(items) if items.is_empty() => {
+                                    lb.toast(nv::lb::hints::empty_message(label));
+                                }
+                                Ok(items) => {
+                                    let tiles = lb.tiles_for(&app2, &items);
+                                    lb.push_browse(r2, tiles);
+                                    lb.render(&app2);
+                                }
+                            }
                         }
-                        let tiles = lb.tiles_for(&app2, &items);
-                        lb.push_browse(r2, tiles);
-                        lb.render(&app2);
-                    }
-                });
+                    },
+                );
             }
             Route::LiveGuide if allow && self.guide_needs_extending(app) => {
                 // Fetch the next 24 hours from now once (off the UI thread), then open the guide with them. Starting at now (not
                 // after the cached hours) leaves no gap between the cached part and the new part.
-                self.toast("Loading the guide…");
+                self.toast("Loading the guide\u{2026}");
                 let session = app.live.borrow().session.clone();
                 let ids: Vec<String> = app.live.borrow().channels.iter().filter(|c| c.stitched).map(|c| c.id.clone()).collect();
                 let (app2, from) = (app.clone(), chrono::Utc::now() - chrono::Duration::minutes(30));
                 bg(move || session.map(|s| s.guide(&ids, from, GUIDE_AHEAD_MIN)).unwrap_or_default(), move |extra| {
                     if let Some(lb) = app2.lb.borrow().clone() {
+                        let got = !extra.is_empty();
                         {
                             let mut l = app2.live.borrow_mut();
                             nv::lb::guide_src::merge_guides(&mut l.guide, extra);
                             l.guide_until = from.timestamp() + GUIDE_AHEAD_MIN as i64 * 60; // also set when the fetch failed: do not retry on every open
                         }
                         lb.push_route(&app2, Route::LiveGuide);
+                        if !got {
+                            lb.toast("Could not load more guide data");
+                        }
                     }
                 });
                 return;
@@ -1039,12 +1068,18 @@ impl Lb {
             Route::Other(k) if k == "cameras" && allow => self.push_cameras(),
             Route::Search => self.push_search(app, allow),
             Route::Settings => {
-                self.toast("Looking for servers…");
+                self.toast("Looking for servers\u{2026}");
                 let app2 = app.clone();
                 bg(nv::places::discover, move |found| {
                     if let Some(lb) = app2.lb.borrow().clone() {
+                        let msg = match found.len() {
+                            0 => "No servers found on this network".to_string(),
+                            1 => "Found 1 server".to_string(),
+                            n => format!("Found {n} servers"),
+                        };
                         lb.open_settings(&app2, found);
                         lb.render(&app2);
+                        lb.toast(&msg);
                     }
                 });
                 return;
@@ -1116,12 +1151,21 @@ impl Lb {
         let yt = allow && app.settings.borrow().youtube_enabled;
         // Local sources need no network: Pluto lineup names, bookmarks, cached subscriptions.
         let pluto: Vec<Tile> = if allow { self.pluto_tiles(app, 400).into_iter().filter(|t| t.title.to_lowercase().contains(&q.to_lowercase())).collect() } else { vec![] };
+        let feed = self.feed.borrow().clone();
         let (app2, q2) = (app.clone(), q.clone());
         self.osd.show(OsdModel::Toast(format!("Searching for {q}…")), self.now_ms());
         bg(move || {
             let mut items: Vec<Item> = be.as_ref().and_then(|b| b.search(&q2, 20).ok()).unwrap_or_default();
             if yt {
-                items.extend(nv::youtube::search(&q2, 10).unwrap_or_default());
+                let q_lc = q2.to_lowercase();
+                let hits: Vec<nv::ytfeed::Entry> = feed
+                    .into_iter()
+                    .filter(|e| !e.short && (e.title.to_lowercase().contains(&q_lc) || e.channel.to_lowercase().contains(&q_lc)))
+                    .take(20)
+                    .collect();
+                let feed_items = nv::ytfeed::to_items(&hits, &std::collections::HashSet::new());
+                let network = nv::youtube::search(&q2, 10).unwrap_or_default();
+                items.extend(nv::lb::search::youtube_subscriptions_first(feed_items, network));
             }
             items
         }, move |items| {
@@ -1259,6 +1303,25 @@ impl Lb {
             };
             *lb.home_inputs.borrow_mut() = inputs;
             lb.refresh_home_rows(&app2);
+            // Same background refresh as the YouTube screen: Home's "new" row must not sit on a stale cache.
+            if yt_on {
+                let fetched_at = nv::ytfeed::load_cache(&nv::ytfeed::cache_path()).map(|c| c.fetched_at).unwrap_or(0);
+                if now_unix() - fetched_at > nv::ytfeed::MAX_AGE_SECS {
+                    let app3 = app2.clone();
+                    bg(
+                        || nv::ytfeed::refresh_cache(&nv::ytaccount::path(), &nv::ytfeed::cache_path(), now_unix()).is_ok(),
+                        move |ok| {
+                            let Some(lb) = app3.lb.borrow().clone() else { return };
+                            if !ok {
+                                return;
+                            }
+                            *lb.feed.borrow_mut() = nv::ytfeed::load_cache(&nv::ytfeed::cache_path()).map(|c| c.entries).unwrap_or_default();
+                            lb.home_inputs.borrow_mut().youtube_new = lb.youtube_tiles(&app3, 20);
+                            lb.refresh_home_rows(&app3);
+                        },
+                    );
+                }
+            }
         });
     }
 
@@ -1739,7 +1802,16 @@ fn yt_card(t: &Tile, size: (i32, i32)) -> gtk::Button {
         cap.append(&bar);
     }
     ov.add_overlay(&cap);
-    if t.played {
+    if t.live {
+        let badge = gtk::Label::new(Some("LIVE"));
+        badge.add_css_class("lb-badge");
+        badge.add_css_class("lb-badge-live");
+        badge.set_halign(gtk::Align::Start);
+        badge.set_valign(gtk::Align::Start);
+        badge.set_margin_start(8);
+        badge.set_margin_top(8);
+        ov.add_overlay(&badge);
+    } else if t.played {
         let check = gtk::Label::new(Some("\u{2713} Watched"));
         check.add_css_class("lb-yt-check");
         check.set_halign(gtk::Align::End);
@@ -1807,7 +1879,22 @@ fn fill_yt(y: &nv::lb::yt_screen::YouTubeScreen, w: &YtWidgets) {
     let mut map = HashMap::new();
     for (r, row) in y.rows().iter().enumerate() {
         let col = gtk::Box::new(gtk::Orientation::Vertical, 4);
-        col.append(&widgets::label(&row.title, &["lb-heading", "lb-row-title"]));
+        let head = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        head.set_halign(gtk::Align::Start);
+        if row.kind == nv::lb::yt_screen::RowKind::Channel {
+            if let Some(id) = row.channel_id.as_deref() {
+                if let Some(p) = nv::ytavatar::cached(id) {
+                    let pic = gtk::Picture::new();
+                    pic.set_filename(Some(&p));
+                    pic.set_content_fit(gtk::ContentFit::Cover);
+                    pic.set_size_request(36, 36);
+                    pic.add_css_class("lb-yt-avatar");
+                    head.append(&pic);
+                }
+            }
+        }
+        head.append(&widgets::label(&row.title, &["lb-heading", "lb-row-title"]));
+        col.append(&head);
         let strip = gtk::Box::new(gtk::Orientation::Horizontal, 20);
         // Room around the cards: the focus ring is drawn outside a card and the scroll areas clip at their edge.
         strip.set_margin_start(14);

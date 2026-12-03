@@ -70,6 +70,13 @@ pub struct PlayerView {
     sb_ignore: RefCell<Vec<i64>>,
     /// Active cast to a TV. While set, the controls drive the TV and local playback is paused.
     cast: RefCell<Option<CastLink>>,
+    /// YouTube end-of-title: next item waiting behind a short cancellable countdown.
+    autonext: gtk::Label,
+    autonext_item: RefCell<Option<Item>>,
+    /// Monotonic deadline (ms) for starting `autonext_item`; None when idle.
+    autonext_deadline_ms: Cell<Option<u64>>,
+    /// A per-frame tick is armed for the buffering cover (false = stopped to save CPU when idle).
+    buf_tick: Cell<bool>,
 }
 
 struct CastLink {
@@ -207,6 +214,16 @@ impl PlayerView {
         cache_badge.set_can_target(false);
         root.add_overlay(&cache_badge);
 
+        let autonext = gtk::Label::new(None);
+        autonext.add_css_class("nv-banner");
+        autonext.set_justify(gtk::Justification::Center);
+        autonext.set_halign(gtk::Align::Center);
+        autonext.set_valign(gtk::Align::End);
+        autonext.set_margin_bottom(96);
+        autonext.set_visible(false);
+        autonext.set_can_target(false);
+        root.add_overlay(&autonext);
+
         let page = adw::NavigationPage::new(&root, "Player");
         page.set_tag(Some("player"));
 
@@ -216,24 +233,10 @@ impl PlayerView {
             controls, topbar, skip: skip.clone(), spinner, stats, cache_badge, buf, buf_waiting: Cell::new(true), keep_wait: Cell::new(false),
             pb: RefCell::new(None), last_motion: Cell::new(now_ms()), generation: Cell::new(0), pip: RefCell::new(None), dragging: Cell::new(false), wd_pos: Cell::new(-1.0), wd_changed_ms: Cell::new(now_ms()),
             cast_btn: cast_btn.clone(), trick_sheets: RefCell::new(Default::default()), cast_banner, sb_ignore: RefCell::new(Vec::new()), cast: RefCell::new(None),
+            autonext, autonext_item: RefCell::new(None), autonext_deadline_ms: Cell::new(None),
+            buf_tick: Cell::new(false),
         });
-        // One callback per frame drives the buffering cover (fades need frames, not the 150 ms tick).
-        {
-            let (a, vv) = (app.clone(), v.clone());
-            root.add_tick_callback(move |_, clock| {
-                if a.nav.visible_page().as_ref() != Some(&vv.page) {
-                    return glib::ControlFlow::Continue;
-                }
-                let _ = clock;
-                let (_, give_up) = vv.buf.frame(vv.buf.model_now(), vv.buf_waiting.get());
-                // The fade rides on top of the user's volume instead of rewriting it.
-                a.player.set_fade_gain(vv.buf.gain());
-                if give_up {
-                    buf_give_up(&a, &vv, "could not be reached");
-                }
-                glib::ControlFlow::Continue
-            });
-        }
+        arm_buf_tick(app, &v);
 
         // --- wiring ---
         let (a, vv) = (app.clone(), v.clone());
@@ -429,8 +432,31 @@ pub fn handle_remote_key(app: &Rc<App>, key: nv::ir::RemoteKey) {
         let v = view.unwrap();
         v.last_motion.set(now_ms());
         v.set_controls_visible(true);
+        // End-of-YouTube countdown owns the remote until it fires or is cancelled.
+        if v.autonext_deadline_ms.get().is_some() {
+            match key {
+                K::Select | K::Play | K::PlayPause => {
+                    if let Some(it) = take_autonext(&v) {
+                        start_youtube(app, &it);
+                    }
+                }
+                K::Stop | K::Back => leave(app, &v),
+                _ => {}
+            }
+            return;
+        }
         match key {
-            K::Play | K::Pause | K::PlayPause | K::Select => toggle_play(app),
+            // W1222: when the Skip chip is up (SponsorBlock intro/outro/etc.), OK skips that segment.
+            K::Play | K::Pause | K::PlayPause | K::Select => {
+                if v.skip.is_visible() {
+                    let seg = v.pb.borrow().as_ref().and_then(|p| current_segment(p, app.player.position_secs()));
+                    if let Some(s) = seg {
+                        let _ = app.player.seek_secs(s.end_secs);
+                        return;
+                    }
+                }
+                toggle_play(app);
+            }
             K::Left | K::Rewind => seek_by(app, -10.0),
             K::Right | K::FastForward => seek_by(app, 30.0),
             K::Up => app.player.set_volume(app.player.volume() + 0.05),
@@ -628,11 +654,14 @@ fn begin(app: &Rc<App>, item: Item, plan: PlaybackPlan, segments: Vec<Segment>, 
     // Always Null the pipeline between titles. finish_playback(false) only reports; leaving a
     // YouTube split pipeline at EOS/Playing made the next set_av_uris hang on the buffering cover.
     app.player.stop();
+    // stop() restores fade_gain; set it again so a new title never inherits a mid-cover mute.
+    app.player.set_fade_gain(1.0);
 
     let view = {
         let mut slot = app.player_view.borrow_mut();
         slot.get_or_insert_with(|| PlayerView::build(app)).clone()
     };
+    clear_autonext(&view);
     if app.nav.visible_page().as_ref() != Some(&view.page) {
         app.nav.push(&view.page);
     }
@@ -642,6 +671,7 @@ fn begin(app: &Rc<App>, item: Item, plan: PlaybackPlan, segments: Vec<Segment>, 
         view.buf.reconnect.set(None);
         view.buf_waiting.set(true);
     }
+    arm_buf_tick(app, &view);
     view.title.set_text(&item.display_title());
     view.spinner.set_spinning(true);
     view.generation.set(view.generation.get() + 1);
@@ -664,7 +694,12 @@ fn begin(app: &Rc<App>, item: Item, plan: PlaybackPlan, segments: Vec<Segment>, 
     }
     let audio_pick = subs::pick_audio(&plan.audio, &st.audio_lang, st.prefer_audio_description);
     let audio_lang = plan.audio.iter().find(|t| Some(t.index) == audio_pick).and_then(|t| t.language.clone());
-    let sub_pick = subs::pick_subtitle(&plan.subtitles, st.subtitle_mode, &st.subtitle_lang, audio_lang.as_deref());
+    // W1223: YouTube captions on when available in the owner's language (Forced would never pick a VTT).
+    let sub_pick = if item.backend_id == nv::youtube::BACKEND_ID && st.subtitle_mode != SubtitleMode::Off {
+        subs::pick_youtube_caption(&plan.subtitles, &st.subtitle_lang)
+    } else {
+        subs::pick_subtitle(&plan.subtitles, st.subtitle_mode, &st.subtitle_lang, audio_lang.as_deref())
+    };
     let sub = sub_pick.and_then(|i| plan.subtitles.iter().find(|s| s.index == i)).cloned();
 
     tracing::info!("begin playback: {} via {:?} ({} audio / {} subtitle tracks) split={}", item.display_title(), plan.method, plan.audio.len(), plan.subtitles.len(), plan.audio_url.is_some());
@@ -784,6 +819,9 @@ const RESUME_GRACE_MS: i64 = 800;
 fn tick(app: &Rc<App>, v: &Rc<PlayerView>) {
     if tick_cast(app, v) {
         v.buf_waiting.set(false); // the TV is in charge: never leave the buffering cover up over a cast
+        return;
+    }
+    if tick_autonext(app, v) {
         return;
     }
     // Awake while (and only while) playing locally.
@@ -1016,6 +1054,9 @@ fn update_buffer_signals(app: &Rc<App>, v: &Rc<PlayerView>) {
     }
     v.buf.signals.set(nv::bufscreen::Signals { reconnect, prerolled, started, buffered, stalled: started && waiting });
     v.buf_waiting.set(waiting);
+    if waiting || v.buf.is_active() {
+        arm_buf_tick(app, v);
+    }
     v.buf.reduce_setting.set(app.settings.borrow().reduced_motion);
     if let Some((h, _)) = match is_pluto { true => Some(("boot.pluto.tv".to_string(), 443u16)), false => v.pb.borrow().as_ref().and_then(|p| nv::netinfo::host_port(&p.plan.url)) } {
         if *v.buf.host.borrow() != h {
@@ -1689,6 +1730,13 @@ pub(super) fn leave(app: &Rc<App>, v: &Rc<PlayerView>) {
         app.nav.pop();
         return;
     }
+    // Drop the buffering cover and restore full volume before the page is popped: the frame tick
+    // only updates fade_gain while this page is visible, so a mid-fade leave would stick quiet.
+    clear_autonext(v);
+    v.buf.model.borrow_mut().cancel();
+    v.buf_waiting.set(false);
+    v.keep_wait.set(false);
+    app.player.set_fade_gain(1.0);
     finish_playback(app, true);
     {
         let mut l = app.live.borrow_mut();
@@ -1780,6 +1828,76 @@ fn reconnect_pluto(app: &Rc<App>, item: &Item, why: &str) -> bool {
     true
 }
 
+fn clear_autonext(v: &PlayerView) {
+    v.autonext_deadline_ms.set(None);
+    v.autonext_item.borrow_mut().take();
+    v.autonext.set_visible(false);
+    v.autonext.set_text("");
+}
+
+/// Drive the buffering cover on the frame clock only while it needs frames. Leaving this running
+/// after Back (player page hidden) burned ~40 % CPU on the set-top with nothing playing.
+fn arm_buf_tick(app: &Rc<App>, v: &Rc<PlayerView>) {
+    if v.buf_tick.replace(true) {
+        return;
+    }
+    let (a, vv) = (app.clone(), v.clone());
+    let root = vv.root.clone();
+    root.add_tick_callback(move |_, clock| {
+        if a.nav.visible_page().as_ref() != Some(&vv.page) {
+            a.player.set_fade_gain(1.0);
+            vv.buf_tick.set(false);
+            return glib::ControlFlow::Break;
+        }
+        let waiting = vv.buf_waiting.get();
+        if !waiting && !vv.buf.is_active() {
+            a.player.set_fade_gain(1.0);
+            vv.buf_tick.set(false);
+            return glib::ControlFlow::Break;
+        }
+        let _ = clock;
+        let (_, give_up) = vv.buf.frame(vv.buf.model_now(), waiting);
+        a.player.set_fade_gain(vv.buf.gain());
+        if give_up {
+            buf_give_up(&a, &vv, "could not be reached");
+        }
+        glib::ControlFlow::Continue
+    });
+}
+
+fn arm_autonext(v: &Rc<PlayerView>, next: Item) {
+    let now = now_ms() as u64;
+    let deadline = now + nv::yt_autonext::COUNTDOWN_SECS * 1000;
+    v.autonext.set_text(&nv::yt_autonext::prompt_text(&next.display_title(), nv::yt_autonext::COUNTDOWN_SECS));
+    v.autonext.set_visible(true);
+    *v.autonext_item.borrow_mut() = Some(next);
+    v.autonext_deadline_ms.set(Some(deadline));
+}
+
+fn take_autonext(v: &Rc<PlayerView>) -> Option<Item> {
+    let item = v.autonext_item.borrow_mut().take();
+    clear_autonext(v);
+    item
+}
+
+fn tick_autonext(app: &Rc<App>, v: &Rc<PlayerView>) -> bool {
+    let Some(deadline) = v.autonext_deadline_ms.get() else { return false };
+    let now = now_ms() as u64;
+    if let Some(it) = v.autonext_item.borrow().as_ref() {
+        let left = nv::yt_autonext::secs_left(now, deadline).max(1);
+        let text = nv::yt_autonext::prompt_text(&it.display_title(), if nv::yt_autonext::due(now, deadline) { 0 } else { left });
+        if v.autonext.text() != text {
+            v.autonext.set_text(&text);
+        }
+    }
+    if nv::yt_autonext::due(now, deadline) {
+        if let Some(it) = take_autonext(v) {
+            start_youtube(app, &it);
+        }
+    }
+    true
+}
+
 fn on_eos(app: &Rc<App>, v: &Rc<PlayerView>) {
     // A live stream should never end: treat it as a hiccup and reconnect.
     let live_item = v.pb.borrow().as_ref().filter(|p| is_live(&p.item) && p.item.backend_id == nv::pluto::BACKEND_ID).map(|p| p.item.clone());
@@ -1788,7 +1906,7 @@ fn on_eos(app: &Rc<App>, v: &Rc<PlayerView>) {
             return;
         }
     }
-    // A YouTube video ends: go on to the channel's next unwatched video (television-style), else leave.
+    // A YouTube video ends: offer the channel's next unwatched video with a short countdown, else leave.
     let yt = v.pb.borrow().as_ref().filter(|p| p.item.kind == ItemKind::YouTube).map(|p| p.item.clone());
     if let Some(cur) = yt {
         if let Some(vid) = nv::youtube::video_id(&cur.id).map(str::to_string) {
@@ -1800,7 +1918,20 @@ fn on_eos(app: &Rc<App>, v: &Rc<PlayerView>) {
             let watched: std::collections::HashSet<String> = acct.watched.iter().cloned().collect();
             if let Some(next) = nv::ytfeed::next_on_channel(&entries, &watched, &vid) {
                 if let Some(it) = nv::ytfeed::to_items(std::slice::from_ref(next), &watched).into_iter().next() {
-                    start(app, &it, 0);
+                    // Stop the ended stream so the countdown is silent; keep the player page up.
+                    finish_playback(app, true);
+                    arm_autonext(v, it);
+                    // Keep a heartbeat alive so the countdown can fire (begin would start a new one).
+                    let gen = v.generation.get().wrapping_add(1);
+                    v.generation.set(gen);
+                    let (app2, view2) = (app.clone(), v.clone());
+                    glib::timeout_add_local(Duration::from_millis(250), move || {
+                        if view2.generation.get() != gen {
+                            return glib::ControlFlow::Break;
+                        }
+                        let _ = tick_autonext(&app2, &view2);
+                        glib::ControlFlow::Continue
+                    });
                     return;
                 }
             }
@@ -1871,6 +2002,11 @@ pub fn handle_command(app: &Rc<App>, c: Command) {
         Command::Stop => {
             if let Some(v) = app.player_view.borrow().clone() {
                 leave(app, &v);
+            }
+        }
+        Command::SeekTo(secs) => {
+            if let Err(e) = app.player.seek_secs(secs as f64) {
+                tracing::warn!("seek to {secs}s failed: {e}");
             }
         }
     }
@@ -2583,6 +2719,29 @@ pub(super) fn lb_player_visible(app: &Rc<App>) -> bool {
 pub(super) fn lb_stop(app: &Rc<App>) {
     if let Some(v) = app.player_view.borrow().clone() {
         leave(app, &v);
+    }
+}
+
+/// Lean Back Playback: the YouTube end-of-title countdown owns OK / Back until it fires.
+/// Returns true when the action was consumed (caller must not dispatch further).
+pub(super) fn lb_autonext_action(app: &Rc<App>, a: leanback::Action) -> bool {
+    use leanback::Action;
+    let Some(v) = app.player_view.borrow().clone() else { return false };
+    if v.autonext_deadline_ms.get().is_none() || !lb_player_visible(app) {
+        return false;
+    }
+    match a {
+        Action::Ok | Action::OkLong | Action::Play | Action::PlayPause => {
+            if let Some(it) = take_autonext(&v) {
+                start_youtube(app, &it);
+            }
+            true
+        }
+        Action::Back | Action::Stop => {
+            leave(app, &v);
+            true
+        }
+        _ => true, // swallow seeks/etc. while the prompt is up
     }
 }
 

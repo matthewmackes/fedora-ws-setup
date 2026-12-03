@@ -334,10 +334,10 @@ fn session_main() -> Result<()> {
                             .unwrap_or(0);
                         match crash::CrashLog::new(&dir).record(now) {
                             Ok(n) if n >= crash::THRESHOLD => chrome::session_log(&format!(
-                                "mde-tv crash loop ({n} exits in {}s): safe-mode flag set",
+                                "mde-leanback crash loop ({n} exits in {}s): safe-mode flag set",
                                 crash::WINDOW_SECS
                             )),
-                            Ok(n) => chrome::session_log(&format!("mde-tv exit {n} of {} before safe mode", crash::THRESHOLD)),
+                            Ok(n) => chrome::session_log(&format!("mde-leanback exit {n} of {} before safe mode", crash::THRESHOLD)),
                             Err(e) => chrome::session_log(&format!("crash log: {e}")),
                         }
                     }
@@ -420,8 +420,8 @@ fn prepend_local_bin() {
     env::set_var("PATH", format!("{local_s}:{path}"));
 }
 
-/// Session profile (`MDE_SESSION_PROFILE`): `settop` is the MDE TV appliance
-/// (W1114); anything else is the desktop session.
+/// Session profile (`MDE_SESSION_PROFILE`): `settop` is the MDE Leanback appliance;
+/// anything else is the desktop session.
 fn is_settop(profile: Option<&str>) -> bool {
     profile == Some("settop")
 }
@@ -429,7 +429,7 @@ fn is_settop(profile: Option<&str>) -> bool {
 /// The client the session keeps alive on top of mde-comp.
 fn host_bin_for(profile: Option<&str>) -> &'static str {
     if is_settop(profile) {
-        "mde-tv"
+        "mde-leanback"
     } else {
         "mde-shell"
     }
@@ -439,7 +439,7 @@ fn host_bin_for(profile: Option<&str>) -> &'static str {
 /// so portals and apps that match on it keep working.
 fn desktop_names_for(profile: Option<&str>) -> (&'static str, &'static str) {
     if is_settop(profile) {
-        ("MDE:MDE-TV", "mde-tv")
+        ("MDE:MDE-Leanback", "mde-leanback")
     } else {
         ("MDE", "mde")
     }
@@ -495,8 +495,8 @@ mod tests {
 
     #[test]
     fn settop_profile_starts_the_tv_host() {
-        assert_eq!(host_bin_for(Some("settop")), "mde-tv");
-        assert_eq!(desktop_names_for(Some("settop")), ("MDE:MDE-TV", "mde-tv"));
+        assert_eq!(host_bin_for(Some("settop")), "mde-leanback");
+        assert_eq!(desktop_names_for(Some("settop")), ("MDE:MDE-Leanback", "mde-leanback"));
     }
 
     #[test]

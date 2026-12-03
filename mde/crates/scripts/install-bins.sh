@@ -5,7 +5,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 BIN="${CARGO_TARGET_DIR:-$ROOT/target-user}/release"
 install -d "$HOME/.local/bin"
-for b in mde-comp mde-shell mde-control mde-mmc mde-mmc-agent mde-session mde-privileged mde-neighbourhood mde-greeter mde-lock mde-setup-ui mde-tv; do
+for b in mde-comp mde-shell mde-control mde-mmc mde-mmc-agent mde-session mde-privileged mde-neighbourhood mde-greeter mde-lock mde-setup-ui mde-leanback; do
   if [[ -x "$BIN/$b" ]]; then
     install -m 755 "$BIN/$b" "$HOME/.local/bin/$b"
   fi
@@ -37,6 +37,9 @@ if [[ "${MDE_INSTALL_SYSTEM:-}" == "1" ]]; then
   fi
   if [[ -x "$BIN/mde-lock" ]]; then
     "${SUDO[@]}" install -m 755 "$BIN/mde-lock" /usr/bin/mde-lock
+  fi
+  if [[ -x "$BIN/mde-leanback" ]]; then
+    "${SUDO[@]}" install -m 755 "$BIN/mde-leanback" /usr/bin/mde-leanback
   fi
   echo "Installed to /usr/bin"
 fi

@@ -22,6 +22,23 @@ fn main() -> gtk4::glib::ExitCode {
             }
         }
     }
+    // Add one channel from a link, @handle, or UC… id (TV Settings → Apps).
+    if let Some(i) = std::env::args().position(|a| a == "--add-youtube-channel") {
+        let Some(input) = std::env::args().nth(i + 1) else {
+            eprintln!("usage: neighbourhood-video --add-youtube-channel <@handle | channel URL | UC…>");
+            std::process::exit(2);
+        };
+        match nv::ytaccount::add_channel_from_input(&input, &nv::ytaccount::path()) {
+            Ok(msg) => {
+                println!("{msg}");
+                std::process::exit(0);
+            }
+            Err(e) => {
+                eprintln!("add channel failed: {e}");
+                std::process::exit(1);
+            }
+        }
+    }
     // Fill the YouTube feed now (what opening the YouTube tab does): fetch each imported channel's public RSS and cache it.
     if std::env::args().any(|a| a == "--refresh-youtube-feed") {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);

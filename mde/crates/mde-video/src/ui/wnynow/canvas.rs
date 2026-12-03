@@ -23,10 +23,10 @@ use gtk::{gdk, glib, graphene, gsk, prelude::*};
 use nv::cameras::motion;
 use nv::cameras::perf::FrameMeter;
 use nv::cameras::pins::{self, Cluster, Dir, Kind, Pin};
-use nv::cameras::radar::{self, LoopClock};
+use nv::cameras::radar;
 use nv::cameras::aircraft::{self, Aircraft, Tracker};
 use nv::cameras::alert_areas::{self, Shade};
-use nv::cameras::alerts::{self as alertpipe, Event as AlertEvent, Round, Takeover};
+use nv::cameras::alerts::{Event as AlertEvent, Round, Takeover};
 use nv::cameras::keycard::{self, Fader, HintState};
 use nv::cameras::border::Crossing;
 use nv::cameras::cards::{self, Focus};
@@ -57,6 +57,7 @@ use std::rc::Rc;
 
 /// The layers, bottom to top (spec section 6.2). Only the ones with a drawing routine below exist yet;
 /// the rest are added by their items (radar W972, pins W973, aircraft W974, sweep W975, ...).
+#[allow(dead_code)] // living spec checklist until every layer is drawn from this list
 pub const LAYER_ORDER: &[&str] = &[
     "land", "water", "counties", "alert-shading", "highways", "radar", "wind", "furniture", "trails", "sweep", "pins", "aircraft", "labels", "focus",
 ];
@@ -342,8 +343,8 @@ mod imp {
             let sk = |n: &str| skip.iter().any(|x| x == n);
             let ctx = obj.pango_context();
             let shades_ref = std::mem::take(&mut st.shades);
-            let renderer = obj.native().and_then(|n| n.renderer());
-            let sf = obj.scale_factor().max(1);
+            let _renderer = obj.native().and_then(|n| n.renderer());
+            let _sf = obj.scale_factor().max(1);
             let frozen_now = self.frozen.get();
             let clock_now = if frozen_now { 0 } else { now_ms() };
             let view_moving = !frozen_now && (st.zoom.animating(clock_now) || !st.pan.0.done(clock_now) || !st.pan.1.done(clock_now));
@@ -1636,7 +1637,7 @@ fn round_stroke(width: f64) -> gsk::Stroke {
 /// The layers that only change with window size, zoom or tint (spec 6.2, bottom up): the page, US land
 /// with its terrain shading (Canada is left blank), the lakes and river, county lines, the dimming
 /// outside the 50-mile scope, the range rings and the four corner brackets.
-fn build_static(scope: &Scope, ty: Type, tint: Tint, ctx: &gtk::pango::Context, shades: &[Shade]) -> (gsk::RenderNode, gsk::RenderNode) {
+fn build_static(scope: &Scope, ty: Type, tint: Tint, ctx: &gtk::pango::Context, _shades: &[Shade]) -> (gsk::RenderNode, gsk::RenderNode) {
     let snap = gtk::Snapshot::new();
     let (w, h) = (scope.w as f32, scope.h as f32);
     let page = rgba(tint.apply(c(theme::BG_BASE)), 1.0);

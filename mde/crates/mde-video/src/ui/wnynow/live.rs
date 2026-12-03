@@ -903,7 +903,9 @@ pub fn open_camera_view(canvas: &Canvas, cam: &nv::cameras::model::Camera) -> Ar
 /// Fetch workers pause while the widget is not on screen: a hidden tab makes no requests.
 pub(crate) fn visibility_flag(widget: &gtk::Widget) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
     use std::sync::atomic::{AtomicBool, Ordering};
-    let visible = std::sync::Arc::new(AtomicBool::new(true));
+    // Start false so workers do not fetch for ~500 ms before the first map check (leanback cameras open).
+    let visible = std::sync::Arc::new(AtomicBool::new(false));
+    visible.store(widget.is_mapped(), Ordering::Relaxed);
     let (flag, w) = (visible.clone(), widget.clone());
     gtk::glib::timeout_add_local(std::time::Duration::from_millis(500), move || {
         flag.store(w.is_mapped(), Ordering::Relaxed);

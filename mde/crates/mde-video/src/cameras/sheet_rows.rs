@@ -8,7 +8,7 @@
 use super::aircraft::{self, Aircraft};
 use super::border::{Crossing, Wait};
 use super::config::{mask, CameraConfig};
-use super::geo::{miles_from_buffalo, Band, LatLon, BUFFALO};
+use super::geo::{miles_from_buffalo, Band, LatLon};
 use super::layers::{self, Gauge, Lake, Metar, Quake};
 use super::model::{AudioFeed, Camera, Service};
 use super::pins::Kind;
@@ -248,6 +248,7 @@ fn settings(d: &Data) -> Vec<Row> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cameras::geo::BUFFALO;
     use crate::cameras::scenario::{build, Fixture, Scenario};
 
     fn data<'a>(f: &'a Fixture, cfg: &'a CameraConfig, feeds: &'a [AudioFeed]) -> Data<'a> {

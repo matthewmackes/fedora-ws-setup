@@ -418,6 +418,22 @@ pub fn sync_once(profile: &Profile, now: i64) -> std::result::Result<Account, Sy
     Ok(Account { synced_at: now.max(1), browser: "firefox".into(), channels, watched })
 }
 
+/// Resolve a channel URL / @handle / UC… id, add it to the account, and save. Message for the TV toast.
+pub fn add_channel_from_input(input: &str, account_path: &Path) -> Result<String> {
+    let t = input.trim();
+    let ch = if t.starts_with("UC") && t.len() == 24 && t.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+        Channel { id: t.to_string(), name: t.to_string() }
+    } else {
+        resolve_channel(t)?
+    };
+    let mut account = load(account_path);
+    if !account.add_channel(ch.clone()) {
+        return Ok(format!("{} is already in your subscriptions", ch.name));
+    }
+    save(account_path, &account)?;
+    Ok(format!("Added {}. The feed picks it up on the next refresh.", ch.name))
+}
+
 /// Resolve any channel URL or @handle to a channel (no account needed).
 pub fn resolve_channel(input: &str) -> Result<Channel> {
     let t = input.trim();

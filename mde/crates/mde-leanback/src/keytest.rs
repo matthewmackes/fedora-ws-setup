@@ -30,7 +30,8 @@ pub fn code_name(code: u16) -> &'static str {
         212 => "Camera/Pictures", 217 => "Search", 174 => "Exit", 172 => "Home", 113 => "Mute", 114 => "Volume down",
         115 => "Volume up", 142 => "Sleep", 128 => "Stop", 130 => "Again", 138 => "Help", 139 => "Menu", 28 => "Enter",
         10 => "9", 11 => "0", 2..=9 => "Number", 14 => "Backspace", 15 => "Tab", 1 => "Esc",
-        521 => "Context menu", 0x160 => "OK", 0x161 => "Select", 0x1a1 => "Recorded TV", 0x1a2 => "Playlist",
+        // 0x160/0x161 duplicate 352/353 (OK / OK/Select) above — keep decimal arms only.
+        521 => "Context menu", 0x1a1 => "Recorded TV", 0x1a2 => "Playlist",
         0x1a5 => "Photos", 0x1a6 => "Music", 0x1a7 => "Movies",
         _ => "unknown button",
     }

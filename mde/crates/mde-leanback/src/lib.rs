@@ -17,6 +17,8 @@
 
 pub mod action;
 pub mod app;
+/// Set-top appliance host (Home, Settings, power/network flows). Formerly `mde-tv`.
+pub mod host;
 pub mod arbiter;
 pub mod brand;
 pub mod cec;

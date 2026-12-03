@@ -59,6 +59,7 @@ fn text_at(snap: &gtk::Snapshot, ctx: &pango::Context, s: &str, face: &text::Fac
 }
 
 /// Which row to start the visible window at so the cursor row stays in view.
+#[allow(dead_code)] // covered by unit tests; sheet draw will call it once scrolling lands
 pub fn first_visible(cursor_row: usize, visible: usize, total: usize) -> usize {
     if total <= visible {
         return 0;

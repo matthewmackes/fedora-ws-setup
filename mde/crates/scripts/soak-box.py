@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Soak the running mde-tv with random remote key presses (no OK, so nothing can power the box off) and report whether it
+"""Soak the running mde-leanback with random remote key presses (no OK, so nothing can power the box off) and report whether it
 stayed up, how its memory moved and what the CPU did. Run as root on the box:  python3 soak-box.py [presses] [seed]"""
 import importlib.util, os, pwd, random, subprocess, sys, time
 
@@ -14,7 +14,7 @@ KEYS = ["up", "down", "left", "right", "back", "home", "menu", "info", "red", "g
 
 
 def pid():
-    r = subprocess.run(["pgrep", "-u", str(UID), "-x", "mde-tv"], capture_output=True, text=True).stdout.split()
+    r = subprocess.run(["pgrep", "-u", str(UID), "-x", "mde-leanback"], capture_output=True, text=True).stdout.split()
     return int(r[0]) if r else None
 
 
@@ -30,7 +30,7 @@ def cpu_ticks(p):
 
 
 p0 = pid()
-assert p0, "mde-tv is not running"
+assert p0, "mde-leanback is not running"
 r0, c0, t0 = rss(p0), cpu_ticks(p0), time.time()
 with fr.Remote() as r:
     time.sleep(1.5)

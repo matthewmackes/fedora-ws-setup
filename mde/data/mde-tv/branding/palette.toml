@@ -1,5 +1,5 @@
-# MDE TV palette. identity.rs in mde-leanback holds the same values; a test keeps them in step.
-name   = "MDE TV"
+# MDE Leanback palette. identity.rs in mde-leanback holds the same values; a test keeps them in step.
+name   = "MDE Leanback"
 accent = "#ff9a1f"   # amber (W1086)
 bg     = "#0b0d10"
 text   = "#f3f5f7"

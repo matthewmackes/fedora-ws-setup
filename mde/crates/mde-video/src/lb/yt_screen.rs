@@ -1,10 +1,10 @@
 //! The YouTube screen on the TV (owner's design, 2026-12-02): television-style rows of big thumbnail cards.
 //!
-//! Rows, top to bottom: **New from your subscriptions** (the newest videos of every channel), **Continue watching**,
-//! **Watch later**, then one row per channel that has videos, the channel with the newest video first. Shorts are hidden,
-//! watched videos are dimmed with a check mark. Colour keys: Red Watch later, Green Search, Yellow Mark watched, Blue
-//! Channels (jumps to the first channel row). Pure: [`plan`] decides the rows from data, [`YouTubeScreen`] is the focus
-//! model; the GTK view only draws what these say.
+//! Rows, top to bottom: **LIVE** (when any subscription is broadcasting), **New from your subscriptions**, **Continue
+//! watching**, **Watch later**, then one row per channel that has videos, the channel with the newest video first. Shorts
+//! are hidden, watched videos are dimmed with a check mark. Colour keys: Red Watch later, Green Search, Yellow Mark
+//! watched, Blue Channels (jumps to the first channel row). Menu jumps to that card's channel row. Pure: [`plan`] decides
+//! the rows from data, [`YouTubeScreen`] is the focus model; the GTK view only draws what these say.
 
 use super::home::Tile;
 use crate::ytfeed::Entry;
@@ -21,6 +21,7 @@ pub const CHANNEL_ROW_LIMIT: usize = 12;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RowKind {
+    Live,
     New,
     Continue,
     Later,
@@ -44,6 +45,8 @@ pub struct PlannedVideo {
 pub struct PlannedRow {
     pub kind: RowKind,
     pub title: String,
+    /// Set on channel rows so the view can load a cached avatar (W1218).
+    pub channel_id: Option<String>,
     pub videos: Vec<PlannedVideo>,
 }
 
@@ -58,9 +61,14 @@ pub fn plan(entries: &[Entry], watched: &HashSet<String>, in_progress: &[(String
     newest_first.sort_by(|a, b| b.published.cmp(&a.published).then_with(|| a.video_id.cmp(&b.video_id)));
     let mut rows = Vec::new();
 
-    let new: Vec<PlannedVideo> = newest_first.iter().filter(|e| !watched.contains(&e.video_id)).take(NEW_ROW_LIMIT).map(|e| video(e, watched, None)).collect();
+    let live: Vec<PlannedVideo> = newest_first.iter().filter(|e| e.live).map(|e| video(e, watched, None)).collect();
+    if !live.is_empty() {
+        rows.push(PlannedRow { kind: RowKind::Live, title: "LIVE".into(), channel_id: None, videos: live });
+    }
+
+    let new: Vec<PlannedVideo> = newest_first.iter().filter(|e| !e.live && !watched.contains(&e.video_id)).take(NEW_ROW_LIMIT).map(|e| video(e, watched, None)).collect();
     if !new.is_empty() {
-        rows.push(PlannedRow { kind: RowKind::New, title: "New from your subscriptions".into(), videos: new });
+        rows.push(PlannedRow { kind: RowKind::New, title: "New from your subscriptions".into(), channel_id: None, videos: new });
     }
 
     // Continue watching: only videos we still know about (the feed carries their title and channel).
@@ -70,7 +78,7 @@ pub fn plan(entries: &[Entry], watched: &HashSet<String>, in_progress: &[(String
         .take(CONTINUE_LIMIT)
         .collect();
     if !cont.is_empty() {
-        rows.push(PlannedRow { kind: RowKind::Continue, title: "Continue watching".into(), videos: cont });
+        rows.push(PlannedRow { kind: RowKind::Continue, title: "Continue watching".into(), channel_id: None, videos: cont });
     }
 
     if !later.is_empty() {
@@ -78,7 +86,7 @@ pub fn plan(entries: &[Entry], watched: &HashSet<String>, in_progress: &[(String
             .iter()
             .map(|s| PlannedVideo { video_id: s.video_id.clone(), title: s.title.clone(), channel: s.channel.clone(), channel_id: s.channel_id.clone(), published: s.published, watched: watched.contains(&s.video_id), progress: None })
             .collect();
-        rows.push(PlannedRow { kind: RowKind::Later, title: "Watch later".into(), videos: l });
+        rows.push(PlannedRow { kind: RowKind::Later, title: "Watch later".into(), channel_id: None, videos: l });
     }
 
     // One row per channel, the channel with the newest video first.
@@ -91,7 +99,7 @@ pub fn plan(entries: &[Entry], watched: &HashSet<String>, in_progress: &[(String
     for ch in order.into_iter().take(CHANNEL_ROWS) {
         let vids: Vec<&&Entry> = newest_first.iter().filter(|e| e.channel_id == ch).take(CHANNEL_ROW_LIMIT).collect();
         let name = vids.first().map(|e| e.channel.clone()).unwrap_or_default();
-        rows.push(PlannedRow { kind: RowKind::Channel, title: name, videos: vids.into_iter().map(|e| video(e, watched, None)).collect() });
+        rows.push(PlannedRow { kind: RowKind::Channel, title: name, channel_id: Some(ch.to_string()), videos: vids.into_iter().map(|e| video(e, watched, None)).collect() });
     }
     rows
 }
@@ -120,6 +128,7 @@ pub fn is_new(published: i64, now: i64) -> bool {
 pub struct TileRow {
     pub kind: RowKind,
     pub title: String,
+    pub channel_id: Option<String>,
     pub tiles: Vec<Tile>,
 }
 
@@ -189,6 +198,22 @@ impl YouTubeScreen {
     fn first_channel_row(&self) -> Option<usize> {
         self.rows.iter().position(|r| r.kind == RowKind::Channel)
     }
+
+    /// Jump focus to the channel row that owns the focused card (W1221 Go to channel).
+    fn goto_focused_channel(&mut self) -> bool {
+        let name = self.focused_tile().and_then(|t| {
+            t.subtitle.as_ref().map(|s| s.split(" \u{b7} ").next().unwrap_or(s).to_string()).or_else(|| {
+                // Channel rows put the name in the row title; fall back to empty.
+                None
+            })
+        });
+        // When already on a Channel row, the row title is the channel.
+        let name = name.or_else(|| self.focused_row().filter(|r| r.kind == RowKind::Channel).map(|r| r.title.clone()));
+        let Some(name) = name.filter(|n| !n.is_empty()) else { return false };
+        let Some(r) = self.rows.iter().position(|row| row.kind == RowKind::Channel && row.title == name) else { return false };
+        self.graph.set_focus(TILE_BASE + (r * 100) as NodeId);
+        true
+    }
 }
 
 impl Screen for YouTubeScreen {
@@ -211,6 +236,10 @@ impl Screen for YouTubeScreen {
                 if let Some(r) = self.first_channel_row() {
                     self.graph.set_focus(TILE_BASE + (r * 100) as NodeId);
                 }
+                vec![]
+            }
+            Action::Menu | Action::Info => {
+                self.goto_focused_channel();
                 vec![]
             }
             _ => vec![],
@@ -238,7 +267,10 @@ mod tests {
     use super::*;
 
     fn e(id: &str, ch: &str, t: i64, short: bool) -> Entry {
-        Entry { video_id: id.into(), title: format!("T {id}"), channel: format!("Chan {ch}"), channel_id: ch.into(), published: t, views: None, short }
+        Entry { video_id: id.into(), title: format!("T {id}"), channel: format!("Chan {ch}"), channel_id: ch.into(), published: t, views: None, short, live: false }
+    }
+    fn live(id: &str, ch: &str, t: i64) -> Entry {
+        Entry { live: true, ..e(id, ch, t, false) }
     }
     fn none() -> HashSet<String> {
         HashSet::new()
@@ -256,6 +288,49 @@ mod tests {
         assert_eq!(rows[3].title, "Chan B", "the channel with the newest video leads");
         assert_eq!(rows[4].videos.iter().map(|v| v.video_id.as_str()).collect::<Vec<_>>(), ["a2", "a1"]);
         assert!(!rows.iter().any(|r| r.videos.iter().any(|v| v.video_id == "s1")), "Shorts are hidden everywhere");
+    }
+
+    #[test]
+    fn a_live_broadcast_gets_its_own_row_on_top_and_menu_jumps_to_that_channel() {
+        let entries = vec![live("L1", "A", 500), e("a1", "A", 100, false), e("b1", "B", 200, false)];
+        let rows = plan(&entries, &none(), &[], &[]);
+        assert_eq!(rows[0].kind, RowKind::Live);
+        assert_eq!(rows[0].videos[0].video_id, "L1");
+        assert!(!rows[1].videos.iter().any(|v| v.video_id == "L1"), "LIVE videos leave the New row");
+        let tiles: Vec<TileRow> = rows
+            .into_iter()
+            .map(|r| {
+                let kind = r.kind;
+                TileRow {
+                    kind,
+                    title: r.title,
+                    channel_id: r.channel_id,
+                    tiles: r
+                        .videos
+                        .iter()
+                        .map(|v| Tile {
+                            backend_id: "youtube".into(),
+                            id: format!("yt:{}", v.video_id),
+                            title: v.title.clone(),
+                            subtitle: Some(format!("{} \u{b7} just now", v.channel)),
+                            source: super::super::home::Source::YouTube,
+                            art_url: None,
+                            fanart_url: None,
+                            summary: String::new(),
+                            progress: None,
+                            live: kind == RowKind::Live,
+                            brands: vec![],
+                            played: false,
+                            is_new: false,
+                        })
+                        .collect(),
+                }
+            })
+            .collect();
+        let mut s = YouTubeScreen::new(tiles);
+        assert_eq!(s.focused_tile().unwrap().id, "yt:L1");
+        s.handle(Action::Menu, 1);
+        assert_eq!(s.focused_row().unwrap().title, "Chan A", "Menu = Go to channel");
     }
 
     #[test]
@@ -300,9 +375,9 @@ mod tests {
     }
     fn screen() -> YouTubeScreen {
         YouTubeScreen::new(vec![
-            TileRow { kind: RowKind::New, title: "New".into(), tiles: vec![tile("a", false), tile("b", true)] },
-            TileRow { kind: RowKind::Channel, title: "Chan".into(), tiles: vec![tile("c", false)] },
-            TileRow { kind: RowKind::Later, title: "Empty".into(), tiles: vec![] },
+            TileRow { kind: RowKind::New, title: "New".into(), channel_id: None, tiles: vec![tile("a", false), tile("b", true)] },
+            TileRow { kind: RowKind::Channel, title: "Chan".into(), channel_id: Some("UCtest".into()), tiles: vec![tile("c", false)] },
+            TileRow { kind: RowKind::Later, title: "Empty".into(), channel_id: None, tiles: vec![] },
         ])
     }
 
@@ -336,7 +411,7 @@ mod tests {
         assert!(s.focused_tile().is_none());
         let mut s = screen();
         s.handle(Action::Right, 0);
-        s.set_rows(vec![TileRow { kind: RowKind::New, title: "New".into(), tiles: vec![tile("a", false), tile("b", true), tile("z", false)] }]);
+        s.set_rows(vec![TileRow { kind: RowKind::New, title: "New".into(), channel_id: None, tiles: vec![tile("a", false), tile("b", true), tile("z", false)] }]);
         assert_eq!(s.focused_tile().unwrap().id, "yt:b", "fresh data does not move the focus");
     }
 }

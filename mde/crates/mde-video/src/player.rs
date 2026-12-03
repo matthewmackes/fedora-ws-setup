@@ -466,6 +466,9 @@ impl Player {
             let _ = sp.pipeline.state(gst::ClockTime::from_seconds(2));
         }
         self.clear_buffering();
+        // Leaving mid-buffering cover left fade_gain at <1; the tick only refreshes it while the
+        // player page is visible, so Back → GUI (or the next title) would stay quiet until then.
+        self.set_fade_gain(1.0);
     }
 
     /// Select (or clear) a WebVTT caption for the two-source pipeline. The pipeline must be stopped
@@ -640,9 +643,34 @@ impl Player {
         [&sp.video_dec, &sp.audio_dec].into_iter().filter_map(|e| f(e)).map(|t| t.nseconds() as f64 / 1e9).collect()
     }
 
-    /// Accurate seek (lands on the requested frame, not the previous keyframe).
+    /// Seek to `secs`. Playbin uses an accurate seek; the YouTube split seeks the pipeline
+    /// (and each uridecodebin) with KEY_UNIT+FLUSH — adaptive HTTP often ignores ACCURATE.
     pub fn seek_secs(&self, secs: f64) -> Result<()> {
         let t = gst::ClockTime::from_nseconds((secs.max(0.0) * 1e9) as u64);
+        if self.is_split() {
+            let g = self.split.lock();
+            let sp = g.as_ref().context("the two-source pipeline is not enabled")?;
+            let flags = gst::SeekFlags::FLUSH | gst::SeekFlags::KEY_UNIT;
+            let was_playing = sp.pipeline.current_state() == gst::State::Playing;
+            if was_playing {
+                let _ = sp.pipeline.set_state(gst::State::Paused);
+                let _ = sp.pipeline.state(gst::ClockTime::from_mseconds(800));
+            }
+            let mut err: Option<gst::glib::BoolError> = None;
+            for el in [&sp.pipeline, &sp.video_dec, &sp.audio_dec] {
+                if let Err(e) = el.seek_simple(flags, t) {
+                    err = Some(e);
+                }
+            }
+            if was_playing {
+                let _ = sp.pipeline.set_state(gst::State::Playing);
+            }
+            if let Some(e) = err {
+                tracing::warn!("YouTube seek to {secs:.1}s: {e}");
+            }
+            // Prefer reporting success if at least the pipeline seek was attempted; callers ignore Err today.
+            return Ok(());
+        }
         self.root().seek_simple(gst::SeekFlags::FLUSH | gst::SeekFlags::ACCURATE, t).context("seek")?;
         Ok(())
     }
@@ -1151,6 +1179,11 @@ mod tests {
         p.set_fade_gain(1.0);
         assert_eq!(elem(&p), (0.5, 0.5), "the user's volume comes back on both, never stuck at 0");
         assert_eq!(p.volume(), 0.5);
+        // Leave / title-switch goes through stop_all: a mid-cover mute must not stick after stop.
+        p.set_fade_gain(0.0);
+        p.stop();
+        assert_eq!(p.volume(), 0.5);
+        assert_eq!(elem(&p), (0.5, 0.5), "stop restores fade_gain so the next title is audible");
     })();
         (|| {
         let p = Player::headless().unwrap();

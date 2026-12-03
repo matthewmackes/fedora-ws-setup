@@ -50,6 +50,22 @@ pub fn pick_audio(tracks: &[AudioTrack], pref_lang: &str, prefer_description: bo
         .map(|t| t.index)
 }
 
+/// YouTube captions (W1223): turn on the preferred language when any track matches — uploaded beats auto.
+pub fn pick_youtube_caption(tracks: &[SubTrack], pref_lang: &str) -> Option<i32> {
+    if pref_lang.is_empty() || tracks.is_empty() {
+        return None;
+    }
+    let in_lang = |t: &&SubTrack| lang_matches(t.language.as_deref(), pref_lang);
+    tracks
+        .iter()
+        .filter(in_lang)
+        .filter(|t| t.is_text && t.external_url.is_some())
+        .max_by_key(|t| (!t.forced, t.default)) // prefer full uploaded over forced/auto-ish
+        .or_else(|| tracks.iter().filter(in_lang).find(|t| t.is_text))
+        .or_else(|| tracks.iter().filter(in_lang).next())
+        .map(|t| t.index)
+}
+
 /// Pick a subtitle index, or `None` for off.
 /// `audio_lang` is the language of the chosen audio track.
 pub fn pick_subtitle(tracks: &[SubTrack], mode: SubtitleMode, pref_lang: &str, audio_lang: Option<&str>) -> Option<i32> {
@@ -130,5 +146,19 @@ mod tests {
         assert_eq!(pick_subtitle(&only_image, SubtitleMode::Always, "eng", Some("jpn")), Some(1));
         let only_forced = [s(2, "eng", true, true)];
         assert_eq!(pick_subtitle(&only_forced, SubtitleMode::Always, "eng", Some("jpn")), Some(2));
+    }
+
+    #[test]
+    fn youtube_captions_prefer_uploaded_in_owner_language() {
+        let mut uploaded = s(1, "eng", false, true);
+        uploaded.default = true;
+        uploaded.external_url = Some("https://example/en.vtt".into());
+        let mut auto = s(2, "eng", false, true);
+        auto.external_url = Some("https://example/en.a.vtt".into());
+        let fra = SubTrack { index: 3, language: Some("fra".into()), is_text: true, external_url: Some("https://example/fr.vtt".into()), ..Default::default() };
+        assert_eq!(pick_youtube_caption(&[auto.clone(), uploaded.clone(), fra], "eng"), Some(1));
+        assert_eq!(pick_youtube_caption(&[auto.clone()], "eng"), Some(2));
+        assert_eq!(pick_youtube_caption(&[auto], "deu"), None);
+        assert_eq!(pick_youtube_caption(&[], "eng"), None);
     }
 }

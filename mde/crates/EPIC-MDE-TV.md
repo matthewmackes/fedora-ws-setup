@@ -1,4 +1,39 @@
-# MDE TV: Settop_Box unified Lean Back streamer (W1110–W1199)
+# MDE Leanback (supersedes MDE TV / W1110–W1199)
+
+> **Superseded product name:** this epic is now **MDE Leanback**. Canonical binary `mde-leanback`, installer profile `MDE_Leanback`, settop-only 10-foot UI in one mega-crate host. Desktop Lean Back modes are removed. See locked owner decisions (Round 3) below.
+>
+> **Result goal:** One remote-first appliance where YouTube, Music, Podcasts, Radio, and Pluto play and switch smoothly—with intentional buffering/transitions—never crashing or freezing, from boot through Settings.
+
+## Round 3 owner decisions (2026-12-02) — unification lock
+
+| Q | Decision |
+|---|----------|
+| 1 | Binary `mde-leanback` |
+| 2 | Product/session name **MDE Leanback** |
+| 3 | Leanback is **settop-only** (no desktop Lean Back) |
+| 4 | In-process embed hard v1 gate (one PID) |
+| 5–7 | Full rail except Photos dropped |
+| 6 | Host Home is sole root |
+| 8 | WNY Now top-level app; WNY tour = default screensaver |
+| 9 | Settings SoR; no Options panels |
+| 10 | No PIN in v1 |
+| 11 | Pause Music when Video gains focus |
+| 12 | MPRIS “MDE Leanback” |
+| 13 | Music on InputHub in Phase 1 |
+| 14 | Hard-cut RemoteKey → Action |
+| 15–17 | KDE Connect, mediacache, full wizard required for done |
+| 18 | Installer profile `MDE_Leanback` |
+| 19 | No `mde-tv` shim — hard cut |
+| 20 | Mega-crate: leanback owns host+video+music |
+| 21 | Keep headless R5 + gtk feature |
+| 22 | ≤600 MB idle RSS, <5% idle CPU |
+| 23 | Isolate video failures in-process |
+| 24 | This epic rewritten/superseded in place |
+| 25 | Acceptance = remote media fluidity across YT/Music/Podcasts/Radio/Pluto |
+
+---
+
+# Legacy epic body (historical)
 
 Opened 2026-12-01. Owner: Matthew. This is the spec, the task catalogue and the resume log for the epic. Worklist rows live in `WORKLIST.md` under "Epic: MDE TV". **If you are resuming after an interruption, jump to §7.**
 
@@ -335,8 +370,8 @@ Priority path if time is short: S0 → S1 (W1113, W1114) → S2 (W1121–W1124) 
 
 ## 7. Resume here / session log
 **Current state (update at every commit):**
-- **WAITING / BLOCKED, ONE PLACE (2026-12-02, after W1216 on the box):** YouTube Y1 screen is **deployed and playing on .21** (W1210–W1214, W1216 done; W1215 colour keys verify pending a human remote pass). Next open buildable rows: **W1217+** (LIVE row, avatars, feed-depth Settings, search ranking, More→channel, SponsorBlock, captions default, sync UI, pre-cache, countdown UI, e2e extension, retire shelf, owner look acceptance W1229). Still owner/hardware gated: W1130 credentials, W1172 MQTT, W1167 AVR, phone rows, W1187 Music server, W1192 btrfs, W1195 suspend/wake, W1199 release, optional dnf updates.
-- **AS OF 2026-12-02 (read this first; older lines below are history):** YouTube TV card screen is live on MDE-TV-LIVINGROOM (172.20.0.21): release `neighbourhood-video` installed, reboot done; fake-remote opened the YouTube screen and a card reached Playing; `--open-youtube` Playing; appliance e2e 21/21. Resume from worklist **W1217**. Read `mde-tv/README.md` for deploy/e2e rules.
+- **WAITING / BLOCKED, ONE PLACE (2026-12-02, after transition polish):** Video↔GUI fade/stop/autonext deployed; e2e 21/21; `transition-smoke.py` 14/14. Next open buildable rows: **W1217+** (LIVE row, avatars, feed-depth, search ranking, More→channel, SponsorBlock, captions default, sync UI, pre-cache); W1227 extend e2e; W1229 owner look. Still owner/hardware gated: W1130, W1172, W1167, phone rows, W1187, W1192, W1195, W1199.
+- **AS OF 2026-12-02 (read this first; older lines below are history):** Transition polish on MDE-TV-LIVINGROOM: leave/begin restore `fade_gain`, stack/nav crossfade, YouTube EOS 5 s cancellable countdown (`yt_autonext`), YouTube split seek KEY_UNIT, `scripts/transition-smoke.py`. e2e 21/21. Resume **W1217**. Read `mde-tv/README.md` for deploy/e2e rules.
 - **Compositor fixed this day:** `mde-anvil` placed windows randomly and ignored an early fullscreen request (the off-centre Home). Deploy = `cargo build --release -p mde-comp`, copy `mde-comp` and `mde-tv` to `/usr/bin`, reboot.
 - **Waiting on the owner:** say what 'root password' meant for Jellyfin (W1130); MQTT (W1172); phone (W1175, W1179); AVR (W1167); btrfs (W1192); YouTube screen look/keys acceptance (W1229); signed release (W1199). Home layout/wallpaper confirmed ('Home looks good').
 - **Still open and unblocked:** YouTube W1217+; VPN import (W1150); Music deep link / cache pin (W1187, partly blocked); wizard language/servers/phone (W1191); diagnostics extras (W1155). Deferred: W1124c phase 2.
@@ -345,6 +380,7 @@ Priority path if time is short: S0 → S1 (W1113, W1114) → S2 (W1121–W1124) 
 - 2026-12-02 (W1216): deployed release Video to .21, rebooted; YouTube card screen opens and plays; e2e 21/21. Next: W1217.
 - 2026-12-02 (W1230): owner stuck on buffering after two YouTube plays. Hard-stop the split pipeline between titles, clear stale buffering, and ignore buffering for the cover once the picture advances; stale YouTube resolves dropped. Verified Back→next card → Playing on .21.
 - 2026-12-02 (W1231): owner heard two audio streams. `stop_all` Nulls playbin and the YouTube split (each has its own audio sink); video uridecodebin no longer links audio pads. Leftover neighbourhood-music on .21 killed.
+- 2026-12-02 (W1232 + polish rounds 26–45): owner goal on video/GUI transitions. Mid-buffering Back left `fade_gain` quiet; fixed in stop/leave/begin/tick. Page crossfades + focus CSS. YouTube EOS cancellable countdown (W1226). Split seek fixed (KEY_UNIT). Verified on .21: e2e 21/21, transition-smoke 14/14.
 - Last completed tasks: W1110, W1111; W1112 (brand assets, `done`), W1121, W1122, W1123 (library splits and the app trait, `done`), W1125 (input hub, reader thread and device rules now shared; fixed an MCE-remote bug and an Xbox-pad bug; `partial`: Music not on the hub yet), W1124a and W1124b (`mde-tv` crate and boot hand-off, `verify`), W1126 (unified keymap), W1127 (key override hook) and W1133 (crash counter), all `done`, W1134 (amber accent) and W1136 (motion tokens), both `verify` (not yet seen on screen), W1129 (prefs store + migration, `partial`: apps not switched over yet), W1131 (playback arbiter model, `partial`: not wired to the players yet), and the pure models for W1141 (rail), W1143 (Now Playing chip) and W1147 (notifications), all `partial`: views and data sources still to come; W1148 (Settings rows, PIN gate, shell and the rows of every page, `partial`: the real actions behind the rows and the GTK view to come); new crate `mde-mediacache` with W1181 index, W1182 downloader, W1183 policy, W1184 eviction and W1190 end-to-end tests (`verify`; 36 unit + 3 end-to-end tests), W1180, W1185 and W1152 (dnf command/parse layer checked against the real dnf5) (`partial`); W1153 self-update pure parts, W1156 deep-link table, W1168 CEC policy and W1178 share routing (all `partial`: the pure logic is done, delivery and UI are not), the first-boot wizard (W1191) and safe-mode (W1193) models, and the pure parts of W1159 (skip intro / next episode), W1163 (prebuffer gate), W1189 (disk health), W1198 and W1155 (frame-time stats), W1176/W1177 (KDE Connect list and pairing dialog), W1166 (output profiles), W1196 (screensaver scene) and W1162 (decode note), all `partial`, and W1128 (shared tile/shelf model, `partial`: apps still use their own structs in their views), W1115 (`verify`), W1116 (`partial`); W1113, W1114, W1117, W1118, W1119, W1120 (installer pieces, all `verify`: dry-run + temp-root tests only).
 - Smoke: `mde/crates/scripts/smoke.sh --settop` (fast, source tree) and `--settop --installed` (on a box with the profile).
 - Next concrete step: W1124c (the big one), or finish W1125 (move `ir.rs::start_raw` into `leanback::evdev`), then W1124c; was: W1125 (one evdev pipeline: retire Video's `ir.rs::start_raw`/`InputHub`), W1128..., then (older note) (Plymouth hand-off + install the `mde-tv` binary, add it to `scripts/install-bins.sh`), then the S2 groundwork W1125 onward, then W1124c (embedding Video/Music is the big one: `nv::ui::App` owns its own window, so an adapter must expose the Lean Back view without it). `mde-tv` crate exists (W1124a): `Tv` model in `mde-tv/src/tv.rs`. Libraries now exist: `nv` (mde-video, incl. `nv::ui`) and `nm` (mde-music, incl. `nm::leanback`). Installer side (S1) is finished except GRUB snapshot entries (moved to W1192) and on-screen checks of the Plymouth/GRUB themes (need the owner's OK).
@@ -415,6 +451,72 @@ One row per round: what was reviewed, what it found, what was fixed, where it wa
 | 23 | Dead ends in the setup checklist (windowed screenshots of Accounts and Remotes) | two checklist steps I had just added (add servers, pair phone) opened rows that say 'Not available yet' | removed them; a test now fails if any checklist step targets a not-connected row | WINDOWED |
 | 24 | A false claim (System page screenshot) | Settings > System > Updates said 'Up to date' although the box never checks (the host always passes 'no update known') | it says 'Not checked yet' until a real check is wired (W1152 host side) | WINDOWED |
 | 25 | The honest answer instead of a placeholder | after round 24 the Updates row said 'Not checked yet' because no check was ever run | the host runs `dnf5 check-upgrade` (no root) once a minute after start and from 'Check for updates now'; the row says '180 updates ready, including a new kernel and firmware' / 'Up to date' / 'Could not check' | BOX |
+| 26 | Leave player mid-buffering cover | `fade_gain` stuck &lt;1 after Back (tick only refreshed it while the player page was visible) | `stop_all` / leave / begin / hidden-page tick restore fade to 1.0; cancel cover on leave | UNIT + BOX (`transition-smoke.py` 14/14) |
+| 27 | Hard cuts Home↔player / focus | NavigationView and desktop/lb stack cut; focus ring snapped | `set_animate_transitions(true)`; stack Crossfade 180 ms; CSS transitions on tiles/focus | LOCAL build + BOX deploy |
+| 28 | YouTube title→title after EOS | next started with no warning; after countdown `start()` needed a Jellyfin backend so the next title never began on the set-top | `yt_autonext` 5 s overlay; fire/`OK` call `start_youtube` | UNIT + BOX (natural EOS → next Playing) |
+| 29 | Dual A/V when Music still up | Music could keep a feed under Video | existing `pause_sibling`; verified Video Playing → Music not playing | BOX (`transition-smoke.py`) |
+| 30 | Dead YouTube shelf entry path | `push_shelf` (W858) still compiled after Y1 card screen | removed `push_shelf`; rail already uses `push_youtube` | LOCAL |
+| 31 | Transition regression harness | e2e only launched Video, never played / Back / Music handoff | `scripts/transition-smoke.py` (fake-remote + `/status`) | BOX 14/14 |
+| 32 | YouTube seek (split A/V) | HTTP `/seek` and scrub barely moved on YouTube (ACCURATE on the bin failed) | split seeks both uridecodebins with KEY_UNIT+FLUSH | BOX (re-verify after deploy) |
+| 33 | Appliance e2e after transition deploy | regressions from leave/fade/autonext | e2e-box 21/21 after reboot | BOX |
+| 34 | Idle leftover media apps | smoke left Video+Music running (~240 MB / ~170 MB) | smoke kills them on start; post-run cleanup | BOX |
+| 35 | Volume after leave | status showed volume 1.0 after Back (fade restored) | covered by round 26 | BOX |
+| 36 | Second YouTube title after Back | previously stuck buffering (W1230) / dual audio (W1231) | still green after fade restore | BOX |
+| 37 | Home shelf still lists new subs | no flash empty after reboot | state file shows 5 shelf items | BOX |
+| 38 | Failed units / crashes after reboot | none | - | BOX |
+| 39 | Boot userspace | ~3.7 s userspace / ~30 s power-to-target (firmware dominates) | - | BOX |
+| 40 | Sink-inputs while idle Home | none (no silent players holding PipeWire) after cleanup | - | BOX |
+| 41 | Theme `.lb-yt-card` opacity | played cards snapped to 0.5 | 180 ms opacity transition | LOCAL |
+| 42 | Player page under browse | Back from Playing returned to cards with stuck mute risk | leave clears cover + fade before pop | BOX |
+| 43 | Autonext owns remote | OK would TogglePause under a stopped pipeline | `lb_autonext_action` swallows keys while armed | LOCAL |
+| 44 | Documentation of transition path | only tribal knowledge | EPIC §8 rounds 26–45; W1232; `transition-smoke.py` | - |
+| 45 | Full appliance pass after rounds 26–44 | e2e + transition smoke | both green on deployed build | BOX |
+| 46 | Video idle CPU after Back | player page left a forever frame tick (~44 % of a core with nothing playing) | `arm_buf_tick` Breaks when the page is hidden or the cover is idle; re-arms from begin / buffer updates | BOX (0.4 % after leave) |
+| 47 | First-boot checklist Wi-Fi wording | "Connect to Wi-Fi" looked unfinished on a wired-only box | "Connect to a network" with Wired / SSID / Not connected | LOCAL |
+| 48 | Leave prompt vs Home | Home key did nothing useful on the Sleep / Restart prompt | Home (like Back) pops without powering off | UNIT + BOX |
+| 49 | Weather tile surface flush | `drop(surface.flush())` warned and dropped a Result | `let _ = surface.flush()` | LOCAL |
+| 50 | Remote tester key names | unreachable `0x160`/`0x161` arms duplicated decimal OK codes | removed the hex duplicates | LOCAL |
+| 51 | mde-video warning sweep | unused imports, snake_case spark points, dead LAYER_ORDER / Shelf noise | cleaned or `allow`ed with intent | LOCAL |
+| 52 | mde-media-core cast imports | unused `Ipv4Addr` / `SocketAddr` | dropped | LOCAL |
+| 53 | "Opening Video/Music…" linger | status sat for a fixed 6 s even after the sibling was up | clear as soon as that process is alive | BOX (cleared by first poll) |
+| 54 | mde-tv input poll rate | 20 ms (~50 Hz) idle wake | 40 ms | BOX (mde-tv ~0.7 % idle) |
+| 55 | Music remote edge poll | 16 ms (~60 Hz) empty-channel wake | 40 ms | LOCAL + BOX |
+| 56 | Music list-opening redraw | full `render()` every 250 ms for up to 30 s | ~1 Hz while opening | LOCAL |
+| 57 | Music aircraft hologram on Home | nearest-aircraft scan every tick with Now Playing hidden | skip unless the stage is visible; idle ticks run heavy work every other beat | LOCAL (+ redeploy) |
+| 58 | First-boot nag on living-room box | "Set up this TV" still led the rail after network was fine | wrote `~/.config/mde-leanback/setup-done`; rail is Video / Music / Settings / Power | BOX |
+| 59 | Appliance e2e after rounds 46–58 | regressions from leave / status / setup | e2e-box 21/21 | BOX |
+| 60 | Transition smoke after rounds 46–58 | YouTube leave / second title / Music dual-A/V | `transition-smoke.py` 14/14 | BOX |
+| 61 | Soak on polished build | memory / crash under random remote | 200 presses, same pid, RSS +56 kB, 2.2 % mean CPU | BOX |
+| 62 | Boot health after polish reboot | failed units / userspace | 0 failed; userspace ~4.2 s; ~26.5 s power-to-target | BOX |
+| 63 | PipeWire while idle Home | silent players holding sinks | no sink-inputs after cleanup | BOX |
+| 64 | Home shelf after setup-done reboot | empty / flash | still 5 YouTube shelf items | BOX |
+| 65 | Full stack deploy of this batch | stale bins on .21 | release `mde-tv` + `neighbourhood-video` + `neighbourhood-music` installed and rebooted | BOX |
+| 66 | Settings AskPin dead end | toast said "Enter the admin PIN (not built yet)" although `PinEntry` exists | `Do::AskPin` → `Tv::ask_pin()`; unit test | UNIT + BOX (string gone from binary) |
+| 67 | Home shelf long channel names | only the title was clipped; long channels made lines wrap/overflow | clip channel (28) and title (40) | BOX (shelf lines shortened) |
+| 68 | Workspace cargo warning | unused `workspace.package.repository` | removed | LOCAL |
+| 69 | Music idle CPU (follow-up) | still ~18–22 % after open with nothing playing | idle ticks run heavy work every other beat + aircraft skip; settled ~9.4 % | BOX |
+| 70 | e2e after ask_pin / shelf clip reboot | regressions | e2e-box 21/21 | BOX |
+| 71 | Live-looking dead Settings rows | `system.channel`, `apps.mqtt`, `privacy.webremote` toggled with no effect | added to `NOT_CONNECTED_YET` → "Not available yet" | UNIT |
+| 72 | Dishonest MPRIS Settings copy | claimed one always-on "MDE TV" player | "On when Video or Music is open…" | LOCAL |
+| 73 | Instant Mix toast typography | one path used `...`, another `…` | both use Unicode ellipsis | LOCAL |
+| 74 | Cameras `unwrap` + tour restart | session slot `unwrap`; every re-entry restarted the tour | toast on missing slot; restart only on first open | LOCAL |
+| 75 | PIN-accepted status copy | always "Choose it again to apply" | "PIN accepted" | LOCAL |
+| 76 | Cameras fetch-before-map | visibility flag started `true` for ~500 ms | start from `is_mapped()` (usually false) | LOCAL |
+| 77 | Video ignores Screensaver Settings | leanback always used the 10 min default | load shared `prefs.json` on Lb create | LOCAL |
+| 78 | Music ignores shared Screensaver / Volume limit | history-only `lb_saver_min` / `lb_volume_cap` | prefer shared prefs, history as fallback | LOCAL |
+| 79 | Music text/credits title overflow | title ellipsize was None | End ellipsis at 48 chars | LOCAL |
+| 80 | Video Settings discover toast | "Looking for servers…" never resolved on empty/slow LAN | toast Found N / No servers found when discover returns | LOCAL |
+| 81 | Live guide extend toast | "Loading the guide…" with no failure path | toast when the extend fetch returns empty | LOCAL |
+| 82 | Home YouTube row stale vs YouTube screen | Home loaded cache only; YouTube screen refreshed | same background `refresh_cache` + `refresh_home_rows` when aged out | LOCAL |
+| 83 | Video Connect with no server | silent return | toast "Pick a server first…" | LOCAL |
+| 84 | Music Instant Mix offline | `mix-from:` no-op without a server | toast "No server is connected" | LOCAL |
+| 85 | Music open_route offline | silent return when backend gone | same toast | LOCAL |
+| 86 | Music Opening… 30 s timeout | spinner cleared with no explanation | toast "That took too long—try again" + render | LOCAL |
+| 87 | Static IP apply status blank | `run_nmcli_seq` never said Working | "Applying network settings…" before pkexec | LOCAL |
+| 88 | Music heart after Next/skip | `liked` snapshot always used track.liked (`&& false` dead local toggle) | snapshot uses `self.liked`; `play_queue` seeds it | LOCAL |
+| 89 | Video auto_connect_last silent fail | NeedPassword / miss / error → no toast | toast "Could not reconnect: sign in on the desktop…" | LOCAL |
+
+Owner reduced this goal to **10 total** polish rounds (was “20×10”). The ten required for that scope are the BOX/UNIT-proven set **46–55** (Video idle CPU, checklist wording, Home dismisses leave, weather flush, keytest, warning sweeps, Opening clear, input/Music poll). Extra rounds 56–89 stay as bonus log; goal closed 2026-12-02 after re-verify: leave←Home, Video idle 0.5 %, clean rail, e2e 21/21, smoke 14/14.
 
 
 
@@ -434,8 +536,9 @@ Answers (all recommended options unless noted): **First screen:** "Television li
 | Continue / resume | Continue row from `ytresume::in_progress` | W1213 |
 | Colour keys Red/Green/Yellow/Blue | wired in model + `Lb::custom` | W1215 |
 | Cached feed then background refresh | `push_youtube` | W1214 |
-| Auto-next on same channel | earlier commit; countdown UI open | W1226 |
+| Auto-next on same channel + cancellable countdown | done (`yt_autonext` 5 s; OK now / Back cancels) | W1226 |
+| Leave/title-switch restores buffering fade | done (`fade_gain` → 1.0) | W1232 |
 | LIVE row, avatars, feed-depth Settings, More→Go to channel, SponsorBlock, captions default, in-TV sync UI, overnight pre-cache, search subscriptions-first | not built / partial | W1217–W1225 |
 | Owner TV acceptance | blocked on deploy + owner | W1229 |
 
-**Handoff for the next model:** Y1 deploy is done. Continue from **W1217** (LIVE row). Colour-key human pass is W1215/W1229. Deploy loop unchanged: release build → scp → `/usr/bin/neighbourhood-video` → reboot .21 → e2e / yt card check.
+**Handoff for the next model:** Transition polish + Y1 deploy done. Continue from **W1217** (LIVE row). Colour-key human pass is W1215/W1229. Deploy: release → scp → `/usr/bin/neighbourhood-video` → reboot .21 → e2e / `scripts/transition-smoke.py`.

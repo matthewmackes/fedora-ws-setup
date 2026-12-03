@@ -40,6 +40,8 @@ pub mod unify;
 pub mod ws;
 pub mod youtube;
 pub mod ytaccount;
+pub mod ytavatar;
+pub mod yt_autonext;
 pub mod ytdownload;
 pub mod ytfeed;
 pub mod ytlounge;

@@ -19,6 +19,8 @@ pub enum Command {
     Raise,
     Quit,
     Stop,
+    /// Absolute seek (seconds). Drained on the UI thread so YouTube's split pipeline seeks safely.
+    SeekTo(u64),
 }
 
 #[derive(Default)]
@@ -71,7 +73,7 @@ impl MprisPlayer for Remote {
         self.cmds.push(Command::Previous);
     }
     fn seek_to_secs(&self, secs: u64) {
-        let _ = self.player.seek_secs(secs as f64);
+        self.cmds.push(Command::SeekTo(secs));
     }
     fn position_us(&self) -> i64 {
         (self.player.position_secs() * 1e6) as i64
@@ -147,7 +149,7 @@ impl ControlTarget for Remote {
         self.cmds.push(Command::Previous);
     }
     fn seek_secs(&self, secs: u64) {
-        let _ = self.player.seek_secs(secs as f64);
+        self.cmds.push(Command::SeekTo(secs));
     }
     fn set_volume(&self, volume: f64) {
         self.player.set_volume(volume);

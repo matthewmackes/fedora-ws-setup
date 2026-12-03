@@ -3,7 +3,7 @@ name = "mde-leanback"
 version.workspace = true
 edition.workspace = true
 license = "AGPL-3.0-or-later"
-description = "Lean Back: shared remote-first 10-foot UI core for Neighbourhood Video and Music (headless: actions, focus, screens, guide, OSD)"
+description = "MDE Leanback: set-top host + remote-first 10-foot UI (headless models; GTK host binary)"
 authors.workspace = true
 
 [lib]
@@ -17,9 +17,11 @@ dirs = { workspace = true }
 tracing = { workspace = true }
 ureq = { version = "2", features = ["json"] }
 sha2 = "0.10"
+ring = "0.17"
+url = "2"
 gtk4 = { version = "0.9", features = ["v4_14"], optional = true }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png"], optional = true }
 
 [features]
-# The GTK4 view layer (theme install, legend bar). The default build stays headless for tests.
+# The GTK4 view layer + set-top host binary. Default build stays headless for model tests.
 gtk = ["dep:gtk4", "dep:image"]

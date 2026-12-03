@@ -182,6 +182,18 @@ pub fn local_match<'a>(query: &str, titles: impl Iterator<Item = &'a str>, limit
     titles.filter(|t| t.to_lowercase().contains(&q)).take(limit).collect()
 }
 
+/// W1220: YouTube results with subscription-feed hits first (deduped by item id).
+pub fn youtube_subscriptions_first(feed_hits: Vec<crate::model::Item>, network: Vec<crate::model::Item>) -> Vec<crate::model::Item> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::with_capacity(feed_hits.len() + network.len());
+    for it in feed_hits.into_iter().chain(network) {
+        if seen.insert(it.id.clone()) {
+            out.push(it);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -260,5 +272,16 @@ mod tests {
         let t = ["Daily News", "Nature", "Weather"];
         assert_eq!(local_match("NEWS", t.iter().copied(), 5), vec!["Daily News"]);
         assert!(local_match("  ", t.iter().copied(), 5).is_empty());
+    }
+
+    #[test]
+    fn youtube_search_puts_subscription_hits_first_and_dedupes() {
+        use crate::model::{Item, ItemKind};
+        let feed = Item { id: "yt:a".into(), backend_id: "youtube".into(), kind: ItemKind::YouTube, title: "Feed hit".into(), ..Default::default() };
+        let net_dup = Item { id: "yt:a".into(), backend_id: "youtube".into(), kind: ItemKind::YouTube, title: "Same id from network".into(), ..Default::default() };
+        let net_new = Item { id: "yt:b".into(), backend_id: "youtube".into(), kind: ItemKind::YouTube, title: "Network only".into(), ..Default::default() };
+        let ranked = youtube_subscriptions_first(vec![feed.clone()], vec![net_dup, net_new]);
+        assert_eq!(ranked.iter().map(|i| i.id.as_str()).collect::<Vec<_>>(), vec!["yt:a", "yt:b"]);
+        assert_eq!(ranked[0].title, "Feed hit");
     }
 }

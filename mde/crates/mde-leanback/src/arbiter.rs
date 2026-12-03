@@ -6,7 +6,7 @@
 //! * Starting Music while Video plays pauses Video and does not resume it: the viewer chose the music.
 //! * An alert (the Chyron alert pipeline) **ducks everything** by [`ALERT_DUCK_DB`] while it is active, then
 //!   brings it back.
-//! * One MPRIS identity, "MDE TV", belongs to whichever player is playing, else the one used last.
+//! * One MPRIS identity, "MDE Leanback", belongs to whichever player is playing, else the one used last.
 //!
 //! Pure: it only turns "this happened" into "do these" ([`Cmd`]); the host carries the commands out.
 
@@ -136,7 +136,7 @@ impl Arbiter {
         self.ducked
     }
 
-    /// The player the single MPRIS identity ("MDE TV") should speak for: whatever is playing, else the
+    /// The player the single MPRIS identity ("MDE Leanback") should speak for: whatever is playing, else the
     /// player used last that still has something loaded, else any player holding a paused item, else none.
     pub fn mpris_player(&self) -> Option<Player> {
         [Player::Video, Player::Music]

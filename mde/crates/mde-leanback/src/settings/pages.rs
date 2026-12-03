@@ -70,6 +70,11 @@ pub struct State {
     pub mqtt: bool,
     /// First boot: setup has not been finished yet, so System offers 'Finish setup'.
     pub setup_pending: bool,
+    /// YouTube feed depth (videos kept per channel) and max age in days (W1219).
+    pub yt_per_channel: i32,
+    pub yt_max_age_days: i32,
+    /// Shared default media server label for Accounts / Apps (Video and Music).
+    pub default_server: Option<String>,
 }
 
 impl Default for State {
@@ -94,7 +99,7 @@ impl Default for State {
             channel_index: 0,
             update_available: None,
             update_note: None,
-            hostname: "mde-tv".into(),
+            hostname: "mde-leanback".into(),
             timezone: "auto".into(),
             decode_summary: String::new(),
             paired_phones: 0,
@@ -109,6 +114,9 @@ impl Default for State {
             mqtt: false,
             wallpaper: true,
             setup_pending: false,
+            yt_per_channel: 15,
+            yt_max_age_days: 90,
+            default_server: None,
             ip: None,
             gateway: None,
             dns: None,
@@ -187,7 +195,10 @@ pub fn accounts(s: &State) -> Vec<Row> {
     if rows.is_empty() {
         rows.push(info("accounts.none", "Servers", "None added yet"));
     }
-    rows.push(action("accounts.add", "Add a server\u{2026}"));
+    rows.push(info("accounts.default", "Default for Video and Music", s.default_server.as_deref().unwrap_or("Not chosen")));
+    rows.push(action("accounts.find", "Find servers on this network\u{2026}"));
+    rows.push(action("accounts.pick_default", "Choose default server\u{2026}"));
+    rows.push(action("accounts.add", "Add a server by address\u{2026}"));
     if !s.servers.is_empty() {
         rows.push(destructive("accounts.remove", "Remove a server\u{2026}"));
     }
@@ -201,7 +212,7 @@ pub fn system(s: &State) -> Vec<Row> {
         (None, None) => "Not checked yet".to_string(),
     };
     let mut rows = vec![
-        info("system.version", "MDE TV", &s.version),
+        info("system.version", "MDE Leanback", &s.version),
         info("system.update", "Updates", &update),
         action("system.check", "Check for updates now"),
     ];
@@ -242,10 +253,15 @@ pub fn apps(s: &State) -> Vec<Row> {
         info("apps.video", "Video", if s.video_version.is_empty() { "Not installed" } else { &s.video_version }),
         info("apps.music", "Music", if s.music_version.is_empty() { "Not installed" } else { &s.music_version }),
         // Integrations (W1172): other apps and phones control the box through standard interfaces, not a custom app (Q37).
-        info("apps.mpris", "Media control (MPRIS)", "Always on: phones and desktops see one player, \"MDE TV\""),
+        // Hosted Leanback exposes one MPRIS identity ("MDE Leanback"); sibling desktop apps may still advertise their own.
+        info("apps.mpris", "Media control (MPRIS)", "On when Video or Music is open (each app is its own player)"),
         toggle("apps.mqtt", "Home Assistant (MQTT)", s.mqtt),
         action("apps.clear_cache", "Clear cached pictures and data"),
-        action("apps.default_server", "Default server\u{2026}"),
+        Row::new("apps.yt_depth", "YouTube videos per channel", RowKind::Slider { min: 3, max: 15, step: 1, value: s.yt_per_channel.clamp(3, 15), unit: "" }),
+        Row::new("apps.yt_age", "YouTube feed age", RowKind::Slider { min: 7, max: 365, step: 7, value: s.yt_max_age_days.clamp(7, 365), unit: " days" }),
+        action("apps.yt_add_channel", "Add a YouTube channel\u{2026}"),
+        action("apps.yt_import_takeout", "Re-import YouTube Takeout from USB\u{2026}"),
+        action("apps.default_server", "Choose default media server\u{2026}"),
     ]
 }
 
@@ -302,12 +318,14 @@ mod tests {
     fn integrations_show_mpris_as_always_on_and_home_assistant_as_an_off_by_default_toggle() {
         let off = apps(&State::default());
         let mpris = off.iter().find(|r| r.id == "apps.mpris").expect("mpris row");
-        assert!(matches!(&mpris.kind, RowKind::Info(value) if value.contains("Always on")), "{mpris:?}");
+        assert!(matches!(&mpris.kind, RowKind::Info(value) if value.contains("On when Video or Music is open")), "{mpris:?}");
         let mqtt = off.iter().find(|r| r.id == "apps.mqtt").expect("mqtt row");
         assert!(matches!(mqtt.kind, RowKind::Toggle(false)), "off until the owner turns it on: {mqtt:?}");
         let on = apps(&State { mqtt: true, ..State::default() });
         assert!(matches!(on.iter().find(|r| r.id == "apps.mqtt").unwrap().kind, RowKind::Toggle(true)));
         assert!(!mqtt.pin, "MQTT only connects out to the owner's own broker; no port opens, so no PIN");
+        assert!(matches!(off.iter().find(|r| r.id == "apps.yt_depth").map(|r| &r.kind), Some(RowKind::Slider { value: 15, .. })));
+        assert!(matches!(off.iter().find(|r| r.id == "apps.yt_age").map(|r| &r.kind), Some(RowKind::Slider { value: 90, .. })));
     }
 
     #[test]

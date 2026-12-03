@@ -84,7 +84,7 @@ fn make_tile(kind: Option<Precip>, level: usize, scale: f64) -> gdk::Texture {
             }
         }
     }
-    drop(surface.flush());
+    let _ = surface.flush();
     let stride = surface.stride() as usize;
     let data = surface.take_data().expect("tile data").to_vec();
     let bytes = glib::Bytes::from_owned(data);

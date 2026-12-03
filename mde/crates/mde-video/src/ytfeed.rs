@@ -29,6 +29,9 @@ pub struct Entry {
     /// A YouTube Short (its link says `/shorts/`): the TV hides these.
     #[serde(default)]
     pub short: bool,
+    /// The channel is live right now (probed on refresh): the TV shows these in a LIVE row.
+    #[serde(default)]
+    pub live: bool,
 }
 
 pub fn rss_url(channel_id: &str) -> String {
@@ -80,9 +83,122 @@ pub fn parse_rss(xml: &str) -> Vec<Entry> {
                 published: parse_time(tag(e, "published")?)?,
                 views: attr(e, "media:statistics", "views").and_then(|v| v.parse().ok()),
                 short: attr(e, "link", "href").is_some_and(|h| h.contains("/shorts/")),
+                live: false,
             })
         })
         .collect()
+}
+
+/// What a live probe found for one channel (the watch id and the stream title).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LiveHit {
+    pub video_id: String,
+    pub title: String,
+}
+
+/// Parse a `/live` page body for a live hit (used by [`probe_channel_live`] and tests).
+pub fn live_hit_from_html(html: &str) -> Option<LiveHit> {
+    let live = html.contains("\"isLiveNow\":true") || html.contains("\"isLive\":true") || html.contains("liveStreamability");
+    if !live {
+        return None;
+    }
+    let video_id = html
+        .find("\"videoDetails\":")
+        .and_then(|i| {
+            let slice = &html[i..i.saturating_add(800).min(html.len())];
+            let key = "\"videoId\":\"";
+            let v = slice.find(key)? + key.len();
+            let end = slice[v..].find('"')? + v;
+            Some(slice[v..end].to_string())
+        })
+        .or_else(|| {
+            let key = "rel=\"canonical\" href=\"https://www.youtube.com/watch?v=";
+            let v = html.find(key)? + key.len();
+            let end = html[v..].find('"')? + v;
+            Some(html[v..end].to_string())
+        })
+        .filter(|id| id.len() == 11)?;
+    let title = html
+        .find("\"videoDetails\":")
+        .and_then(|i| {
+            let slice = &html[i..i.saturating_add(1200).min(html.len())];
+            let key = "\"title\":\"";
+            let v = slice.find(key)? + key.len();
+            let end = slice[v..].find('"')? + v;
+            Some(unescape(&slice[v..end]))
+        })
+        .unwrap_or_else(|| "Live".into());
+    Some(LiveHit { video_id, title })
+}
+
+/// Ask YouTube's public `/live` page whether `channel_id` is broadcasting. Pure HTML signals — no cookies.
+pub fn probe_channel_live(channel_id: &str) -> Option<LiveHit> {
+    if channel_id.is_empty() || !channel_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
+        return None;
+    }
+    let url = format!("https://www.youtube.com/channel/{channel_id}/live");
+    let html = ureq::get(&url)
+        .set("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+        .timeout(Duration::from_secs(6))
+        .call()
+        .ok()?
+        .into_string()
+        .ok()?;
+    live_hit_from_html(&html)
+}
+
+/// Probe every channel (small worker pool) and mark or insert LIVE entries. Caps the work so a refresh stays usable.
+pub fn apply_live_probes(mut entries: Vec<Entry>, channel_ids: &[String], channel_names: &std::collections::HashMap<String, String>) -> Vec<Entry> {
+    use std::sync::{mpsc, Arc, Mutex};
+    let mut ids: Vec<String> = channel_ids.iter().cloned().collect();
+    ids.truncate(24);
+    if ids.is_empty() {
+        return entries;
+    }
+    let queue = Arc::new(Mutex::new(ids));
+    let (tx, rx) = mpsc::channel();
+    let workers: Vec<_> = (0..4.min(channel_ids.len().max(1)))
+        .map(|_| {
+            let (q, tx) = (queue.clone(), tx.clone());
+            std::thread::spawn(move || loop {
+                let next = q.lock().unwrap().pop();
+                let Some(id) = next else { break };
+                if let Some(hit) = probe_channel_live(&id) {
+                    let _ = tx.send((id, hit));
+                }
+            })
+        })
+        .collect();
+    drop(tx);
+    let hits: Vec<(String, LiveHit)> = rx.iter().collect();
+    for w in workers {
+        let _ = w.join();
+    }
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    for (channel_id, hit) in hits {
+        if let Some(e) = entries.iter_mut().find(|e| e.video_id == hit.video_id) {
+            e.live = true;
+            if e.title.is_empty() {
+                e.title = hit.title;
+            }
+            continue;
+        }
+        let channel = channel_names.get(&channel_id).cloned().or_else(|| entries.iter().find(|e| e.channel_id == channel_id).map(|e| e.channel.clone())).unwrap_or_default();
+        entries.insert(
+            0,
+            Entry {
+                video_id: hit.video_id,
+                title: hit.title,
+                channel,
+                channel_id,
+                published: now,
+                views: None,
+                short: false,
+                live: true,
+            },
+        );
+    }
+    entries
 }
 
 pub fn fetch_channel(channel_id: &str) -> Result<Vec<Entry>> {
@@ -150,17 +266,36 @@ pub fn build_feed_per_channel(channel_ids: &[String], per_channel: usize, max_ag
     limit_per_channel(build_feed(channel_ids, usize::MAX), per_channel, max_age_days, now)
 }
 
+/// How deep a refresh keeps each channel / how old a video may be (Settings → Apps). Falls back to the defaults.
+pub fn feed_depth_from_prefs() -> (usize, u32) {
+    let (per, age) = leanback::keymap_file::config_dir()
+        .map(|c| {
+            let p = leanback::prefs::Prefs::load_from(&leanback::prefs::path(&c));
+            let per = p.extra.get("yt_per_channel").and_then(|v| v.as_u64()).unwrap_or(DEFAULT_PER_CHANNEL as u64) as usize;
+            let age = p.extra.get("yt_max_age_days").and_then(|v| v.as_u64()).unwrap_or(DEFAULT_MAX_AGE_DAYS as u64) as u32;
+            (per.clamp(3, 15), age.clamp(7, 365))
+        })
+        .unwrap_or((DEFAULT_PER_CHANNEL, DEFAULT_MAX_AGE_DAYS));
+    (per, age)
+}
+
 /// Fetch the feed for the imported channels and cache it, exactly as opening the YouTube tab does (public RSS only, no
 /// cookies). Returns how many videos were cached. A result with no videos (offline, blocked) never replaces a good cache.
+/// After the RSS merge, each channel's `/live` page is probed so a LIVE row can appear on the TV.
 pub fn refresh_cache(account_path: &Path, cache: &Path, now: i64) -> Result<usize> {
     let account = crate::ytaccount::load(account_path);
     if account.channels.is_empty() {
         bail!("no channels are imported yet (run --import-takeout first)");
     }
-    let entries = build_feed_per_channel(&account.channel_ids(), DEFAULT_PER_CHANNEL, DEFAULT_MAX_AGE_DAYS, now);
+    let (per, age) = feed_depth_from_prefs();
+    let mut entries = build_feed_per_channel(&account.channel_ids(), per, age, now);
     if entries.is_empty() {
         bail!("YouTube returned no videos (offline?): the cached feed was left as it was");
     }
+    let names: std::collections::HashMap<String, String> = account.channels.iter().map(|c| (c.id.clone(), c.name.clone())).collect();
+    entries = apply_live_probes(entries, &account.channel_ids(), &names);
+    // W1218: a few missing channel avatars each refresh (public channel page; no cookies).
+    let _ = crate::ytavatar::ensure_many(&account.channel_ids(), 8);
     let n = entries.len();
     save_cache(cache, &Cached { fetched_at: now, entries })?;
     Ok(n)
@@ -282,7 +417,7 @@ mod tests {
         assert!(parse_rss("junk").is_empty() && parse_rss("").is_empty());
     })();
         (|| {
-        let mk = |id: &str, t: i64| Entry { video_id: id.into(), title: id.into(), channel: "c".into(), channel_id: "u".into(), published: t, views: None, short: false };
+        let mk = |id: &str, t: i64| Entry { video_id: id.into(), title: id.into(), channel: "c".into(), channel_id: "u".into(), published: t, views: None, short: false, live: false };
         let m = merge(vec![mk("a", 10), mk("b", 30), mk("a", 10), mk("c", 20), mk("d", 5)], 3);
         assert_eq!(m.iter().map(|e| e.video_id.as_str()).collect::<Vec<_>>(), vec!["b", "c", "a"], "newest first, one per video, capped at 3");
         assert!(merge(vec![], 5).is_empty());
@@ -324,7 +459,7 @@ mod tests {
 
     #[test]
     fn every_channel_keeps_its_own_newest_videos_and_old_ones_drop_out() {
-        let mk = |id: &str, ch: &str, t: i64| Entry { video_id: id.into(), title: id.into(), channel: ch.into(), channel_id: ch.into(), published: t, views: None, short: false };
+        let mk = |id: &str, ch: &str, t: i64| Entry { video_id: id.into(), title: id.into(), channel: ch.into(), channel_id: ch.into(), published: t, views: None, short: false, live: false };
         let day = 86_400;
         let now = 100 * day;
         let all = vec![mk("a1", "A", now - day), mk("a2", "A", now - 2 * day), mk("a3", "A", now - 3 * day), mk("b1", "B", now - 50 * day), mk("b2", "B", now - 200 * day)];
@@ -340,6 +475,35 @@ mod tests {
     }
 
     #[test]
+    fn a_live_page_body_yields_the_watch_id_and_title_and_offline_pages_yield_nothing() {
+        let live = r#"{"videoDetails":{"videoId":"ROboUHfPUrU","title":"NASA Live","isLive":true},"isLiveNow":true,liveStreamability}"#;
+        let hit = live_hit_from_html(live).unwrap();
+        assert_eq!((hit.video_id.as_str(), hit.title.as_str()), ("ROboUHfPUrU", "NASA Live"));
+        assert!(live_hit_from_html("<html>not live</html>").is_none());
+        let base = vec![Entry { video_id: "AAA".into(), title: "Old".into(), channel: "Blender".into(), channel_id: "UC1".into(), published: 1, views: None, short: false, live: false }];
+        // Mark an existing id.
+        let marked = apply_live_probes_hits(base.clone(), vec![("UC1".into(), LiveHit { video_id: "AAA".into(), title: "Old".into() })]);
+        assert!(marked[0].live);
+        // Insert a stream that was not in the RSS feed.
+        let inserted = apply_live_probes_hits(base, vec![("UC1".into(), LiveHit { video_id: "LIVEVIDEO1".into(), title: "Now".into() })]);
+        assert!(inserted[0].live && inserted[0].video_id == "LIVEVIDEO1" && inserted[0].channel == "Blender");
+    }
+
+    /// Test helper: same as [`apply_live_probes`] with pre-baked hits (no network).
+    fn apply_live_probes_hits(mut entries: Vec<Entry>, hits: Vec<(String, LiveHit)>) -> Vec<Entry> {
+        let now = 1_700_000_000i64;
+        for (channel_id, hit) in hits {
+            if let Some(e) = entries.iter_mut().find(|e| e.video_id == hit.video_id) {
+                e.live = true;
+                continue;
+            }
+            let channel = entries.iter().find(|e| e.channel_id == channel_id).map(|e| e.channel.clone()).unwrap_or_default();
+            entries.insert(0, Entry { video_id: hit.video_id, title: hit.title, channel, channel_id, published: now, views: None, short: false, live: true });
+        }
+        entries
+    }
+
+    #[test]
     fn a_shorts_link_marks_the_entry_as_a_short() {
         let xml = "<feed><entry><yt:videoId>s1</yt:videoId><yt:channelId>UC1</yt:channelId><title>t</title><link rel=\"alternate\" href=\"https://www.youtube.com/shorts/s1\"/><author><name>N</name></author><published>2026-11-15T10:00:00+00:00</published></entry><entry><yt:videoId>w1</yt:videoId><yt:channelId>UC1</yt:channelId><title>t</title><link rel=\"alternate\" href=\"https://www.youtube.com/watch?v=w1\"/><author><name>N</name></author><published>2026-11-15T10:00:00+00:00</published></entry></feed>";
         let v = parse_rss(xml);
@@ -348,7 +512,7 @@ mod tests {
 
     #[test]
     fn after_a_video_the_channels_newest_unwatched_other_video_plays_and_nothing_loops() {
-        let mk = |id: &str, ch: &str, t: i64, short: bool| Entry { video_id: id.into(), title: id.into(), channel: ch.into(), channel_id: ch.into(), published: t, views: None, short };
+        let mk = |id: &str, ch: &str, t: i64, short: bool| Entry { video_id: id.into(), title: id.into(), channel: ch.into(), channel_id: ch.into(), published: t, views: None, short, live: false };
         let all = vec![mk("a3", "A", 30, false), mk("a2", "A", 20, false), mk("a1", "A", 10, false), mk("as", "A", 40, true), mk("b1", "B", 50, false)];
         let none: HashSet<String> = HashSet::new();
         assert_eq!(next_on_channel(&all, &none, "a3").map(|e| e.video_id.as_str()), Some("a2"), "next newest, Short skipped, other channel ignored");

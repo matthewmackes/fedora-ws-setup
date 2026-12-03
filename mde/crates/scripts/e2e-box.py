@@ -2,7 +2,7 @@
 """End-to-end test of the MDE TV appliance, run as root ON the box (no one touches anything).
 
 A virtual remote presses real keys; the appliance's own input reader picks them up; after every step we assert on the
-state file `mde-tv` writes (which screen, what is focused). It also launches Video from the rail, takes a screenshot of
+state file `mde-leanback` writes (which screen, what is focused). It also launches Video from the rail, takes a screenshot of
 the window, and checks that nothing crashed. Exit code 0 = everything passed.
 
     sudo ./e2e-box.py [--user leanback]
@@ -17,8 +17,8 @@ fake = importlib.util.module_from_spec(spec); spec.loader.exec_module(fake)
 USER = sys.argv[sys.argv.index("--user") + 1] if "--user" in sys.argv else "leanback"
 UID = pwd.getpwnam(USER).pw_uid
 RUN = f"/run/user/{UID}"
-STATE = f"{RUN}/mde-tv-state.json"
-SHOT = f"{RUN}/mde-tv-screenshot.png"
+STATE = f"{RUN}/mde-leanback-state.json"
+SHOT = f"{RUN}/mde-leanback-screenshot.png"
 CRASH = f"{pwd.getpwnam(USER).pw_dir}/.local/state/mde/crashes.log"
 results = []
 
@@ -60,7 +60,7 @@ def crashes():
 
 
 def has_device_open(pid, devname):
-    # find the event node of our virtual device and see whether mde-tv holds it open
+    # find the event node of our virtual device and see whether mde-leanback holds it open
     for n in os.listdir("/sys/class/input"):
         if not n.startswith("event"):
             continue
@@ -73,8 +73,8 @@ def has_device_open(pid, devname):
 
 
 def main():
-    pid = pid_of("mde-tv")
-    if not check("mde-tv is running", pid):
+    pid = pid_of("mde-leanback")
+    if not check("mde-leanback is running", pid):
         return 1
     crashes_before = crashes()
     s = wait_state(lambda s: s.get("screen") == "home")
@@ -90,7 +90,7 @@ def main():
         end = time.time() + 14
         while time.time() < end and not has_device_open(pid, fake.NAME):
             time.sleep(0.5)
-        if not check("mde-tv opened the virtual remote (its reader found it)", has_device_open(pid, fake.NAME)):
+        if not check("mde-leanback opened the virtual remote (its reader found it)", has_device_open(pid, fake.NAME)):
             return 1
 
         # Start from a known place whatever earlier runs left behind: a harmless Left wakes the screensaver (the first key after it
@@ -142,7 +142,7 @@ def main():
         check("Back on Home opens the Sleep / Restart / Power off prompt", s.get("screen") == "leave", s)
         r.press("back")
         s = wait_state(lambda s: s.get("screen") == "home")
-        check("Back closes the prompt (nothing was powered off)", s.get("screen") == "home" and pid_of("mde-tv") == pid, s)
+        check("Back closes the prompt (nothing was powered off)", s.get("screen") == "home" and pid_of("mde-leanback") == pid, s)
 
         # Launch Video from the rail (focus is on Settings: Up, Up).
         r.press("up"); r.press("up")
@@ -162,7 +162,7 @@ def main():
             check("Video stays up for a few seconds", pid_of("neighbourhood-video") == vpid)
             os.kill(vpid, signal.SIGTERM)
             time.sleep(1.5)
-        check("mde-tv is unaffected by the launch", pid_of("mde-tv") == pid and state().get("screen") == "home", state())
+        check("mde-leanback is unaffected by the launch", pid_of("mde-leanback") == pid and state().get("screen") == "home", state())
 
     # A picture of the window (what the appliance draws).
     try:
@@ -181,7 +181,7 @@ def main():
     else:
         check("SIGUSR1 saves a screenshot of the window", shot_ok)
 
-    check("mde-tv never crashed during the run", pid_of("mde-tv") == pid and crashes() == crashes_before, f"crashes {crashes_before}->{crashes()}")
+    check("mde-leanback never crashed during the run", pid_of("mde-leanback") == pid and crashes() == crashes_before, f"crashes {crashes_before}->{crashes()}")
     failed = [n for n, ok in results if not ok]
     print(f"\n{len(results) - len(failed)}/{len(results)} passed" + (f"; FAILED: {failed}" if failed else ""))
     return 1 if failed else 0

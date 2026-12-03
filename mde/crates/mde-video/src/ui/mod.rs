@@ -200,9 +200,13 @@ fn build(app: &adw::Application, start_lean: bool) -> Rc<App> {
         .expect("queue");
 
     let nav = adw::NavigationView::new();
+    // Cross-fade when pushing/popping the player over browse (YouTube ↔ Playing, Back to cards).
+    nav.set_animate_transitions(true);
     let toasts = adw::ToastOverlay::new();
     // `desktop` = the navigation view (it also hosts the player page); `lb` = Lean Back screens.
     let stack = gtk::Stack::new();
+    stack.set_transition_type(gtk::StackTransitionType::Crossfade);
+    stack.set_transition_duration(180);
     stack.add_named(&nav, Some("desktop"));
     let outer = gtk::Overlay::new();
     outer.set_child(Some(&stack));

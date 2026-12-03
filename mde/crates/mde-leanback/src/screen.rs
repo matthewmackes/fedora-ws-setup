@@ -116,6 +116,12 @@ pub trait Screen {
     fn captures_back(&self) -> bool {
         false
     }
+
+    /// Optional simple list for the settop host chrome while full GTK views are still landing:
+    /// `(labels, focused_index)`.
+    fn browse_lines(&self) -> Option<(Vec<String>, Option<usize>)> {
+        None
+    }
 }
 
 /// How long the "press Back again" prompt stays armed.

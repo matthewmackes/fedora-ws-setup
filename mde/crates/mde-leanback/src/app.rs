@@ -17,6 +17,8 @@ pub enum AppId {
     Home,
     Video,
     Music,
+    /// Western New York Now (cameras, weather, tour).
+    Wny,
     Settings,
 }
 
@@ -26,6 +28,7 @@ impl AppId {
             AppId::Home => "Home",
             AppId::Video => "Video",
             AppId::Music => "Music",
+            AppId::Wny => "WNY Now",
             AppId::Settings => "Settings",
         }
     }

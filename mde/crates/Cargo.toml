@@ -22,7 +22,7 @@ members = [
     "mde-music",
     "mde-video",
     "mde-leanback",
-    "mde-tv",
+    "mde-leanback-app",
     "mde-mediacache",
     "mde-stage",
     "mde-aircraft3d",
@@ -52,7 +52,6 @@ version = "2026.0.0"
 edition = "2021"
 license = "MIT"
 authors = ["Mackes Desktop Environment"]
-repository = "https://github.com/local/mde"
 
 [workspace.dependencies]
 anyhow = "1"

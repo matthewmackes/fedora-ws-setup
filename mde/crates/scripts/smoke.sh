@@ -38,7 +38,7 @@ if [[ "${1:-}" == "--settop" ]]; then
       chk "sshd is not enabled" bash -c '! systemctl is-enabled --quiet sshd.service'
     fi
     # Every installed binary must find all its shared libraries (a clean machine lacks what the build machine had).
-    for b in mde-comp mde-session mde-privileged mde-tv neighbourhood-video neighbourhood-music; do
+    for b in mde-comp mde-session mde-privileged mde-leanback neighbourhood-video neighbourhood-music; do
       chk "$b has all shared libraries" bash -c "! ldd /usr/bin/$b 2>&1 | grep -q 'not found'"
     done
     chk "Plymouth default is mde-tv" bash -c '[[ "$(plymouth-set-default-theme)" == "mde-tv" ]]'

@@ -172,7 +172,18 @@ impl YtPage {
         }
         self.results.append(&widgets::spinner_page("Searching YouTube…"));
         let this = self.clone();
-        bg(move || nv::youtube::search(&q, 24).map_err(|f| f.message()), move |res| {
+        let feed = ytfeed::load_cache(&ytfeed::cache_path()).map(|c| c.entries).unwrap_or_default();
+        bg(
+            move || {
+                let q_lc = q.to_lowercase();
+                let hits: Vec<_> = feed.into_iter().filter(|e| !e.short && (e.title.to_lowercase().contains(&q_lc) || e.channel.to_lowercase().contains(&q_lc))).take(24).collect();
+                let feed_items = ytfeed::to_items(&hits, &std::collections::HashSet::new());
+                match nv::youtube::search(&q, 24) {
+                    Ok(network) => Ok(nv::lb::search::youtube_subscriptions_first(feed_items, network)),
+                    Err(f) => Err(f.message()),
+                }
+            },
+            move |res: Result<Vec<Item>, String>| {
             if this.searched.get() != id {
                 return;
             }
