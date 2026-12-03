@@ -59,9 +59,9 @@ impl HomeScreen {
         Some((self.shelf.iter().map(|i| i.label.clone()).collect(), self.in_shelf.then_some(self.idx)))
     }
 
-    /// A Video shelf entry holds the focus (YouTube / Movies / Live — subscription shelf).
+    /// The Video entry holds the focus (only it has the subscriptions shelf).
     fn video_focused(&self) -> bool {
-        Rail::focused(&self.rail).is_some_and(|e| matches!(e.id.as_str(), "video" | "youtube" | "movies" | "shows" | "live" | "search"))
+        Rail::focused(&self.rail).is_some_and(|e| e.id == "video")
     }
 
     /// Take the "Set up this TV" entry off the rail (setup finished). Returns the labels now showing.

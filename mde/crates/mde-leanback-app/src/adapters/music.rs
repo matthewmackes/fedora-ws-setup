@@ -74,10 +74,13 @@ impl LeanbackApp for MusicApp {
     }
 
     fn rail_entries(&self) -> Vec<RailEntry> {
-        vec![
-            RailEntry { id: "music".into(), label: "Music".into(), app: AppId::Music, route: Route::MusicHome, allowed_when_restricted: true },
-            RailEntry { id: "radio".into(), label: "Radio".into(), app: AppId::Music, route: Route::Other("music:radio".into()), allowed_when_restricted: true },
-            RailEntry { id: "podcasts".into(), label: "Podcasts".into(), app: AppId::Music, route: Route::Other("music:podcasts".into()), allowed_when_restricted: true },
-        ]
+        // One Home entry; Radio / Podcasts are Music sections, not extra Home rail rows.
+        vec![RailEntry {
+            id: "music".into(),
+            label: "Music".into(),
+            app: AppId::Music,
+            route: Route::MusicHome,
+            allowed_when_restricted: true,
+        }]
     }
 }

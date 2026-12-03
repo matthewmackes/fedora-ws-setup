@@ -168,13 +168,13 @@ impl LeanbackApp for VideoApp {
     }
 
     fn rail_entries(&self) -> Vec<RailEntry> {
-        // Full rail (Q5–7): no Photos. Search / Movies / Shows / Live / YouTube open Video routes.
-        vec![
-            RailEntry { id: "search".into(), label: "Search".into(), app: AppId::Video, route: Route::Search, allowed_when_restricted: true },
-            RailEntry { id: "movies".into(), label: "Movies".into(), app: AppId::Video, route: Route::Movies, allowed_when_restricted: true },
-            RailEntry { id: "shows".into(), label: "TV".into(), app: AppId::Video, route: Route::Shows, allowed_when_restricted: true },
-            RailEntry { id: "live".into(), label: "Live TV".into(), app: AppId::Video, route: Route::LiveGuide, allowed_when_restricted: true },
-            RailEntry { id: "youtube".into(), label: "YouTube".into(), app: AppId::Video, route: Route::YouTubeGuide, allowed_when_restricted: true },
-        ]
+        // One Home entry; Movies / Live / YouTube / Search live inside Video's own menu.
+        vec![RailEntry {
+            id: "video".into(),
+            label: "Video".into(),
+            app: AppId::Video,
+            route: Route::Home,
+            allowed_when_restricted: true,
+        }]
     }
 }

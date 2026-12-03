@@ -73,9 +73,9 @@ fn hosted_apps(restricted: bool) -> Vec<Box<dyn LeanbackApp>> {
     ]
 }
 
-/// Expected settop Home rail (Q5–7 full rail minus Photos; Q8 WNY top-level).
+/// Expected settop Home rail: apps + WNY (Q8), Settings, Power. Sections live inside apps.
 fn expected_rail() -> &'static [&'static str] {
-    &["Search", "Movies", "TV", "Live TV", "YouTube", "Music", "Radio", "Podcasts", "WNY Now", "Settings", "Power"]
+    &["Video", "Music", "WNY Now", "Settings", "Power"]
 }
 
 fn build_settop(restricted: bool, appliance: bool, first_boot: bool) -> Tv {
@@ -574,9 +574,7 @@ impl Ui {
             self.rail.append(&title);
             for label in tv.home_labels() {
                 let on = match (tv.active(), label.as_str()) {
-                    (AppId::Video, "Search" | "Movies" | "TV" | "Live TV" | "YouTube") => true,
-                    (AppId::Music, "Music" | "Radio" | "Podcasts") => true,
-                    (AppId::Wny, "WNY Now") => true,
+                    (AppId::Video, "Video") | (AppId::Music, "Music") | (AppId::Wny, "WNY Now") => true,
                     _ => false,
                 };
                 self.rail.append(&row(label, on));
@@ -640,14 +638,8 @@ impl Ui {
             h.add_css_class("lb-title");
             self.panel.append(&h);
             let sub = match name.as_str() {
-                "Search" => "Find movies, shows, music and more. Press OK.",
-                "Movies" => "Your movie library. Press OK to open.",
-                "TV" => "TV shows and series. Press OK to open.",
-                "Live TV" => "Pluto and live channels. Press OK to tune.",
-                "YouTube" => "Subscriptions and search. Press OK.",
-                "Music" => "Your music library. Press OK to open.",
-                "Radio" => "Radio stations. Press OK to open.",
-                "Podcasts" => "Podcasts and episodes. Press OK to open.",
+                "Video" => "Movies, TV, Live TV and YouTube. Press OK to open.",
+                "Music" => "Your music library, radio and podcasts. Press OK to open.",
                 "WNY Now" => "Western New York weather, cameras and tour. Press OK.",
                 "Settings" => "Network, display, sound, system and more. Press OK.",
                 "Power" => "Sleep, restart or power off. Press OK.",
