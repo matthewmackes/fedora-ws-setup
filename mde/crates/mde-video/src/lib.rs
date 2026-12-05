@@ -22,6 +22,7 @@ pub mod places;
 pub mod plutocache;
 pub mod timeshift;
 pub mod profiles;
+pub mod mbo;
 pub mod pluto;
 pub mod ytguide;
 pub mod fastchannels;

@@ -132,6 +132,7 @@ window.lb-window, .lb-root {{ background: {bg}; color: {text}; font-family: {FON
 .lb-guide-tag {{ font-size: {gsmall}px; font-weight: 600; letter-spacing: 0.08em; padding: 0 {pad}px; border-radius: {rad_s}px; color: white; background: alpha(white, 0.16); }}
 .lb-tag-pluto {{ background: alpha(#f5c518, 0.40); }}
 .lb-tag-samsung {{ background: alpha(#1c4fd6, 0.60); }}
+.lb-tag-mbo {{ background: alpha(#ff9a1f, 0.55); color: #0b0d10; }}
 .lb-tag-tubi {{ background: alpha(#7a4dff, 0.55); }}
 .lb-guide-cell {{ font-family: {COND}; background: #1a1e24; border-radius: {rad_s}px; padding: 0 {pad}px; min-height: {grow}px; font-size: {gsmall}px; }}
 .lb-guide-cell-airing {{ background: #232a33; }}

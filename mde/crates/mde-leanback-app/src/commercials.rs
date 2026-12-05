@@ -152,6 +152,24 @@ pub fn plan_outro(tr_dir: &std::path::Path, tr: &[Transition], seed: u64) -> Vec
     [Kind::Bumper, Kind::Eyecatch, Kind::Stinger].iter().enumerate().filter_map(|(i, k)| pick_transition(tr_dir, tr, *k, seed + 10 + i as u64)).collect()
 }
 
+/// A stretch of the MBO Classic channel: an ident, then pods of commercials with a bumper, eyecatch or stinger between them and an
+/// interstitial in the middle. Plays on and is planned again when it runs out.
+pub fn plan_classic(ad_dir: &std::path::Path, ads: &[Commercial], tr_dir: &std::path::Path, tr: &[Transition], seed: u64) -> Vec<Item> {
+    let mut out: Vec<Item> = Vec::new();
+    out.extend(pick_transition(tr_dir, tr, Kind::Ident, seed));
+    let between = [Kind::Bumper, Kind::Eyecatch, Kind::Stinger];
+    for pod in 0..4u64 {
+        for n in 0..2u64 {
+            out.extend(ad_item(ad_dir, ads, seed + pod * 10 + n + 20));
+        }
+        out.extend(pick_transition(tr_dir, tr, between[(pod as usize) % between.len()], seed + pod + 50));
+        if pod == 1 {
+            out.extend(pick_transition(tr_dir, tr, Kind::Interstitial, seed + 70));
+        }
+    }
+    out
+}
+
 pub fn seed_now() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(7)
 }
@@ -159,9 +177,17 @@ pub fn seed_now() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    /// The tests share the recently-played list: run them one at a time, each in a directory of its own.
+    static LOCK: Mutex<()> = Mutex::new(());
+    static COUNTER: AtomicUsize = AtomicUsize::new(0);
+    fn unique(prefix: &str) -> PathBuf {
+        std::env::temp_dir().join(format!("{prefix}-{}-{}", std::process::id(), COUNTER.fetch_add(1, Ordering::Relaxed)))
+    }
 
     fn make(n: usize) -> (PathBuf, Vec<Commercial>) {
-        let dir = std::env::temp_dir().join(format!("mde-commercials-{}-{n}", std::process::id()));
+        let dir = unique("mde-commercials");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let list: Vec<serde_json::Value> = (0..n).map(|i| serde_json::json!({"id": format!("a{i}"), "title": format!("Ad {i}"), "seconds": 60, "file": format!("a{i}.mp4")})).collect();
@@ -176,6 +202,7 @@ mod tests {
 
     #[test]
     fn the_library_lists_only_ads_whose_files_exist() {
+        let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let (_, lib) = make(5);
         assert_eq!(lib.len(), 4);
         assert!(lib.iter().all(|c| c.id != "a2"));
@@ -183,6 +210,7 @@ mod tests {
 
     #[test]
     fn picks_do_not_repeat_until_the_library_has_been_used_and_an_empty_library_gives_none() {
+        let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let (dir, lib) = make(40);
         RECENT.lock().unwrap().clear();
         let mut seen = std::collections::HashSet::new();
@@ -195,7 +223,7 @@ mod tests {
     }
 
     fn make_transitions() -> (PathBuf, Vec<Transition>) {
-        let dir = std::env::temp_dir().join(format!("mde-transitions-{}", std::process::id()));
+        let dir = unique("mde-transitions");
         let _ = std::fs::remove_dir_all(&dir);
         let mut list = Vec::new();
         for kind in ["ident", "bumper", "interstitial", "eyecatch", "stinger"] {
@@ -212,6 +240,7 @@ mod tests {
 
     #[test]
     fn a_break_runs_ident_bumper_ad_interstitial_ad_and_ends_with_bumper_eyecatch_stinger() {
+        let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let (ad_dir, ads) = make(10);
         let (tr_dir, tr) = make_transitions();
         assert_eq!(tr.len(), 15);
@@ -224,11 +253,25 @@ mod tests {
 
     #[test]
     fn missing_libraries_leave_their_parts_out_and_never_fail() {
+        let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let (ad_dir, ads) = make(5);
         let (tr_dir, _) = make_transitions();
         assert_eq!(plan_intro(&ad_dir, &ads, &tr_dir, &[], 1).iter().map(|i| i.kind).collect::<Vec<_>>(), [Kind::Commercial, Kind::Commercial]);
         assert!(plan_outro(&tr_dir, &[], 1).is_empty());
         assert!(plan_intro(&ad_dir, &[], &tr_dir, &[], 1).is_empty());
         assert!(pick_transition(&tr_dir, &[], Kind::Stinger, 1).is_none());
+    }
+
+    #[test]
+    fn a_classic_stretch_opens_with_an_ident_and_alternates_commercial_pods_with_transitions() {
+        let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let (ad_dir, ads) = make(20);
+        let (tr_dir, tr) = make_transitions();
+        let plan = plan_classic(&ad_dir, &ads, &tr_dir, &tr, 9);
+        assert_eq!(plan[0].kind, Kind::Ident);
+        assert!(plan.iter().filter(|i| i.kind == Kind::Commercial).count() >= 8);
+        assert_eq!(plan.iter().filter(|i| i.kind == Kind::Interstitial).count(), 1);
+        assert!(plan.iter().any(|i| i.kind == Kind::Stinger) && plan.iter().any(|i| i.kind == Kind::Eyecatch) && plan.iter().any(|i| i.kind == Kind::Bumper));
+        assert!(plan_classic(&ad_dir, &[], &tr_dir, &[], 1).is_empty());
     }
 }

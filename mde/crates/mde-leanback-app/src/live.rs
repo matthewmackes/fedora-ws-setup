@@ -36,6 +36,10 @@ pub(crate) fn merged(mut snap: pluto::LiveSnapshot) -> pluto::LiveSnapshot {
     if let Some(tubi) = nv::tubitv::load_cached() {
         nv::fastchannels::merge_into(&mut snap.channels, &mut snap.categories, &mut snap.guide, tubi);
     }
+    // The house channel, when the commercials library is installed.
+    if !crate::commercials::library().is_empty() {
+        nv::fastchannels::merge_into(&mut snap.channels, &mut snap.categories, &mut snap.guide, nv::mbo::snapshot(chrono::Utc::now().timestamp()));
+    }
     // One lineup in channel-number order, so the services are intermixed (unnumbered channels stay last, in their order).
     snap.channels.sort_by_key(|c| if c.number == 0 { u32::MAX } else { c.number });
     snap
@@ -68,6 +72,10 @@ impl LiveSlot {
         // Samsung TV Plus plays from its own redirect; there is no Pluto session to start.
         if nv::samsungtv::is_samsung(&ch.id) {
             return Ok(nv::samsungtv::stream_url(&ch.id));
+        }
+        // The MBO house channel plays from the local library.
+        if nv::mbo::is_mbo(&ch.id) {
+            return Ok(nv::mbo::STREAM.to_string());
         }
         // A Tubi channel carries its own stream address.
         if nv::tubitv::is_tubi(&ch.id) {

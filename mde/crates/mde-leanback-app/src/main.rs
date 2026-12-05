@@ -273,6 +273,10 @@ struct Ui {
     break_outro: Cell<bool>,
     /// A Live TV stream waiting for the channel-change stinger and ident to finish.
     live_pending: RefCell<Option<String>>,
+    /// MBO Classic is tuned: what is left of the stretch, and the clip on now (for the bar).
+    classic: Cell<bool>,
+    classic_queue: RefCell<std::collections::VecDeque<commercials::Item>>,
+    classic_now: RefCell<Option<commercials::Item>>,
     /// The playback bar: when it is open, its view and the next-up lookup (cached per video).
     bar: RefCell<leanback::playbar::BarState>,
     bar_view: playbar_view::PlayBarView,
@@ -638,6 +642,25 @@ impl Ui {
         self.run_effects(fx);
     }
 
+    /// MBO Classic: play the next clip of the endless stretch, planning a new stretch when it runs out. False when there is nothing to play.
+    fn next_classic(&self) -> bool {
+        for _ in 0..3 {
+            if self.classic_queue.borrow().is_empty() {
+                let (ad_dir, tr_dir) = (commercials::dir(), commercials::transitions_dir());
+                let plan = commercials::plan_classic(&ad_dir, &commercials::library_in(&ad_dir), &tr_dir, &commercials::transitions_in(&tr_dir), commercials::seed_now());
+                *self.classic_queue.borrow_mut() = plan.into();
+            }
+            let item = self.classic_queue.borrow_mut().pop_front();
+            let Some(item) = item else { return false };
+            if self.media.play_video(&format!("file://{}", item.path.display()), false).is_ok() {
+                self.media.announce(&item.title, "MBO Classic Commercials");
+                *self.classic_now.borrow_mut() = Some(item);
+                return true;
+            }
+        }
+        false
+    }
+
     /// Play one clip of a break; false when it could not be played.
     fn play_break_item(&self, item: &commercials::Item) -> bool {
         if self.media.play_video(&format!("file://{}", item.path.display()), false).is_err() {
@@ -668,6 +691,7 @@ impl Ui {
     }
 
     fn begin_youtube(&self, id: &str) {
+        self.classic.set(false);
         self.break_queue.borrow_mut().clear();
         self.break_outro.set(false);
         self.bar.borrow_mut().raise(self.now_ms(), leanback::playbar::Raise::Event);
@@ -784,6 +808,15 @@ impl Ui {
     /// The video ended (or an ad did). A commercial covering a load is followed by the video (or another ad while it still loads);
     /// a finished video is followed by the next one on its channel, so playback never stops.
     fn on_video_end(&self) {
+        // MBO Classic never ends: on to the next clip while it is still the tuned channel.
+        if self.classic.get() {
+            if self.tv.borrow().top().route() == Route::Playback {
+                self.next_classic();
+            } else {
+                self.classic.set(false);
+            }
+            return;
+        }
         if self.ad_cover.get().is_some() {
             // The rest of the break first.
             if self.next_break_item() {
@@ -855,6 +888,21 @@ impl Ui {
         self.live_preview.on_full_tune(self.now_ms());
         let uri = live::LiveSlot::with(|s| s.stream_uri(channel_id))
             .unwrap_or_else(|| Err("Live guide is not open".into()))?;
+        self.classic.set(false);
+        if uri == nv::mbo::STREAM {
+            self.classic.set(true);
+            self.classic_queue.borrow_mut().clear();
+            if !self.next_classic() {
+                self.classic.set(false);
+                return Err("The commercials library is empty".into());
+            }
+            self.video_pic.set_visible(true);
+            if self.tv.borrow().top().route() != Route::Playback {
+                let fx = self.tv.borrow_mut().open_app_route(AppId::Video, Route::Playback);
+                self.run_effects(fx);
+            }
+            return Ok("MBO Classic Commercials".into());
+        }
         // A channel change is marked with a stinger and the station ident before the picture (Skip cuts it short).
         let (tr_dir, seed) = (commercials::transitions_dir(), commercials::seed_now());
         let tr = commercials::transitions_in(&tr_dir);
@@ -2403,6 +2451,23 @@ impl Ui {
         let (title, subtitle) = self.media.chip_lines();
         let mut i = PlayInfo { title, subtitle, position, duration, live, paused, buffered, buffering, behind_live: behind, cover: self.ad_cover.get().is_some(), ..Default::default() };
         let yt = self.yt_now.borrow().clone();
+        if self.classic.get() {
+            i.source = nv::mbo::TAG.into();
+            i.channel = format!("{}  MBO Classic Commercials", nv::mbo::NUMBER);
+            if let Some(item) = self.classic_now.borrow().as_ref() {
+                i.title = item.title.clone();
+                i.subtitle = match item.kind {
+                    commercials::Kind::Commercial => "Commercial".into(),
+                    commercials::Kind::Ident => "Station ident".into(),
+                    commercials::Kind::Bumper => "Bumper".into(),
+                    commercials::Kind::Interstitial => "Interstitial".into(),
+                    commercials::Kind::Eyecatch => "Eyecatch".into(),
+                    commercials::Kind::Stinger => "Stinger".into(),
+                };
+            }
+            i.description = "Vintage commercials from the Prelinger Archives, with MBO idents, bumpers and interstitials.".into();
+            return i;
+        }
         if let Some((channel, video)) = yt {
             i.source = "YouTube".into();
             if let Some((t, ch, published, thumb)) = yt_guide::details(&video) {
@@ -2925,6 +2990,9 @@ fn main() -> gtk::glib::ExitCode {
             break_queue: RefCell::new(Default::default()),
             break_outro: Cell::new(false),
             live_pending: RefCell::new(None),
+            classic: Cell::new(false),
+            classic_queue: RefCell::new(Default::default()),
+            classic_now: RefCell::new(None),
             bar: RefCell::new(Default::default()),
             bar_view,
             bar_next: RefCell::new((String::new(), None)),

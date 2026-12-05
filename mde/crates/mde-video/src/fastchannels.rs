@@ -20,6 +20,8 @@ pub fn source_tag(channel_id: &str) -> &'static str {
         crate::samsungtv::TAG
     } else if channel_id.starts_with(crate::tubitv::ID_PREFIX) {
         crate::tubitv::TAG
+    } else if crate::mbo::is_mbo(channel_id) {
+        crate::mbo::TAG
     } else {
         "Pluto"
     }

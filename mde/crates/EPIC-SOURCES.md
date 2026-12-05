@@ -34,3 +34,10 @@ by service in the order below, easiest first. This file records the selection an
 ## Next
 
 Detailed question rounds, one service at a time, starting with X1/X2 (Internet Archive and the Classic Commercials channel).
+
+## Progress
+
+- **Classic Commercials channel (done, 2026-12-05):** "MBO Classic Commercials", channel 7000 in the Streaming (Live TV) guide, tagged MBO. It plays the local
+  commercials library and the MBO transitions in an endless programme (ident, pods of two commercials with a bumper / eyecatch / stinger between, an
+  interstitial in the middle) and shows in the playback bar. It appears when `/var/lib/mde-media/commercials` has clips. Source: Prelinger Archives via
+  `mde/tools/fetch-commercials.py`. The Internet Archive as a browsable source (X1/X2) is still to do.
