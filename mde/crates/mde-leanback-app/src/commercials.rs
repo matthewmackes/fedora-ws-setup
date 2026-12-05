@@ -57,6 +57,105 @@ pub fn pick_from(dir: &std::path::Path, lib: &[Commercial], seed: u64) -> Option
     Some((chosen, path))
 }
 
+// ------------------------------------------------------------------------------------------------ transitions ---
+
+/// The kinds of clip that make up a break.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Commercial,
+    Ident,
+    Bumper,
+    Interstitial,
+    Eyecatch,
+    Stinger,
+}
+
+impl Kind {
+    fn folder(self) -> &'static str {
+        match self {
+            Kind::Commercial => "",
+            Kind::Ident => "ident",
+            Kind::Bumper => "bumper",
+            Kind::Interstitial => "interstitial",
+            Kind::Eyecatch => "eyecatch",
+            Kind::Stinger => "stinger",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, PartialEq)]
+pub struct Transition {
+    pub id: String,
+    pub kind: String,
+    pub title: String,
+    pub seconds: f64,
+    pub file: String,
+}
+
+/// One thing to play in a break.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Item {
+    pub kind: Kind,
+    pub title: String,
+    pub path: PathBuf,
+}
+
+/// Where the transitions live (override with `MDE_TRANSITIONS_DIR`).
+pub fn transitions_dir() -> PathBuf {
+    std::env::var_os("MDE_TRANSITIONS_DIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/var/lib/mde-media/transitions"))
+}
+
+pub fn transitions_in(dir: &std::path::Path) -> Vec<Transition> {
+    let list: Vec<Transition> = std::fs::read_to_string(dir.join("index.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    list.into_iter().filter(|t| dir.join(&t.file).is_file()).collect()
+}
+
+fn mix(seed: u64) -> u64 {
+    let mut x = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1;
+    x ^= x << 13;
+    x ^= x >> 7;
+    x ^= x << 17;
+    x
+}
+
+/// One transition of this kind, varied by `seed`.
+pub fn pick_transition(dir: &std::path::Path, lib: &[Transition], kind: Kind, seed: u64) -> Option<Item> {
+    let of_kind: Vec<&Transition> = lib.iter().filter(|t| t.kind == kind.folder()).collect();
+    if of_kind.is_empty() {
+        return None;
+    }
+    let t = of_kind[(mix(seed) % of_kind.len() as u64) as usize];
+    Some(Item { kind, title: t.title.clone(), path: dir.join(&t.file) })
+}
+
+fn ad_item(dir: &std::path::Path, lib: &[Commercial], seed: u64) -> Option<Item> {
+    pick_from(dir, lib, seed).map(|(c, path)| Item { kind: Kind::Commercial, title: c.title, path })
+}
+
+/// The start of a break while a video loads, in running order: ident, bumper, a commercial, an interstitial, a commercial. Whatever
+/// is missing from the libraries is left out.
+pub fn plan_intro(ad_dir: &std::path::Path, ads: &[Commercial], tr_dir: &std::path::Path, tr: &[Transition], seed: u64) -> Vec<Item> {
+    [
+        pick_transition(tr_dir, tr, Kind::Ident, seed),
+        pick_transition(tr_dir, tr, Kind::Bumper, seed + 1),
+        ad_item(ad_dir, ads, seed + 2),
+        pick_transition(tr_dir, tr, Kind::Interstitial, seed + 3),
+        ad_item(ad_dir, ads, seed + 4),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
+/// The end of a break, when the video is ready: a bumper back, an eyecatch and a stinger.
+pub fn plan_outro(tr_dir: &std::path::Path, tr: &[Transition], seed: u64) -> Vec<Item> {
+    [Kind::Bumper, Kind::Eyecatch, Kind::Stinger].iter().enumerate().filter_map(|(i, k)| pick_transition(tr_dir, tr, *k, seed + 10 + i as u64)).collect()
+}
+
+pub fn seed_now() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(7)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -93,5 +192,43 @@ mod tests {
             assert!(seen.insert(c.id), "an ad repeated within the first 20 picks");
         }
         assert!(pick_from(&dir, &[], 1).is_none());
+    }
+
+    fn make_transitions() -> (PathBuf, Vec<Transition>) {
+        let dir = std::env::temp_dir().join(format!("mde-transitions-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut list = Vec::new();
+        for kind in ["ident", "bumper", "interstitial", "eyecatch", "stinger"] {
+            std::fs::create_dir_all(dir.join(kind)).unwrap();
+            for n in 0..3 {
+                let file = format!("{kind}/{kind}-{n}.mp4");
+                std::fs::write(dir.join(&file), b"x").unwrap();
+                list.push(serde_json::json!({"id": format!("{kind}-{n}"), "kind": kind, "title": format!("{kind} {n}"), "seconds": 3.0, "file": file}));
+            }
+        }
+        std::fs::write(dir.join("index.json"), serde_json::to_string(&list).unwrap()).unwrap();
+        (dir.clone(), transitions_in(&dir))
+    }
+
+    #[test]
+    fn a_break_runs_ident_bumper_ad_interstitial_ad_and_ends_with_bumper_eyecatch_stinger() {
+        let (ad_dir, ads) = make(10);
+        let (tr_dir, tr) = make_transitions();
+        assert_eq!(tr.len(), 15);
+        let intro = plan_intro(&ad_dir, &ads, &tr_dir, &tr, 5);
+        assert_eq!(intro.iter().map(|i| i.kind).collect::<Vec<_>>(), [Kind::Ident, Kind::Bumper, Kind::Commercial, Kind::Interstitial, Kind::Commercial]);
+        assert!(intro.iter().all(|i| i.path.is_file()));
+        let outro = plan_outro(&tr_dir, &tr, 5);
+        assert_eq!(outro.iter().map(|i| i.kind).collect::<Vec<_>>(), [Kind::Bumper, Kind::Eyecatch, Kind::Stinger]);
+    }
+
+    #[test]
+    fn missing_libraries_leave_their_parts_out_and_never_fail() {
+        let (ad_dir, ads) = make(5);
+        let (tr_dir, _) = make_transitions();
+        assert_eq!(plan_intro(&ad_dir, &ads, &tr_dir, &[], 1).iter().map(|i| i.kind).collect::<Vec<_>>(), [Kind::Commercial, Kind::Commercial]);
+        assert!(plan_outro(&tr_dir, &[], 1).is_empty());
+        assert!(plan_intro(&ad_dir, &[], &tr_dir, &[], 1).is_empty());
+        assert!(pick_transition(&tr_dir, &[], Kind::Stinger, 1).is_none());
     }
 }

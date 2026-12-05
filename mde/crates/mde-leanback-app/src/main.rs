@@ -264,6 +264,9 @@ struct Ui {
     yt_prefetched: RefCell<Option<String>>,
     /// Videos skipped in a row because they would not load.
     yt_skips: Cell<u8>,
+    /// What is still to play in the current break (ident, bumper, ads, ... or the outro), and whether the outro has been queued.
+    break_queue: RefCell<std::collections::VecDeque<commercials::Item>>,
+    break_outro: Cell<bool>,
     /// The playback bar: when it is open, its view and the next-up lookup (cached per video).
     bar: RefCell<leanback::playbar::BarState>,
     bar_view: playbar_view::PlayBarView,
@@ -551,8 +554,27 @@ fn more_cue(up: bool) -> gtk::Label {
 }
 
 /// A rail or menu row with its Carbon icon (24 px at 1080p, in the accent colour) beside the label.
-fn rail_row(text: &str, focused: bool, scale: f64) -> gtk::Widget {
-    let Some(icon) = icons::for_label(text) else { return row(text, focused).upcast() };
+/// The rail's entries with a gap between groups; Search and Set up (the last group) are drawn quietly.
+fn rail_entry(label: &str, prev: Option<&str>, focused: bool, scale: f64) -> gtk::Box {
+    let wrap = gtk::Box::new(gtk::Orientation::Vertical, 0);
+    if let Some(p) = prev {
+        if leanback::host::home::rail_group(p) != leanback::host::home::rail_group(label) {
+            let gap = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            gap.set_height_request((26.0 * scale).round() as i32);
+            wrap.append(&gap);
+        }
+    }
+    let r = rail_row(label, focused, scale);
+    if leanback::host::home::rail_group(label) == 4 && !focused {
+        r.set_opacity(0.5);
+    }
+    wrap.append(&r);
+    wrap
+}
+
+fn rail_row(label: &str, focused: bool, scale: f64) -> gtk::Widget {
+    let text = leanback::host::home::rail_display(label);
+    let Some(icon) = icons::for_label(label) else { return row(text, focused).upcast() };
     let b = gtk::Box::new(gtk::Orientation::Horizontal, 16);
     b.add_css_class("lb-menu-item");
     if focused {
@@ -610,7 +632,38 @@ impl Ui {
         self.run_effects(fx);
     }
 
+    /// Play one clip of a break; false when it could not be played.
+    fn play_break_item(&self, item: &commercials::Item) -> bool {
+        if self.media.play_video(&format!("file://{}", item.path.display()), false).is_err() {
+            return false;
+        }
+        self.ad_cover.set(Some(self.now_ms()));
+        let line = match item.kind {
+            commercials::Kind::Commercial => format!("{} \u{2014} your video is loading", item.title),
+            _ => item.title.clone(),
+        };
+        self.say(&line);
+        true
+    }
+
+    /// Play the next clip in the break queue; false when the queue is empty or nothing would play.
+    fn next_break_item(&self) -> bool {
+        loop {
+            let item = self.break_queue.borrow_mut().pop_front();
+            match item {
+                Some(i) => {
+                    if self.play_break_item(&i) {
+                        return true;
+                    }
+                }
+                None => return false,
+            }
+        }
+    }
+
     fn begin_youtube(&self, id: &str) {
+        self.break_queue.borrow_mut().clear();
+        self.break_outro.set(false);
         self.bar.borrow_mut().raise(self.now_ms(), leanback::playbar::Raise::Event);
         let (title, channel) = yt_guide::describe(id).unwrap_or_else(|| ("YouTube".to_string(), id.to_string()));
         self.media.announce(&title, &channel);
@@ -618,21 +671,32 @@ impl Ui {
         let queue = self.finished.clone();
         // Already resolved (the next video was prefetched, or this one was played before): start at once, no wait to cover.
         if let Some(msg) = media::youtube_ready_message(id) {
+            // Between videos: a stinger marks the change, then the video.
+            let tr_dir = commercials::transitions_dir();
+            let tr = commercials::transitions_in(&tr_dir);
+            let stinger = commercials::pick_transition(&tr_dir, &tr, commercials::Kind::Stinger, commercials::seed_now());
+            if let Some(st) = stinger {
+                if self.play_break_item(&st) {
+                    self.break_outro.set(true);
+                    *self.yt_pending.borrow_mut() = msg.strip_prefix("YTJSON:").map(str::to_string);
+                    if self.yt_pending.borrow().is_some() {
+                        return;
+                    }
+                }
+            }
             if let Ok(mut q) = queue.lock() {
                 q.push(msg);
             }
             return;
         }
-        // Not ready: a classic commercial covers the wait while the video is resolved.
-        match commercials::pick() {
-            Some((ad, path)) => match self.media.play_video(&format!("file://{}", path.display()), false) {
-                Ok(_) => {
-                    self.ad_cover.set(Some(self.now_ms()));
-                    self.say(&format!("{} \u{2014} your video is loading", ad.title));
-                }
-                Err(_) => self.say("Loading YouTube\u{2026}"),
-            },
-            None => self.say("Loading YouTube\u{2026}"),
+        // Not ready: a break covers the wait while the video is resolved: ident, bumper, a commercial, an interstitial, a commercial.
+        {
+            let (ad_dir, tr_dir) = (commercials::dir(), commercials::transitions_dir());
+            let plan = commercials::plan_intro(&ad_dir, &commercials::library_in(&ad_dir), &tr_dir, &commercials::transitions_in(&tr_dir), commercials::seed_now());
+            *self.break_queue.borrow_mut() = plan.into();
+            if !self.next_break_item() {
+                self.say("Loading YouTube\u{2026}");
+            }
         }
         tracing::info!(%id, "resolving YouTube");
         let id = id.to_string();
@@ -657,6 +721,7 @@ impl Ui {
     fn start_youtube(&self, body: &str) {
         self.yt_skips.set(0);
         self.ad_cover.set(None);
+        self.break_queue.borrow_mut().clear();
         self.bar.borrow_mut().raise(self.now_ms(), leanback::playbar::Raise::Event);
         *self.yt_pending.borrow_mut() = None;
         match serde_json::from_str::<serde_json::Value>(body) {
@@ -714,13 +779,35 @@ impl Ui {
     /// a finished video is followed by the next one on its channel, so playback never stops.
     fn on_video_end(&self) {
         if self.ad_cover.get().is_some() {
+            // The rest of the break first.
+            if self.next_break_item() {
+                return;
+            }
             let pending = self.yt_pending.borrow_mut().take();
-            if let Some(body) = pending {
-                self.start_youtube(&body);
-            } else if let Some((ad, path)) = commercials::pick() {
-                if self.media.play_video(&format!("file://{}", path.display()), false).is_ok() {
-                    self.ad_cover.set(Some(self.now_ms()));
-                    self.say(&format!("{} \u{2014} your video is loading", ad.title));
+            match pending {
+                Some(body) => {
+                    // The video is ready: a bumper back, an eyecatch and a stinger lead into it, once.
+                    if !self.break_outro.get() {
+                        self.break_outro.set(true);
+                        let tr_dir = commercials::transitions_dir();
+                        let outro = commercials::plan_outro(&tr_dir, &commercials::transitions_in(&tr_dir), commercials::seed_now());
+                        if !outro.is_empty() {
+                            *self.break_queue.borrow_mut() = outro.into();
+                            *self.yt_pending.borrow_mut() = Some(body.clone());
+                            if self.next_break_item() {
+                                return;
+                            }
+                            *self.yt_pending.borrow_mut() = None;
+                        }
+                    }
+                    self.start_youtube(&body);
+                }
+                None => {
+                    // Still loading: another commercial.
+                    if let Some((ad, path)) = commercials::pick() {
+                        let item = commercials::Item { kind: commercials::Kind::Commercial, title: ad.title, path };
+                        self.play_break_item(&item);
+                    }
                 }
             }
             return;
@@ -1244,8 +1331,9 @@ impl Ui {
             if start > 0 {
                 self.rail.append(&more_cue(true));
             }
-            for label in labels.iter().skip(start).take(end.saturating_sub(start)) {
-                self.rail.append(&rail_row(label, active == Some(label.as_str()), self.metrics.scale));
+            for (i, label) in labels.iter().enumerate().skip(start).take(end.saturating_sub(start)) {
+                let prev = if i > start { labels.get(i - 1).map(String::as_str) } else { None };
+                self.rail.append(&rail_entry(label, prev, active == Some(label.as_str()), self.metrics.scale));
             }
             if end < labels.len() {
                 self.rail.append(&more_cue(false));
@@ -1380,7 +1468,8 @@ impl Ui {
             self.rail.append(&more_cue(true));
         }
         for (i, label) in labels.iter().enumerate().skip(start).take(end.saturating_sub(start)) {
-            self.rail.append(&rail_row(label, rail_focus == Some(i), self.metrics.scale));
+            let prev = if i > start { labels.get(i - 1).map(String::as_str) } else { None };
+            self.rail.append(&rail_entry(label, prev, rail_focus == Some(i), self.metrics.scale));
         }
         if end < labels.len() {
             self.rail.append(&more_cue(false));
@@ -2751,6 +2840,8 @@ fn main() -> gtk::glib::ExitCode {
             yt_pending: RefCell::new(None),
             yt_prefetched: RefCell::new(None),
             yt_skips: Cell::new(0),
+            break_queue: RefCell::new(Default::default()),
+            break_outro: Cell::new(false),
             bar: RefCell::new(Default::default()),
             bar_view,
             bar_next: RefCell::new((String::new(), None)),
@@ -2934,7 +3025,8 @@ fn main() -> gtk::glib::ExitCode {
             if let Some((title, subtitle, url)) = live_music::take_ready() {
                 ui3.start_station(&title, &subtitle, &url);
             }
-            let on_playback = ui3.tv.borrow().top().route() == Route::Playback;
+            // A commercial or transition is a local file: nothing to reconnect, so the stall watchdog stays out of a break.
+            let on_playback = ui3.tv.borrow().top().route() == Route::Playback && ui3.ad_cover.get().is_none();
             if ui3.media.watch_stall(ui3.now_ms(), on_playback) {
                 ui3.say("Can't reach this channel");
                 ui3.buffer_give_up();

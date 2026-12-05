@@ -270,6 +270,9 @@ impl HostMedia {
         self.apply_cmds(&cmds);
         *self.active.borrow_mut() = Some(ArbPlayer::Video);
         self.user_paused.set(false);
+        // A split YouTube video leaves the picture attached to the split pipeline: plain playback (commercials, clips, Live TV)
+        // must show its own output again or it plays with sound and a black screen.
+        self.show_playbin();
         let v = self.video.borrow();
         let p = v.as_ref().ok_or_else(|| "video player missing".to_string())?;
         p.set_live(live);
@@ -557,7 +560,9 @@ impl HostMedia {
             let playing = p.state() == PlayState::Playing;
             // Moving is expected whenever a video is meant to be playing: not paused by the viewer and not at the end. A stream
             // that never gets as far as "playing" (or sits buffering for ever) counts too: it must not leave a black screen.
-            (pos, video_active && !self.user_paused.get() && !at_end, playing && !p.is_buffering())
+            // A video that has just ended is not stalled: the window moves on to the next one.
+            let ended = self.video_eos.get();
+            (pos, video_active && !self.user_paused.get() && !at_end && !ended, playing && !p.is_buffering())
         };
         // Take the action first: the retry below resets the same watchdog, so its borrow must be over.
         let action = self.stall.borrow_mut().tick(now_ms, pos, expected, started);

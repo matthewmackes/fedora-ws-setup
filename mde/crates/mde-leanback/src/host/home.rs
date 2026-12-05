@@ -71,13 +71,14 @@ impl HomeScreen {
         self.rail.entries().iter().map(|e| e.label.clone()).collect()
     }
 
-    /// Put "Set up this TV" back at the front of the rail (factory reset). No-op when it is already there.
+    /// Put "Set up this TV" back, last on the rail (factory reset). No-op when it is already there.
     pub fn ensure_setup_entry(&mut self) -> Vec<String> {
         if self.rail.entries().iter().any(|e| e.id == "setup") {
             return self.rail.entries().iter().map(|e| e.label.clone()).collect();
         }
         let mut entries = self.rail.entries().to_vec();
-        entries.insert(0, setup_entry());
+        entries.push(setup_entry());
+        entries.sort_by_key(|e| rail_rank(&e.label));
         self.rail.set_entries(entries);
         self.rail.entries().iter().map(|e| e.label.clone()).collect()
     }
@@ -131,6 +132,40 @@ impl Screen for HomeScreen {
     }
 }
 
+/// Where a Home entry sits: the picture group (Movies, TV, Streaming, YouTube), the listening group (Music, Radio, Podcasts), the
+/// rest, then Settings and Power, and last, quietly, Search and Set up. Returns `(group, order)`.
+pub fn rail_rank(label: &str) -> (u8, u8) {
+    match label {
+        "Video" => (0, 0),
+        "Movies" => (0, 1),
+        "TV" => (0, 2),
+        "Live TV" => (0, 3),
+        "YouTube" => (0, 4),
+        "Music" => (1, 0),
+        "Radio" => (1, 1),
+        "Podcasts" => (1, 2),
+        "Settings" => (3, 0),
+        "Power" => (3, 1),
+        "Search" => (4, 0),
+        "Set up this TV" => (4, 1),
+        _ => (2, 0),
+    }
+}
+
+/// The group a Home entry is drawn in (a gap is left between groups).
+pub fn rail_group(label: &str) -> u8 {
+    rail_rank(label).0
+}
+
+/// What the rail calls an entry on screen.
+pub fn rail_display(label: &str) -> &str {
+    match label {
+        "Live TV" => "Streaming",
+        "Radio" => "Digital Radio",
+        other => other,
+    }
+}
+
 /// The Power entry belongs to the host itself.
 pub fn power_entry() -> RailEntry {
     RailEntry { id: "power".into(), label: "Power".into(), app: AppId::Home, route: Route::Other(ROUTE_LEAVE.into()), allowed_when_restricted: true }
@@ -167,8 +202,10 @@ pub fn build_with_host(host: Host, restricted: bool, appliance: bool, first_boot
     // A restricted profile never gets the setup entry (it cannot open Settings).
     let first_boot = first_boot && !restricted;
     if first_boot {
-        entries.insert(0, setup_entry());
+        entries.push(setup_entry());
     }
+    // Grouped: pictures, listening, the rest, Settings and Power, then Search and Set up at the very bottom (stable within a group).
+    entries.sort_by_key(|e| rail_rank(&e.label));
     let labels = entries.iter().map(|e| e.label.clone()).collect();
     let home = std::rc::Rc::new(std::cell::RefCell::new(HomeScreen::new(Rail::new(entries))));
     let mut tv = Tv::new(host, Box::new(crate::host::tv::SharedScreen(home.clone())));
@@ -186,6 +223,14 @@ mod tests {
     use crate::action::Action;
     use crate::launch::App;
     use crate::screen::Effect;
+
+    /// Move the rail's focus to the last entry (Set up this TV).
+    fn go_to_setup(tv: &mut Tv) {
+        let last = tv.home_labels().len() - 1;
+        for n in 0..last {
+            tv.handle(Action::Down, 100 + n as u64);
+        }
+    }
 
     #[test]
     fn home_lists_video_music_and_power_in_that_order() {
@@ -236,9 +281,10 @@ mod tests {
     #[test]
     fn on_first_boot_home_starts_on_set_up_this_tv_which_opens_settings_and_the_video_shelf_still_works() {
         let mut tv = build_with(false, true, true);
-        assert_eq!(tv.home_labels(), ["Set up this TV", "Video", "Music", "Settings", "Power"]);
+        assert_eq!(tv.home_labels(), ["Video", "Music", "Settings", "Power", "Set up this TV"]);
         assert!(tv.first_boot());
-        assert_eq!(tv.top().focused(), Some(0), "lands on the setup entry");
+        assert_eq!(tv.top().focused(), Some(0), "lands on the first entry; Set up is the quiet last one");
+        go_to_setup(&mut tv);
         // OK opens the guided checklist.
         tv.handle(Action::Ok, 0);
         assert_eq!(tv.top().route(), Route::Other("tv.setup-list".into()));
@@ -248,8 +294,10 @@ mod tests {
         // The shelf belongs to the Video entry, wherever it sits.
         tv.set_shelf(items());
         assert!(tv.shelf_view().is_none(), "no shelf beside the setup entry");
-        tv.handle(Action::Down, 2);
-        assert_eq!(tv.shelf_view().unwrap().0.len(), 2, "Video is second now and still has it");
+        for n in 0..4 {
+            tv.handle(Action::Up, 2 + n);
+        }
+        assert_eq!(tv.shelf_view().unwrap().0.len(), 2, "Video is first now and still has it");
         assert!(tv.handle(Action::Right, 3).is_empty());
         assert_eq!(tv.shelf_view().unwrap().1, Some(0));
         // Restricted profiles and a finished setup have no such entry.
@@ -268,6 +316,7 @@ mod tests {
     fn each_checklist_item_opens_settings_on_its_row() {
         for (down, row) in [(0usize, "network.join"), (1, "system.hostname"), (2, "system.timezone"), (3, "privacy.change_pin")] {
             let mut tv = build_with(false, true, true);
+            go_to_setup(&mut tv);
             tv.handle(Action::Ok, 0); // the checklist
             for i in 0..down {
                 tv.handle(Action::Down, 1 + i as u64);
@@ -288,6 +337,7 @@ mod tests {
         let marker = dir.join("setup-done");
         let mut tv = build_with(false, true, true);
         tv.set_setup_marker(Some(marker.clone()));
+        go_to_setup(&mut tv);
         tv.handle(Action::Ok, 0); // the checklist
         for n in 1..=4 {
             tv.handle(Action::Down, n);
@@ -302,7 +352,7 @@ mod tests {
         let fx = tv.resolve_for_test(vec![Effect::Custom("settings:run:system.reset".into())]);
         assert!(fx.iter().any(|e| matches!(e, Effect::Toast(t) if t.contains("Set up this TV"))), "{fx:?}");
         assert!(tv.first_boot() && !marker.exists());
-        assert_eq!(tv.home_labels()[0], "Set up this TV");
+        assert_eq!(tv.home_labels().last().map(String::as_str), Some("Set up this TV"));
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -379,5 +429,15 @@ mod hosted_tests {
         assert!(!fx.iter().any(|e| matches!(e, Effect::Custom(k) if k.starts_with("launch:"))), "{fx:?}");
         assert_eq!(tv.active(), AppId::Video);
         assert!(tv.depth() > 1);
+    }
+
+    #[test]
+    fn the_rail_is_grouped_pictures_then_listening_then_the_rest_with_search_and_setup_last() {
+        let order = ["Search", "Set up this TV", "Power", "Podcasts", "WNY Now", "Settings", "YouTube", "Music", "Live TV", "Radio", "TV", "Movies"];
+        let mut v: Vec<&str> = order.to_vec();
+        v.sort_by_key(|l| rail_rank(l));
+        assert_eq!(v, ["Movies", "TV", "Live TV", "YouTube", "Music", "Radio", "Podcasts", "WNY Now", "Settings", "Power", "Search", "Set up this TV"]);
+        assert_eq!((rail_group("TV"), rail_group("Radio"), rail_group("Search")), (0, 1, 4));
+        assert_eq!((rail_display("Live TV"), rail_display("Radio"), rail_display("Movies")), ("Streaming", "Digital Radio", "Movies"));
     }
 }
