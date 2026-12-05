@@ -229,6 +229,7 @@ struct Ui {
     /// The theme provider and which look is installed, so dusk and dawn switch it.
     theme_css: gtk::CssProvider,
     theme_now: Cell<leanback::theme::Theme>,
+    marquee_step: Cell<usize>,
     metrics: leanback::metrics::Metrics,
     /// In-process Video + Music GStreamer pipelines + speaker arbiter.
     media: HostMedia,
@@ -2899,6 +2900,7 @@ fn main() -> gtk::glib::ExitCode {
             look_css,
             theme_css,
             theme_now: Cell::new(leanback::view::current_theme()),
+            marquee_step: Cell::new(0),
             metrics,
             media: HostMedia::new(),
             tour_saver: RefCell::new(TourSaver::new()),
@@ -3086,6 +3088,10 @@ fn main() -> gtk::glib::ExitCode {
             ui3.media.tick_podcast();
             ui3.update_playbar();
             ui3.check_theme();
+            ui3.marquee_step.set(ui3.marquee_step.get().wrapping_add(1));
+            if let Some(v) = ui3.live_view.borrow().as_ref() {
+                v.tick_marquee(ui3.marquee_step.get());
+            }
             // A resolved video waits for the commercial to end; only a commercial that never ends (a broken file) is cut off.
             let has_pending = ui3.yt_pending.borrow().is_some();
             if let (Some(at), true) = (ui3.ad_cover.get(), has_pending) {

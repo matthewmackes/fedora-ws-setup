@@ -64,6 +64,7 @@ pub mod searchgroups;
 pub mod screensaver;
 pub mod segments;
 pub mod radiocard;
+pub mod marquee;
 pub mod playbar;
 pub mod status;
 pub mod seek;

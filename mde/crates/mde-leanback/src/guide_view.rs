@@ -115,6 +115,9 @@ pub struct TimelineView {
     preview_logo_url: std::cell::RefCell<Option<String>>,
     /// An on-demand guide shows the focused programme's picture in the preview well instead of the channel logo.
     art_override: std::cell::Cell<bool>,
+    /// The focused cell whose title is too long: its label, the whole title and how many characters fit (for the marquee).
+    marquee: std::cell::RefCell<Option<(gtk::Label, String, usize)>>,
+    char_px: f64,
     header: gtk::Fixed,
     body: gtk::Box,
     rows: Vec<RowWidgets>,
@@ -209,6 +212,8 @@ impl TimelineView {
             preview_logo,
             preview_logo_url: Default::default(),
             art_override: Default::default(),
+            marquee: Default::default(),
+            char_px: (m.font_px as f64 * 0.5).max(8.0),
             header,
             body,
             rows: Vec::new(),
@@ -217,6 +222,13 @@ impl TimelineView {
             row_px: row_h,
             last_sig: Default::default(),
             row_sigs: Default::default(),
+        }
+    }
+
+    /// Advance the marquee on the focused title (called a few times a second); nothing happens when the title fits.
+    pub fn tick_marquee(&self, step: usize) {
+        if let Some((label, full, chars)) = self.marquee.borrow().as_ref() {
+            label.set_text(&crate::marquee::window(full, *chars, step));
         }
     }
 
@@ -503,7 +515,18 @@ impl TimelineView {
                 cw.cell.add_css_class("lb-focused");
             }
             let prefix = if c.clipped_left { "\u{25C2} " } else { "" };
-            cw.title.set_text(&format!("{prefix}{}", c.title));
+            let full = format!("{prefix}{}", c.title);
+            cw.title.set_text(&full);
+            // A focused title that does not fit slides (the marquee); any other cell that was sliding goes back to its start.
+            let chars = (((w - if w >= 170 { 150 } else { 20 }).max(60)) as f64 / self.char_px) as usize;
+            let slides = c.focused && crate::marquee::needs_scroll(&full, chars);
+            let mut mq = self.marquee.borrow_mut();
+            if slides {
+                *mq = Some((cw.title.clone(), full, chars));
+            } else if mq.as_ref().is_some_and(|(l, _, _)| *l == cw.title) {
+                *mq = None;
+            }
+            drop(mq);
             let badges = badge_text(&c.badges);
             if *cw.badge_key.borrow() != badges {
                 clear_box(&cw.badges);
