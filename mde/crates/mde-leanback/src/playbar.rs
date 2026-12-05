@@ -115,6 +115,9 @@ pub struct PlayInfo {
     pub position: f64,
     pub duration: Option<f64>,
     pub live: bool,
+    /// A live channel with a programme schedule: `position` / `duration` are into the programme on air, so progress, time left and
+    /// the end time show as they do for a recording.
+    pub scheduled: bool,
     pub paused: bool,
     pub buffered: Option<f64>,
     pub buffering: bool,
@@ -130,7 +133,7 @@ impl PlayInfo {
     /// 0.0–1.0 along the video (0 when the length is unknown or live).
     pub fn fraction(&self) -> f32 {
         match self.duration.filter(|d| *d > 0.0) {
-            Some(d) if !self.live => (self.position / d).clamp(0.0, 1.0) as f32,
+            Some(d) if !self.live || self.scheduled => (self.position / d).clamp(0.0, 1.0) as f32,
             _ => 0.0,
         }
     }
@@ -138,7 +141,7 @@ impl PlayInfo {
     /// The buffered range's end as a fraction of the length.
     pub fn buffered_fraction(&self) -> f32 {
         match (self.duration.filter(|d| *d > 0.0), self.buffered) {
-            (Some(d), Some(b)) if !self.live => ((self.position + b) / d).clamp(0.0, 1.0) as f32,
+            (Some(d), Some(b)) if !self.live || self.scheduled => ((self.position + b) / d).clamp(0.0, 1.0) as f32,
             _ => 0.0,
         }
     }
@@ -150,7 +153,7 @@ impl PlayInfo {
     /// Seconds to the end when it is close enough to count down to the next video.
     pub fn countdown(&self) -> Option<u32> {
         let d = self.duration.filter(|d| *d > 0.0)?;
-        if self.live || self.next.is_none() {
+        if (self.live && !self.scheduled) || self.next.is_none() {
             return None;
         }
         let left = d - self.position;
@@ -294,6 +297,14 @@ mod tests {
         assert_eq!(i.countdown(), None, "nothing to count down to");
         let live = PlayInfo { live: true, duration: Some(100.0), position: 99.0, next: Some(NextUp::default()), ..Default::default() };
         assert_eq!((live.fraction(), live.countdown()), (0.0, None));
+    }
+
+    #[test]
+    fn a_live_channel_with_a_schedule_shows_progress_into_the_programme_but_a_bare_live_stream_does_not() {
+        let mut i = PlayInfo { live: true, scheduled: true, position: 600.0, duration: Some(1800.0), ..Default::default() };
+        assert!((i.fraction() - 1.0 / 3.0).abs() < 1e-6);
+        i.scheduled = false;
+        assert_eq!(i.fraction(), 0.0);
     }
 
     #[test]

@@ -2380,6 +2380,32 @@ impl Ui {
             }
         } else if i.live {
             i.source = "Live TV".into();
+            // The channel and the programme on air, from the Live guide.
+            let now = chrono::Utc::now().timestamp();
+            let guide = live::LiveSlot::with(|s| s.guide.clone());
+            if let Some(g) = guide {
+                let g = g.borrow();
+                if let Some(ch) = g.focused_channel() {
+                    i.source = ch.source.clone();
+                    i.channel = match ch.number {
+                        Some(n) => format!("{n}  {}", ch.name),
+                        None => ch.name.clone(),
+                    };
+                    i.art_url = ch.logo_url.clone();
+                    i.subtitle = ch.name.clone();
+                    i.title = ch.name.clone();
+                }
+                if let Some(p) = g.focused_programme().filter(|p| p.start <= now && now < p.end) {
+                    i.title = p.title.clone();
+                    i.description = p.description.clone().unwrap_or_default();
+                    if p.poster_url.is_some() {
+                        i.art_url = p.poster_url.clone();
+                    }
+                    i.scheduled = true;
+                    i.position = (now - p.start) as f64;
+                    i.duration = Some((p.end - p.start) as f64);
+                }
+            }
         }
         i
     }

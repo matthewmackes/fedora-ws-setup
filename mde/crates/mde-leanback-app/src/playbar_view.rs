@@ -300,11 +300,14 @@ impl PlayBarView {
         let mut line: Vec<String> = Vec::new();
         if i.cover {
             // The numbers belong to the commercial, not the video.
-        } else if i.live {
+        } else if i.live && !i.scheduled {
             line.push(playbar::behind_live_text(i.behind_live));
         } else if i.duration.is_some() {
             line.push(format!("{} / {}", playbar::clock_text(i.position), playbar::clock_text(i.duration.unwrap_or(0.0))));
             line.push(playbar::remaining_text(i.position, i.duration, false));
+            if i.live {
+                line.push(playbar::behind_live_text(i.behind_live));
+            }
             line.push(playbar::ends_at_text(now_hm, i.position, i.duration, false));
         }
         if !i.aired.is_empty() && !i.cover {
@@ -346,7 +349,7 @@ impl PlayBarView {
             let mut s = self.seek_state.borrow_mut();
             *s = (i.fraction(), i.buffered_fraction(), i.status.colour().unwrap_or(icons::ACCENT).to_string());
         }
-        self.seek.set_visible(!i.live || i.duration.is_some());
+        self.seek.set_visible(!i.live || i.scheduled);
         self.seek.queue_draw();
         // Controls.
         if *self.play_icon.borrow() != i.paused || self.play_slot.first_child().is_none() {
