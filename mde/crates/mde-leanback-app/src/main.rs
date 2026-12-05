@@ -226,6 +226,9 @@ struct Ui {
     /// When the status line was last set (ms), so a message clears itself after a few seconds.
     status_at: Cell<u64>,
     look_css: gtk::CssProvider,
+    /// The theme provider and which look is installed, so dusk and dawn switch it.
+    theme_css: gtk::CssProvider,
+    theme_now: Cell<leanback::theme::Theme>,
     metrics: leanback::metrics::Metrics,
     /// In-process Video + Music GStreamer pipelines + speaker arbiter.
     media: HostMedia,
@@ -2450,6 +2453,15 @@ impl Ui {
         i
     }
 
+    /// Daytime (07:00-18:59) is high contrast for a lit room, Evening is soft: switch at the hour without a restart.
+    fn check_theme(&self) {
+        let want = leanback::view::current_theme();
+        if want != self.theme_now.get() {
+            self.theme_now.set(want);
+            leanback::view::apply_theme(&self.theme_css, &self.metrics, want);
+        }
+    }
+
     /// Show, update or hide the playback bar (called by the half-second timer).
     fn update_playbar(&self) {
         let playing = self.tv.borrow().top().route() == Route::Playback && self.media.has_playback();
@@ -2731,7 +2743,7 @@ fn main() -> gtk::glib::ExitCode {
         gstgtk4::plugin_register_static().expect("register gtk4paintablesink");
         let display = gtk::gdk::Display::default().expect("a display");
         let metrics = leanback::view::metrics_for_display(&display);
-        leanback::view::install_theme(&display, &metrics);
+        let theme_css = leanback::view::install_theme(&display, &metrics);
         let look_css = gtk::CssProvider::new();
         look_css.load_from_string(&leanback::access::css(&metrics, leanback::access::Look::from_prefs(&leanback::host::look::load())));
         gtk::style_context_add_provider_for_display(&display, &look_css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 20);
@@ -2885,6 +2897,8 @@ fn main() -> gtk::glib::ExitCode {
             wp_enabled: Cell::new(leanback::host::rowprefs::wallpaper_enabled(&leanback::host::rowprefs::load())),
             status_at: Cell::new(0),
             look_css,
+            theme_css,
+            theme_now: Cell::new(leanback::view::current_theme()),
             metrics,
             media: HostMedia::new(),
             tour_saver: RefCell::new(TourSaver::new()),
@@ -3071,6 +3085,7 @@ fn main() -> gtk::glib::ExitCode {
             ui3.media.poll_stream_title();
             ui3.media.tick_podcast();
             ui3.update_playbar();
+            ui3.check_theme();
             // A resolved video waits for the commercial to end; only a commercial that never ends (a broken file) is cut off.
             let has_pending = ui3.yt_pending.borrow().is_some();
             if let (Some(at), true) = (ui3.ad_cover.get(), has_pending) {

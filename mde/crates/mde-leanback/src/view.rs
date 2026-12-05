@@ -10,9 +10,20 @@ use gtk::prelude::*;
 /// Install the Lean Back CSS for a display at its current size. Call again when the output changes.
 pub fn install_theme(display: &gtk::gdk::Display, m: &Metrics) -> gtk::CssProvider {
     let provider = gtk::CssProvider::new();
-    provider.load_from_string(&theme::css(m));
+    provider.load_from_string(&theme::css_for(m, current_theme()));
     gtk::style_context_add_provider_for_display(display, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 10);
     provider
+}
+
+/// Daytime or Evening for the local time now.
+pub fn current_theme() -> theme::Theme {
+    use gtk::glib;
+    glib::DateTime::now_local().map(|t| theme::Theme::for_hour(t.hour() as u32)).unwrap_or(theme::Theme::Evening)
+}
+
+/// Switch an installed theme provider to `theme` (the daytime / evening change at dusk and dawn).
+pub fn apply_theme(provider: &gtk::CssProvider, m: &Metrics, theme: theme::Theme) {
+    provider.load_from_string(&theme::css_for(m, theme));
 }
 
 /// True unless the user turned animations off (`gtk-enable-animations`): the reduced-motion signal (W1136).
