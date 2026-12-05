@@ -125,27 +125,27 @@ window.lb-window, .lb-root {{ background: {bg}; color: {text}; font-family: {FON
 .lb-badge {{ background: alpha(white, 0.16); border-radius: {rad_s}px; padding: 0 {pad}px; font-size: {small}px; }}
 .lb-badge-live {{ background: {RED}; color: white; font-weight: 700; }}
 /* --- guide block (W850-W856): Timeline, Shelf, focus panel, mini guide --- */
-.lb-guide-header {{ font-family: {MONO}; font-size: {small}px; color: alpha({text}, {dim}); min-height: {row_h}px; }}
-.lb-guide-chan {{ font-family: {COND}; min-height: {row_h}px; padding: 0 {pad}px; background: alpha(white, 0.06); border-radius: {rad}px; font-size: {small}px; }}
+.lb-guide-header {{ font-family: {MONO}; font-size: {gsmall}px; color: alpha({text}, {dim}); min-height: {grow}px; }}
+.lb-guide-chan {{ font-family: {COND}; min-height: {grow}px; padding: 0 {gpad}px; background: alpha(white, 0.06); border-radius: {rad}px; font-size: {gsmall}px; }}
 .lb-guide-chan-fav {{ color: {YELLOW}; }}
-.lb-guide-tag {{ font-size: {small}px; font-weight: 600; letter-spacing: 0.08em; padding: 0 {pad}px; border-radius: {rad_s}px; color: white; background: alpha(white, 0.16); }}
+.lb-guide-tag {{ font-size: {gsmall}px; font-weight: 600; letter-spacing: 0.08em; padding: 0 {pad}px; border-radius: {rad_s}px; color: white; background: alpha(white, 0.16); }}
 .lb-tag-pluto {{ background: alpha(#f5c518, 0.40); }}
 .lb-tag-samsung {{ background: alpha(#1c4fd6, 0.60); }}
 .lb-tag-tubi {{ background: alpha(#7a4dff, 0.55); }}
-.lb-guide-cell {{ font-family: {COND}; background: #1a1e24; border-radius: {rad_s}px; padding: 0 {pad}px; min-height: {row_h}px; font-size: {small}px; }}
+.lb-guide-cell {{ font-family: {COND}; background: #1a1e24; border-radius: {rad_s}px; padding: 0 {pad}px; min-height: {grow}px; font-size: {gsmall}px; }}
 .lb-guide-cell-airing {{ background: #232a33; }}
 .lb-guide-cell-soon {{ background: alpha({YELLOW}, 0.22); }}
 .lb-guide-cell-reminder {{ border-bottom: {pad}px solid {BLUE}; }}
 .lb-guide-cell-focused {{ background: alpha({ACCENT}, 0.35); outline: {ring}px solid {ACCENT}; }}
 .lb-guide-nowline {{ background: {ACCENT}; min-width: {ring}px; }}
-.lb-guide-chip {{ padding: 0 {gap}px; border-radius: 999px; background: alpha(white, 0.1); font-size: {small}px; }}
+.lb-guide-chip {{ padding: 0 {gap}px; border-radius: 999px; background: alpha(white, 0.1); font-size: {gsmall}px; }}
 .lb-guide-chip-active {{ background: {ACCENT}; color: {bg}; }}
-.lb-guide-card {{ background: #1a1e24; border-radius: {rad}px; padding: {pad}px; min-width: {tw}px; font-size: {small}px; }}
+.lb-guide-card {{ background: #1a1e24; border-radius: {rad}px; padding: {pad}px; min-width: {tw}px; font-size: {gsmall}px; }}
 .lb-guide-card-watched {{ opacity: 0.5; }}
 .lb-guide-card-focused {{ background: alpha({ACCENT}, 0.35); outline: {ring}px solid {ACCENT}; }}
 .lb-guide-panel {{ background: alpha(black, 0.6); border-radius: {rad}px; padding: {gap}px; }}
-.lb-guide-skeleton {{ background: alpha(white, 0.1); border-radius: {rad_s}px; min-height: {small}px; }}
-.lb-guide-web {{ font-size: {small}px; color: alpha({text}, 0.5); font-style: italic; }}
+.lb-guide-skeleton {{ background: alpha(white, 0.1); border-radius: {rad_s}px; min-height: {gsmall}px; }}
+.lb-guide-web {{ font-size: {gsmall}px; color: alpha({text}, 0.5); font-style: italic; }}
 .lb-guide-mini {{ background: alpha(black, 0.8); padding: {pad}px {gap}px; }}
 .lb-guide-prompt {{ background: alpha(black, 0.88); border: {ring}px solid {ACCENT}; border-radius: {rad}px; padding: {gap}px; }}
 /* Radio dial: last, on air, and next. Every logo sits in the same plate. */
@@ -190,6 +190,9 @@ window.lb-window, .lb-root {{ background: {bg}; color: {text}; font-family: {FON
         title2 = (m.title_px * 0.5).round() as i32,
         pad2 = (14.0 * m.scale).round() as i32,
         small = m.small_px,
+        gsmall = (m.small_px * 1.15).round(),
+        grow = (m.row_h as f64 * 1.15).round() as i32,
+        gpad = (10.0 * m.scale * 1.15).round() as i32,
         mx = m.margin_x,
         my = m.margin_y,
         menu_w = m.menu_w,

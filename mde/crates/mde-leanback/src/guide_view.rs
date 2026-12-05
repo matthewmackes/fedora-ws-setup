@@ -103,6 +103,8 @@ pub struct TimelineView {
     logo_px: i32,
     logo_loader: Option<Box<dyn Fn(&str, &gtk::Picture)>>,
     chips: gtk::Box,
+    /// The genre chips scroll sideways inside this, so a long list never widens the whole guide.
+    chips_scroll: gtk::ScrolledWindow,
     /// The preview well. The host mounts the live picture here so it stays in the slot.
     slot: gtk::Overlay,
     live_badge: gtk::Label,
@@ -120,6 +122,9 @@ pub struct TimelineView {
     row_sigs: std::cell::RefCell<Vec<Option<u64>>>,
 }
 
+/// How much larger the Live TV guide is drawn than the rest of the UI.
+pub const GUIDE_SCALE: f64 = 1.15;
+
 impl TimelineView {
     pub fn new(m: &Metrics) -> Self {
         let root = gtk::Box::new(gtk::Orientation::Vertical, (m.gap / 3).max(2));
@@ -127,6 +132,13 @@ impl TimelineView {
         root.set_vexpand(true);
         root.add_css_class("lb-root");
         let chips = gtk::Box::new(gtk::Orientation::Horizontal, m.gap / 2);
+        let chips_scroll = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::External)
+            .vscrollbar_policy(gtk::PolicyType::Never)
+            .propagate_natural_width(false)
+            .propagate_natural_height(true)
+            .child(&chips)
+            .build();
         let header = gtk::Fixed::new();
         header.add_css_class("lb-guide-header");
         let body = gtk::Box::new(gtk::Orientation::Vertical, (m.gap / 4).max(2));
@@ -160,16 +172,19 @@ impl TimelineView {
         band.append(&slot);
         band.append(panel.widget());
         root.append(&band);
-        root.append(&chips);
+        root.append(&chips_scroll);
         root.append(&header);
         root.append(&body);
         // Grid: 6 half-hour columns (3 h) share the width left of the channel column; rows fill what the band leaves.
-        let logo_px = m.row_h * 5 / 4;
-        let chan_px = m.menu_w * 7 / 10 + m.gap * 2 + logo_px;
+        // The guide is drawn 15 % larger than the rest of the UI (text, rows, logos and the channel column).
+        let row_h = (m.row_h as f64 * GUIDE_SCALE).round() as i32;
+        let logo_px = row_h * 5 / 4;
+        // The channel column also holds the source tag (PLUTO / SAMSUNG / TUBI), so it is wider by about a third of a menu.
+        let chan_px = ((m.menu_w * 7 / 10 + m.gap * 2) as f64 * GUIDE_SCALE).round() as i32 + logo_px + m.menu_w * 35 / 100;
         let col_px = ((inner_w - chan_px) / 6).max(40);
         let gap = (m.gap / 4).max(2);
-        let used = preview.1 + m.row_h + m.row_h + 3 * (m.gap / 3).max(2);
-        let rows_fit = (((inner_h - used) / (m.row_h + gap)).max(3)) as usize;
+        let used = preview.1 + row_h + row_h + 3 * (m.gap / 3).max(2);
+        let rows_fit = (((inner_h - used) / (row_h + gap)).max(3)) as usize;
         Self {
             root,
             panel,
@@ -178,6 +193,7 @@ impl TimelineView {
             logo_px,
             logo_loader: None,
             chips,
+            chips_scroll,
             slot,
             live_badge: live,
             preview_logo,
@@ -187,7 +203,7 @@ impl TimelineView {
             rows: Vec::new(),
             col_px,
             chan_px,
-            row_px: m.row_h,
+            row_px: row_h,
             last_sig: Default::default(),
             row_sigs: Default::default(),
         }
@@ -316,6 +332,20 @@ impl TimelineView {
                 }
             }
             self.chips.append(&l);
+        }
+        // Keep the active chip in view.
+        {
+            let (mut x, mut active_x, mut seen) = (0, 0, false);
+            let mut child = self.chips.first_child();
+            while let Some(w) = child {
+                if w.has_css_class("lb-guide-chip-active") {
+                    active_x = x;
+                    seen = true;
+                }
+                x += w.measure(gtk::Orientation::Horizontal, -1).1 + self.chips.spacing();
+                child = w.next_sibling();
+            }
+            self.chips_scroll.hadjustment().set_value(if seen { (active_x - 120).max(0) as f64 } else { 0.0 });
         }
 
         clear_fixed(&self.header);

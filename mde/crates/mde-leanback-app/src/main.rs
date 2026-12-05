@@ -9,6 +9,7 @@
 mod adapters;
 mod bufcover;
 mod card_view;
+mod cue;
 mod live;
 mod live_music;
 mod live_preview;
@@ -554,6 +555,7 @@ impl Ui {
 
     /// Resolve a Pluto channel id, play it on the main surface, and push Playback above the guide.
     fn tune_live(&self, channel_id: &str) -> Result<String, String> {
+        cue::boop();
         let _ = self.media.video_focused();
         self.live_preview.on_full_tune(self.now_ms());
         let uri = live::LiveSlot::with(|s| s.stream_uri(channel_id))
@@ -1083,7 +1085,17 @@ impl Ui {
                         if let Some(card) = shelf.cards.get(shelf.focus.unwrap_or(0) % shelf.cards.len().max(1)) {
                             self.radio.borrow_mut().observe(&card.title, title.as_deref(), chrono::Utc::now().timestamp());
                         }
-                        radio_card::paint(&self.panel, shelf, title.as_deref(), &self.radio.borrow());
+                        let (playing, paused, pct) = self.media.music_state();
+                        let status = if paused {
+                            "PAUSED".to_string()
+                        } else if (0..100).contains(&pct) && !playing {
+                            format!("BUFFERING {pct}%")
+                        } else if !playing {
+                            "TUNING\u{2026}".to_string()
+                        } else {
+                            "ON AIR".to_string()
+                        };
+                        radio_card::paint(&self.panel, shelf, title.as_deref(), &self.radio.borrow(), &status, self.media.listening_secs(self.now_ms()));
                     }
                 } else {
                     paint_shelves(&self.panel, &shelves, matches!(tv.top().route(), Route::YouTubeGuide));
@@ -2116,6 +2128,16 @@ impl Ui {
     /// Start a radio station. A Live TV music channel (`live-audio://<channel id>`) is resolved to its real address first and
     /// plays as sound only; a Pluto one needs a session, which starts on a worker thread.
     fn play_station(&self, title: &str, subtitle: &str, uri: &str) {
+        cue::boop();
+        self.start_station(title, subtitle, uri);
+    }
+
+    /// [`Self::play_station`] without the tone (a tune that was already announced when it began and has just finished resolving).
+    fn start_station(&self, title: &str, subtitle: &str, uri: &str) {
+        // A tune still being resolved for an earlier station must not start over this one.
+        if !uri.starts_with(live_music::SCHEME) || live_music::quick_url(&uri[live_music::SCHEME.len()..]).is_some() {
+            live_music::cancel_pending();
+        }
         let Some(id) = uri.strip_prefix(live_music::SCHEME) else {
             match self.media.play_radio(uri, title, subtitle) {
                 Ok(_) => self.say(""),
@@ -2517,8 +2539,9 @@ fn main() -> gtk::glib::ExitCode {
             }
             ui3.media.poll_stream_title();
             ui3.media.tick_podcast();
+            ui3.media.guard_music_volume();
             if let Some((title, subtitle, url)) = live_music::take_ready() {
-                ui3.play_station(&title, &subtitle, &url);
+                ui3.start_station(&title, &subtitle, &url);
             }
             ui3.media.watch_stall(ui3.now_ms());
             if let Some(msg) = ui3.media.take_buffer_toast() {

@@ -19,6 +19,11 @@ enum Replay {
     Podcast { uri: String, title: String, show: String, id: String },
 }
 
+/// Wall-clock milliseconds.
+fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+}
+
 pub struct HostMedia {
     arbiter: RefCell<Arbiter>,
     video: RefCell<Option<nv::player::Player>>,
@@ -58,6 +63,8 @@ pub struct HostMedia {
     mpris: HostMprisHandle,
     /// The podcast being listened to: resume, speed, sleep timer.
     pod: RefCell<crate::podcasts::Session>,
+    /// When the last station fade started (wall clock ms).
+    fade_started_ms: std::cell::Cell<u64>,
     /// Watches video for a stall (position frozen while it should be playing) and reconnects.
     stall: RefCell<crate::stall::StallWatch>,
 }
@@ -96,6 +103,7 @@ impl HostMedia {
             fade_gen: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
             mpris: HostMprisHandle::new(),
             pod: RefCell::new(crate::podcasts::Session::default()),
+            fade_started_ms: std::cell::Cell::new(0),
             stall: RefCell::new(crate::stall::StallWatch::default()),
         }
     }
@@ -360,6 +368,7 @@ impl HostMedia {
         let uri = uri.to_string();
         let was_playing = p.is_playing();
         let gen = self.fade_gen.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        self.fade_started_ms.set(now_ms());
         let fade_gen = self.fade_gen.clone();
         std::thread::spawn(move || {
             let current = |g: &std::sync::atomic::AtomicU64| g.load(std::sync::atomic::Ordering::Relaxed) == gen;
@@ -548,6 +557,33 @@ impl HostMedia {
             *self.buffer_note.borrow_mut() = Some("Connection hiccup: reconnecting\u{2026}".into());
             let _ = self.retry_current();
         }
+    }
+
+    /// A fade-in that was abandoned part-way (a newer station took over, or a thread died) must never leave the stream silent.
+    /// The app's own stream volume is always full (the loudness is the system volume), so if music is playing, no fade has
+    /// started in the last few seconds and the volume is below full, put it back.
+    pub fn guard_music_volume(&self) {
+        let fading = now_ms().saturating_sub(self.fade_started_ms.get()) < 3_000;
+        if fading || !matches!(*self.active.borrow(), Some(ArbPlayer::Music)) {
+            return;
+        }
+        if let Some(p) = self.music.borrow().as_ref() {
+            if p.is_playing() && p.volume() < 0.98 {
+                p.set_volume(1.0);
+            }
+        }
+    }
+
+    /// What the radio card should say about the sound: playing, paused, or buffering at a percent.
+    pub fn music_state(&self) -> (bool, bool, i32) {
+        let playing = self.music.borrow().as_ref().is_some_and(|p| p.is_playing());
+        (playing, self.user_paused.get(), self.music_pct.get())
+    }
+
+    /// How long this station or episode has been playing, in seconds.
+    pub fn listening_secs(&self, now_ms: u64) -> u64 {
+        let start = self.play_at.get();
+        if start == 0 { 0 } else { now_ms.saturating_sub(start) / 1000 }
     }
 
     /// Something is playing or paused (video, music, radio, a podcast).

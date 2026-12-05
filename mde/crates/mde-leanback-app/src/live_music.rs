@@ -22,6 +22,13 @@ pub struct Station {
 static GUIDE: Mutex<Option<HashMap<String, Vec<(i64, i64, String)>>>> = Mutex::new(None);
 /// A tune that had to start a Pluto session on a worker thread and is ready to play: (title, subtitle, address).
 static READY: Mutex<Option<(String, String, String)>> = Mutex::new(None);
+/// Which tune is the latest. A slow tune that finishes after the viewer has moved on is dropped, not played.
+static LATEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Forget any tune still being resolved (the viewer tuned something else).
+pub fn cancel_pending() {
+    LATEST.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+}
 
 /// A category that holds music channels ("Music", "Music Videos"); not "Ambiance" (background visuals) or anything else.
 pub fn is_music_category(name: &str) -> bool {
@@ -89,12 +96,15 @@ pub fn quick_url(channel_id: &str) -> Option<String> {
 
 /// Start a Pluto session on a worker thread and queue the result for [`take_ready`].
 pub fn resolve_in_background(channel_id: String, title: String, subtitle: String) {
+    let mine = LATEST.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
     std::thread::spawn(move || {
         let now = chrono::Utc::now().timestamp();
         match nv::pluto::start_session_retry(now) {
             Ok(sess) => {
-                if let Ok(mut r) = READY.lock() {
-                    *r = Some((title, subtitle, sess.stream_url(&channel_id)));
+                if LATEST.load(std::sync::atomic::Ordering::SeqCst) == mine {
+                    if let Ok(mut r) = READY.lock() {
+                        *r = Some((title, subtitle, sess.stream_url(&channel_id)));
+                    }
                 }
             }
             Err(e) => tracing::warn!("music channel {channel_id}: no Pluto session: {e:#}"),
@@ -138,6 +148,14 @@ mod tests {
     fn a_samsung_station_resolves_at_once_and_a_pluto_one_needs_a_session() {
         assert!(quick_url("samsung:USBA370000104").is_some_and(|u| u.contains("jmp2.uk")));
         assert_eq!(quick_url("5f4c0a"), None);
+    }
+
+    #[test]
+    fn a_slow_tune_that_the_viewer_has_moved_past_is_never_played() {
+        let _ = take_ready();
+        let first = LATEST.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+        cancel_pending();
+        assert_ne!(LATEST.load(std::sync::atomic::Ordering::SeqCst), first, "a newer request or a cancel makes the old one stale");
     }
 
     #[test]

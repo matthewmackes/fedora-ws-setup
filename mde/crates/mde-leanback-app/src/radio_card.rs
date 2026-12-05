@@ -66,7 +66,8 @@ fn host_of(url: &str) -> String {
 }
 
 /// Paint the card for the focused station in `shelf` into `panel`. `raw_title` is the stream's current title tag.
-pub fn paint(panel: &gtk::Box, shelf: &Shelf, raw_title: Option<&str>, state: &RadioState) {
+/// `status` is what the sound is doing ("ON AIR", "BUFFERING 42%", "PAUSED") and `listening` how long it has been playing.
+pub fn paint(panel: &gtk::Box, shelf: &Shelf, raw_title: Option<&str>, state: &RadioState, status: &str, listening: u64) {
     if shelf.cards.is_empty() {
         let t = label(if shelf.title.is_empty() { "Finding stations" } else { &shelf.title }, "lb-title");
         panel.append(&t);
@@ -127,7 +128,7 @@ pub fn paint(panel: &gtk::Box, shelf: &Shelf, raw_title: Option<&str>, state: &R
     let words = gtk::Box::new(gtk::Orientation::Vertical, 10);
     words.set_hexpand(true);
     words.set_valign(gtk::Align::Start);
-    words.append(&label(&format!("ON AIR    CHANNEL {:02} OF {n}", focus + 1), "lb-tuner-kicker-now"));
+    words.append(&label(&format!("{status}    CHANNEL {:02} OF {n}", focus + 1), "lb-tuner-kicker-now"));
     words.append(&big(station, "xx-large", "bold", "#ffffff"));
     let mut facts: Vec<String> = Vec::new();
     if !card.subtitle.is_empty() {
@@ -146,6 +147,10 @@ pub fn paint(panel: &gtk::Box, shelf: &Shelf, raw_title: Option<&str>, state: &R
     }
     if !facts.is_empty() {
         words.append(&label(&facts.join("   \u{b7}   "), "lb-dim"));
+    }
+    // Something that moves, so a station that is playing never looks frozen.
+    if listening > 0 {
+        words.append(&label(&format!("Listening  {}:{:02}", listening / 60, listening % 60), "lb-mono"));
     }
 
     let sep = gtk::Separator::new(gtk::Orientation::Horizontal);
