@@ -10,6 +10,7 @@ mod adapters;
 mod bufcover;
 mod card_view;
 mod live;
+mod live_music;
 mod live_preview;
 mod media;
 mod radio_card;
@@ -1068,8 +1069,17 @@ impl Ui {
             } else if let Some(shelves) = tv.top().shelves() {
                 if on_radio {
                     let on_air = shelves.iter().find(|s| s.focus.is_some()).or_else(|| shelves.first());
-                    let title = self.media.stream_title();
+                    let mut title = self.media.stream_title();
                     if let Some(shelf) = on_air {
+                        // A Live TV music channel sends no song titles: its guide's current programme stands in.
+                        if title.is_none() {
+                            title = shelf
+                                .cards
+                                .get(shelf.focus.unwrap_or(0) % shelf.cards.len().max(1))
+                                .and_then(|c| c.play.as_deref())
+                                .and_then(|u| u.strip_prefix(live_music::SCHEME))
+                                .and_then(|id| live_music::now_title(id, chrono::Utc::now().timestamp()));
+                        }
                         if let Some(card) = shelf.cards.get(shelf.focus.unwrap_or(0) % shelf.cards.len().max(1)) {
                             self.radio.borrow_mut().observe(&card.title, title.as_deref(), chrono::Utc::now().timestamp());
                         }
@@ -1542,10 +1552,7 @@ impl Ui {
                         let title = parts.next().unwrap_or("Radio");
                         let subtitle = parts.next().unwrap_or("");
                         let uri = parts.next().unwrap_or("");
-                        match self.media.play_radio(uri, title, subtitle) {
-                            Ok(_) => self.say(""),
-                            Err(e) => self.say(&e),
-                        }
+                        self.play_station(title, subtitle, uri);
                         continue;
                     }
                     if let Some(rest) = key.strip_prefix("podcast\u{1e}") {
@@ -2102,12 +2109,29 @@ impl Ui {
             return;
         }
         let Some((title, subtitle, url)) = step_radio(delta) else { return };
-        match self.media.play_radio(&url, &title, &subtitle) {
-            Ok(msg) => {
-                self.show_osd(leanback::osd::OsdModel::ChannelBanner { number: None, name: title.clone() });
-                self.say(&format!("{title} — {msg}"));
+        self.show_osd(leanback::osd::OsdModel::ChannelBanner { number: None, name: title.clone() });
+        self.play_station(&title, &subtitle, &url);
+    }
+
+    /// Start a radio station. A Live TV music channel (`live-audio://<channel id>`) is resolved to its real address first and
+    /// plays as sound only; a Pluto one needs a session, which starts on a worker thread.
+    fn play_station(&self, title: &str, subtitle: &str, uri: &str) {
+        let Some(id) = uri.strip_prefix(live_music::SCHEME) else {
+            match self.media.play_radio(uri, title, subtitle) {
+                Ok(_) => self.say(""),
+                Err(e) => self.say(&e),
             }
-            Err(e) => self.say(&e),
+            return;
+        };
+        match live_music::quick_url(id) {
+            Some(real) => match self.media.play_radio(&real, title, subtitle) {
+                Ok(_) => self.say(""),
+                Err(e) => self.say(&e),
+            },
+            None => {
+                self.say(&format!("Tuning {title}\u{2026}"));
+                live_music::resolve_in_background(id.to_string(), title.to_string(), subtitle.to_string());
+            }
         }
     }
 }
@@ -2493,6 +2517,9 @@ fn main() -> gtk::glib::ExitCode {
             }
             ui3.media.poll_stream_title();
             ui3.media.tick_podcast();
+            if let Some((title, subtitle, url)) = live_music::take_ready() {
+                ui3.play_station(&title, &subtitle, &url);
+            }
             ui3.media.watch_stall(ui3.now_ms());
             if let Some(msg) = ui3.media.take_buffer_toast() {
                 ui3.show_osd(leanback::osd::OsdModel::Toast(msg.clone()));

@@ -250,6 +250,10 @@ impl Player {
             })
             .context("create playbin")?;
 
+        // This player only ever plays sound. Without this a stream that carries video (a music-video channel from Live TV) would
+        // try to open a picture; with it the video is never selected or decoded.
+        pipeline.set_property_from_str("flags", "audio+soft-volume+buffering");
+
         crate::eq::ensure_registered();
         let equalizer = gst::ElementFactory::make("nmeq").name("nm-eq").build().ok();
         if equalizer.is_some() {

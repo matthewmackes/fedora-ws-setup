@@ -89,7 +89,19 @@ impl HostedMusic {
         let shelves = self.shelves.clone();
         std::thread::spawn(move || {
             let loaded = match kind {
-                Kind::Radio => vec![nm::leanback::radio_shelf()],
+                Kind::Radio => {
+                    let mut shelf = nm::leanback::radio_shelf();
+                    // The music channels from Live TV join the server's stations, as sound only.
+                    for st in crate::live_music::stations() {
+                        shelf.cards.push(leanback::screen::ShelfCard {
+                            title: st.name,
+                            subtitle: format!("{} \u{b7} music channel", st.source),
+                            art_url: st.logo,
+                            play: Some(format!("{}{}", crate::live_music::SCHEME, st.id)),
+                        });
+                    }
+                    vec![shelf]
+                }
                 Kind::Music => nm::leanback::music_home_shelves(),
             };
             if kind == Kind::Radio {

@@ -29,7 +29,7 @@ static FAST_DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool:
 
 /// Pluto's lineup with Samsung TV Plus's and Tubi's (from their disk caches) mixed in. A service that has not been fetched yet
 /// is skipped quietly; it joins when its refresh finishes.
-fn merged(mut snap: pluto::LiveSnapshot) -> pluto::LiveSnapshot {
+pub(crate) fn merged(mut snap: pluto::LiveSnapshot) -> pluto::LiveSnapshot {
     if let Some(sam) = nv::samsungtv::load_cached(nv::samsungtv::DEFAULT_REGION) {
         nv::fastchannels::merge_into(&mut snap.channels, &mut snap.categories, &mut snap.guide, sam);
     }

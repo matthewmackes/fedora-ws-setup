@@ -133,7 +133,9 @@ pub fn paint(panel: &gtk::Box, shelf: &Shelf, raw_title: Option<&str>, state: &R
     if !card.subtitle.is_empty() {
         facts.push(card.subtitle.clone());
     }
-    if let Some(url) = card.play.as_deref() {
+    if card.play.as_deref().is_some_and(|u| u.starts_with(crate::live_music::SCHEME)) {
+        facts.push("Sound only".to_string());
+    } else if let Some(url) = card.play.as_deref() {
         let host = host_of(url);
         if !host.is_empty() {
             facts.push(host);
@@ -171,6 +173,11 @@ pub fn paint(panel: &gtk::Box, shelf: &Shelf, raw_title: Option<&str>, state: &R
                     words.append(&bio);
                 }
             }
+        }
+        // A Live TV music channel has no song titles: it is simply on air (the guide's programme is often just its own name).
+        None if card.play.as_deref().is_some_and(|u| u.starts_with(crate::live_music::SCHEME)) => {
+            words.append(&big("Live music", "large", "normal", "#9aa3ad"));
+            words.append(&label("Music videos, playing here as sound only.", "lb-dim"));
         }
         None if raw_title.is_some() => words.append(&big("Between songs", "large", "normal", "#9aa3ad")),
         None if state.waited() > std::time::Duration::from_secs(12) => {
