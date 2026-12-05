@@ -1,0 +1,231 @@
+//! The Movies page: one film at a time, large, with everything the server knows about it. Left and Right move to the next and the
+//! previous film; Up and Down jump ten. OK plays.
+
+use crate::jf::Movie;
+use leanback::action::Action;
+use leanback::screen::{Card, CardSection, Effect, Legend, Route, Screen};
+use std::cell::Cell;
+use std::sync::{Arc, Mutex};
+
+const JUMP: usize = 10;
+
+pub struct MovieScreen {
+    index: Cell<usize>,
+    started: Cell<bool>,
+    loaded: Arc<Mutex<Option<Result<Vec<Movie>, String>>>>,
+}
+
+impl MovieScreen {
+    pub fn new() -> Self {
+        Self { index: Cell::new(0), started: Cell::new(false), loaded: Arc::new(Mutex::new(None)) }
+    }
+
+    fn ensure_loaded(&self) {
+        if self.started.replace(true) {
+            return;
+        }
+        let slot = self.loaded.clone();
+        std::thread::spawn(move || {
+            let r = crate::jf::movie_list();
+            if let Ok(mut g) = slot.lock() {
+                *g = Some(r);
+            }
+        });
+    }
+
+    fn movies(&self) -> Vec<Movie> {
+        self.loaded.lock().ok().and_then(|g| g.clone()).and_then(|r| r.ok()).unwrap_or_default()
+    }
+
+    fn step(&self, delta: i64) {
+        let n = self.movies().len() as i64;
+        if n > 0 {
+            self.index.set((self.index.get() as i64 + delta).rem_euclid(n) as usize);
+        }
+    }
+}
+
+/// "1 h 50 min" / "48 min".
+pub fn runtime_text(min: u64) -> String {
+    if min >= 60 {
+        format!("{} h {:02} min", min / 60, min % 60)
+    } else {
+        format!("{min} min")
+    }
+}
+
+/// The page for one film. `i` and `n` are its place in the list; `prev` and `next` the neighbours' titles.
+pub fn card_for(m: &Movie, i: usize, n: usize, prev: &str, next: &str) -> Card {
+    let kicker = if m.continuing { format!("CONTINUE WATCHING  \u{b7}  {} OF {n}", i + 1) } else { format!("MOVIE  \u{b7}  {} OF {n}", i + 1) };
+    let subtitle = [m.year.map(|y| y.to_string()), m.runtime_min.map(runtime_text), m.rating.clone()].into_iter().flatten().collect::<Vec<_>>().join("  \u{b7}  ");
+    let mut facts: Vec<String> = Vec::new();
+    if !m.genres.is_empty() {
+        facts.push(m.genres.join(", "));
+    }
+    if let Some(r) = m.community {
+        facts.push(format!("\u{2605} {r:.1}"));
+    }
+    if let Some(s) = m.studios.first() {
+        facts.push(s.clone());
+    }
+    let mut people = Vec::new();
+    if !m.directors.is_empty() {
+        people.push(format!("Directed by {}", m.directors.join(", ")));
+    }
+    if !m.writers.is_empty() {
+        people.push(format!("Written by {}", m.writers.iter().take(3).cloned().collect::<Vec<_>>().join(", ")));
+    }
+    let mut sections = Vec::new();
+    if !people.is_empty() {
+        sections.push(CardSection { title: "CREDITS".into(), rows: people.into_iter().map(|t| (t, false)).collect() });
+    }
+    if !m.cast.is_empty() {
+        sections.push(CardSection { title: "CAST".into(), rows: m.cast.iter().take(5).map(|t| (t.clone(), false)).collect() });
+    }
+    let (progress, status) = match (m.resume_secs, m.runtime_min) {
+        (r, Some(rt)) if r >= 30 && rt > 0 => (Some((r as f64 / (rt * 60) as f64, format!("{} of {}", runtime_text(r / 60), runtime_text(rt)))), "Resume where you left off".to_string()),
+        _ if m.played => (None, "Watched".to_string()),
+        _ => (None, String::new()),
+    };
+    Card {
+        kicker,
+        title: m.title.clone(),
+        subtitle,
+        facts,
+        art_url: m.art.clone(),
+        art_label: m.title.chars().next().map(|c| c.to_string()).unwrap_or_default(),
+        progress,
+        status,
+        body: if m.overview.trim().is_empty() { "No description on the server.".into() } else { m.overview.clone() },
+        sections,
+        keys: vec!["OK  Play".into(), "\u{25C0} \u{25B6}  Previous / next film".into(), "\u{25B2} \u{25BC}  Ten films".into(), "Back  Home".into()],
+        prev: prev.to_string(),
+        next: next.to_string(),
+        portrait: true,
+        ..Default::default()
+    }
+}
+
+impl Screen for MovieScreen {
+    fn route(&self) -> Route {
+        Route::Movies
+    }
+
+    fn handle(&mut self, action: Action, _now_ms: u64) -> Vec<Effect> {
+        self.ensure_loaded();
+        match action {
+            Action::Left | Action::Previous => {
+                self.step(-1);
+                vec![]
+            }
+            Action::Right | Action::Next => {
+                self.step(1);
+                vec![]
+            }
+            Action::Up => {
+                self.step(-(JUMP as i64));
+                vec![]
+            }
+            Action::Down => {
+                self.step(JUMP as i64);
+                vec![]
+            }
+            Action::Ok | Action::Play | Action::PlayPause => match self.movies().get(self.index.get()) {
+                Some(m) => vec![Effect::Toast(format!("Loading {}\u{2026}", m.title)), Effect::Custom(format!("jfplay\u{1e}{}\u{1e}{}", m.id, m.title))],
+                None => vec![Effect::Toast("Loading\u{2026}".into())],
+            },
+            _ => vec![],
+        }
+    }
+
+    fn focused(&self) -> Option<u32> {
+        Some(self.index.get() as u32)
+    }
+
+    fn legend(&self) -> Legend {
+        Legend { green: Some("Play".into()), ..Default::default() }
+    }
+
+    fn card(&self) -> Option<Card> {
+        self.ensure_loaded();
+        let state = self.loaded.lock().ok()?.clone();
+        match state {
+            None => Some(Card { kicker: "MOVIES".into(), title: "Movies".into(), status: "Loading your films\u{2026}".into(), keys: vec!["Back  Home".into()], ..Default::default() }),
+            Some(Err(why)) => Some(Card { kicker: "MOVIES".into(), title: "Movies".into(), status: why, keys: vec!["Back  Home".into()], ..Default::default() }),
+            Some(Ok(list)) => {
+                let n = list.len();
+                let i = self.index.get().min(n - 1);
+                let prev = if n > 1 { list[(i + n - 1) % n].title.clone() } else { String::new() };
+                let next = if n > 1 { list[(i + 1) % n].title.clone() } else { String::new() };
+                Some(card_for(&list[i], i, n, &prev, &next))
+            }
+        }
+    }
+
+    fn browse_lines(&self) -> Option<(Vec<String>, Option<usize>)> {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn film() -> Movie {
+        Movie {
+            id: "m1".into(),
+            title: "Margin Call".into(),
+            year: Some(2011),
+            runtime_min: Some(106),
+            rating: Some("R".into()),
+            community: Some(7.06),
+            genres: vec!["Drama".into(), "Thriller".into()],
+            studios: vec!["Before The Door Pictures".into()],
+            overview: "A young analyst discovers.".into(),
+            directors: vec!["J. C. Chandor".into()],
+            writers: vec!["J. C. Chandor".into()],
+            cast: (1..=9).map(|n| format!("Actor {n} as Role {n}")).collect(),
+            resume_secs: 3600,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn the_page_for_a_film_carries_everything_the_server_knows() {
+        let c = card_for(&film(), 4, 214, "Wargames", "Nuremberg");
+        assert_eq!(c.kicker, "MOVIE  \u{b7}  5 OF 214");
+        assert_eq!(c.subtitle, "2011  \u{b7}  1 h 46 min  \u{b7}  R");
+        assert_eq!(c.facts, ["Drama, Thriller", "\u{2605} 7.1", "Before The Door Pictures"]);
+        assert_eq!(c.sections[0].title, "CREDITS");
+        assert_eq!(c.sections[0].rows.len(), 2);
+        assert_eq!((c.sections[1].title.as_str(), c.sections[1].rows.len()), ("CAST", 5), "five cast lines fit with the key hints");
+        assert_eq!((c.prev.as_str(), c.next.as_str()), ("Wargames", "Nuremberg"));
+        assert!(c.portrait);
+        let (fraction, text) = c.progress.unwrap();
+        assert!((fraction - 3600.0 / 6360.0).abs() < 1e-9);
+        assert_eq!(text, "1 h 00 min of 1 h 46 min");
+        assert_eq!(c.status, "Resume where you left off");
+    }
+
+    #[test]
+    fn a_film_in_progress_says_so_and_a_bare_one_still_makes_a_page() {
+        let c = card_for(&Movie { continuing: true, ..film() }, 0, 6, "", "Next");
+        assert!(c.kicker.starts_with("CONTINUE WATCHING"));
+        let bare = card_for(&Movie { id: "x".into(), title: "Untitled".into(), ..Default::default() }, 0, 1, "", "");
+        assert_eq!((bare.subtitle.as_str(), bare.body.as_str(), bare.progress.is_none()), ("", "No description on the server.", true));
+        assert!(bare.sections.is_empty());
+    }
+
+    #[test]
+    fn left_and_right_wrap_around_the_list() {
+        let s = MovieScreen::new();
+        *s.loaded.lock().unwrap() = Some(Ok(vec![film(), film(), film()]));
+        s.started.set(true);
+        s.step(-1);
+        assert_eq!(s.index.get(), 2, "left of the first film is the last");
+        s.step(1);
+        assert_eq!(s.index.get(), 0, "right of the last is the first");
+        s.step(10);
+        assert_eq!(s.index.get(), 1, "ten on wraps too");
+    }
+}

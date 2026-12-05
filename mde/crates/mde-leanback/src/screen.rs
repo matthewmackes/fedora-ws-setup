@@ -172,6 +172,8 @@ pub struct Card {
     pub next: String,
     /// New / In Progress / Watched for this item (drawn as an icon and word in its colour).
     pub mark: crate::status::CardStatus,
+    /// The picture is a portrait poster (2:3), not a square cover: it is drawn tall.
+    pub portrait: bool,
 }
 
 /// One tile on a hosted shelf.

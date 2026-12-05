@@ -384,6 +384,7 @@ impl Screen for HostedPodcasts {
             prev,
             next,
             mark,
+            portrait: false,
         })
     }
 }

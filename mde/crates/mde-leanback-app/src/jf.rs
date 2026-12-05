@@ -90,6 +90,76 @@ fn library_of(be: &JellyfinVideo, kind: &str) -> Option<String> {
     be.libraries().ok()?.into_iter().find(|l| l.collection_type == kind).map(|l| l.id)
 }
 
+/// Everything the single-movie page shows about one film.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Movie {
+    pub id: String,
+    pub title: String,
+    pub year: Option<i32>,
+    pub runtime_min: Option<u64>,
+    pub rating: Option<String>,
+    pub community: Option<f32>,
+    pub genres: Vec<String>,
+    pub studios: Vec<String>,
+    pub overview: String,
+    pub directors: Vec<String>,
+    pub writers: Vec<String>,
+    /// "Actor as Role" lines, the billed cast first.
+    pub cast: Vec<String>,
+    pub art: Option<String>,
+    pub resume_secs: u64,
+    pub played: bool,
+    pub continuing: bool,
+    pub added: i64,
+}
+
+pub fn movie_from(be: &JellyfinVideo, item: &Item, continuing: bool) -> Movie {
+    let of = |kind: &str| item.people.iter().filter(|p| p.kind.eq_ignore_ascii_case(kind)).map(|p| p.name.clone()).collect::<Vec<_>>();
+    Movie {
+        id: item.id.clone(),
+        title: item.title.clone(),
+        year: item.year,
+        runtime_min: item.runtime_secs.filter(|s| *s > 0).map(|s| s / 60),
+        rating: item.rating.clone().filter(|r| !r.is_empty()),
+        community: item.community_rating.filter(|r| *r > 0.0),
+        genres: item.genres.clone(),
+        studios: item.studios.clone(),
+        overview: item.overview.clone(),
+        directors: of("Director"),
+        writers: of("Writer"),
+        cast: item.people.iter().filter(|p| p.kind.eq_ignore_ascii_case("Actor")).take(10).map(|p| if p.role.is_empty() { p.name.clone() } else { format!("{} as {}", p.name, p.role) }).collect(),
+        art: art(be, item),
+        resume_secs: if item.played { 0 } else { item.resume_secs },
+        played: item.played,
+        continuing,
+        added: item.added,
+    }
+}
+
+/// Every film for the single-movie page: the ones in progress first, then the rest A to Z.
+pub fn movie_list() -> Result<Vec<Movie>, String> {
+    let be = backend()?;
+    let lib = library_of(&be, "movies");
+    let mut out: Vec<Movie> = Vec::new();
+    for item in be.resume(30).unwrap_or_default().into_iter().filter(|i| i.kind == ItemKind::Movie) {
+        // The resume list does not carry every detail: ask for the whole item.
+        let full = be.item(&item.id).unwrap_or(item);
+        if !out.iter().any(|m| m.id == full.id) {
+            out.push(movie_from(&be, &full, true));
+        }
+    }
+    let q = ItemQuery { parent_id: lib, kinds: vec![ItemKind::Movie], sort_by: Some("SortName".into()), limit: 500, ..Default::default() };
+    for item in be.items(&q).map(|p| p.items).unwrap_or_default() {
+        if !out.iter().any(|m| m.id == item.id) {
+            out.push(movie_from(&be, &item, false));
+        }
+    }
+    if out.is_empty() {
+        return Err("No movies on the server yet.".into());
+    }
+    Ok(out)
+}
+
 /// Movies: what you were watching, what was added lately, and everything A to Z.
 pub fn movie_shelves() -> Result<Vec<Shelf>, String> {
     let be = backend()?;
@@ -171,11 +241,26 @@ pub fn ready(id: &str) -> Result<Ready, String> {
     })
 }
 
-/// Tell the server how far along playback is (it keeps the resume point and the watched mark).
-pub fn report(r: &Ready, position_secs: u64, paused: bool, stopped: bool) {
+/// What kind of report: the film started, it is part-way, or the viewer left.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Report {
+    Start,
+    Progress { paused: bool },
+    Stop,
+}
+
+/// Tell the server how far along playback is (it keeps the resume point and the watched mark). Blocks on the network.
+pub fn report(r: &Ready, position_secs: u64, what: Report) {
     let Ok(be) = backend() else { return };
     let s = nv::backend::PlaySession { item_id: r.item_id.clone(), media_source_id: r.media_source_id.clone(), play_session_id: r.play_session_id.clone(), method: nv::model::PlayMethod::DirectPlay };
-    let _ = if stopped { be.report_stop(&s, position_secs) } else { be.report_progress(&s, position_secs, paused) };
+    let res = match what {
+        Report::Start => be.report_start(&s, position_secs),
+        Report::Progress { paused } => be.report_progress(&s, position_secs, paused),
+        Report::Stop => be.report_stop(&s, position_secs),
+    };
+    if let Err(e) = res {
+        tracing::warn!("could not report {what:?} to the video server: {e:#}");
+    }
 }
 
 #[cfg(test)]

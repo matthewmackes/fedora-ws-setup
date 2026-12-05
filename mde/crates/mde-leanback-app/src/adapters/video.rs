@@ -538,7 +538,8 @@ impl LeanbackApp for VideoApp {
     fn open(&mut self, route: &Route) -> Option<Box<dyn Screen>> {
         Some(match route {
             // Movies and TV are the household's Jellyfin library, as posters.
-            Route::Movies => Box::new(super::jf_screen::JfScreen::new(super::jf_screen::What::Movies)),
+            // Movies is one film at a time, large, with everything the server knows; Left and Right move between them.
+            Route::Movies => Box::new(super::movie_screen::MovieScreen::new()),
             Route::Shows => Box::new(super::jf_screen::JfScreen::new(super::jf_screen::What::Tv)),
             Route::Home => self.root_screen(),
             Route::Bookmarks => {

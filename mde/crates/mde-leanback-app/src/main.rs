@@ -243,6 +243,8 @@ struct Ui {
     jf_reported: Cell<u64>,
     /// Where to resume, applied once the player knows how long the film is.
     jf_resume: Cell<Option<u64>>,
+    /// The last position seen for the film that is playing, for the "stopped" report.
+    jf_last_pos: Cell<u64>,
     metrics: leanback::metrics::Metrics,
     /// In-process Video + Music GStreamer pipelines + speaker arbiter.
     media: HostMedia,
@@ -2401,6 +2403,10 @@ impl Ui {
                 self.video_pic.set_visible(true);
                 self.say(&format!("{} \u{2014} buffering\u{2026}", r.title));
                 self.jf_reported.set(0);
+                self.jf_last_pos.set(r.resume_secs);
+                let started = r.clone();
+                let at = r.resume_secs;
+                std::thread::spawn(move || jf::report(&started, at, jf::Report::Start));
                 *self.jf_now.borrow_mut() = Some(r);
                 self.bar.borrow_mut().raise(self.now_ms(), leanback::playbar::Raise::Event);
                 if self.tv.borrow().top().route() != Route::Playback {
@@ -2412,10 +2418,16 @@ impl Ui {
         }
     }
 
-    /// Every 30 s while a Jellyfin item plays, tell the server where it is (so it can resume anywhere and mark it watched).
+    /// While a Jellyfin item plays: every 30 s tell the server where it is, and when the viewer leaves (or something else starts) say
+    /// where it stopped, so the server keeps the resume point and marks a finished film watched.
     fn jf_tick(&self) {
         let Some(r) = self.jf_now.borrow().clone() else { return };
-        if !self.media.has_playback() || self.tv.borrow().top().route() != Route::Playback {
+        let watching = self.media.has_playback() && self.tv.borrow().top().route() == Route::Playback && !self.classic.get() && self.yt_now.borrow().is_none();
+        if !watching {
+            *self.jf_now.borrow_mut() = None;
+            self.jf_resume.set(None);
+            let at = self.jf_last_pos.get();
+            std::thread::spawn(move || jf::report(&r, at, jf::Report::Stop));
             return;
         }
         let (pos, dur, ..) = self.media.bar_numbers();
@@ -2426,10 +2438,13 @@ impl Ui {
             return;
         }
         let pos = pos as u64;
+        if pos >= 1 {
+            self.jf_last_pos.set(pos);
+        }
         if pos >= 5 && pos.abs_diff(self.jf_reported.get()) >= 30 {
             self.jf_reported.set(pos);
             let paused = self.media.is_user_paused();
-            std::thread::spawn(move || jf::report(&r, pos, paused, false));
+            std::thread::spawn(move || jf::report(&r, pos, jf::Report::Progress { paused }));
         }
     }
 
@@ -3168,6 +3183,7 @@ fn main() -> gtk::glib::ExitCode {
             jf_now: RefCell::new(None),
             jf_reported: Cell::new(0),
             jf_resume: Cell::new(None),
+            jf_last_pos: Cell::new(0),
             metrics,
             media: HostMedia::new(),
             tour_saver: RefCell::new(TourSaver::new()),

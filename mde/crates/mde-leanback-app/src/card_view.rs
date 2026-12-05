@@ -34,7 +34,8 @@ pub fn paint(panel: &gtk::Box, c: &Card) {
 
     // Artwork on a tinted plate that shows the initials until a picture is there.
     let plate = gtk::Overlay::new();
-    plate.set_size_request(ART, ART);
+    let (art_w, art_h) = if c.portrait { (ART * 2 / 3 + 40, ART + 100) } else { (ART, ART) };
+    plate.set_size_request(art_w, art_h);
     plate.set_valign(gtk::Align::Start);
     plate.set_overflow(gtk::Overflow::Hidden);
     plate.add_css_class("lb-tuner-plate");
@@ -45,7 +46,7 @@ pub fn paint(panel: &gtk::Box, c: &Card) {
     plate.set_child(Some(&mark));
     if c.art_url.as_deref().is_some_and(|u| !u.is_empty()) {
         let pic = gtk::Picture::new();
-        pic.set_size_request(ART, ART);
+        pic.set_size_request(art_w, art_h);
         pic.set_hexpand(true);
         pic.set_vexpand(true);
         pic.set_content_fit(gtk::ContentFit::Cover);
