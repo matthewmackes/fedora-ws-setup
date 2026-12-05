@@ -1,7 +1,7 @@
 //! The Movies page: one film at a time, large, with everything the server knows about it. Left and Right move to the next and the
 //! previous film; Up and Down jump ten. OK plays.
 
-use crate::jf::Movie;
+use crate::jf::{Movie, MovieList};
 use leanback::action::Action;
 use leanback::screen::{Card, CardSection, Effect, Legend, Route, Screen};
 use std::cell::Cell;
@@ -12,33 +12,29 @@ const JUMP: usize = 10;
 pub struct MovieScreen {
     index: Cell<usize>,
     started: Cell<bool>,
-    loaded: Arc<Mutex<Option<Result<Vec<Movie>, String>>>>,
+    list: Arc<Mutex<MovieList>>,
 }
 
 impl MovieScreen {
     pub fn new() -> Self {
-        Self { index: Cell::new(0), started: Cell::new(false), loaded: Arc::new(Mutex::new(None)) }
+        Self { index: Cell::new(0), started: Cell::new(false), list: Arc::new(Mutex::new(MovieList::default())) }
     }
 
     fn ensure_loaded(&self) {
         if self.started.replace(true) {
             return;
         }
-        let slot = self.loaded.clone();
-        std::thread::spawn(move || {
-            let r = crate::jf::movie_list();
-            if let Ok(mut g) = slot.lock() {
-                *g = Some(r);
-            }
-        });
+        let list = self.list.clone();
+        std::thread::spawn(move || crate::jf::load_movies(&list));
     }
 
-    fn movies(&self) -> Vec<Movie> {
-        self.loaded.lock().ok().and_then(|g| g.clone()).and_then(|r| r.ok()).unwrap_or_default()
+    /// The films so far and how many there will be.
+    fn count(&self) -> usize {
+        self.list.lock().map(|g| g.movies.len()).unwrap_or(0)
     }
 
     fn step(&self, delta: i64) {
-        let n = self.movies().len() as i64;
+        let n = self.count() as i64;
         if n > 0 {
             self.index.set((self.index.get() as i64 + delta).rem_euclid(n) as usize);
         }
@@ -130,10 +126,13 @@ impl Screen for MovieScreen {
                 self.step(JUMP as i64);
                 vec![]
             }
-            Action::Ok | Action::Play | Action::PlayPause => match self.movies().get(self.index.get()) {
-                Some(m) => vec![Effect::Toast(format!("Loading {}\u{2026}", m.title)), Effect::Custom(format!("jfplay\u{1e}{}\u{1e}{}", m.id, m.title))],
-                None => vec![Effect::Toast("Loading\u{2026}".into())],
-            },
+            Action::Ok | Action::Play | Action::PlayPause => {
+                let film = self.list.lock().ok().and_then(|g| g.movies.get(self.index.get()).map(|m| (m.id.clone(), m.title.clone())));
+                match film {
+                    Some((id, title)) => vec![Effect::Toast(format!("Loading {title}\u{2026}")), Effect::Custom(format!("jfplay\u{1e}{id}\u{1e}{title}"))],
+                    None => vec![Effect::Toast("Loading\u{2026}".into())],
+                }
+            }
             _ => vec![],
         }
     }
@@ -148,18 +147,21 @@ impl Screen for MovieScreen {
 
     fn card(&self) -> Option<Card> {
         self.ensure_loaded();
-        let state = self.loaded.lock().ok()?.clone();
-        match state {
-            None => Some(Card { kicker: "MOVIES".into(), title: "Movies".into(), status: "Loading your films\u{2026}".into(), keys: vec!["Back  Home".into()], ..Default::default() }),
-            Some(Err(why)) => Some(Card { kicker: "MOVIES".into(), title: "Movies".into(), status: why, keys: vec!["Back  Home".into()], ..Default::default() }),
-            Some(Ok(list)) => {
-                let n = list.len();
-                let i = self.index.get().min(n - 1);
-                let prev = if n > 1 { list[(i + n - 1) % n].title.clone() } else { String::new() };
-                let next = if n > 1 { list[(i + 1) % n].title.clone() } else { String::new() };
-                Some(card_for(&list[i], i, n, &prev, &next))
-            }
+        let g = self.list.lock().ok()?;
+        if g.movies.is_empty() {
+            let status = g.error.clone().unwrap_or_else(|| "Loading your films\u{2026}".into());
+            return Some(Card { kicker: "MOVIES".into(), title: "Movies".into(), status, keys: vec!["Back  Home".into()], ..Default::default() });
         }
+        let n = g.movies.len();
+        let total = g.total.max(n);
+        let i = self.index.get().min(n - 1);
+        let prev = if n > 1 { g.movies[(i + n - 1) % n].title.clone() } else { String::new() };
+        let next = if n > 1 { g.movies[(i + 1) % n].title.clone() } else { String::new() };
+        let mut card = card_for(&g.movies[i], i, total, &prev, &next);
+        if !g.done {
+            card.status = if card.status.is_empty() { format!("Loading more films ({n} of {total})") } else { card.status };
+        }
+        Some(card)
     }
 
     fn browse_lines(&self) -> Option<(Vec<String>, Option<usize>)> {
@@ -219,7 +221,7 @@ mod tests {
     #[test]
     fn left_and_right_wrap_around_the_list() {
         let s = MovieScreen::new();
-        *s.loaded.lock().unwrap() = Some(Ok(vec![film(), film(), film()]));
+        s.list.lock().unwrap().movies = vec![film(), film(), film()];
         s.started.set(true);
         s.step(-1);
         assert_eq!(s.index.get(), 2, "left of the first film is the last");

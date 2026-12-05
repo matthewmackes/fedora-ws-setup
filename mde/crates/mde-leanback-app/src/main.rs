@@ -288,6 +288,8 @@ struct Ui {
     break_outro: Cell<bool>,
     /// A Live TV stream waiting for the channel-change stinger and ident to finish.
     live_pending: RefCell<Option<String>>,
+    /// A film or episode waiting for the stinger and ident that lead into it.
+    jf_pending: RefCell<Option<jf::Ready>>,
     /// MBO Classic is tuned: what is left of the stretch, and the clip on now (for the bar).
     classic: Cell<bool>,
     classic_queue: RefCell<std::collections::VecDeque<commercials::Item>>,
@@ -707,6 +709,7 @@ impl Ui {
 
     fn begin_youtube(&self, id: &str) {
         self.classic.set(false);
+        *self.jf_pending.borrow_mut() = None;
         *self.jf_now.borrow_mut() = None;
         self.break_queue.borrow_mut().clear();
         self.break_outro.set(false);
@@ -838,7 +841,7 @@ impl Ui {
             if self.next_break_item() {
                 return;
             }
-            if self.start_live_pending() {
+            if self.start_live_pending() || self.start_jf_pending() {
                 return;
             }
             let pending = self.yt_pending.borrow_mut().take();
@@ -2392,6 +2395,35 @@ impl Ui {
 
     /// Start a movie or episode from the video server, from where it was left.
     fn start_jf(&self, r: jf::Ready) {
+        // A new title is marked with a stinger and the ident first (Skip cuts it short), as on a channel change.
+        let (tr_dir, seed) = (commercials::transitions_dir(), commercials::seed_now());
+        let tr = commercials::transitions_in(&tr_dir);
+        let intro: Vec<commercials::Item> = [commercials::Kind::Stinger, commercials::Kind::Ident].iter().enumerate().filter_map(|(i, k)| commercials::pick_transition(&tr_dir, &tr, *k, seed + i as u64)).collect();
+        self.classic.set(false);
+        *self.yt_now.borrow_mut() = None;
+        *self.music_now.borrow_mut() = None;
+        self.break_queue.borrow_mut().clear();
+        self.break_outro.set(true);
+        if !intro.is_empty() {
+            *self.break_queue.borrow_mut() = intro.into();
+            *self.jf_pending.borrow_mut() = Some(r.clone());
+            if self.next_break_item() {
+                self.video_pic.set_visible(true);
+                self.media.announce(&r.title, &r.subtitle);
+                if self.tv.borrow().top().route() != Route::Playback {
+                    let fx = self.tv.borrow_mut().open_app_route(AppId::Video, Route::Playback);
+                    self.run_effects(fx);
+                }
+                return;
+            }
+            *self.jf_pending.borrow_mut() = None;
+        }
+        self.begin_jf(r);
+    }
+
+    /// Start the film or episode itself.
+    fn begin_jf(&self, r: jf::Ready) {
+        self.ad_cover.set(None);
         self.classic.set(false);
         *self.yt_now.borrow_mut() = None;
         self.break_queue.borrow_mut().clear();
@@ -2502,7 +2534,7 @@ impl Ui {
         let now = self.now_ms();
         // During a commercial break the video is ready and waiting: OK, Right or Next skips to it.
         if self.skip_ready() && matches!(action, A::Ok | A::Right | A::Next | A::SeekForward) {
-            if self.start_live_pending() {
+            if self.start_live_pending() || self.start_jf_pending() {
                 return true;
             }
             let pending = self.yt_pending.borrow_mut().take();
@@ -2577,7 +2609,16 @@ impl Ui {
 
     /// A commercial is on and the video behind it is loaded and ready.
     fn skip_ready(&self) -> bool {
-        self.ad_cover.get().is_some() && (self.yt_pending.borrow().is_some() || self.live_pending.borrow().is_some())
+        self.ad_cover.get().is_some() && (self.yt_pending.borrow().is_some() || self.live_pending.borrow().is_some() || self.jf_pending.borrow().is_some())
+    }
+
+    /// Start the film or episode that was waiting for its stinger and ident. False when none was waiting.
+    fn start_jf_pending(&self) -> bool {
+        let r = self.jf_pending.borrow_mut().take();
+        let Some(r) = r else { return false };
+        self.break_queue.borrow_mut().clear();
+        self.begin_jf(r);
+        true
     }
 
     /// Start the Live channel that was waiting for its stinger and ident. False when none was waiting.
@@ -2737,7 +2778,7 @@ impl Ui {
         self.clock.set_opacity(dim);
         self.status.set_opacity(dim);
         self.chip.set_opacity(dim);
-        self.bar_view.set_skip(cover && (self.yt_pending.borrow().is_some() || self.live_pending.borrow().is_some()));
+        self.bar_view.set_skip(cover && (self.yt_pending.borrow().is_some() || self.live_pending.borrow().is_some() || self.jf_pending.borrow().is_some()));
         if cover {
             self.bar_view.hide();
             return;
@@ -3208,6 +3249,7 @@ fn main() -> gtk::glib::ExitCode {
             break_queue: RefCell::new(Default::default()),
             break_outro: Cell::new(false),
             live_pending: RefCell::new(None),
+            jf_pending: RefCell::new(None),
             classic: Cell::new(false),
             classic_queue: RefCell::new(Default::default()),
             classic_now: RefCell::new(None),

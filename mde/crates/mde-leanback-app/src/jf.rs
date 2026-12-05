@@ -136,28 +136,76 @@ pub fn movie_from(be: &JellyfinVideo, item: &Item, continuing: bool) -> Movie {
     }
 }
 
-/// Every film for the single-movie page: the ones in progress first, then the rest A to Z.
-pub fn movie_list() -> Result<Vec<Movie>, String> {
-    let be = backend()?;
+/// The films for the single-movie page, filled in page by page: the ones in progress first, then the rest A to Z.
+#[derive(Debug, Default)]
+pub struct MovieList {
+    pub movies: Vec<Movie>,
+    /// How many films the server has (known after the first page), so "3 of 2045" is right while the rest are still arriving.
+    pub total: usize,
+    pub done: bool,
+    pub error: Option<String>,
+}
+
+/// Films fetched per request.
+pub const PAGE: u64 = 200;
+
+/// Fill `list` from the server (blocking; run it on a worker thread). Each page is added as it arrives so the page can be used at once.
+pub fn load_movies(list: &Mutex<MovieList>) {
+    let fail = |why: String| {
+        if let Ok(mut g) = list.lock() {
+            g.error = Some(why);
+            g.done = true;
+        }
+    };
+    let be = match backend() {
+        Ok(b) => b,
+        Err(e) => return fail(e),
+    };
     let lib = library_of(&be, "movies");
-    let mut out: Vec<Movie> = Vec::new();
     for item in be.resume(30).unwrap_or_default().into_iter().filter(|i| i.kind == ItemKind::Movie) {
         // The resume list does not carry every detail: ask for the whole item.
         let full = be.item(&item.id).unwrap_or(item);
-        if !out.iter().any(|m| m.id == full.id) {
-            out.push(movie_from(&be, &full, true));
+        if let Ok(mut g) = list.lock() {
+            if !g.movies.iter().any(|m| m.id == full.id) {
+                g.movies.push(movie_from(&be, &full, true));
+            }
         }
     }
-    let q = ItemQuery { parent_id: lib, kinds: vec![ItemKind::Movie], sort_by: Some("SortName".into()), limit: 500, ..Default::default() };
-    for item in be.items(&q).map(|p| p.items).unwrap_or_default() {
-        if !out.iter().any(|m| m.id == item.id) {
-            out.push(movie_from(&be, &item, false));
+    let mut start = 0u64;
+    loop {
+        let q = ItemQuery { parent_id: lib.clone(), kinds: vec![ItemKind::Movie], sort_by: Some("SortName".into()), start, limit: PAGE, ..Default::default() };
+        let page = match be.items(&q) {
+            Ok(p) => p,
+            Err(e) => {
+                // Keep what is already there; only say so when there is nothing to show.
+                if list.lock().map(|g| g.movies.is_empty()).unwrap_or(true) {
+                    return fail(format!("Cannot read the movies: {e:#}"));
+                }
+                break;
+            }
+        };
+        let got = page.items.len() as u64;
+        if let Ok(mut g) = list.lock() {
+            let resuming = g.movies.len();
+            g.total = (page.total as usize).max(resuming);
+            for item in page.items {
+                if !g.movies.iter().any(|m| m.id == item.id) {
+                    g.movies.push(movie_from(&be, &item, false));
+                }
+            }
+        }
+        start += got;
+        if got == 0 || start >= page.total {
+            break;
         }
     }
-    if out.is_empty() {
-        return Err("No movies on the server yet.".into());
+    if let Ok(mut g) = list.lock() {
+        g.done = true;
+        if g.movies.is_empty() {
+            g.error = Some("No movies on the server yet.".into());
+        }
+        g.total = g.movies.len();
     }
-    Ok(out)
 }
 
 /// Movies: what you were watching, what was added lately, and everything A to Z.
