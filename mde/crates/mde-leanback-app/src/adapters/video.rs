@@ -537,16 +537,11 @@ impl LeanbackApp for VideoApp {
 
     fn open(&mut self, route: &Route) -> Option<Box<dyn Screen>> {
         Some(match route {
-            Route::Home | Route::Movies => {
-                // Movies rail opens the Estuary Video hub (shelves + menu), not an empty grid.
-                if matches!(route, Route::Movies) {
-                    maybe_refresh_youtube_feed();
-                    Box::new(HostedVideoHome(HomeScreen::new(&home_inputs(), self.allow_external)))
-                } else {
-                    self.root_screen()
-                }
-            }
-            Route::Shows | Route::Bookmarks => {
+            // Movies and TV are the household's Jellyfin library, as posters.
+            Route::Movies => Box::new(super::jf_screen::JfScreen::new(super::jf_screen::What::Movies)),
+            Route::Shows => Box::new(super::jf_screen::JfScreen::new(super::jf_screen::What::Tv)),
+            Route::Home => self.root_screen(),
+            Route::Bookmarks => {
                 Box::new(HostedBrowse(BrowseScreen::new(route.clone(), browse_tiles_for(route), 5)))
             }
             Route::LiveGuide => crate::live::open_live_guide(),

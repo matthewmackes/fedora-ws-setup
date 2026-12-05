@@ -12,6 +12,7 @@ mod card_view;
 mod commercials;
 mod cue;
 mod icons;
+mod jf;
 mod live;
 mod live_music;
 mod live_preview;
@@ -237,6 +238,11 @@ struct Ui {
     music_queue: RefCell<std::collections::VecDeque<nm::leanback::QueuedSong>>,
     /// The song of the queue that is playing (for the Now Playing bar).
     music_now: RefCell<Option<nm::leanback::QueuedSong>>,
+    /// The Jellyfin movie or episode playing: what to show in the bar, and when progress was last reported.
+    jf_now: RefCell<Option<jf::Ready>>,
+    jf_reported: Cell<u64>,
+    /// Where to resume, applied once the player knows how long the film is.
+    jf_resume: Cell<Option<u64>>,
     metrics: leanback::metrics::Metrics,
     /// In-process Video + Music GStreamer pipelines + speaker arbiter.
     media: HostMedia,
@@ -699,6 +705,7 @@ impl Ui {
 
     fn begin_youtube(&self, id: &str) {
         self.classic.set(false);
+        *self.jf_now.borrow_mut() = None;
         self.break_queue.borrow_mut().clear();
         self.break_outro.set(false);
         self.bar.borrow_mut().raise(self.now_ms(), leanback::playbar::Raise::Event);
@@ -896,6 +903,7 @@ impl Ui {
         let uri = live::LiveSlot::with(|s| s.stream_uri(channel_id))
             .unwrap_or_else(|| Err("Live guide is not open".into()))?;
         self.classic.set(false);
+        *self.jf_now.borrow_mut() = None;
         if uri == nv::mbo::STREAM {
             self.classic.set(true);
             self.classic_queue.borrow_mut().clear();
@@ -1983,6 +1991,24 @@ impl Ui {
                         self.say(&msg);
                         continue;
                     }
+                    if let Some(rest) = key.strip_prefix("jfplay\u{1e}") {
+                        let id = rest.split('\u{1e}').next().unwrap_or("").to_string();
+                        let done = self.finished.clone();
+                        std::thread::spawn(move || {
+                            let msg = match jf::ready(&id) {
+                                Ok(r) => format!(
+                                    "JFPLAY:{}",
+                                    serde_json::json!({"item_id": r.item_id, "url": r.url, "title": r.title, "subtitle": r.subtitle, "overview": r.overview, "art": r.art,
+                                        "resume": r.resume_secs, "runtime": r.runtime_secs, "session": r.play_session_id, "source": r.media_source_id})
+                                ),
+                                Err(e) => format!("Video: {e}"),
+                            };
+                            if let Ok(mut q) = done.lock() {
+                                q.push(msg);
+                            }
+                        });
+                        continue;
+                    }
                     if let Some(rest) = key.strip_prefix("musiclist\u{1e}") {
                         let spec = rest.split('\u{1e}').next().unwrap_or("").to_string();
                         let done = self.finished.clone();
@@ -2362,6 +2388,51 @@ impl Ui {
         }
     }
 
+    /// Start a movie or episode from the video server, from where it was left.
+    fn start_jf(&self, r: jf::Ready) {
+        self.classic.set(false);
+        *self.yt_now.borrow_mut() = None;
+        self.break_queue.borrow_mut().clear();
+        *self.music_now.borrow_mut() = None;
+        match self.media.play_video(&r.url, false) {
+            Ok(_) => {
+                self.media.announce(&r.title, &r.subtitle);
+                self.jf_resume.set((r.resume_secs >= 20).then_some(r.resume_secs));
+                self.video_pic.set_visible(true);
+                self.say(&format!("{} \u{2014} buffering\u{2026}", r.title));
+                self.jf_reported.set(0);
+                *self.jf_now.borrow_mut() = Some(r);
+                self.bar.borrow_mut().raise(self.now_ms(), leanback::playbar::Raise::Event);
+                if self.tv.borrow().top().route() != Route::Playback {
+                    let fx = self.tv.borrow_mut().open_app_route(AppId::Video, Route::Playback);
+                    self.run_effects(fx);
+                }
+            }
+            Err(e) => self.say(&e),
+        }
+    }
+
+    /// Every 30 s while a Jellyfin item plays, tell the server where it is (so it can resume anywhere and mark it watched).
+    fn jf_tick(&self) {
+        let Some(r) = self.jf_now.borrow().clone() else { return };
+        if !self.media.has_playback() || self.tv.borrow().top().route() != Route::Playback {
+            return;
+        }
+        let (pos, dur, ..) = self.media.bar_numbers();
+        // Resume once the player knows the length (a seek before that is lost).
+        if let (Some(at), Some(_)) = (self.jf_resume.get(), dur) {
+            self.jf_resume.set(None);
+            let _ = self.media.seek(at as i64);
+            return;
+        }
+        let pos = pos as u64;
+        if pos >= 5 && pos.abs_diff(self.jf_reported.get()) >= 30 {
+            self.jf_reported.set(pos);
+            let paused = self.media.is_user_paused();
+            std::thread::spawn(move || jf::report(&r, pos, paused, false));
+        }
+    }
+
     /// Play the next song of the queue (an album or an artist's songs). False when the queue is empty.
     fn next_song(&self) -> bool {
         let song = self.music_queue.borrow_mut().pop_front();
@@ -2520,6 +2591,20 @@ impl Ui {
         let (title, subtitle) = self.media.chip_lines();
         let mut i = PlayInfo { title, subtitle, position, duration, live, paused, buffered, buffering, behind_live: behind, cover: self.ad_cover.get().is_some(), ..Default::default() };
         let yt = self.yt_now.borrow().clone();
+        if let (Some(r), false) = (self.jf_now.borrow().as_ref(), self.classic.get() || yt.is_some()) {
+            i.source = "Jellyfin".into();
+            i.title = r.title.clone();
+            i.subtitle = r.subtitle.clone();
+            i.description = r.overview.clone();
+            i.art_url = r.art.clone();
+            if i.duration.is_none() && r.runtime_secs > 0 {
+                i.duration = Some(r.runtime_secs as f64);
+            }
+            if i.fraction() > 0.0 {
+                i.status = leanback::status::CardStatus::InProgress((i.fraction() * 100.0) as u8);
+            }
+            return i;
+        }
         if self.classic.get() {
             i.source = nv::mbo::TAG.into();
             i.channel = format!("{}  MBO Classic Commercials", nv::mbo::NUMBER);
@@ -3080,6 +3165,9 @@ fn main() -> gtk::glib::ExitCode {
             liked: RefCell::new(Default::default()),
             music_queue: RefCell::new(Default::default()),
             music_now: RefCell::new(None),
+            jf_now: RefCell::new(None),
+            jf_reported: Cell::new(0),
+            jf_resume: Cell::new(None),
             metrics,
             media: HostMedia::new(),
             tour_saver: RefCell::new(TourSaver::new()),
@@ -3217,6 +3305,23 @@ fn main() -> gtk::glib::ExitCode {
                     ui3.notes.borrow_mut().post(&key, kind, &text, ui3.now_ms());
                 } else if let Some(key) = msg.strip_prefix("CLEAR\u{1e}") {
                     ui3.notes.borrow_mut().resolve(key);
+                } else if let Some(body) = msg.strip_prefix("JFPLAY:") {
+                    if let Ok(v) = serde_json::from_str::<serde_json::Value>(body) {
+                        let text = |k: &str| v[k].as_str().unwrap_or("").to_string();
+                        let r = jf::Ready {
+                            item_id: text("item_id"),
+                            url: text("url"),
+                            title: text("title"),
+                            subtitle: text("subtitle"),
+                            overview: text("overview"),
+                            art: v["art"].as_str().map(str::to_string),
+                            resume_secs: v["resume"].as_u64().unwrap_or(0),
+                            runtime_secs: v["runtime"].as_u64().unwrap_or(0),
+                            play_session_id: text("session"),
+                            media_source_id: text("source"),
+                        };
+                        ui3.start_jf(r);
+                    }
                 } else if let Some(body) = msg.strip_prefix("MUSICLIST:") {
                     let songs: Vec<nm::leanback::QueuedSong> = serde_json::from_str::<Vec<serde_json::Value>>(body)
                         .unwrap_or_default()
@@ -3286,6 +3391,7 @@ fn main() -> gtk::glib::ExitCode {
             ui3.media.poll_stream_title();
             ui3.media.tick_podcast();
             ui3.media.sync_tick();
+            ui3.jf_tick();
             if ui3.media.take_music_eos() {
                 ui3.next_song();
             }

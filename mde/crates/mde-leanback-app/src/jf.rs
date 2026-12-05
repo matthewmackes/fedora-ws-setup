@@ -1,0 +1,203 @@
+//! Movies and TV from the household's Jellyfin: connect with the login the TV already holds, build the shelves, and turn an item into a
+//! stream. Everything here blocks on the network: callers run it on a worker thread.
+
+use leanback::screen::{Shelf, ShelfCard};
+use leanback::status::{status_for, CardStatus};
+use nv::backend::{JellyfinVideo, PlayOpts, VideoBackend};
+use nv::model::{Item, ItemKind, ItemQuery};
+use std::sync::{Arc, Mutex};
+
+static BACKEND: Mutex<Option<Arc<JellyfinVideo>>> = Mutex::new(None);
+
+/// What a card carries so OK can play it.
+pub const PLAY_PREFIX: &str = "jf:";
+
+/// The connected server (kept for the next call). The saved sign-in is used; no password is asked for here.
+pub fn backend() -> Result<Arc<JellyfinVideo>, String> {
+    if let Some(b) = BACKEND.lock().ok().and_then(|g| g.clone()) {
+        return Ok(b);
+    }
+    let candidates = nv::places::load_manual();
+    let c = candidates.iter().find(|c| c.kind == mde_media_core::model::BackendKind::Jellyfin).ok_or_else(|| "No video server is set up. Add one in Settings.".to_string())?;
+    match nv::auth::connect(c, None, &nv::auth::SessionStore::new()) {
+        Ok(nv::auth::Connect::Ready(be)) => {
+            let be = Arc::new(be);
+            if let Ok(mut g) = BACKEND.lock() {
+                *g = Some(be.clone());
+            }
+            Ok(be)
+        }
+        Ok(nv::auth::Connect::NeedPassword) => Err("The video server needs you to sign in (Settings, Accounts and Servers).".into()),
+        Err(e) => Err(format!("Cannot reach the video server: {e:#}")),
+    }
+}
+
+fn now() -> i64 {
+    chrono::Utc::now().timestamp()
+}
+
+fn art(be: &JellyfinVideo, item: &Item) -> Option<String> {
+    // An episode is shown by its show's picture when it has none of its own.
+    let id = if item.has_primary { &item.id } else { item.series_id.as_deref().unwrap_or(&item.id) };
+    be.image_url(id, "Primary", 0, 420)
+}
+
+/// A line under the title: year and length for a movie, "S2 E4 · Show" for an episode.
+pub fn subtitle(item: &Item) -> String {
+    match item.kind {
+        ItemKind::Episode => {
+            let se = match (item.season_number, item.episode_number) {
+                (Some(s), Some(e)) => format!("S{s} E{e}"),
+                (None, Some(e)) => format!("E{e}"),
+                _ => String::new(),
+            };
+            [se, item.series_name.clone().unwrap_or_default()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" \u{b7} ")
+        }
+        ItemKind::Series => item.child_count.map(|n| format!("{n} seasons")).unwrap_or_default(),
+        _ => {
+            let year = item.year.map(|y| y.to_string()).unwrap_or_default();
+            let len = item.runtime_secs.filter(|s| *s > 0).map(|s| format!("{} min", s / 60)).unwrap_or_default();
+            [year, len].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" \u{b7} ")
+        }
+    }
+}
+
+/// The status colour for TV (movies carry none: the owner chose to leave them plain).
+fn status(item: &Item, show: bool) -> CardStatus {
+    if !show {
+        return CardStatus::None;
+    }
+    let age = (item.added > 0).then(|| (now() - item.added) / 86_400);
+    status_for(age, item.resume_secs, item.runtime_secs.unwrap_or(0), item.played)
+}
+
+fn card(be: &JellyfinVideo, item: &Item, show_status: bool) -> ShelfCard {
+    ShelfCard {
+        title: if item.kind == ItemKind::Episode { item.title.clone() } else { item.title.clone() },
+        subtitle: subtitle(item),
+        art_url: art(be, item),
+        play: Some(format!("{PLAY_PREFIX}{}", item.id)),
+        status: status(item, show_status),
+    }
+}
+
+fn shelf(title: &str, be: &JellyfinVideo, items: &[Item], show_status: bool) -> Option<Shelf> {
+    let cards: Vec<ShelfCard> = items.iter().map(|i| card(be, i, show_status)).collect();
+    (!cards.is_empty()).then(|| Shelf { title: title.to_string(), cards, focus: None })
+}
+
+fn library_of(be: &JellyfinVideo, kind: &str) -> Option<String> {
+    be.libraries().ok()?.into_iter().find(|l| l.collection_type == kind).map(|l| l.id)
+}
+
+/// Movies: what you were watching, what was added lately, and everything A to Z.
+pub fn movie_shelves() -> Result<Vec<Shelf>, String> {
+    let be = backend()?;
+    let lib = library_of(&be, "movies");
+    let mut shelves = Vec::new();
+    let resume: Vec<Item> = be.resume(30).unwrap_or_default().into_iter().filter(|i| i.kind == ItemKind::Movie).collect();
+    shelves.extend(shelf("Continue watching", &be, &resume, false));
+    if let Some(l) = &lib {
+        shelves.extend(shelf("Recently added", &be, &be.latest(l, 24).unwrap_or_default(), false));
+    }
+    let q = ItemQuery { parent_id: lib, kinds: vec![ItemKind::Movie], sort_by: Some("SortName".into()), limit: 120, ..Default::default() };
+    shelves.extend(shelf("All movies", &be, &be.items(&q).map(|p| p.items).unwrap_or_default(), false));
+    if shelves.is_empty() {
+        return Err("No movies on the server yet.".into());
+    }
+    Ok(shelves)
+}
+
+/// TV: what is next to watch, what you were part-way through, the shows themselves.
+pub fn tv_shelves() -> Result<Vec<Shelf>, String> {
+    let be = backend()?;
+    let lib = library_of(&be, "tvshows");
+    let mut shelves = Vec::new();
+    shelves.extend(shelf("Next up", &be, &be.next_up(20).unwrap_or_default(), true));
+    let resume: Vec<Item> = be.resume(30).unwrap_or_default().into_iter().filter(|i| i.kind == ItemKind::Episode).collect();
+    shelves.extend(shelf("Continue watching", &be, &resume, true));
+    if let Some(l) = &lib {
+        shelves.extend(shelf("Recently added", &be, &be.latest(l, 24).unwrap_or_default(), true));
+    }
+    let q = ItemQuery { parent_id: lib, kinds: vec![ItemKind::Series], sort_by: Some("SortName".into()), limit: 120, ..Default::default() };
+    shelves.extend(shelf("All shows", &be, &be.items(&q).map(|p| p.items).unwrap_or_default(), false));
+    if shelves.is_empty() {
+        return Err("No TV shows on the server yet.".into());
+    }
+    Ok(shelves)
+}
+
+/// What to play for an item id: the stream address, a title line, where to resume, the item's summary and its picture.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Ready {
+    pub item_id: String,
+    pub url: String,
+    pub title: String,
+    pub subtitle: String,
+    pub overview: String,
+    pub art: Option<String>,
+    pub resume_secs: u64,
+    pub runtime_secs: u64,
+    pub play_session_id: String,
+    pub media_source_id: String,
+}
+
+/// A show plays its next unwatched episode (or the one in progress); anything else plays itself.
+fn playable(be: &JellyfinVideo, item: Item) -> Result<Item, String> {
+    if item.kind != ItemKind::Series {
+        return Ok(item);
+    }
+    let eps = be.episodes(&item.id, None).map_err(|e| format!("{e:#}"))?;
+    eps.iter().find(|e| e.resume_secs > 0 && !e.played).or_else(|| eps.iter().find(|e| !e.played)).or_else(|| eps.first()).cloned().ok_or_else(|| "That show has no episodes".to_string())
+}
+
+pub fn ready(id: &str) -> Result<Ready, String> {
+    let be = backend()?;
+    let item = playable(&be, be.item(id).map_err(|e| format!("{e:#}"))?)?;
+    let caps = nv::profile::Capabilities::from_factories(&["avdec_h264", "avdec_aac", "avdec_mp3", "avdec_ac3", "avdec_eac3", "avdec_mpeg4", "avdec_hevc", "avdec_opus", "avdec_vp9"]);
+    let profile = nv::profile::device_profile(&caps, 0);
+    let plan = be.playback_info(&item.id, &profile, &PlayOpts::default()).map_err(|e| format!("{e:#}"))?;
+    Ok(Ready {
+        item_id: item.id.clone(),
+        url: plan.url,
+        title: item.title.clone(),
+        subtitle: subtitle(&item),
+        overview: item.overview.clone(),
+        art: art(&be, &item),
+        resume_secs: if item.played { 0 } else { item.resume_secs },
+        runtime_secs: item.runtime_secs.unwrap_or(0),
+        play_session_id: plan.play_session_id,
+        media_source_id: plan.media_source_id,
+    })
+}
+
+/// Tell the server how far along playback is (it keeps the resume point and the watched mark).
+pub fn report(r: &Ready, position_secs: u64, paused: bool, stopped: bool) {
+    let Ok(be) = backend() else { return };
+    let s = nv::backend::PlaySession { item_id: r.item_id.clone(), media_source_id: r.media_source_id.clone(), play_session_id: r.play_session_id.clone(), method: nv::model::PlayMethod::DirectPlay };
+    let _ = if stopped { be.report_stop(&s, position_secs) } else { be.report_progress(&s, position_secs, paused) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_movie_reads_year_and_length_and_an_episode_reads_season_episode_and_show() {
+        let movie = Item { kind: ItemKind::Movie, year: Some(1999), runtime_secs: Some(8160), ..Default::default() };
+        assert_eq!(subtitle(&movie), "1999 \u{b7} 136 min");
+        assert_eq!(subtitle(&Item { kind: ItemKind::Movie, ..Default::default() }), "");
+        let ep = Item { kind: ItemKind::Episode, season_number: Some(2), episode_number: Some(4), series_name: Some("Show".into()), ..Default::default() };
+        assert_eq!(subtitle(&ep), "S2 E4 \u{b7} Show");
+        assert_eq!(subtitle(&Item { kind: ItemKind::Series, child_count: Some(3), ..Default::default() }), "3 seasons");
+    }
+
+    #[test]
+    fn tv_gets_status_colours_and_movies_stay_plain() {
+        let item = Item { resume_secs: 600, runtime_secs: Some(3000), added: now() - 86_400 * 30, ..Default::default() };
+        assert_eq!(status(&item, false), CardStatus::None, "movies carry no status");
+        assert!(matches!(status(&item, true), CardStatus::InProgress(_)));
+        let done = Item { played: true, ..item.clone() };
+        assert_eq!(status(&done, true), CardStatus::Watched);
+    }
+}
