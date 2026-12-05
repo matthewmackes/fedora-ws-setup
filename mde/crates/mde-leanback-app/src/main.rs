@@ -989,6 +989,7 @@ impl Ui {
                 }
                 if let Some(v) = view.as_mut() {
                     v.update(&slot_guide.borrow());
+                    v.set_preview_status(self.live_preview.status(self.now_ms()));
                     self.panel.append(v.widget());
                 }
                 let focused = slot_guide

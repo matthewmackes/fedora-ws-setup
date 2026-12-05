@@ -128,6 +128,7 @@ window.lb-window, .lb-root {{ background: {bg}; color: {text}; font-family: {FON
 .lb-guide-header {{ font-family: {MONO}; font-size: {gsmall}px; color: alpha({text}, {dim}); min-height: {grow}px; }}
 .lb-guide-chan {{ font-family: {COND}; min-height: {grow}px; padding: 0 {gpad}px; background: alpha(white, 0.06); border-radius: {rad}px; font-size: {gsmall}px; }}
 .lb-guide-chan-fav {{ color: {YELLOW}; }}
+.lb-preview-status {{ background: alpha(black, 0.62); color: white; font-size: {gsmall}px; font-weight: 600; padding: {pad}px {gap}px; border-radius: 999px; }}
 .lb-guide-tag {{ font-size: {gsmall}px; font-weight: 600; letter-spacing: 0.08em; padding: 0 {pad}px; border-radius: {rad_s}px; color: white; background: alpha(white, 0.16); }}
 .lb-tag-pluto {{ background: alpha(#f5c518, 0.40); }}
 .lb-tag-samsung {{ background: alpha(#1c4fd6, 0.60); }}

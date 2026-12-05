@@ -108,6 +108,8 @@ pub struct TimelineView {
     /// The preview well. The host mounts the live picture here so it stays in the slot.
     slot: gtk::Overlay,
     live_badge: gtk::Label,
+    /// "Tuning…" / "Buffering…" over the preview picture.
+    preview_status: gtk::Label,
     /// Channel logo in the preview well, until the host's live picture covers it.
     preview_logo: gtk::Picture,
     preview_logo_url: std::cell::RefCell<Option<String>>,
@@ -166,6 +168,11 @@ impl TimelineView {
         live.set_margin_start(8);
         live.set_margin_bottom(8);
         slot.add_overlay(&live);
+        let preview_status = label("", &["lb-preview-status"]);
+        preview_status.set_halign(gtk::Align::Center);
+        preview_status.set_valign(gtk::Align::Center);
+        preview_status.set_visible(false);
+        slot.add_overlay(&preview_status);
         let panel = FocusPanelView::new(m);
         panel.widget().set_hexpand(true);
         panel.widget().set_valign(gtk::Align::Fill);
@@ -196,6 +203,7 @@ impl TimelineView {
             chips_scroll,
             slot,
             live_badge: live,
+            preview_status,
             preview_logo,
             preview_logo_url: Default::default(),
             header,
@@ -206,6 +214,14 @@ impl TimelineView {
             row_px: row_h,
             last_sig: Default::default(),
             row_sigs: Default::default(),
+        }
+    }
+
+    /// Show "Buffering…" (or similar) over the preview, or nothing.
+    pub fn set_preview_status(&self, text: Option<&str>) {
+        self.preview_status.set_visible(text.is_some());
+        if let Some(t) = text {
+            self.preview_status.set_text(t);
         }
     }
 
@@ -236,6 +252,9 @@ impl TimelineView {
         w.set_size_request(self.preview.0, self.preview.1);
         self.slot.add_overlay(w);
         w.insert_before(&self.live_badge, Some(&self.slot));
+        // The status message goes on top of the picture, never under it.
+        self.slot.remove_overlay(&self.preview_status);
+        self.slot.add_overlay(&self.preview_status);
     }
 
     /// How many channel rows fit under the top band.

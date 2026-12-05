@@ -82,6 +82,11 @@ impl LiveSlot {
         Ok(s.stream_url(&ch.id))
     }
 
+    /// Throw away the Pluto session so the next stream address starts a fresh one (a session can go stale in a bad connection).
+    pub fn reset_session(&self) {
+        *self.session.borrow_mut() = None;
+    }
+
     pub fn channel_for_tune(&self, n: u32) -> Option<Channel> {
         self.channels.borrow().iter().find(|c| c.number == n).cloned()
     }
