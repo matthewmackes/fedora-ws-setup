@@ -550,11 +550,8 @@ impl LeanbackApp for VideoApp {
                 Box::new(HostedBrowse(BrowseScreen::new(route.clone(), browse_tiles_for(route), 5)))
             }
             Route::LiveGuide => crate::live::open_live_guide(),
-            Route::YouTubeGuide => {
-                maybe_refresh_youtube_feed();
-                let rows = youtube_rows_from_disk();
-                Box::new(HostedYouTube::new(rows))
-            }
+            // YouTube is a channel guide: the subscriptions are the channels and their posts are the programming.
+            Route::YouTubeGuide => crate::yt_guide::open(),
             Route::Search => Box::new(HostedSearch(SearchScreen::new(Box::new(|_q| Vec::new()), self.allow_external))),
             Route::Playback => Box::new(HostedPlayback(PlaybackScreen::new(Context::Live))),
             Route::Other(s) if s.starts_with("youtube:watch:") => {

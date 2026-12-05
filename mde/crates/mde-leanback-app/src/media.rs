@@ -63,6 +63,8 @@ pub struct HostMedia {
     mpris: HostMprisHandle,
     /// The podcast being listened to: resume, speed, sleep timer.
     pod: RefCell<crate::podcasts::Session>,
+    /// The video reached its end (set by the player's event, taken by the window).
+    video_eos: std::cell::Cell<bool>,
     /// When the last station fade started (wall clock ms).
     fade_started_ms: std::cell::Cell<u64>,
     /// Watches video for a stall (position frozen while it should be playing) and reconnects.
@@ -103,6 +105,7 @@ impl HostMedia {
             fade_gen: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
             mpris: HostMprisHandle::new(),
             pod: RefCell::new(crate::podcasts::Session::default()),
+            video_eos: std::cell::Cell::new(false),
             fade_started_ms: std::cell::Cell::new(0),
             stall: RefCell::new(crate::stall::StallWatch::default()),
         }
@@ -538,7 +541,12 @@ impl HostMedia {
     }
 
     /// Called about twice a second: if video that should be moving has frozen, reconnect it and give the next buffer more cushion.
-    pub fn watch_stall(&self, now_ms: u64) -> bool {
+    pub fn watch_stall(&self, now_ms: u64, on_playback_screen: bool) -> bool {
+        // Only a video the viewer is actually watching can stall: with the guide or a menu on screen nothing is expected to move.
+        if !on_playback_screen {
+            self.stall.borrow_mut().reset(now_ms);
+            return false;
+        }
         let (pos, expected, started) = {
             let v = self.video.borrow();
             let Some(p) = v.as_ref() else { return false };
@@ -597,6 +605,20 @@ impl HostMedia {
     pub fn listening_secs(&self, now_ms: u64) -> u64 {
         let start = self.play_at.get();
         if start == 0 { 0 } else { now_ms.saturating_sub(start) / 1000 }
+    }
+
+    /// The video that was playing reached its end (true once per end).
+    pub fn take_video_eos(&self) -> bool {
+        self.drain_video_buffer();
+        self.video_eos.replace(false)
+    }
+
+    /// Seconds left in the video that is playing, when its length is known.
+    pub fn video_remaining(&self) -> Option<f64> {
+        let v = self.video.borrow();
+        let p = v.as_ref()?;
+        let dur = p.duration_secs().filter(|d| *d > 0.0)?;
+        Some((dur - p.position_secs()).max(0.0))
     }
 
     /// Something is playing or paused (video, music, radio, a podcast).
@@ -788,6 +810,7 @@ impl HostMedia {
             for ev in p.poll_events() {
                 match ev {
                     PlayerEvent::Buffering(pct) => self.video_pct.set(pct),
+                    PlayerEvent::Eos => self.video_eos.set(true),
                     PlayerEvent::Error(e) => *self.buffer_note.borrow_mut() = Some(format!("Playback error: {e}")),
                     _ => {}
                 }
@@ -919,9 +942,23 @@ pub fn youtube_id_of(key: &str) -> Option<&str> {
     (id.len() == 11 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')).then_some(id)
 }
 
-/// Resolve one video with yt-dlp. Runs off the UI thread. Returns `(video_url, audio_url, live, title)`.
+/// Resolved YouTube videos waiting to be played, so the next one starts at once: id -> (when resolved, result).
+static YT_READY: std::sync::Mutex<Option<std::collections::HashMap<String, (std::time::Instant, (String, String, bool, String))>>> = std::sync::Mutex::new(None);
+/// Resolved addresses are good for a long while; reuse them for this long.
+const YT_READY_FOR: std::time::Duration = std::time::Duration::from_secs(20 * 60);
+
+/// The `YTJSON:` message for a video that has already been resolved, if one is waiting.
+pub fn youtube_ready_message(id: &str) -> Option<String> {
+    let g = YT_READY.lock().ok()?;
+    let (at, (video, audio, live, title)) = g.as_ref()?.get(id)?;
+    (at.elapsed() < YT_READY_FOR).then(|| format!("YTJSON:{}", serde_json::json!({ "video": video, "audio": audio, "live": live, "title": title })))
+}
+
+/// Resolve one video with yt-dlp. Runs off the UI thread. Returns `(video_url, audio_url, live, title)` and remembers it for
+/// [`youtube_ready_message`].
 pub fn resolve_youtube(id: &str) -> Result<(String, String, bool, String), String> {
-    let cache = nv::youtube::ResolveCache::default();
+    static CACHE: std::sync::OnceLock<nv::youtube::ResolveCache> = std::sync::OnceLock::new();
+    let cache = CACHE.get_or_init(nv::youtube::ResolveCache::default);
     let caps = nv::profile::Capabilities::from_factories(&["avdec_h264", "avdec_aac", "avdec_opus", "avdec_vp9"]);
     let policy = nv::youtube::HwPolicy::from_caps(&caps, 0);
     let mut item = nv::model::Item::default();
@@ -929,9 +966,13 @@ pub fn resolve_youtube(id: &str) -> Result<(String, String, bool, String), Strin
     item.backend_id = nv::youtube::BACKEND_ID.into();
     item.kind = nv::model::ItemKind::YouTube;
     item.title = "YouTube".into();
-    let plan = nv::youtube::plan(&cache, &item, &nv::backend::PlayOpts::default(), &policy).map_err(|e| e.to_string())?;
+    let plan = nv::youtube::plan(cache, &item, &nv::backend::PlayOpts::default(), &policy).map_err(|e| e.to_string())?;
     let live = plan.container.as_deref() == Some("hls");
-    Ok((plan.url, plan.audio_url.unwrap_or_default(), live, "YouTube".into()))
+    let result = (plan.url, plan.audio_url.unwrap_or_default(), live, "YouTube".to_string());
+    if let Ok(mut g) = YT_READY.lock() {
+        g.get_or_insert_with(Default::default).insert(id.to_string(), (std::time::Instant::now(), result.clone()));
+    }
+    Ok(result)
 }
 
 #[cfg(test)]

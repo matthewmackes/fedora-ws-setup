@@ -23,6 +23,7 @@ pub mod plutocache;
 pub mod timeshift;
 pub mod profiles;
 pub mod pluto;
+pub mod ytguide;
 pub mod fastchannels;
 pub mod samsungtv;
 pub mod tubitv;

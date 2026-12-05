@@ -113,6 +113,8 @@ pub struct TimelineView {
     /// Channel logo in the preview well, until the host's live picture covers it.
     preview_logo: gtk::Picture,
     preview_logo_url: std::cell::RefCell<Option<String>>,
+    /// An on-demand guide shows the focused programme's picture in the preview well instead of the channel logo.
+    art_override: std::cell::Cell<bool>,
     header: gtk::Fixed,
     body: gtk::Box,
     rows: Vec<RowWidgets>,
@@ -206,6 +208,7 @@ impl TimelineView {
             preview_status,
             preview_logo,
             preview_logo_url: Default::default(),
+            art_override: Default::default(),
             header,
             body,
             rows: Vec::new(),
@@ -214,6 +217,21 @@ impl TimelineView {
             row_px: row_h,
             last_sig: Default::default(),
             row_sigs: Default::default(),
+        }
+    }
+
+    /// Show this picture in the preview well (the focused programme's thumbnail), or fall back to the channel logo with `None`.
+    pub fn set_preview_art(&self, url: Option<&str>) {
+        self.art_override.set(url.is_some());
+        let Some(url) = url else { return };
+        if self.preview_logo_url.borrow().as_deref() == Some(url) {
+            return;
+        }
+        *self.preview_logo_url.borrow_mut() = Some(url.to_string());
+        self.preview_logo.set_content_fit(gtk::ContentFit::Cover);
+        self.preview_logo.set_paintable(None::<&gtk::gdk::Paintable>);
+        if let Some(load) = &self.logo_loader {
+            load(url, &self.preview_logo);
         }
     }
 
@@ -324,7 +342,7 @@ impl TimelineView {
         }
         self.last_sig.set(Some(sig));
         if let Some(ch) = g.focused_channel() {
-            if *self.preview_logo_url.borrow() != ch.logo_url {
+            if !self.art_override.get() && *self.preview_logo_url.borrow() != ch.logo_url {
                 *self.preview_logo_url.borrow_mut() = ch.logo_url.clone();
                 self.preview_logo.set_paintable(None::<&gtk::gdk::Paintable>);
                 if let (Some(url), Some(load)) = (&ch.logo_url, &self.logo_loader) {
@@ -367,6 +385,8 @@ impl TimelineView {
             self.chips_scroll.hadjustment().set_value(if seen { (active_x - 120).max(0) as f64 } else { 0.0 });
         }
 
+        // An on-demand guide (YouTube) has no schedule: no time ruler.
+        self.header.set_visible(!self.art_override.get());
         clear_fixed(&self.header);
         self.header.set_size_request(self.chan_px + self.col_px * cols as i32, self.row_px);
         for (i, t) in g.header().iter().enumerate() {
@@ -496,7 +516,7 @@ impl TimelineView {
             set_a11y(&cw.cell, &format!("{}, {} {}", c.title, v.channel.name, if c.airing { "on now" } else { "" }));
             rw.cells.move_(&cw.cell, (c.col_start * self.col_px as f32) as f64 + 2.0, 0.0);
         }
-        match g.now_line() {
+        match g.now_line().filter(|_| !self.art_override.get()) {
             Some(x) => {
                 rw.nowline.set_size_request(3, self.row_px);
                 rw.cells.move_(&rw.nowline, (x * self.col_px as f32) as f64, 0.0);

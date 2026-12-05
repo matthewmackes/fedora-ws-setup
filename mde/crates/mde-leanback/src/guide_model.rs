@@ -338,9 +338,20 @@ pub struct TimelineGuide {
     typed_ms: u64,
     focus_changed_ms: u64,
     last_ms: u64,
+    /// The screen route this guide reports (Live TV by default).
+    route: Route,
+    /// On-demand guides (YouTube): OK plays the focused programme as `Custom(<prefix><channel id>\u{1e}<programme id>)` instead of tuning a channel.
+    play_prefix: Option<String>,
 }
 
 impl TimelineGuide {
+    /// Make this an on-demand guide: it reports `route`, and OK plays the focused programme (past, present or future) by sending
+    /// `Custom(<prefix><channel id>\u{1e}<programme id>)`.
+    pub fn set_on_demand(&mut self, route: Route, play_prefix: &str) {
+        self.route = route;
+        self.play_prefix = Some(play_prefix.to_string());
+    }
+
     /// `now` is unix seconds. Default viewport: 8 rows by 6 columns (3 h).
     pub fn new(source: Box<dyn GuideSource>, now: i64) -> Self {
         let channels = source.channels();
@@ -371,6 +382,8 @@ impl TimelineGuide {
             typed_ms: 0,
             focus_changed_ms: 0,
             last_ms: 0,
+            route: Route::LiveGuide,
+            play_prefix: None,
         };
         g.rebuild_view(None);
         g
@@ -865,6 +878,12 @@ impl TimelineGuide {
 
     fn activate(&mut self) -> Vec<Effect> {
         let Some(ch) = self.focused_channel().cloned() else { return vec![] };
+        if let Some(prefix) = self.play_prefix.clone() {
+            return match self.focused_programme() {
+                Some(p) => vec![Effect::Custom(format!("{prefix}{}\u{1e}{}", ch.id, p.id))],
+                None => vec![Effect::Toast(format!("Nothing on {} yet", ch.name))],
+            };
+        }
         match self.focused_programme().cloned() {
             Some(p) if p.start > self.now => self.toggle_reminder(),
             Some(p) if p.end <= self.now => vec![Effect::Toast("Already aired".into())],
@@ -919,7 +938,7 @@ impl TimelineGuide {
 
 impl Screen for TimelineGuide {
     fn route(&self) -> Route {
-        Route::LiveGuide
+        self.route.clone()
     }
 
     fn handle(&mut self, action: Action, now_ms: u64) -> Vec<Effect> {
@@ -1725,6 +1744,24 @@ pub mod fake {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_on_demand_guide_plays_the_focused_programme_and_reports_its_own_route() {
+        struct Src;
+        impl GuideSource for Src {
+            fn layout(&self) -> GuideLayout { GuideLayout::Timeline }
+            fn name(&self) -> &str { "t" }
+            fn channels(&self) -> Vec<GuideChannel> { vec![GuideChannel { id: "ch".into(), number: Some(1), name: "C".into(), logo_url: None, streamable: true, source: "YouTube".into() }] }
+            fn programmes(&self, _c: &str, _f: i64, _t: i64, _l: usize) -> Vec<GuideProgramme> {
+                vec![GuideProgramme { id: "vid1".into(), title: "V".into(), start: 1000, end: 2000, description: None, description_from: Provenance::Provider, poster_url: None, poster_from: Provenance::Provider, badges: Default::default(), watched: false }]
+            }
+        }
+        let mut g = TimelineGuide::new(Box::new(Src), 1100);
+        g.set_on_demand(Route::YouTubeGuide, "yt:play\u{1e}");
+        assert_eq!(g.route(), Route::YouTubeGuide);
+        let fx = g.handle(Action::Ok, 0);
+        assert_eq!(fx, vec![Effect::Custom("yt:play\u{1e}ch\u{1e}vid1".into())]);
+    }
+
     use super::fake::*;
     use super::*;
     use crate::focus::Dir;

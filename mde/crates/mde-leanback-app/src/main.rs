@@ -9,6 +9,7 @@
 mod adapters;
 mod bufcover;
 mod card_view;
+mod commercials;
 mod cue;
 mod icons;
 mod live;
@@ -17,6 +18,7 @@ mod live_preview;
 mod media;
 mod radio_card;
 mod stall;
+mod yt_guide;
 mod mpris_host;
 mod podcasts;
 mod wny_saver;
@@ -252,6 +254,13 @@ struct Ui {
     radio: RefCell<radio_card::RadioState>,
     /// True while the full-screen Radio card is up (the Now Playing pill would sit on top of it).
     radio_full: Cell<bool>,
+    /// The YouTube video playing from the guide: (channel id, video id), so the next one on that channel can follow it.
+    yt_now: RefCell<Option<(String, String)>>,
+    /// While a commercial is covering a YouTube load: when it started (ms), and the resolved video waiting for it to be a fair length.
+    ad_cover: Cell<Option<u64>>,
+    yt_pending: RefCell<Option<String>>,
+    /// The next video was already resolved for this one.
+    yt_prefetched: RefCell<Option<String>>,
 }
 
 fn clear(b: &gtk::Box) {
@@ -263,6 +272,11 @@ fn clear(b: &gtk::Box) {
 /// The "more above / below" cue the lists show when they scroll.
 fn load_art(url: Option<&str>, pic: &gtk::Picture) {
     let Some(url) = url.filter(|u| !u.is_empty()) else { return };
+    // A picture already on disk (a channel avatar) loads straight from its file.
+    if let Some(path) = url.strip_prefix("file://") {
+        pic.set_filename(Some(path));
+        return;
+    }
     let cache = mde_media_core::imaging::ImageCache::new("mde-leanback", "MDELeanback/2026");
     if let Some(path) = cache.cached(url) {
         pic.set_filename(Some(path));
@@ -582,13 +596,38 @@ impl Ui {
     }
 
     /// yt-dlp on a worker, then the UI timer starts the pipeline. Failures stay on the status line.
+    /// OK on a programme in the YouTube guide: play that video, and remember which channel it was on so the next one follows.
+    fn play_youtube_from_guide(&self, channel: &str, video: &str) {
+        *self.yt_now.borrow_mut() = Some((channel.to_string(), video.to_string()));
+        let fx = self.tv.borrow_mut().open_app_route(AppId::Video, Route::Other(format!("youtube:watch:{video}")));
+        self.run_effects(fx);
+    }
+
     fn begin_youtube(&self, id: &str) {
-        self.media.announce("YouTube", id);
+        let (title, channel) = yt_guide::describe(id).unwrap_or_else(|| ("YouTube".to_string(), id.to_string()));
+        self.media.announce(&title, &channel);
         self.video_pic.set_visible(true);
-        self.say("Loading YouTube…");
+        let queue = self.finished.clone();
+        // Already resolved (the next video was prefetched, or this one was played before): start at once, no wait to cover.
+        if let Some(msg) = media::youtube_ready_message(id) {
+            if let Ok(mut q) = queue.lock() {
+                q.push(msg);
+            }
+            return;
+        }
+        // Not ready: a classic commercial covers the wait while the video is resolved.
+        match commercials::pick() {
+            Some((ad, path)) => match self.media.play_video(&format!("file://{}", path.display()), false) {
+                Ok(_) => {
+                    self.ad_cover.set(Some(self.now_ms()));
+                    self.say(&format!("{} \u{2014} your video is loading", ad.title));
+                }
+                Err(_) => self.say("Loading YouTube\u{2026}"),
+            },
+            None => self.say("Loading YouTube\u{2026}"),
+        }
         tracing::info!(%id, "resolving YouTube");
         let id = id.to_string();
-        let done = self.finished.clone();
         std::thread::spawn(move || {
             let msg = match media::resolve_youtube(&id) {
                 Ok((video, audio, live, title)) => {
@@ -600,9 +639,79 @@ impl Ui {
                     format!("YouTube: {e}")
                 }
             };
-            if let Ok(mut q) = done.lock() {
+            if let Ok(mut q) = queue.lock() {
                 q.push(msg);
             }
+        });
+    }
+
+    /// Hand a resolved YouTube video (the `YTJSON:` body) to the player.
+    fn start_youtube(&self, body: &str) {
+        self.ad_cover.set(None);
+        *self.yt_pending.borrow_mut() = None;
+        match serde_json::from_str::<serde_json::Value>(body) {
+            Ok(v) => {
+                let video = v.get("video").and_then(|s| s.as_str()).unwrap_or("");
+                let audio = v.get("audio").and_then(|s| s.as_str()).unwrap_or("");
+                let title = self.yt_title().unwrap_or_else(|| v.get("title").and_then(|s| s.as_str()).unwrap_or("YouTube").to_string());
+                let live = v.get("live").and_then(|s| s.as_bool()).unwrap_or(false);
+                match self.media.play_youtube_urls(video, audio, &title, live) {
+                    Ok(m) => {
+                        self.video_pic.set_visible(true);
+                        self.say(&m);
+                    }
+                    Err(e) => self.say(&e),
+                }
+                self.render();
+            }
+            Err(e) => self.say(&format!("YouTube failed: {e}")),
+        }
+    }
+
+    /// The title of the video playing from the guide.
+    fn yt_title(&self) -> Option<String> {
+        let (_, video) = self.yt_now.borrow().clone()?;
+        yt_guide::describe(&video).map(|(t, _)| t)
+    }
+
+    /// The video ended (or an ad did). A commercial covering a load is followed by the video (or another ad while it still loads);
+    /// a finished video is followed by the next one on its channel, so playback never stops.
+    fn on_video_end(&self) {
+        if self.ad_cover.get().is_some() {
+            if let Some(body) = self.yt_pending.borrow_mut().take() {
+                self.start_youtube(&body);
+            } else if let Some((ad, path)) = commercials::pick() {
+                if self.media.play_video(&format!("file://{}", path.display()), false).is_ok() {
+                    self.ad_cover.set(Some(self.now_ms()));
+                    self.say(&format!("{} \u{2014} your video is loading", ad.title));
+                }
+            }
+            return;
+        }
+        let Some((channel, video)) = self.yt_now.borrow().clone() else { return };
+        if self.tv.borrow().top().route() != Route::Playback {
+            return;
+        }
+        if let Some((next, title)) = yt_guide::next_after(&channel, &video) {
+            *self.yt_now.borrow_mut() = Some((channel, next.clone()));
+            self.say(&format!("Next: {title}"));
+            self.begin_youtube(&next);
+        }
+    }
+
+    /// While a video plays: resolve the next one on its channel shortly before the end so it starts with no wait.
+    fn prefetch_next_youtube(&self) {
+        let Some((channel, video)) = self.yt_now.borrow().clone() else { return };
+        if self.ad_cover.get().is_some() || self.media.video_remaining().is_none_or(|r| r > 75.0) {
+            return;
+        }
+        let Some((next, _)) = yt_guide::next_after(&channel, &video) else { return };
+        if self.yt_prefetched.borrow().as_deref() == Some(next.as_str()) {
+            return;
+        }
+        *self.yt_prefetched.borrow_mut() = Some(next.clone());
+        std::thread::spawn(move || {
+            let _ = media::resolve_youtube(&next);
         });
     }
 
@@ -1024,13 +1133,16 @@ impl Ui {
         }
         self.video_pic.set_visible(false);
         // Live TV: paint the real timeline guide when the LiveSlot is open.
-        if tv.depth() > 1 && tv.top().route() == Route::LiveGuide {
+        let guide_route = tv.top().route();
+        if tv.depth() > 1 && matches!(guide_route, Route::LiveGuide | Route::YouTubeGuide) {
+            let on_youtube = guide_route == Route::YouTubeGuide;
             clear(&self.rail);
             self.rail.set_visible(false);
             clear(&self.panel);
             self.live_preview.box_.set_visible(true);
             self.live_preview.on_guide_resume();
-            if let Some(slot_guide) = live::LiveSlot::with(|s| s.guide.clone()) {
+            let slot = if on_youtube { yt_guide::Slot::with(|s| s.guide.clone()) } else { live::LiveSlot::with(|s| s.guide.clone()) };
+            if let Some(slot_guide) = slot {
                 let mut view = self.live_view.borrow_mut();
                 if view.is_none() {
                     let mut tvw = leanback::guide_view::TimelineView::new(&self.metrics);
@@ -1041,8 +1153,11 @@ impl Ui {
                     *view = Some(tvw);
                 }
                 if let Some(v) = view.as_mut() {
+                    // YouTube shows the focused video's picture in the well; Live TV shows its moving preview.
+                    let poster = if on_youtube { slot_guide.borrow().focused_programme().and_then(|p| p.poster_url.clone()) } else { None };
+                    v.set_preview_art(poster.as_deref());
                     v.update(&slot_guide.borrow());
-                    v.set_preview_status(self.live_preview.status(self.now_ms()));
+                    v.set_preview_status(if on_youtube { None } else { self.live_preview.status(self.now_ms()) });
                     self.panel.append(v.widget());
                 }
                 let focused = slot_guide
@@ -1050,7 +1165,11 @@ impl Ui {
                     .focused_channel()
                     .filter(|c| c.streamable)
                     .map(|c| c.id.clone());
-                self.live_preview.follow_focus(focused.as_deref(), true, self.now_ms());
+                if on_youtube {
+                    self.live_preview.follow_focus(None, true, self.now_ms());
+                } else {
+                    self.live_preview.follow_focus(focused.as_deref(), true, self.now_ms());
+                }
             } else {
                 let h = gtk::Label::builder().label("Live TV").xalign(0.0).build();
                 h.add_css_class("lb-title");
@@ -1068,6 +1187,7 @@ impl Ui {
             return;
         }
         live::LiveSlot::clear_if_closed(&tv.routes());
+        yt_guide::Slot::clear_if_closed(&tv.routes());
         if !tv.routes().iter().any(|r| matches!(r, Route::LiveGuide)) {
             self.live_preview.box_.unparent();
             *self.live_view.borrow_mut() = None;
@@ -1619,6 +1739,13 @@ impl Ui {
                         let subtitle = parts.next().unwrap_or("");
                         let uri = parts.next().unwrap_or("");
                         self.play_station(title, subtitle, uri);
+                        continue;
+                    }
+                    if let Some(rest) = key.strip_prefix(yt_guide::PLAY_PREFIX) {
+                        let mut it = rest.split('\u{1e}');
+                        if let (Some(channel), Some(video)) = (it.next(), it.next()) {
+                            self.play_youtube_from_guide(channel, video);
+                        }
                         continue;
                     }
                     if let Some(rest) = key.strip_prefix("podcast\u{1e}") {
@@ -2426,6 +2553,10 @@ fn main() -> gtk::glib::ExitCode {
             buf,
             radio: RefCell::new(radio_card::RadioState::new()),
             radio_full: Cell::new(false),
+            yt_now: RefCell::new(None),
+            ad_cover: Cell::new(None),
+            yt_pending: RefCell::new(None),
+            yt_prefetched: RefCell::new(None),
         });
         if let Err(e) = ui.media.bind_video_picture(&video_pic) {
             eprintln!("mde-leanback: video surface: {e}");
@@ -2534,22 +2665,10 @@ fn main() -> gtk::glib::ExitCode {
                 } else if let Some(key) = msg.strip_prefix("CLEAR\u{1e}") {
                     ui3.notes.borrow_mut().resolve(key);
                 } else if let Some(body) = msg.strip_prefix("YTJSON:") {
-                    match serde_json::from_str::<serde_json::Value>(body) {
-                        Ok(v) => {
-                            let video = v.get("video").and_then(|s| s.as_str()).unwrap_or("");
-                            let audio = v.get("audio").and_then(|s| s.as_str()).unwrap_or("");
-                            let title = v.get("title").and_then(|s| s.as_str()).unwrap_or("YouTube");
-                            let live = v.get("live").and_then(|s| s.as_bool()).unwrap_or(false);
-                            match ui3.media.play_youtube_urls(video, audio, title, live) {
-                                Ok(m) => {
-                                    ui3.video_pic.set_visible(true);
-                                    ui3.say(&m);
-                                }
-                                Err(e) => ui3.say(&e),
-                            }
-                            ui3.render();
-                        }
-                        Err(e) => ui3.say(&format!("YouTube failed: {e}")),
+                    // A commercial that has only just started is let run a few seconds (a cut after a moment is jarring).
+                    match ui3.ad_cover.get() {
+                        Some(at) if ui3.now_ms().saturating_sub(at) < 6_000 => *ui3.yt_pending.borrow_mut() = Some(body.to_string()),
+                        _ => ui3.start_youtube(body),
                     }
                 } else {
                     ui3.say(&msg);
@@ -2593,11 +2712,28 @@ fn main() -> gtk::glib::ExitCode {
             }
             ui3.media.poll_stream_title();
             ui3.media.tick_podcast();
+            // A resolved video that was held back for a commercial starts once the commercial has run its few seconds.
+            if let (Some(at), true) = (ui3.ad_cover.get(), ui3.yt_pending.borrow().is_some()) {
+                if ui3.now_ms().saturating_sub(at) >= 6_000 {
+                    let body = ui3.yt_pending.borrow_mut().take().unwrap_or_default();
+                    ui3.start_youtube(&body);
+                }
+            }
+            if ui3.media.take_video_eos() {
+                ui3.on_video_end();
+            }
+            if ui3.tv.borrow().top().route() == Route::Playback {
+                ui3.prefetch_next_youtube();
+            }
+            if yt_guide::refresh_if_lengths_arrived() {
+                ui3.render();
+            }
             ui3.media.guard_music_volume();
             if let Some((title, subtitle, url)) = live_music::take_ready() {
                 ui3.start_station(&title, &subtitle, &url);
             }
-            if ui3.media.watch_stall(ui3.now_ms()) {
+            let on_playback = ui3.tv.borrow().top().route() == Route::Playback;
+            if ui3.media.watch_stall(ui3.now_ms(), on_playback) {
                 ui3.say("Can't reach this channel");
                 ui3.buffer_give_up();
             }
