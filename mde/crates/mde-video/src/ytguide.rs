@@ -174,6 +174,8 @@ pub struct Slot {
     pub published: i64,
     /// The length was measured (not the default guess).
     pub exact: bool,
+    /// The video's real length in seconds, when known.
+    pub secs: Option<u32>,
 }
 
 /// Lay a channel's videos end to end from `anchor`, up to the horizon.
@@ -186,7 +188,7 @@ pub fn lay_out(videos: &[&Entry], watched: &HashSet<String>, durations: &Duratio
         }
         let known = durations.get(&e.video_id);
         let secs = SLOT_SECS as i64;
-        out.push(Slot { video_id: e.video_id.clone(), title: e.title.clone(), start: t, end: t + secs, live: e.live, watched: watched.contains(&e.video_id), published: e.published, exact: known.is_some() || e.live });
+        out.push(Slot { video_id: e.video_id.clone(), title: e.title.clone(), start: t, end: t + secs, live: e.live, watched: watched.contains(&e.video_id), published: e.published, exact: known.is_some() || e.live, secs: known });
         t += secs;
     }
     out
@@ -262,7 +264,12 @@ impl GuideSource for YouTubeGuide {
                     title: s.title,
                     start: s.start,
                     end: s.end,
-                    description: (s.published > 0).then(|| format!("Posted {}", crate::ytguide::ago(now, s.published))),
+                    description: {
+                        let len = s.secs.map(|d| if d >= 3600 { format!("{} h {} min", d / 3600, d % 3600 / 60) } else { format!("{} min", (d / 60).max(1)) });
+                        let posted = (s.published > 0).then(|| format!("Posted {}", crate::ytguide::ago(now, s.published)));
+                        let text = [posted, len, s.live.then(|| "Live".to_string())].into_iter().flatten().collect::<Vec<_>>().join("  \u{b7}  ");
+                        (!text.is_empty()).then_some(text)
+                    },
                     description_from: Provenance::Provider,
                     poster_url: Some(thumbnail(&s.video_id)),
                     poster_from: Provenance::Provider,

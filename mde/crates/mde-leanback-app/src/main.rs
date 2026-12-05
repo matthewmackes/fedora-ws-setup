@@ -261,6 +261,8 @@ struct Ui {
     yt_pending: RefCell<Option<String>>,
     /// The next video was already resolved for this one.
     yt_prefetched: RefCell<Option<String>>,
+    /// Videos skipped in a row because they would not load.
+    yt_skips: Cell<u8>,
 }
 
 fn clear(b: &gtk::Box) {
@@ -647,6 +649,7 @@ impl Ui {
 
     /// Hand a resolved YouTube video (the `YTJSON:` body) to the player.
     fn start_youtube(&self, body: &str) {
+        self.yt_skips.set(0);
         self.ad_cover.set(None);
         *self.yt_pending.borrow_mut() = None;
         match serde_json::from_str::<serde_json::Value>(body) {
@@ -666,6 +669,32 @@ impl Ui {
             }
             Err(e) => self.say(&format!("YouTube failed: {e}")),
         }
+    }
+
+    /// The video would not load (a stream that has not started, removed, blocked): move on to the next on its channel so the viewer
+    /// is never left on commercials. After a few failures in a row, stop and say so.
+    fn youtube_failed(&self, why: &str) {
+        let current = self.yt_now.borrow().clone();
+        let Some((channel, video)) = current else { return };
+        self.yt_skips.set(self.yt_skips.get() + 1);
+        if self.yt_skips.get() <= 4 {
+            if let Some((next, title)) = yt_guide::next_after(&channel, &video) {
+                *self.yt_now.borrow_mut() = Some((channel, next.clone()));
+                self.say(&format!("Skipping a video that will not play. Next: {title}"));
+                self.begin_youtube(&next);
+                return;
+            }
+        }
+        self.ad_cover.set(None);
+        self.yt_skips.set(0);
+        *self.yt_now.borrow_mut() = None;
+        let _ = self.media.stop_active();
+        self.say(&format!("{why}. Going back to the guide"));
+        if self.tv.borrow().top().route() == Route::Playback {
+            let fx = self.tv.borrow_mut().handle(leanback::Action::Back, self.now_ms());
+            self.run_effects(fx);
+        }
+        self.render();
     }
 
     /// The title of the video playing from the guide.
@@ -2557,6 +2586,7 @@ fn main() -> gtk::glib::ExitCode {
             ad_cover: Cell::new(None),
             yt_pending: RefCell::new(None),
             yt_prefetched: RefCell::new(None),
+            yt_skips: Cell::new(0),
         });
         if let Err(e) = ui.media.bind_video_picture(&video_pic) {
             eprintln!("mde-leanback: video surface: {e}");
@@ -2670,6 +2700,8 @@ fn main() -> gtk::glib::ExitCode {
                         Some(at) if ui3.now_ms().saturating_sub(at) < 6_000 => *ui3.yt_pending.borrow_mut() = Some(body.to_string()),
                         _ => ui3.start_youtube(body),
                     }
+                } else if msg.starts_with("YouTube: ") && ui3.yt_now.borrow().is_some() {
+                    ui3.youtube_failed(&msg);
                 } else {
                     ui3.say(&msg);
                 }

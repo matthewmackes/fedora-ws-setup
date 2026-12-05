@@ -559,7 +559,9 @@ impl HostMedia {
             // that never gets as far as "playing" (or sits buffering for ever) counts too: it must not leave a black screen.
             (pos, video_active && !self.user_paused.get() && !at_end, playing && !p.is_buffering())
         };
-        match self.stall.borrow_mut().tick(now_ms, pos, expected, started) {
+        // Take the action first: the retry below resets the same watchdog, so its borrow must be over.
+        let action = self.stall.borrow_mut().tick(now_ms, pos, expected, started);
+        match action {
             crate::stall::Action::Reconnect { target_secs } => {
                 if let Some(p) = self.video.borrow().as_ref() {
                     p.set_live_target_secs(target_secs);

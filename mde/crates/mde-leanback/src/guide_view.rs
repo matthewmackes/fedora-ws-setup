@@ -223,6 +223,7 @@ impl TimelineView {
     /// Show this picture in the preview well (the focused programme's thumbnail), or fall back to the channel logo with `None`.
     pub fn set_preview_art(&self, url: Option<&str>) {
         self.art_override.set(url.is_some());
+        self.panel.on_demand.set(url.is_some());
         let Some(url) = url else { return };
         if self.preview_logo_url.borrow().as_deref() == Some(url) {
             return;
@@ -509,7 +510,7 @@ impl TimelineView {
                 }
                 *cw.badge_key.borrow_mut() = badges;
             }
-            cw.progress.set_visible(c.airing && w >= 170);
+            cw.progress.set_visible(c.airing && w >= 170 && !self.art_override.get());
             if c.airing {
                 cw.progress.set_fraction(c.progress as f64);
             }
@@ -633,6 +634,8 @@ pub struct FocusPanelView {
     progress: gtk::ProgressBar,
     poster: gtk::Picture,
     poster_url: std::cell::RefCell<Option<String>>,
+    /// On-demand guide: no schedule text or progress.
+    on_demand: std::cell::Cell<bool>,
     art_loader: std::cell::RefCell<Option<std::rc::Rc<dyn Fn(&str, &gtk::Picture)>>>,
     skeleton: gtk::Box,
 }
@@ -671,7 +674,7 @@ impl FocusPanelView {
         }
         root.append(&poster);
         root.append(&col);
-        Self { root, title, line, desc, web, extra, badges, progress, poster, poster_url: Default::default(), art_loader: Default::default(), skeleton }
+        Self { root, title, line, desc, web, extra, badges, progress, poster, poster_url: Default::default(), on_demand: Default::default(), art_loader: Default::default(), skeleton }
     }
 
     pub fn widget(&self) -> &gtk::Box {
@@ -714,8 +717,10 @@ impl FocusPanelView {
             PanelStatus::Aired => "Aired".to_string(),
             PanelStatus::Unscheduled => String::new(),
         };
-        let runtime = p.runtime_min.map(|r| format!("{r} min")).unwrap_or_default();
-        let line: Vec<String> = [p.channel_name.clone(), p.time_text.clone(), runtime, status].into_iter().filter(|s| !s.is_empty()).collect();
+        // An on-demand guide has no schedule: no clock times, no made-up length, no "on now".
+        let od = self.on_demand.get();
+        let (time_text, runtime, status) = if od { (String::new(), String::new(), String::new()) } else { (p.time_text.clone(), p.runtime_min.map(|r| format!("{r} min")).unwrap_or_default(), status) };
+        let line: Vec<String> = [p.channel_name.clone(), time_text, runtime, status].into_iter().filter(|s| !s.is_empty()).collect();
         self.line.set_text(&line.join("  \u{00B7}  "));
         self.desc.set_text(p.description.as_deref().unwrap_or("No description available."));
         let mut extra = Vec::new();
@@ -735,11 +740,11 @@ impl FocusPanelView {
             self.badges.append(&label(b, &["lb-badge"]));
         }
         match p.progress {
-            Some(f) => {
+            Some(f) if !od => {
                 self.progress.set_fraction(f as f64);
                 self.progress.set_visible(true);
             }
-            None => self.progress.set_visible(false),
+            _ => self.progress.set_visible(false),
         }
         self.web.set_visible(p.description_enriched || p.poster_enriched);
     }
