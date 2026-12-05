@@ -65,6 +65,8 @@ pub struct HostMedia {
     pod: RefCell<crate::podcasts::Session>,
     /// The video reached its end (set by the player's event, taken by the window).
     video_eos: std::cell::Cell<bool>,
+    /// A new play has begun: the stall watchdog takes its starting time at the next check.
+    stall_fresh: std::cell::Cell<bool>,
     /// The Airsonic song being played, for sync: id, when it started (unix ms), whether the play was counted, and the last resume point sent.
     sync_track: RefCell<Option<SyncTrack>>,
     /// When the last station fade started (wall clock ms).
@@ -108,6 +110,7 @@ impl HostMedia {
             mpris: HostMprisHandle::new(),
             pod: RefCell::new(crate::podcasts::Session::default()),
             video_eos: std::cell::Cell::new(false),
+            stall_fresh: std::cell::Cell::new(false),
             sync_track: RefCell::new(None),
             fade_started_ms: std::cell::Cell::new(0),
             stall: RefCell::new(crate::stall::StallWatch::default()),
@@ -269,7 +272,8 @@ impl HostMedia {
     pub fn play_video(&self, uri: &str, live: bool) -> Result<String, String> {
         self.sync_track.borrow_mut().take();
         self.ensure_video()?;
-        self.stall.borrow_mut().reset(self.play_at.get());
+        // The watchdog starts counting from the next check (not from 0: that made every new play look long frozen at once).
+        self.stall_fresh.set(true);
         let cmds = self.arbiter.borrow_mut().started(ArbPlayer::Video);
         self.apply_cmds(&cmds);
         *self.active.borrow_mut() = Some(ArbPlayer::Video);
@@ -306,6 +310,7 @@ impl HostMedia {
     /// Play a resolved YouTube pair. Empty `audio` means one muxed URL.
     pub fn play_youtube_urls(&self, video: &str, audio: &str, title: &str, live: bool) -> Result<String, String> {
         self.sync_track.borrow_mut().take();
+        self.stall_fresh.set(true);
         self.ensure_video()?;
         let cmds = self.arbiter.borrow_mut().started(ArbPlayer::Video);
         self.apply_cmds(&cmds);
@@ -611,6 +616,10 @@ impl HostMedia {
 
     /// Called about twice a second: if video that should be moving has frozen, reconnect it and give the next buffer more cushion.
     pub fn watch_stall(&self, now_ms: u64, on_playback_screen: bool) -> bool {
+        if self.stall_fresh.replace(false) {
+            self.stall.borrow_mut().reset(now_ms);
+            return false;
+        }
         // Only a video the viewer is actually watching can stall: with the guide or a menu on screen nothing is expected to move.
         if !on_playback_screen {
             self.stall.borrow_mut().reset(now_ms);
@@ -631,7 +640,10 @@ impl HostMedia {
             (pos, video_active && !self.user_paused.get() && !at_end && !ended, playing && !p.is_buffering())
         };
         // Take the action first: the retry below resets the same watchdog, so its borrow must be over.
-        let action = self.stall.borrow_mut().tick(now_ms, pos, expected, started);
+        // A stream that has not started yet but whose buffer is filling is making headway: count the percentage as movement so the
+        // watchdog does not restart a download that is working (a film from a slow link fills in its own time).
+        let progress = if started { pos } else { pos + self.video_pct.get().max(0) as f64 };
+        let action = self.stall.borrow_mut().tick(now_ms, progress, expected, started);
         match action {
             crate::stall::Action::Reconnect { target_secs } => {
                 if let Some(p) = self.video.borrow().as_ref() {

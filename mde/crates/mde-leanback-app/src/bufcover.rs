@@ -158,6 +158,9 @@ impl BufCover {
         let (opacity, active, timeout, countdown, gain) = {
             let mut m = self.model.borrow_mut();
             m.update(now, face.waiting, step);
+            if let Some(p) = face.percent {
+                m.note_progress(p, now);
+            }
             let timeout = m.take_timeout(now);
             (m.opacity(), m.is_active(), timeout, m.countdown_secs(now), m.audio_gain())
         };

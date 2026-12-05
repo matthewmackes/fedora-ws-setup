@@ -99,6 +99,8 @@ pub struct BufferScreen {
     /// Set by `cancel`: the caller is leaving; fade out regardless of the wait.
     cancelled: bool,
     pub step: Option<Step>,
+    /// The highest buffer percentage seen in this wait: a wait that is still filling is not given up on.
+    best_pct: i32,
 }
 
 impl BufferScreen {
@@ -116,6 +118,7 @@ impl BufferScreen {
             // the old countdown, so flapping cannot postpone the give-up forever.)
             self.wait_since = Some(now_ms);
             self.timeout_fired = false;
+            self.best_pct = 0;
         }
         if waiting && self.wait_since.is_none() {
             self.wait_since = Some(now_ms);
@@ -182,6 +185,16 @@ impl BufferScreen {
             return true;
         }
         false
+    }
+
+    /// The buffer is at `pct` percent. While it keeps rising the wait is making headway, so the give-up countdown starts over:
+    /// buffering is better than dropping out (a film from a slow link fills in its own time; only a stalled one is given up on).
+    pub fn note_progress(&mut self, pct: i32, now_ms: u64) {
+        if self.waiting && pct > self.best_pct {
+            self.best_pct = pct;
+            self.wait_since = Some(now_ms);
+            self.timeout_fired = false;
+        }
     }
 
     /// OK: try again now. The countdown starts over.
@@ -338,6 +351,26 @@ mod tests {
         b.update(21_100, true, Step::ReachingSource);
         assert!(b.take_timeout(21_100));
     })();
+    }
+
+    #[test]
+    fn a_wait_that_is_still_filling_is_not_given_up_on_but_a_stalled_one_is() {
+        let mut b = BufferScreen::default();
+        b.update(1000, true, Step::CapturingBuffer);
+        b.note_progress(10, 1000);
+        assert_eq!(b.countdown_secs(1000), Some(12));
+        // The buffer keeps rising every few seconds: the countdown keeps starting over.
+        for (t, pct) in [(8000, 20), (16_000, 35), (24_000, 50)] {
+            b.update(t, true, Step::CapturingBuffer);
+            assert!(!b.take_timeout(t), "still filling at {t}");
+            b.note_progress(pct, t);
+        }
+        // It stops rising: the 12 s run out.
+        b.update(35_999, true, Step::CapturingBuffer);
+        assert!(!b.take_timeout(35_999));
+        b.update(36_100, true, Step::CapturingBuffer);
+        assert!(b.take_timeout(36_100), "stalled for 12 s");
+        assert!(!b.take_timeout(36_200), "once");
     }
 
     #[test]
