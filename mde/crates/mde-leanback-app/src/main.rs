@@ -267,6 +267,8 @@ struct Ui {
     /// What is still to play in the current break (ident, bumper, ads, ... or the outro), and whether the outro has been queued.
     break_queue: RefCell<std::collections::VecDeque<commercials::Item>>,
     break_outro: Cell<bool>,
+    /// A Live TV stream waiting for the channel-change stinger and ident to finish.
+    live_pending: RefCell<Option<String>>,
     /// The playback bar: when it is open, its view and the next-up lookup (cached per video).
     bar: RefCell<leanback::playbar::BarState>,
     bar_view: playbar_view::PlayBarView,
@@ -783,6 +785,9 @@ impl Ui {
             if self.next_break_item() {
                 return;
             }
+            if self.start_live_pending() {
+                return;
+            }
             let pending = self.yt_pending.borrow_mut().take();
             match pending {
                 Some(body) => {
@@ -846,7 +851,25 @@ impl Ui {
         self.live_preview.on_full_tune(self.now_ms());
         let uri = live::LiveSlot::with(|s| s.stream_uri(channel_id))
             .unwrap_or_else(|| Err("Live guide is not open".into()))?;
-        let msg = self.media.play_video(&uri, true)?;
+        // A channel change is marked with a stinger and the station ident before the picture (Skip cuts it short).
+        let (tr_dir, seed) = (commercials::transitions_dir(), commercials::seed_now());
+        let tr = commercials::transitions_in(&tr_dir);
+        let intro: Vec<commercials::Item> = [commercials::Kind::Stinger, commercials::Kind::Ident].iter().enumerate().filter_map(|(i, k)| commercials::pick_transition(&tr_dir, &tr, *k, seed + i as u64)).collect();
+        self.break_queue.borrow_mut().clear();
+        *self.live_pending.borrow_mut() = None;
+        self.break_outro.set(true);
+        let msg = if intro.is_empty() {
+            self.media.play_video(&uri, true)?
+        } else {
+            *self.break_queue.borrow_mut() = intro.into();
+            *self.live_pending.borrow_mut() = Some(uri.clone());
+            if self.next_break_item() {
+                "Changing channel\u{2026}".to_string()
+            } else {
+                *self.live_pending.borrow_mut() = None;
+                self.media.play_video(&uri, true)?
+            }
+        };
         self.video_pic.set_visible(true);
         if self.tv.borrow().top().route() != Route::Playback {
             let fx = self.tv.borrow_mut().open_app_route(AppId::Video, Route::Playback);
@@ -2272,6 +2295,9 @@ impl Ui {
         let now = self.now_ms();
         // During a commercial break the video is ready and waiting: OK, Right or Next skips to it.
         if self.skip_ready() && matches!(action, A::Ok | A::Right | A::Next | A::SeekForward) {
+            if self.start_live_pending() {
+                return true;
+            }
             let pending = self.yt_pending.borrow_mut().take();
             if let Some(body) = pending {
                 self.start_youtube(&body);
@@ -2344,7 +2370,21 @@ impl Ui {
 
     /// A commercial is on and the video behind it is loaded and ready.
     fn skip_ready(&self) -> bool {
-        self.ad_cover.get().is_some() && self.yt_pending.borrow().is_some()
+        self.ad_cover.get().is_some() && (self.yt_pending.borrow().is_some() || self.live_pending.borrow().is_some())
+    }
+
+    /// Start the Live channel that was waiting for its stinger and ident. False when none was waiting.
+    fn start_live_pending(&self) -> bool {
+        let uri = self.live_pending.borrow_mut().take();
+        let Some(uri) = uri else { return false };
+        self.ad_cover.set(None);
+        self.break_queue.borrow_mut().clear();
+        match self.media.play_video(&uri, true) {
+            Ok(m) => self.say(&m),
+            Err(e) => self.say(&e),
+        }
+        self.bar.borrow_mut().raise(self.now_ms(), leanback::playbar::Raise::Event);
+        true
     }
 
     /// The bar stays up while paused or while a commercial covers a load.
@@ -2419,7 +2459,7 @@ impl Ui {
         self.clock.set_opacity(dim);
         self.status.set_opacity(dim);
         self.chip.set_opacity(dim);
-        self.bar_view.set_skip(cover && self.yt_pending.borrow().is_some());
+        self.bar_view.set_skip(cover && (self.yt_pending.borrow().is_some() || self.live_pending.borrow().is_some()));
         if cover {
             self.bar_view.hide();
             return;
@@ -2868,6 +2908,7 @@ fn main() -> gtk::glib::ExitCode {
             yt_skips: Cell::new(0),
             break_queue: RefCell::new(Default::default()),
             break_outro: Cell::new(false),
+            live_pending: RefCell::new(None),
             bar: RefCell::new(Default::default()),
             bar_view,
             bar_next: RefCell::new((String::new(), None)),

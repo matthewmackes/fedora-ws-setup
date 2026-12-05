@@ -24,4 +24,4 @@ Tools: `mde/tools/make-transitions.py` (generates the retro set with ffmpeg into
   **stinger** set, each as a loudness-normalised copy and as the untouched original (six entries). `tools/add-transition.py` does this for any clip.
 - The 100 generated clips stay in the library with them (106 in all on the test box).
 - Break order in the app: ident, bumper, commercial, interstitial, commercial; then, once the video is ready, bumper, eyecatch, stinger, video. A video
-  that is already loaded gets a stinger only. Not yet: Live TV channel changes (stinger + ident) and podcast / movie / TV item changes.
+  that is already loaded gets a stinger only. Live TV channel changes play a stinger and an ident before the stream (Skip cuts it short). Not yet: podcast / movie / TV item changes.
