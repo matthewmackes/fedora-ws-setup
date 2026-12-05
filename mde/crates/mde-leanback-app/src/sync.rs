@@ -144,6 +144,11 @@ pub fn scrobble(id: &str, time_ms: i64, submission: bool) {
     push("scrobble", key, json!({"id": id, "time_ms": time_ms, "submission": submission}));
 }
 
+/// A star rating, 1-5.
+pub fn rating(id: &str, stars: u8) {
+    push("rating", Some(id), json!({"id": id, "rating": stars.min(5)}));
+}
+
 pub fn star(id: &str, on: bool) {
     push("star", Some(id), json!({"id": id, "on": on}));
 }

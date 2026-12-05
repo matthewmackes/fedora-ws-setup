@@ -509,6 +509,24 @@ impl HostMedia {
         Ok(format!("Playing {title}\u{2026}"))
     }
 
+    /// A song of the queue has finished (the music pipeline reached the end of its stream). True once per end.
+    pub fn take_music_eos(&self) -> bool {
+        if !matches!(*self.active.borrow(), Some(ArbPlayer::Music)) || self.live_audio.get() || self.pod.borrow().active() {
+            return false;
+        }
+        let m = self.music.borrow();
+        let Some(p) = m.as_ref() else { return false };
+        p.bus().timed_pop_filtered(gstreamer::ClockTime::ZERO, &[gstreamer::MessageType::Eos]).is_some()
+    }
+
+    /// The Airsonic song that is playing (for Like and rating), if one is.
+    pub fn sync_song_id(&self) -> Option<String> {
+        if !matches!(*self.active.borrow(), Some(ArbPlayer::Music)) || self.live_audio.get() {
+            return None;
+        }
+        self.sync_track.borrow().as_ref().map(|t| t.id.clone())
+    }
+
     /// Called about twice a second: report the Airsonic song that is playing. A play counts after 30 s or half the song, and a long
     /// one (ten minutes or more: a mix, an audiobook) has its place saved every 30 s so another device can carry on from it.
     pub fn sync_tick(&self) {

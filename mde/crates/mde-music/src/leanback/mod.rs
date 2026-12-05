@@ -110,14 +110,62 @@ fn card_from_album(a: &crate::model::Album) -> ::leanback::screen::ShelfCard {
         title: a.name.clone(),
         subtitle: a.artist.clone(),
         art_url: a.cover_url.clone(),
-        play: None, ..Default::default()
+        // "album:<id>": OK plays the album (the window turns this into a queue of the tracks).
+        play: Some(format!("{ALBUM_PREFIX}{}", a.id)),
+        ..Default::default()
     }
 }
 
-/// Shelves for the Music rail entry: library art when a server is saved, plus radio and podcasts.
+/// What a Music card carries to play an album or everything by an artist.
+pub const ALBUM_PREFIX: &str = "album:";
+pub const ARTIST_PREFIX: &str = "artist:";
+
+/// One song of a play list: what to show and the address to stream it from.
+#[derive(Debug, Clone, PartialEq)]
+pub struct QueuedSong {
+    pub id: String,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+    pub uri: String,
+}
+
+/// The songs behind an `album:<id>` or `artist:<id>` card, in order (an artist's are its albums' songs, newest album last, at most 100).
+pub fn songs_for(spec: &str) -> Result<Vec<QueuedSong>, String> {
+    let servers = crate::places::list_servers().map_err(|e| format!("{e:#}"))?;
+    let servers: Vec<_> = servers.into_iter().filter(|s| matches!(s.kind, crate::model::BackendKind::Subsonic)).collect();
+    let server = crate::places::startup_server(servers, None).ok_or_else(|| "no Airsonic server is set up".to_string())?;
+    let be = crate::backend::connect(&server).map_err(|e| format!("{e:#}"))?;
+    let mut tracks = Vec::new();
+    if let Some(id) = spec.strip_prefix(ALBUM_PREFIX) {
+        tracks = be.album_tracks(id).map_err(|e| format!("{e:#}"))?;
+    } else if let Some(id) = spec.strip_prefix(ARTIST_PREFIX) {
+        for album in be.artist_albums(id).map_err(|e| format!("{e:#}"))? {
+            tracks.extend(be.album_tracks(&album.id).map_err(|e| format!("{e:#}"))?);
+            if tracks.len() >= 100 {
+                break;
+            }
+        }
+        tracks.truncate(100);
+    } else {
+        return Err(format!("not an album or artist: {spec}"));
+    }
+    let mode = crate::model::TranscodeMode::Direct;
+    Ok(tracks
+        .into_iter()
+        .filter_map(|t| {
+            let uri = be.stream_url(&t, mode).ok().filter(|u| u.contains("://"))?;
+            Some(QueuedSong { id: t.id.clone(), title: t.title.clone(), artist: t.artist.clone(), album: t.album.clone(), uri: crate::urlfix::normalize_http_url(&uri) })
+        })
+        .collect())
+}
+
+/// Shelves for the Music rail entry: the Airsonic library (albums, artists).
 pub fn music_home_shelves() -> Vec<::leanback::screen::Shelf> {
     let mut shelves = Vec::new();
     if let Ok(servers) = crate::places::list_servers() {
+        // The library is on the Airsonic/Subsonic server (a Jellyfin "video" place has no albums), as for the radio and the shows.
+        let servers: Vec<_> = servers.into_iter().filter(|s| matches!(s.kind, crate::model::BackendKind::Subsonic)).collect();
         if let Some(server) = crate::places::startup_server(servers, None) {
             if let Ok(be) = crate::backend::connect(&server) {
                 if let Ok(albums) = be.albums() {
@@ -134,7 +182,8 @@ pub fn music_home_shelves() -> Vec<::leanback::screen::Shelf> {
                             title: a.name,
                             subtitle: a.album_count.map(|n| format!("{n} albums")).unwrap_or_default(),
                             art_url: a.cover_url,
-                            play: None, ..Default::default()
+                            play: Some(format!("{ARTIST_PREFIX}{}", a.id)),
+                            ..Default::default()
                         })
                         .collect();
                     if !cards.is_empty() {
@@ -144,18 +193,7 @@ pub fn music_home_shelves() -> Vec<::leanback::screen::Shelf> {
             }
         }
     }
-    let mut radio = radio_shelf();
-    radio.focus = None;
-    if !radio.cards.is_empty() {
-        radio.cards.truncate(12);
-        shelves.push(radio);
-    }
-    let mut shows = podcast_shelf();
-    shows.focus = None;
-    if !shows.cards.is_empty() {
-        shows.cards.truncate(12);
-        shelves.push(shows);
-    }
+    // Stations and shows have their own entries on Home (Digital Radio, Podcasts): Music is the library only.
     shelves
 }
 

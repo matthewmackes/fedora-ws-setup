@@ -231,6 +231,10 @@ struct Ui {
     theme_css: gtk::CssProvider,
     theme_now: Cell<leanback::theme::Theme>,
     marquee_step: Cell<usize>,
+    /// Songs liked this session, so the Like key toggles.
+    liked: RefCell<std::collections::HashSet<String>>,
+    /// The songs still to play after the one on now (an album or an artist's songs).
+    music_queue: RefCell<std::collections::VecDeque<nm::leanback::QueuedSong>>,
     metrics: leanback::metrics::Metrics,
     /// In-process Video + Music GStreamer pipelines + speaker arbiter.
     media: HostMedia,
@@ -1977,6 +1981,24 @@ impl Ui {
                         self.say(&msg);
                         continue;
                     }
+                    if let Some(rest) = key.strip_prefix("musiclist\u{1e}") {
+                        let spec = rest.split('\u{1e}').next().unwrap_or("").to_string();
+                        let done = self.finished.clone();
+                        std::thread::spawn(move || {
+                            let msg = match nm::leanback::songs_for(&spec) {
+                                Ok(songs) if songs.is_empty() => "Nothing to play there".to_string(),
+                                Ok(songs) => {
+                                    let list: Vec<serde_json::Value> = songs.iter().map(|s| serde_json::json!({"id": s.id, "title": s.title, "artist": s.artist, "album": s.album, "uri": s.uri})).collect();
+                                    format!("MUSICLIST:{}", serde_json::Value::Array(list))
+                                }
+                                Err(e) => format!("Music: {e}"),
+                            };
+                            if let Ok(mut q) = done.lock() {
+                                q.push(msg);
+                            }
+                        });
+                        continue;
+                    }
                     if let Some(uri) = key.strip_prefix("play:music:") {
                         match self.media.play_music(uri) {
                             Ok(msg) => self.say(&msg),
@@ -2338,6 +2360,48 @@ impl Ui {
         }
     }
 
+    /// Play the next song of the queue (an album or an artist's songs). False when the queue is empty.
+    fn next_song(&self) -> bool {
+        let song = self.music_queue.borrow_mut().pop_front();
+        let Some(song) = song else { return false };
+        match self.media.play_music(&song.uri) {
+            Ok(_) => {
+                self.media.announce(&song.title, &format!("{} \u{b7} {}", song.artist, song.album));
+                self.say(&format!("{} \u{2014} {}", song.title, song.artist));
+                true
+            }
+            Err(e) => {
+                self.say(&e);
+                false
+            }
+        }
+    }
+
+    /// Like and rating for the Airsonic song that is playing (EPIC-SYNC S103). Yellow likes (a second press un-likes); 1-5 rate it, on
+    /// Home and the player only, so typing a channel number or a search is never taken for a rating.
+    fn sync_key(&self, action: leanback::Action) {
+        use leanback::Action as A;
+        let Some(id) = self.media.sync_song_id() else { return };
+        match action {
+            A::Yellow => {
+                let on = self.liked.borrow_mut().insert(id.clone());
+                if !on {
+                    self.liked.borrow_mut().remove(&id);
+                }
+                sync::star(&id, on);
+                self.say(if on { "\u{2605} Liked" } else { "Like removed" });
+            }
+            A::Digit(n) if (1..=5).contains(&n) => {
+                let route = self.tv.borrow().top().route();
+                if matches!(route, Route::Home | Route::Playback | Route::NowPlaying | Route::MusicHome) {
+                    sync::rating(&id, n);
+                    self.say(&format!("{} stars", n));
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// The playback bar's keys while a video is full screen. Returns true when the key was used.
     fn playbar_key(&self, action: leanback::Action) -> bool {
         use leanback::playbar::Raise;
@@ -2612,6 +2676,7 @@ impl Ui {
         self.run_effects(fx);
         if !consumed {
             self.transport(action);
+            self.sync_key(action);
         }
         if !volume_done {
             match action {
@@ -2968,6 +3033,8 @@ fn main() -> gtk::glib::ExitCode {
             theme_css,
             theme_now: Cell::new(leanback::view::current_theme()),
             marquee_step: Cell::new(0),
+            liked: RefCell::new(Default::default()),
+            music_queue: RefCell::new(Default::default()),
             metrics,
             media: HostMedia::new(),
             tour_saver: RefCell::new(TourSaver::new()),
@@ -3105,6 +3172,22 @@ fn main() -> gtk::glib::ExitCode {
                     ui3.notes.borrow_mut().post(&key, kind, &text, ui3.now_ms());
                 } else if let Some(key) = msg.strip_prefix("CLEAR\u{1e}") {
                     ui3.notes.borrow_mut().resolve(key);
+                } else if let Some(body) = msg.strip_prefix("MUSICLIST:") {
+                    let songs: Vec<nm::leanback::QueuedSong> = serde_json::from_str::<Vec<serde_json::Value>>(body)
+                        .unwrap_or_default()
+                        .iter()
+                        .filter_map(|v| {
+                            Some(nm::leanback::QueuedSong {
+                                id: v["id"].as_str()?.to_string(),
+                                title: v["title"].as_str().unwrap_or("").to_string(),
+                                artist: v["artist"].as_str().unwrap_or("").to_string(),
+                                album: v["album"].as_str().unwrap_or("").to_string(),
+                                uri: v["uri"].as_str()?.to_string(),
+                            })
+                        })
+                        .collect();
+                    *ui3.music_queue.borrow_mut() = songs.into();
+                    ui3.next_song();
                 } else if let Some(body) = msg.strip_prefix("YTJSON:") {
                     // A commercial that is playing always finishes; the video starts when it ends (see on_video_end).
                     if ui3.ad_cover.get().is_some() {
@@ -3157,6 +3240,9 @@ fn main() -> gtk::glib::ExitCode {
             ui3.media.poll_stream_title();
             ui3.media.tick_podcast();
             ui3.media.sync_tick();
+            if ui3.media.take_music_eos() {
+                ui3.next_song();
+            }
             ui3.update_playbar();
             ui3.check_theme();
             ui3.marquee_step.set(ui3.marquee_step.get().wrapping_add(1));

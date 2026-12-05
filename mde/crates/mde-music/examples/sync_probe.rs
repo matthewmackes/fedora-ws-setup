@@ -15,6 +15,19 @@ fn main() -> anyhow::Result<()> {
     let target = servers.into_iter().find(|s| s.kind == BackendKind::Subsonic).ok_or_else(|| anyhow::anyhow!("no Subsonic/Airsonic server in the saved places"))?;
     println!("server: {} ({})", target.name, target.base_url);
     let be = SubsonicBackend::connect(&target)?;
+    if std::env::args().any(|a| a == "--albums") {
+        let t = std::time::Instant::now();
+        match be.albums() {
+            Ok(a) => println!("albums: {} in {:?}; first: {:?}", a.len(), t.elapsed(), a.first().map(|x| (&x.name, &x.artist, &x.id))),
+            Err(e) => println!("albums failed: {e:#}"),
+        }
+        let t = std::time::Instant::now();
+        match be.artists() {
+            Ok(a) => println!("artists: {} in {:?}", a.len(), t.elapsed()),
+            Err(e) => println!("artists failed: {e:#}"),
+        }
+        return Ok(());
+    }
     if show_bookmarks {
         for b in be.bookmarks()? {
             println!("bookmark {} {:?} at {} ms: {:?}", b.entry_id, b.title, b.position_ms, b.comment);
