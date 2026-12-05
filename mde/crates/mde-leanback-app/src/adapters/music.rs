@@ -239,7 +239,7 @@ impl Screen for HostedMusic {
                 };
                 if play.contains("://") {
                     vec![Effect::Custom(format!("play:music:{play}"))]
-                } else if play.starts_with(nm::leanback::ALBUM_PREFIX) || play.starts_with(nm::leanback::ARTIST_PREFIX) {
+                } else if play.starts_with(nm::leanback::ALBUM_PREFIX) || play.starts_with(nm::leanback::ARTIST_PREFIX) || play.starts_with(nm::leanback::PLAYLIST_PREFIX) {
                     // An album or an artist: the window fetches the songs and plays them one after another.
                     let title = self.focused_card().map(|(t, _, _)| t).unwrap_or_default();
                     vec![Effect::Toast(format!("Loading {title}\u{2026}")), Effect::Custom(format!("musiclist\u{1e}{play}\u{1e}{title}"))]

@@ -119,6 +119,7 @@ fn card_from_album(a: &crate::model::Album) -> ::leanback::screen::ShelfCard {
 /// What a Music card carries to play an album or everything by an artist.
 pub const ALBUM_PREFIX: &str = "album:";
 pub const ARTIST_PREFIX: &str = "artist:";
+pub const PLAYLIST_PREFIX: &str = "playlist:";
 
 /// One song of a play list: what to show and the address to stream it from.
 #[derive(Debug, Clone, PartialEq)]
@@ -148,8 +149,11 @@ pub fn songs_for(spec: &str) -> Result<Vec<QueuedSong>, String> {
             }
         }
         tracks.truncate(100);
+    } else if let Some(id) = spec.strip_prefix(PLAYLIST_PREFIX) {
+        tracks = be.playlist_tracks(id).map_err(|e| format!("{e:#}"))?;
+        tracks.truncate(200);
     } else {
-        return Err(format!("not an album or artist: {spec}"));
+        return Err(format!("not an album, artist or playlist: {spec}"));
     }
     let mode = crate::model::TranscodeMode::Direct;
     Ok(tracks
@@ -169,6 +173,23 @@ pub fn music_home_shelves() -> Vec<::leanback::screen::Shelf> {
         let servers: Vec<_> = servers.into_iter().filter(|s| matches!(s.kind, crate::model::BackendKind::Subsonic)).collect();
         if let Some(server) = crate::places::startup_server(servers, None) {
             if let Ok(be) = crate::backend::connect(&server) {
+                if let Ok(lists) = be.playlists() {
+                    let cards: Vec<_> = lists
+                        .iter()
+                        .filter(|p| p.song_count.unwrap_or(1) > 0)
+                        .take(18)
+                        .map(|p| ::leanback::screen::ShelfCard {
+                            title: p.name.clone(),
+                            subtitle: p.song_count.map(|n| format!("{n} songs")).unwrap_or_default(),
+                            art_url: p.cover_url.clone(),
+                            play: Some(format!("{PLAYLIST_PREFIX}{}", p.id)),
+                            ..Default::default()
+                        })
+                        .collect();
+                    if !cards.is_empty() {
+                        shelves.push(::leanback::screen::Shelf { title: "Playlists".into(), cards, focus: None });
+                    }
+                }
                 if let Ok(albums) = be.albums() {
                     let cards: Vec<_> = albums.iter().take(18).map(card_from_album).collect();
                     if !cards.is_empty() {
