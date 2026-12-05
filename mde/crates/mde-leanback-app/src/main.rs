@@ -13,6 +13,7 @@ mod live;
 mod live_preview;
 mod media;
 mod radio_card;
+mod stall;
 mod mpris_host;
 mod podcasts;
 mod wny_saver;
@@ -2444,6 +2445,7 @@ fn main() -> gtk::glib::ExitCode {
             }
             ui3.media.poll_stream_title();
             ui3.media.tick_podcast();
+            ui3.media.watch_stall(ui3.now_ms());
             if let Some(msg) = ui3.media.take_buffer_toast() {
                 ui3.show_osd(leanback::osd::OsdModel::Toast(msg.clone()));
                 ui3.say(&msg);

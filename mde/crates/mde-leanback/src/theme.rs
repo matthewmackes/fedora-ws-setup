@@ -128,6 +128,10 @@ window.lb-window, .lb-root {{ background: {bg}; color: {text}; font-family: {FON
 .lb-guide-header {{ font-family: {MONO}; font-size: {small}px; color: alpha({text}, {dim}); min-height: {row_h}px; }}
 .lb-guide-chan {{ font-family: {COND}; min-height: {row_h}px; padding: 0 {pad}px; background: alpha(white, 0.06); border-radius: {rad}px; font-size: {small}px; }}
 .lb-guide-chan-fav {{ color: {YELLOW}; }}
+.lb-guide-tag {{ font-size: {small}px; font-weight: 600; letter-spacing: 0.08em; padding: 0 {pad}px; border-radius: {rad_s}px; color: white; background: alpha(white, 0.16); }}
+.lb-tag-pluto {{ background: alpha(#f5c518, 0.40); }}
+.lb-tag-samsung {{ background: alpha(#1c4fd6, 0.60); }}
+.lb-tag-tubi {{ background: alpha(#7a4dff, 0.55); }}
 .lb-guide-cell {{ font-family: {COND}; background: #1a1e24; border-radius: {rad_s}px; padding: 0 {pad}px; min-height: {row_h}px; font-size: {small}px; }}
 .lb-guide-cell-airing {{ background: #232a33; }}
 .lb-guide-cell-soon {{ background: alpha({YELLOW}, 0.22); }}

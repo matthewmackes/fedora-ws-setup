@@ -58,6 +58,8 @@ pub struct HostMedia {
     mpris: HostMprisHandle,
     /// The podcast being listened to: resume, speed, sleep timer.
     pod: RefCell<crate::podcasts::Session>,
+    /// Watches video for a stall (position frozen while it should be playing) and reconnects.
+    stall: RefCell<crate::stall::StallWatch>,
 }
 
 impl Default for HostMedia {
@@ -94,6 +96,7 @@ impl HostMedia {
             fade_gen: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
             mpris: HostMprisHandle::new(),
             pod: RefCell::new(crate::podcasts::Session::default()),
+            stall: RefCell::new(crate::stall::StallWatch::default()),
         }
     }
 
@@ -251,6 +254,7 @@ impl HostMedia {
     /// Start or switch to a video URI (Pluto / YouTube / file). Live HLS should pass `live=true`.
     pub fn play_video(&self, uri: &str, live: bool) -> Result<String, String> {
         self.ensure_video()?;
+        self.stall.borrow_mut().reset(self.play_at.get());
         let cmds = self.arbiter.borrow_mut().started(ArbPlayer::Video);
         self.apply_cmds(&cmds);
         *self.active.borrow_mut() = Some(ArbPlayer::Video);
@@ -349,7 +353,7 @@ impl HostMedia {
         *self.active.borrow_mut() = Some(ArbPlayer::Music);
         self.user_paused.set(false);
         let p = self.music.borrow().as_ref().ok_or_else(|| "music player missing".to_string())?.clone();
-        p.set_buffer_secs(10);
+        p.set_buffer_secs(20);
         self.note_source(uri);
         self.live_audio.set(true);
         *self.replay.borrow_mut() = Some(Replay::Radio { uri: uri.to_string(), title: title.to_string(), subtitle: subtitle.to_string() });
@@ -467,6 +471,10 @@ impl HostMedia {
         *self.replay.borrow_mut() = Some(Replay::Podcast { uri: uri.into(), title: title.into(), show: show.into(), id: track_id.into() });
         self.pod.borrow_mut().start(track_id);
         let m = self.music.borrow();
+        // Buffering beats a dropout: a podcast keeps 30 s ahead.
+        if let Some(p) = m.as_ref() {
+            p.set_buffer_secs(30);
+        }
         let p = m.as_ref().ok_or_else(|| "music player missing".to_string())?;
         p.play_uri(uri).map_err(|e| e.to_string())?;
         drop(m);
@@ -518,6 +526,28 @@ impl HostMedia {
             nm::podcasts::note_progress(&track_id, pos);
         }
         crate::podcasts::publish(Some(crate::podcasts::Status { track_id, pos, dur, playing: playing && !self.user_paused.get(), rate, sleep_min, sleep_left_min: left }));
+    }
+
+    /// Called about twice a second: if video that should be moving has frozen, reconnect it and give the next buffer more cushion.
+    pub fn watch_stall(&self, now_ms: u64) {
+        let (pos, expected) = {
+            let v = self.video.borrow();
+            let Some(p) = v.as_ref() else { return };
+            let video_active = matches!(*self.active.borrow(), Some(ArbPlayer::Video));
+            let pos = p.position_secs();
+            let dur = p.duration_secs();
+            let at_end = dur.is_some_and(|d| d > 0.0 && pos + 3.0 >= d);
+            // Moving is expected while playing, not paused by the viewer, not waiting on the buffer, and not at the end.
+            (pos, video_active && p.state() == PlayState::Playing && !self.user_paused.get() && !p.is_buffering() && !at_end)
+        };
+        let action = self.stall.borrow_mut().tick(now_ms, pos, expected);
+        if let crate::stall::Action::Reconnect { target_secs } = action {
+            if let Some(p) = self.video.borrow().as_ref() {
+                p.set_live_target_secs(target_secs);
+            }
+            *self.buffer_note.borrow_mut() = Some("Connection hiccup: reconnecting\u{2026}".into());
+            let _ = self.retry_current();
+        }
     }
 
     /// Step the podcast speed (1x, 1.25x, ...); applies at once when an episode is playing.

@@ -45,7 +45,7 @@ pub fn pluto_programme(p: &pluto::Program, now: i64) -> GuideProgramme {
 
 pub fn pluto_channels(chs: &[pluto::Channel]) -> Vec<GuideChannel> {
     chs.iter()
-        .map(|c| GuideChannel { id: c.id.clone(), number: (c.number > 0).then_some(c.number), name: c.name.clone(), logo_url: c.logo_url.clone(), streamable: c.stitched, source: "Pluto".into() })
+        .map(|c| GuideChannel { id: c.id.clone(), number: (c.number > 0).then_some(c.number), name: c.name.clone(), logo_url: c.logo_url.clone(), streamable: c.stitched, source: crate::fastchannels::source_tag(&c.id).into() })
         .collect()
 }
 

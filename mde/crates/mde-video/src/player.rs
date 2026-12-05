@@ -43,8 +43,10 @@ pub struct Player {
     /// Latest buffering percent per source: playback holds while ANY source is still filling.
     buffers: parking_lot::Mutex<std::collections::HashMap<String, i32>>,
     buffering: std::sync::atomic::AtomicBool,
-    /// Live stream: never pause to refill the buffer (a live source never reports 100%).
+    /// Live stream: the buffer never reports a steady 100%, so it is not held for every dip, only when it is nearly empty.
     live: std::sync::atomic::AtomicBool,
+    /// A live stream is held (paused) because its buffer ran nearly dry; it resumes once the buffer is comfortably full again.
+    live_hold: std::sync::atomic::AtomicBool,
     /// The user's volume and the buffering fade are kept apart: the element volume is always
     /// `user * fade`, written to BOTH pipelines, so a fade begun on one pipeline can never strand the
     /// other at silence (a stale 0 was read back as "the user's volume" and restored forever).
@@ -113,6 +115,23 @@ fn prop_num(e: &gst::Element, name: &str) -> u64 {
     }
     let v = e.property_value(name);
     v.get::<u64>().ok().or_else(|| v.get::<u32>().ok().map(u64::from)).or_else(|| v.get::<i64>().ok().map(|x| x.max(0) as u64)).or_else(|| v.get::<i32>().ok().map(|x| x.max(0) as u64)).unwrap_or(0)
+}
+
+/// Below this a live stream is out of cushion and is held; at or above `LIVE_RESUME_AT` it plays again.
+pub const LIVE_HOLD_BELOW: i32 = 6;
+pub const LIVE_RESUME_AT: i32 = 75;
+
+/// What a buffering report asks of the pipeline: `Some(true)` pause, `Some(false)` play, `None` leave it as it is.
+/// `holding` is whether a live stream is already being held.
+pub fn hold_decision(live: bool, percent: i32, holding: bool) -> Option<bool> {
+    if !live {
+        return Some(percent < 100);
+    }
+    match (holding, percent) {
+        (false, p) if p < LIVE_HOLD_BELOW => Some(true),
+        (true, p) if p >= LIVE_RESUME_AT => Some(false),
+        _ => None,
+    }
 }
 
 /// Tune a live HLS demuxer: deep buffer, patient retries.
@@ -198,7 +217,7 @@ impl Player {
         gst::init().context("gstreamer init")?;
         prefer_hw_decoders();
         let (playbin, dynamics) = Self::make_playbin(false, false, &video_sink, &audio_sink)?;
-        Ok(Self { playbin: playbin.into(), dynamics: dynamics.into(), sinks: (video_sink, audio_sink), split: Default::default(), split_active: Default::default(), buffers: Default::default(), buffering: Default::default(), live: Default::default(), user_volume: parking_lot::Mutex::new(1.0), fade_gain: parking_lot::Mutex::new(1.0), video_only: Default::default() })
+        Ok(Self { playbin: playbin.into(), dynamics: dynamics.into(), sinks: (video_sink, audio_sink), split: Default::default(), split_active: Default::default(), buffers: Default::default(), buffering: Default::default(), live: Default::default(), live_hold: Default::default(), user_volume: parking_lot::Mutex::new(1.0), fade_gain: parking_lot::Mutex::new(1.0), video_only: Default::default() })
     }
 
     /// Build a playbin wired to the sinks and the audio filter. Legacy `playbin` cannot play HLS channels that
@@ -217,6 +236,10 @@ impl Player {
         } else {
             // Keep playbin's own default flags (video+audio+text+soft-volume+deinterlace+colorbalance). Forcing a
             // narrower set made files fail with "not-linked" and play with no audio (checked: tests/audio_path.rs).
+            // Buffering beats a dropout: keep 20 s / 32 MB ahead of the picture instead of the 2 s default, so a slow patch on
+            // the network is ridden out and, if it runs dry anyway, playback waits for the buffer instead of stuttering.
+            playbin.set_property("buffer-duration", 20 * 1_000_000_000i64);
+            playbin.set_property("buffer-size", 32 * 1024 * 1024i32);
         }
         if let Some(v) = video_sink {
             playbin.set_property("video-sink", v);
@@ -581,6 +604,7 @@ impl Player {
 
     pub fn set_uri(&self, uri: &str) {
         self.stop_all();
+        self.live_hold.store(false, std::sync::atomic::Ordering::Relaxed);
         self.split_active.store(false, std::sync::atomic::Ordering::Relaxed);
         self.ensure_engine();
         self.pb().set_property("uri", uri);
@@ -850,10 +874,15 @@ impl Player {
                         m.values().copied().min().unwrap_or(100)
                     };
                     self.buffering.store(p < 100, std::sync::atomic::Ordering::Relaxed);
-                    // Hold playback while the buffer refills, resume at 100%. Not for live streams.
+                    // Buffering beats a dropout or a freeze: hold playback while the buffer refills. A file or a podcast resumes at
+                    // 100%; a live stream is held only when its buffer is nearly empty and resumes once it is comfortably full.
                     let root = self.root();
-                    if !self.is_live() && root.current_state() != gst::State::Null {
-                        let _ = root.set_state(if p < 100 { gst::State::Paused } else { gst::State::Playing });
+                    if root.current_state() != gst::State::Null {
+                        let holding = self.live_hold.load(std::sync::atomic::Ordering::Relaxed);
+                        if let Some(pause) = hold_decision(self.is_live(), p, holding) {
+                            self.live_hold.store(pause && self.is_live(), std::sync::atomic::Ordering::Relaxed);
+                            let _ = root.set_state(if pause { gst::State::Paused } else { gst::State::Playing });
+                        }
                     }
                     out.push(PlayerEvent::Buffering(p));
                 }
@@ -959,6 +988,17 @@ fn glib_flags_value(v: &glib::Value) -> Option<u32> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_file_waits_for_a_full_buffer_and_a_live_stream_is_held_only_when_nearly_empty_and_resumes_with_room_to_spare() {
+        use super::hold_decision as d;
+        assert_eq!((d(false, 40, false), d(false, 100, false)), (Some(true), Some(false)));
+        assert_eq!(d(true, 50, false), None, "a normal dip on a live stream does not stop it");
+        assert_eq!(d(true, 3, false), Some(true), "nearly empty: hold");
+        assert_eq!(d(true, 40, true), None, "still holding while it refills");
+        assert_eq!(d(true, 80, true), Some(false), "comfortably full: play");
+        assert_eq!(d(true, 2, true), None);
+    }
+
     #[test]
     fn untrusted_hardware_decoders_rank_below_software_and_a_5_1_stream_is_folded_to_stereo_when_asked() {
         // Merged from `untrusted_hardware_decoders_rank_below_software` and `a_5_1_stream_is_folded_to_stereo_when_asked`; each runs in its own closure.

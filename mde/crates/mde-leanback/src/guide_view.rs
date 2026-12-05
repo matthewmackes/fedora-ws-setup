@@ -63,6 +63,8 @@ struct RowWidgets {
     logo: gtk::Picture,
     logo_url: std::cell::RefCell<Option<String>>,
     chan: gtk::Label,
+    /// Which service the channel is from (Pluto, Samsung, Tubi).
+    tag: gtk::Label,
     cells: gtk::Fixed,
     /// Cell widgets are pooled and re-used: creating and styling fresh widgets on every scroll step
     /// cost whole frames on the T480 (W886).
@@ -254,8 +256,12 @@ impl TimelineView {
             chan_box.add_css_class("lb-guide-chan");
             chan_box.set_size_request(self.chan_px, self.row_px);
             chan_box.set_hexpand(false);
+            let tag = gtk::Label::new(None);
+            tag.add_css_class("lb-guide-tag");
+            tag.set_valign(gtk::Align::Center);
             chan_box.append(&logo);
             chan_box.append(&chan);
+            chan_box.append(&tag);
             let cells = gtk::Fixed::new();
             cells.set_size_request(self.col_px * cols as i32, self.row_px);
             cells.set_hexpand(true);
@@ -267,7 +273,7 @@ impl TimelineView {
             nowline.set_size_request(3, self.row_px);
             cells.put(&nowline, 0.0, 0.0);
             nowline.set_visible(false);
-            self.rows.push(RowWidgets { root, logo, logo_url: Default::default(), chan, cells, pool: Default::default(), nowline });
+            self.rows.push(RowWidgets { root, logo, logo_url: Default::default(), chan, tag, cells, pool: Default::default(), nowline });
         }
         for r in &self.rows {
             r.cells.set_size_request(self.col_px * cols as i32, self.row_px);
@@ -346,6 +352,12 @@ impl TimelineView {
         let num = v.channel.number.map(|n| format!("{n}  ")).unwrap_or_default();
         let star = if v.favourite { "\u{2605} " } else { "" };
         rw.chan.set_text(&format!("{num}{star}{}", v.channel.name));
+        rw.tag.set_text(&v.channel.source.to_uppercase());
+        for k in ["lb-tag-pluto", "lb-tag-samsung", "lb-tag-tubi"] {
+            rw.tag.remove_css_class(k);
+        }
+        rw.tag.add_css_class(&format!("lb-tag-{}", v.channel.source.to_lowercase()));
+        rw.tag.set_visible(!v.channel.source.is_empty());
         if *rw.logo_url.borrow() != v.channel.logo_url {
             *rw.logo_url.borrow_mut() = v.channel.logo_url.clone();
             rw.logo.set_paintable(None::<&gtk::gdk::Paintable>);

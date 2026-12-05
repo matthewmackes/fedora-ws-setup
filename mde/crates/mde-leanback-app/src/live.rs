@@ -24,6 +24,22 @@ pub struct LiveSlot {
 
 static PENDING: Mutex<Option<(Session, pluto::LiveSnapshot)>> = Mutex::new(None);
 static NOTE: Mutex<Option<String>> = Mutex::new(None);
+/// A Samsung TV Plus or Tubi refresh finished: the guide on screen should be rebuilt with it.
+static FAST_DONE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Pluto's lineup with Samsung TV Plus's and Tubi's (from their disk caches) mixed in. A service that has not been fetched yet
+/// is skipped quietly; it joins when its refresh finishes.
+fn merged(mut snap: pluto::LiveSnapshot) -> pluto::LiveSnapshot {
+    if let Some(sam) = nv::samsungtv::load_cached(nv::samsungtv::DEFAULT_REGION) {
+        nv::fastchannels::merge_into(&mut snap.channels, &mut snap.categories, &mut snap.guide, sam);
+    }
+    if let Some(tubi) = nv::tubitv::load_cached() {
+        nv::fastchannels::merge_into(&mut snap.channels, &mut snap.categories, &mut snap.guide, tubi);
+    }
+    // One lineup in channel-number order, so the services are intermixed (unnumbered channels stay last, in their order).
+    snap.channels.sort_by_key(|c| if c.number == 0 { u32::MAX } else { c.number });
+    snap
+}
 
 impl LiveSlot {
     pub fn with<R>(f: impl FnOnce(&LiveSlot) -> R) -> Option<R> {
@@ -48,6 +64,14 @@ impl LiveSlot {
             .ok_or_else(|| format!("No channel {spec}"))?;
         if let Some(i) = self.channels.borrow().iter().position(|c| c.id == ch.id) {
             *self.last.borrow_mut() = Some(i);
+        }
+        // Samsung TV Plus plays from its own redirect; there is no Pluto session to start.
+        if nv::samsungtv::is_samsung(&ch.id) {
+            return Ok(nv::samsungtv::stream_url(&ch.id));
+        }
+        // A Tubi channel carries its own stream address.
+        if nv::tubitv::is_tubi(&ch.id) {
+            return Ok(ch.slug.clone());
         }
         let mut sess = self.session.borrow_mut();
         if sess.is_none() {
@@ -78,6 +102,18 @@ impl LiveSlot {
 
     /// A background refresh finished: swap in the new lineup and schedule, keeping the focused channel.
     fn apply(&self, session: Session, snap: pluto::LiveSnapshot) -> bool {
+        *self.session.borrow_mut() = Some(session);
+        self.apply_snapshot(merged(snap))
+    }
+
+    /// Rebuild the guide from what is on disk (after the Samsung lineup arrived), keeping the focused channel.
+    fn reapply_from_disk(&self) -> bool {
+        let now = chrono::Utc::now().timestamp();
+        let Some(snap) = pluto::load_from_disk(&DiskCache::default_location(), &Stats::default(), now) else { return false };
+        self.apply_snapshot(merged(snap))
+    }
+
+    fn apply_snapshot(&self, snap: pluto::LiveSnapshot) -> bool {
         let tz = self.guide.borrow().timezone();
         let rows = self.guide.borrow().viewport_rows();
         let cols = self.guide.borrow().cols();
@@ -90,7 +126,6 @@ impl LiveSlot {
             guide.focus_number(n);
         }
         *self.guide.borrow_mut() = guide;
-        *self.session.borrow_mut() = Some(session);
         let stitched: Vec<Channel> = snap.channels.into_iter().filter(|c| c.stitched).collect();
         *self.channels.borrow_mut() = stitched;
         true
@@ -99,6 +134,9 @@ impl LiveSlot {
 
 /// Apply a finished Pluto refresh, if one is waiting. Returns true when the guide on screen changed.
 pub fn poll() -> bool {
+    if FAST_DONE.swap(false, std::sync::atomic::Ordering::Relaxed) && LiveSlot::with(|s| s.reapply_from_disk()).unwrap_or(false) {
+        return true;
+    }
     let pending = PENDING.lock().ok().and_then(|mut g| g.take());
     match pending {
         Some((session, snap)) => LiveSlot::with(|s| s.apply(session, snap)).unwrap_or(false),
@@ -183,7 +221,25 @@ pub fn open_live_guide() -> Box<dyn Screen> {
             }
         });
     }
-    let snap = pluto::LiveSnapshot { channels, categories, guide: guide_map };
+    let snap = merged(pluto::LiveSnapshot { channels, categories, guide: guide_map });
+    if !nv::samsungtv::is_fresh() {
+        std::thread::spawn(|| match nv::samsungtv::refresh(nv::samsungtv::DEFAULT_REGION) {
+            Ok(s) => {
+                tracing::info!(channels = s.channels.len(), "Samsung TV Plus lineup refreshed");
+                FAST_DONE.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            Err(e) => tracing::warn!("Samsung TV Plus refresh failed: {e:#}"),
+        });
+    }
+    if !nv::tubitv::is_fresh() {
+        std::thread::spawn(|| match nv::tubitv::refresh() {
+            Ok(s) => {
+                tracing::info!(channels = s.channels.len(), "Tubi lineup refreshed");
+                FAST_DONE.store(true, std::sync::atomic::Ordering::Relaxed);
+            }
+            Err(e) => tracing::warn!("Tubi refresh failed: {e:#}"),
+        });
+    }
     let stitched: Vec<Channel> = snap.channels.iter().filter(|c| c.stitched).cloned().collect();
     let guide = guide_from_snapshot(&snap, now);
     let rc = Rc::new(RefCell::new(guide));

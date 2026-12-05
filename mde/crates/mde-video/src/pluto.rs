@@ -312,6 +312,7 @@ impl Session {
 use crate::plutocache::{Cached, DiskCache, Kind, Stats};
 
 /// Everything the Live page shows.
+#[derive(Clone)]
 pub struct LiveSnapshot {
     pub channels: Vec<Channel>,
     pub categories: Vec<Category>,
