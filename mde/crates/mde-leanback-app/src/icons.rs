@@ -51,6 +51,10 @@ icons! {
     Education => "education",
     Bookmark => "bookmark",
     Queued => "queued",
+    SkipBack => "skip--back--filled",
+    SkipForward => "skip--forward--filled",
+    Rewind => "rewind--filled",
+    Forward => "forward--filled",
 }
 
 /// The icon for a rail or menu entry, by its label.

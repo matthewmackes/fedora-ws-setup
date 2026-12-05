@@ -17,6 +17,7 @@ mod live_music;
 mod live_preview;
 mod media;
 mod radio_card;
+mod playbar_view;
 mod stall;
 mod yt_guide;
 mod mpris_host;
@@ -263,6 +264,10 @@ struct Ui {
     yt_prefetched: RefCell<Option<String>>,
     /// Videos skipped in a row because they would not load.
     yt_skips: Cell<u8>,
+    /// The playback bar: when it is open, its view and the next-up lookup (cached per video).
+    bar: RefCell<leanback::playbar::BarState>,
+    bar_view: playbar_view::PlayBarView,
+    bar_next: RefCell<(String, Option<leanback::playbar::NextUp>)>,
 }
 
 fn clear(b: &gtk::Box) {
@@ -606,6 +611,7 @@ impl Ui {
     }
 
     fn begin_youtube(&self, id: &str) {
+        self.bar.borrow_mut().raise(self.now_ms(), leanback::playbar::Raise::Event);
         let (title, channel) = yt_guide::describe(id).unwrap_or_else(|| ("YouTube".to_string(), id.to_string()));
         self.media.announce(&title, &channel);
         self.video_pic.set_visible(true);
@@ -651,6 +657,7 @@ impl Ui {
     fn start_youtube(&self, body: &str) {
         self.yt_skips.set(0);
         self.ad_cover.set(None);
+        self.bar.borrow_mut().raise(self.now_ms(), leanback::playbar::Raise::Event);
         *self.yt_pending.borrow_mut() = None;
         match serde_json::from_str::<serde_json::Value>(body) {
             Ok(v) => {
@@ -707,7 +714,8 @@ impl Ui {
     /// a finished video is followed by the next one on its channel, so playback never stops.
     fn on_video_end(&self) {
         if self.ad_cover.get().is_some() {
-            if let Some(body) = self.yt_pending.borrow_mut().take() {
+            let pending = self.yt_pending.borrow_mut().take();
+            if let Some(body) = pending {
                 self.start_youtube(&body);
             } else if let Some((ad, path)) = commercials::pick() {
                 if self.media.play_video(&format!("file://{}", path.display()), false).is_ok() {
@@ -1147,12 +1155,7 @@ impl Ui {
             clear(&self.panel);
             self.live_preview.box_.set_visible(false);
             self.video_pic.set_visible(true);
-            let h = gtk::Label::builder().label(self.media.chip_heading()).xalign(0.0).build();
-            h.add_css_class("lb-title");
-            self.panel.append(&h);
-            let s = gtk::Label::builder().label("OK pause · Back returns to the guide").xalign(0.0).build();
-            s.add_css_class("lb-dim");
-            self.panel.append(&s);
+            // The playback bar carries the title and keys now; nothing else is drawn over the picture.
             if let Ok(now) = gtk::glib::DateTime::now_local() {
                 if let Ok(t) = now.format("%H:%M") {
                     self.clock.set_text(&t);
@@ -1168,8 +1171,10 @@ impl Ui {
             clear(&self.rail);
             self.rail.set_visible(false);
             clear(&self.panel);
-            self.live_preview.box_.set_visible(true);
-            self.live_preview.on_guide_resume();
+            self.live_preview.box_.set_visible(!on_youtube);
+            if !on_youtube {
+                self.live_preview.on_guide_resume();
+            }
             let slot = if on_youtube { yt_guide::Slot::with(|s| s.guide.clone()) } else { live::LiveSlot::with(|s| s.guide.clone()) };
             if let Some(slot_guide) = slot {
                 let mut view = self.live_view.borrow_mut();
@@ -2168,6 +2173,158 @@ impl Ui {
         }
     }
 
+    /// The playback bar's keys while a video is full screen. Returns true when the key was used.
+    fn playbar_key(&self, action: leanback::Action) -> bool {
+        use leanback::playbar::Raise;
+        use leanback::Action as A;
+        if self.tv.borrow().top().route() != Route::Playback || !self.media.has_playback() {
+            return false;
+        }
+        let now = self.now_ms();
+        // During a commercial break the video is ready and waiting: OK, Right or Next skips to it.
+        if self.skip_ready() && matches!(action, A::Ok | A::Right | A::Next | A::SeekForward) {
+            let pending = self.yt_pending.borrow_mut().take();
+            if let Some(body) = pending {
+                self.start_youtube(&body);
+            }
+            return true;
+        }
+        let hold = self.bar_hold();
+        let open = self.bar.borrow_mut().visible(now, hold);
+        match action {
+            A::Info | A::Menu => {
+                self.bar.borrow_mut().raise(now, Raise::Toggle);
+                return true;
+            }
+            A::Back if open => {
+                self.bar.borrow_mut().hide();
+                return true;
+            }
+            A::Left | A::Right if !open => {
+                // The first press shows the bar and seeks.
+                self.bar.borrow_mut().raise(now, Raise::Event);
+                self.transport(if action == A::Left { A::SeekBack } else { A::SeekForward });
+                return true;
+            }
+            A::Up | A::Down | A::Left | A::Right | A::Ok if !open => {
+                self.bar.borrow_mut().raise(now, Raise::Event);
+                return action != A::Ok;
+            }
+            _ => {}
+        }
+        if !open {
+            return false;
+        }
+        self.bar.borrow_mut().touch(now);
+        let in_controls = self.bar.borrow().in_controls;
+        match action {
+            A::Down => self.bar.borrow_mut().vertical(true),
+            A::Up => self.bar.borrow_mut().vertical(false),
+            A::Left if in_controls => {
+                self.bar.borrow_mut().step(-1);
+                true
+            }
+            A::Right if in_controls => {
+                self.bar.borrow_mut().step(1);
+                true
+            }
+            A::Left => {
+                self.transport(A::SeekBack);
+                true
+            }
+            A::Right => {
+                self.transport(A::SeekForward);
+                true
+            }
+            A::Ok if in_controls => {
+                let focus = self.bar.borrow().focus;
+                let a = match focus {
+                    0 => A::Previous,
+                    1 => A::SeekBack,
+                    2 => A::PlayPause,
+                    3 => A::SeekForward,
+                    _ => A::Next,
+                };
+                self.transport(a);
+                true
+            }
+            // Any other key (volume, play/pause, channel) acts as usual and keeps the bar up.
+            _ => false,
+        }
+    }
+
+    /// A commercial is on and the video behind it is loaded and ready.
+    fn skip_ready(&self) -> bool {
+        self.ad_cover.get().is_some() && self.yt_pending.borrow().is_some()
+    }
+
+    /// The bar stays up while paused or while a commercial covers a load.
+    fn bar_hold(&self) -> bool {
+        self.media.is_user_paused()
+    }
+
+    /// Gather what the bar shows.
+    fn play_info(&self) -> leanback::playbar::PlayInfo {
+        use leanback::playbar::{NextUp, PlayInfo};
+        let (position, duration, live, buffered, buffering, behind, paused) = self.media.bar_numbers();
+        let (title, subtitle) = self.media.chip_lines();
+        let mut i = PlayInfo { title, subtitle, position, duration, live, paused, buffered, buffering, behind_live: behind, cover: self.ad_cover.get().is_some(), ..Default::default() };
+        let yt = self.yt_now.borrow().clone();
+        if let Some((channel, video)) = yt {
+            i.source = "YouTube".into();
+            if let Some((t, ch, published, thumb)) = yt_guide::details(&video) {
+                i.title = t;
+                i.subtitle = ch;
+                i.art_url = Some(thumb);
+                if published > 0 {
+                    i.aired = format!("Posted {}", nv::ytguide::ago(chrono::Utc::now().timestamp(), published));
+                }
+            }
+            let cached = self.bar_next.borrow().0 == video;
+            if !cached {
+                let next = yt_guide::next_after(&channel, &video).map(|(id, title)| NextUp { title, art_url: Some(nv::ytguide::thumbnail(&id)) });
+                *self.bar_next.borrow_mut() = (video.clone(), next);
+            }
+            i.next = self.bar_next.borrow().1.clone();
+            if !i.live && i.fraction() > 0.0 {
+                i.status = leanback::status::CardStatus::InProgress((i.fraction() * 100.0) as u8);
+            }
+        } else if i.live {
+            i.source = "Live TV".into();
+        }
+        i
+    }
+
+    /// Show, update or hide the playback bar (called by the half-second timer).
+    fn update_playbar(&self) {
+        let playing = self.tv.borrow().top().route() == Route::Playback && self.media.has_playback();
+        // A commercial break: everything but the picture is dimmed, and the Skip bubble shows once the video is ready.
+        let cover = playing && self.ad_cover.get().is_some();
+        let dim = if cover { 0.12 } else { 1.0 };
+        self.clock.set_opacity(dim);
+        self.status.set_opacity(dim);
+        self.chip.set_opacity(dim);
+        self.bar_view.set_skip(cover && self.yt_pending.borrow().is_some());
+        if cover {
+            self.bar_view.hide();
+            return;
+        }
+        if !playing {
+            self.bar_view.hide();
+            self.bar.borrow_mut().hide();
+            return;
+        }
+        let now = self.now_ms();
+        let hold = self.bar_hold();
+        if !self.bar.borrow_mut().visible(now, hold) {
+            self.bar_view.hide();
+            return;
+        }
+        let secs = chrono::Local::now().time();
+        use chrono::Timelike;
+        self.bar_view.update(&self.play_info(), &self.bar.borrow(), secs.num_seconds_from_midnight());
+    }
+
     fn key(&self, action: leanback::Action) {
         let now = self.now_ms();
         // The first key after the screensaver only wakes the screen; it must not also act.
@@ -2202,6 +2359,10 @@ impl Ui {
             return;
         }
         if self.chip_key(action) {
+            self.render();
+            return;
+        }
+        if self.playbar_key(action) {
             self.render();
             return;
         }
@@ -2515,6 +2676,9 @@ fn main() -> gtk::glib::ExitCode {
         osd.widget().set_margin_end(120);
         osd.widget().set_visible(false);
         overlay.add_overlay(osd.widget());
+        let bar_view = playbar_view::PlayBarView::new(leanback::view::monitor_size(&display).map(|m| m.1).unwrap_or(1080));
+        overlay.add_overlay(bar_view.widget());
+        overlay.add_overlay(bar_view.skip_widget());
         win.set_child(Some(&overlay));
         let scrim_css = gtk::CssProvider::new();
         scrim_css.load_from_string(
@@ -2587,6 +2751,9 @@ fn main() -> gtk::glib::ExitCode {
             yt_pending: RefCell::new(None),
             yt_prefetched: RefCell::new(None),
             yt_skips: Cell::new(0),
+            bar: RefCell::new(Default::default()),
+            bar_view,
+            bar_next: RefCell::new((String::new(), None)),
         });
         if let Err(e) = ui.media.bind_video_picture(&video_pic) {
             eprintln!("mde-leanback: video surface: {e}");
@@ -2695,10 +2862,11 @@ fn main() -> gtk::glib::ExitCode {
                 } else if let Some(key) = msg.strip_prefix("CLEAR\u{1e}") {
                     ui3.notes.borrow_mut().resolve(key);
                 } else if let Some(body) = msg.strip_prefix("YTJSON:") {
-                    // A commercial that has only just started is let run a few seconds (a cut after a moment is jarring).
-                    match ui3.ad_cover.get() {
-                        Some(at) if ui3.now_ms().saturating_sub(at) < 6_000 => *ui3.yt_pending.borrow_mut() = Some(body.to_string()),
-                        _ => ui3.start_youtube(body),
+                    // A commercial that is playing always finishes; the video starts when it ends (see on_video_end).
+                    if ui3.ad_cover.get().is_some() {
+                        *ui3.yt_pending.borrow_mut() = Some(body.to_string());
+                    } else {
+                        ui3.start_youtube(body);
                     }
                 } else if msg.starts_with("YouTube: ") && ui3.yt_now.borrow().is_some() {
                     ui3.youtube_failed(&msg);
@@ -2744,9 +2912,11 @@ fn main() -> gtk::glib::ExitCode {
             }
             ui3.media.poll_stream_title();
             ui3.media.tick_podcast();
-            // A resolved video that was held back for a commercial starts once the commercial has run its few seconds.
-            if let (Some(at), true) = (ui3.ad_cover.get(), ui3.yt_pending.borrow().is_some()) {
-                if ui3.now_ms().saturating_sub(at) >= 6_000 {
+            ui3.update_playbar();
+            // A resolved video waits for the commercial to end; only a commercial that never ends (a broken file) is cut off.
+            let has_pending = ui3.yt_pending.borrow().is_some();
+            if let (Some(at), true) = (ui3.ad_cover.get(), has_pending) {
+                if ui3.now_ms().saturating_sub(at) >= 90_000 {
                     let body = ui3.yt_pending.borrow_mut().take().unwrap_or_default();
                     ui3.start_youtube(&body);
                 }

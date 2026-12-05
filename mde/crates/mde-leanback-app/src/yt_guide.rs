@@ -128,3 +128,8 @@ pub fn next_after(channel_id: &str, video_id: &str) -> Option<(String, String)> 
 pub fn describe(video_id: &str) -> Option<(String, String)> {
     nv::ytfeed::load_cache(&nv::ytfeed::cache_path())?.entries.into_iter().find(|e| e.video_id == video_id).map(|e| (e.title, e.channel))
 }
+
+/// What the playback bar shows for a video: title, channel, published (unix), thumbnail.
+pub fn details(video_id: &str) -> Option<(String, String, i64, String)> {
+    nv::ytfeed::load_cache(&nv::ytfeed::cache_path())?.entries.into_iter().find(|e| e.video_id == video_id).map(|e| (e.title, e.channel, e.published, nv::ytguide::thumbnail(&e.video_id)))
+}

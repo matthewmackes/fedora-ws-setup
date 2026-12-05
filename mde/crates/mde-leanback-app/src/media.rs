@@ -615,6 +615,19 @@ impl HostMedia {
         self.video_eos.replace(false)
     }
 
+    /// Numbers for the playback bar: position, length, live, buffered seconds ahead, refilling, seconds behind live, paused.
+    pub fn bar_numbers(&self) -> (f64, Option<f64>, bool, Option<f64>, bool, Option<f64>, bool) {
+        let v = self.video.borrow();
+        let Some(p) = v.as_ref() else { return (0.0, None, false, None, false, None, false) };
+        let st = p.live_stats();
+        (p.position_secs(), p.duration_secs().filter(|d| *d > 0.0), p.is_live(), st.ahead, p.is_buffering(), st.to_live, self.user_paused.get())
+    }
+
+    /// The title and subtitle last announced for what is playing.
+    pub fn chip_lines(&self) -> (String, String) {
+        (self.chip_title.borrow().clone(), self.chip_subtitle.borrow().clone())
+    }
+
     /// Seconds left in the video that is playing, when its length is known.
     pub fn video_remaining(&self) -> Option<f64> {
         let v = self.video.borrow();

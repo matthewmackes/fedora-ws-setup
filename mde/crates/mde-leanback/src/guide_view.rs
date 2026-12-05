@@ -223,6 +223,8 @@ impl TimelineView {
     /// Show this picture in the preview well (the focused programme's thumbnail), or fall back to the channel logo with `None`.
     pub fn set_preview_art(&self, url: Option<&str>) {
         self.art_override.set(url.is_some());
+        // An on-demand guide has no live overview well: the focus panel takes the whole band.
+        self.slot.set_visible(url.is_none());
         self.panel.on_demand.set(url.is_some());
         let Some(url) = url else { return };
         if self.preview_logo_url.borrow().as_deref() == Some(url) {
