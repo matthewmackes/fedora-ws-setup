@@ -6,13 +6,14 @@ does for a real receiver), waits for the reader's rescan to find it, then presse
 
     fake-remote.py [--settle 8] down down ok wait:1.5 back
 
-Keys: up down left right ok back home menu info red green yellow blue play pause stop. `wait:N` sleeps N seconds.
+Keys: up down left right ok back home menu info red green yellow blue play pause stop chup chdown volup voldown mute. `wait:N` sleeps N seconds.
 """
 import fcntl, os, struct, sys, time
 
 EV_SYN, EV_KEY = 0, 1
 KEYS = {"up": 103, "down": 108, "left": 105, "right": 106, "ok": 28, "back": 158, "home": 172, "menu": 139, "info": 358,
         "red": 398, "green": 399, "yellow": 400, "blue": 401, "play": 207, "pause": 119, "stop": 166,
+        "chup": 402, "chdown": 403, "volup": 115, "voldown": 114, "mute": 113,
         "photos": 421}  # 421 has no action: the tester must still list it
 # ioctl numbers from <linux/uinput.h>
 UI_SET_EVBIT, UI_SET_KEYBIT = 0x40045564, 0x40045565

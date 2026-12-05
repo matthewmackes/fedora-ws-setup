@@ -3,7 +3,7 @@
 # Standalone git/tarball installer. Layout: /usr (bin, share/mde, etc/xdg/mde).
 #
 # Usage:
-#   sudo ./install.sh [--dry-run] [--profile=minimal|workstation|Settop_Box] [user...]
+#   sudo ./install.sh [--dry-run] [--profile=minimal|workstation|MDE_Leanback] [user...]
 #   sudo ./install.sh --uninstall [--purge-config]
 set -euo pipefail
 
@@ -43,9 +43,10 @@ $(mde_version_string) — $MDE_NAME
 Usage: sudo $0 [options] [user...]
 
 Options:
-  --profile=minimal|workstation|Settop_Box
+  --profile=minimal|workstation|MDE_Leanback
                                  Shell only, shell + workstation baseline, or the
-                                 MDE TV set-top appliance (Lean Back only)
+                                 MDE Leanback set-top appliance (Lean Back only).
+                                 Settop_Box is accepted as an alias of MDE_Leanback.
   --dry-run                      Print actions only
   --uninstall                    Remove MDE files (keeps user config unless --purge-config)
   --purge-config                 With --uninstall, back up then remove per-user MDE config
@@ -64,8 +65,9 @@ require_root() {
 
 validate_profile() {
   case "$MDE_PROFILE" in
-    minimal|workstation|Settop_Box) ;;
-    *) die "profile must be minimal, workstation or Settop_Box" ;;
+    minimal|workstation) ;;
+    MDE_Leanback|Settop_Box) MDE_PROFILE=MDE_Leanback ;;
+    *) die "profile must be minimal, workstation or MDE_Leanback" ;;
   esac
 }
 
@@ -268,7 +270,7 @@ EOF
   # Drop LightDM MDE overrides; login is greetd + cage/mde-greeter (or agreety).
   rm -f /etc/lightdm/lightdm.conf.d/99-mde-session.conf
   rm -f /usr/share/xgreeters/ws-greeter.desktop
-  if [[ "$MDE_PROFILE" == "workstation" || "$MDE_PROFILE" == "Settop_Box" ]]; then
+  if [[ "$MDE_PROFILE" == "workstation" || "$MDE_PROFILE" == "MDE_Leanback" ]]; then
     systemctl enable seatd.service >/dev/null 2>&1 || true
     systemctl enable greetd.service >/dev/null 2>&1 || true
     systemctl disable lightdm.service >/dev/null 2>&1 || true
@@ -339,7 +341,7 @@ mde_install() {
   info "Applied=$WS_APPLIED skipped=$WS_SKIPPED failed=$WS_FAILED"
   # An appliance with a missing piece must not look like a good install (the desktop profiles keep their old exit code).
   if is_settop_profile && ((WS_FAILED > 0)); then
-    die "Settop_Box install finished with $WS_FAILED failed step(s); see the log above"
+    die "MDE_Leanback install finished with $WS_FAILED failed step(s); see the log above"
   fi
 }
 

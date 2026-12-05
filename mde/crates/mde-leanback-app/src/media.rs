@@ -1,10 +1,23 @@
 //! Host media session: one arbiter, one video pipeline, one music pipeline.
 //! Remote transitions call into this so speakers never double and buffering is visible.
 
+use crate::mpris_host::{Cmd as MprisCmd, HostMprisHandle};
+use gstreamer::prelude::*;
+use gtk4 as gtk;
+use leanback::app::{AppId, NowPlaying};
 use leanback::arbiter::{Arbiter, Cmd, Player as ArbPlayer};
 use leanback::identity;
 use std::cell::RefCell;
 use nv::player::{PlayState, PlayerEvent};
+
+#[derive(Clone)]
+enum Replay {
+    Video { uri: String, live: bool },
+    YouTube { video: String, audio: String, title: String, live: bool },
+    Radio { uri: String, title: String, subtitle: String },
+    Music(String),
+    Podcast { uri: String, title: String, show: String, id: String },
+}
 
 pub struct HostMedia {
     arbiter: RefCell<Arbiter>,
@@ -12,6 +25,39 @@ pub struct HostMedia {
     music: RefCell<Option<nm::player::Player>>,
     active: RefCell<Option<ArbPlayer>>,
     last_buffer_msg: RefCell<String>,
+    /// A buffering line the window has not shown yet. A stall is not a viewer pause.
+    buffer_note: RefCell<Option<String>>,
+    /// -1 until this play sends a buffering percent.
+    music_pct: std::cell::Cell<i32>,
+    video_pct: std::cell::Cell<i32>,
+    /// (time ms, position secs) so a moving picture is not covered.
+    pos_mark: std::cell::Cell<(u64, f64)>,
+    source_host: RefCell<String>,
+    /// When this play started, and whether the buffer has filled (or playback ran without a stall).
+    play_at: std::cell::Cell<u64>,
+    buffer_ready: std::cell::Cell<bool>,
+    /// Live radio keeps playing through a buffer report. Pausing it leaves the cover up and the audio silent.
+    live_audio: std::cell::Cell<bool>,
+    replay: RefCell<Option<Replay>>,
+    /// Full-screen (or page) surface for the main video pipeline.
+    video_picture: RefCell<Option<gtk::Picture>>,
+    /// Paintable for the single-URI playbin (files, HLS, muxed YouTube).
+    playbin_paintable: RefCell<Option<gtk::gdk::Paintable>>,
+    /// Paintable for the YouTube split pipeline (separate video and audio URLs).
+    split_paintable: RefCell<Option<gtk::gdk::Paintable>>,
+    split_ready: std::cell::Cell<bool>,
+    /// Last title shown on the Home Now Playing chip (W1143).
+    chip_title: RefCell<String>,
+    chip_subtitle: RefCell<String>,
+    /// ICY StreamTitle from the music pipeline (live radio).
+    stream_title: RefCell<String>,
+    /// The viewer chose Pause. A buffer stall is not this.
+    user_paused: std::cell::Cell<bool>,
+    /// A newer tune cancels an older fade so it cannot leave the volume at zero.
+    fade_gen: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    mpris: HostMprisHandle,
+    /// The podcast being listened to: resume, speed, sleep timer.
+    pod: RefCell<crate::podcasts::Session>,
 }
 
 impl Default for HostMedia {
@@ -28,14 +74,137 @@ impl HostMedia {
             music: RefCell::new(None),
             active: RefCell::new(None),
             last_buffer_msg: RefCell::new(String::new()),
+            buffer_note: RefCell::new(None),
+            music_pct: std::cell::Cell::new(-1),
+            video_pct: std::cell::Cell::new(-1),
+            pos_mark: std::cell::Cell::new((0, -1.0)),
+            source_host: RefCell::new(String::new()),
+            play_at: std::cell::Cell::new(0),
+            buffer_ready: std::cell::Cell::new(true),
+            live_audio: std::cell::Cell::new(false),
+            replay: RefCell::new(None),
+            video_picture: RefCell::new(None),
+            playbin_paintable: RefCell::new(None),
+            split_paintable: RefCell::new(None),
+            split_ready: std::cell::Cell::new(false),
+            chip_title: RefCell::new(String::new()),
+            chip_subtitle: RefCell::new(String::new()),
+            stream_title: RefCell::new(String::new()),
+            user_paused: std::cell::Cell::new(false),
+            fade_gen: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            mpris: HostMprisHandle::new(),
+            pod: RefCell::new(crate::podcasts::Session::default()),
         }
+    }
+
+    /// Export `org.mpris.MediaPlayer2.MDELeanback` (Round 3 Q12).
+    pub fn ensure_mpris(&self) {
+        self.mpris.ensure_spawned();
+    }
+
+    /// Apply any MPRIS Play/Pause/Stop commands from the session bus.
+    pub fn drain_mpris(&self) {
+        for c in self.mpris.take_cmds() {
+            match c {
+                MprisCmd::Play | MprisCmd::Pause | MprisCmd::Toggle => {
+                    let _ = self.toggle_pause();
+                }
+                MprisCmd::Stop => {
+                    let _ = self.stop_active();
+                }
+                MprisCmd::OpenUri(uri) => {
+                    let audio = uri.contains("audio/")
+                        || uri.ends_with(".oga")
+                        || uri.ends_with(".ogg")
+                        || uri.ends_with(".mp3")
+                        || uri.ends_with(".flac")
+                        || uri.ends_with(".m4a");
+                    let _ = if audio {
+                        self.play_music(&uri)
+                    } else {
+                        self.play_video(&uri, false)
+                    };
+                }
+            }
+        }
+    }
+
+    fn remember_chip(&self, title: &str, subtitle: &str) {
+        *self.chip_title.borrow_mut() = title.to_string();
+        *self.chip_subtitle.borrow_mut() = subtitle.to_string();
+        let playing = match { let a = *self.active.borrow(); a } {
+            Some(ArbPlayer::Music) => self.music.borrow().as_ref().map(|p| p.is_playing()).unwrap_or(false),
+            Some(ArbPlayer::Video) => self
+                .video
+                .borrow()
+                .as_ref()
+                .map(|p| matches!(p.state(), PlayState::Playing))
+                .unwrap_or(false),
+            None => false,
+        };
+        let has = self.active.borrow().is_some();
+        self.mpris.publish(title, subtitle, playing, has);
+    }
+
+    /// Now Playing chip model for the status strip (W1143). `None` when nothing is active.
+    pub fn now_playing_chip(&self) -> Option<(AppId, NowPlaying)> {
+        let active = *self.active.borrow();
+        let title = self.chip_title.borrow().clone();
+        let subtitle = self.chip_subtitle.borrow().clone();
+        match active {
+            Some(ArbPlayer::Music) => {
+                let playing = !self.user_paused.get();
+                Some((
+                    AppId::Music,
+                    NowPlaying {
+                        title: if title.is_empty() { "Music".into() } else { title },
+                        subtitle,
+                        playing,
+                        art: None,
+                    },
+                ))
+            }
+            Some(ArbPlayer::Video) => {
+                let playing = !self.user_paused.get();
+                Some((
+                    AppId::Video,
+                    NowPlaying {
+                        title: if title.is_empty() { "Video".into() } else { title },
+                        subtitle,
+                        playing,
+                        art: None,
+                    },
+                ))
+            }
+            None => None,
+        }
+    }
+
+    /// Bind the main video pipeline to a GTK picture (gtk4paintablesink). Call once after GStreamer init.
+    pub fn bind_video_picture(&self, pic: &gtk::Picture) -> Result<(), String> {
+        *self.video_picture.borrow_mut() = Some(pic.clone());
+        if self.video.borrow().is_some() {
+            return Ok(());
+        }
+        self.ensure_video()
     }
 
     fn ensure_video(&self) -> Result<(), String> {
         if self.video.borrow().is_some() {
             return Ok(());
         }
-        let p = nv::player::Player::new(None, None).map_err(|e| e.to_string())?;
+        let pic = self.video_picture.borrow().clone();
+        let p = if let Some(pic) = pic {
+            let sink = gstreamer::ElementFactory::make("gtk4paintablesink")
+                .build()
+                .map_err(|_| "gtk4paintablesink missing".to_string())?;
+            let paintable = sink.property::<gtk::gdk::Paintable>("paintable");
+            pic.set_paintable(Some(&paintable));
+            *self.playbin_paintable.borrow_mut() = Some(paintable);
+            nv::player::Player::new(Some(sink), None).map_err(|e| e.to_string())?
+        } else {
+            nv::player::Player::new(None, None).map_err(|e| e.to_string())?
+        };
         *self.video.borrow_mut() = Some(p);
         Ok(())
     }
@@ -85,11 +254,16 @@ impl HostMedia {
         let cmds = self.arbiter.borrow_mut().started(ArbPlayer::Video);
         self.apply_cmds(&cmds);
         *self.active.borrow_mut() = Some(ArbPlayer::Video);
+        self.user_paused.set(false);
         let v = self.video.borrow();
         let p = v.as_ref().ok_or_else(|| "video player missing".to_string())?;
         p.set_live(live);
         p.set_uri(uri);
+        self.note_source(uri);
+        *self.replay.borrow_mut() = Some(Replay::Video { uri: uri.to_string(), live });
         p.play().map_err(|e| e.to_string())?;
+        let host = self.source_host.borrow().clone();
+        self.remember_chip(if live { "Live TV" } else { "Video" }, if host.is_empty() { "On now" } else { &host });
         Ok(if live {
             "Live — buffering…".into()
         } else {
@@ -97,16 +271,280 @@ impl HostMedia {
         })
     }
 
-    /// Start music / radio / podcast URI.
-    pub fn play_music(&self, uri: &str) -> Result<String, String> {
+    /// Show a title on the Now Playing chip before a slow resolve finishes.
+    pub fn announce(&self, title: &str, subtitle: &str) {
+        self.remember_chip(title, subtitle);
+    }
+
+    pub fn chip_heading(&self) -> String {
+        let t = self.chip_title.borrow().clone();
+        if t.is_empty() { "Playback".into() } else { t }
+    }
+
+    /// Play a resolved YouTube pair. Empty `audio` means one muxed URL.
+    pub fn play_youtube_urls(&self, video: &str, audio: &str, title: &str, live: bool) -> Result<String, String> {
+        self.ensure_video()?;
+        let cmds = self.arbiter.borrow_mut().started(ArbPlayer::Video);
+        self.apply_cmds(&cmds);
+        *self.active.borrow_mut() = Some(ArbPlayer::Video);
+        self.user_paused.set(false);
+        if audio.is_empty() {
+            self.show_playbin();
+            let v = self.video.borrow();
+            let p = v.as_ref().ok_or_else(|| "video player missing".to_string())?;
+            p.set_live(live);
+            p.set_uri(video);
+            self.note_source(video);
+            *self.replay.borrow_mut() = Some(Replay::YouTube { video: video.to_string(), audio: String::new(), title: title.to_string(), live });
+            p.play().map_err(|e| e.to_string())?;
+        } else {
+            self.ensure_split()?;
+            self.show_split();
+            let v = self.video.borrow();
+            let p = v.as_ref().ok_or_else(|| "video player missing".to_string())?;
+            p.set_live(live);
+            self.note_source(video);
+            *self.replay.borrow_mut() = Some(Replay::YouTube { video: video.to_string(), audio: audio.to_string(), title: title.to_string(), live });
+            p.set_av_uris(video, audio).map_err(|e| e.to_string())?;
+            p.play().map_err(|e| e.to_string())?;
+        }
+        let heading = if title.is_empty() { "YouTube" } else { title };
+        self.remember_chip(heading, if live { "Live" } else { "YouTube" });
+        Ok(if live { "YouTube live — buffering…".into() } else { "YouTube — buffering…".into() })
+    }
+
+    fn show_playbin(&self) {
+        if let (Some(pic), Some(p)) = (self.video_picture.borrow().as_ref(), self.playbin_paintable.borrow().as_ref()) {
+            pic.set_paintable(Some(p));
+        }
+    }
+
+    fn show_split(&self) {
+        if let (Some(pic), Some(p)) = (self.video_picture.borrow().as_ref(), self.split_paintable.borrow().as_ref()) {
+            pic.set_paintable(Some(p));
+        }
+    }
+
+    fn ensure_split(&self) -> Result<(), String> {
+        if self.split_ready.get() {
+            return Ok(());
+        }
+        let sink = gstreamer::ElementFactory::make("gtk4paintablesink").build().map_err(|_| "gtk4paintablesink missing".to_string())?;
+        let paintable = sink.property::<gtk::gdk::Paintable>("paintable");
+        let v = self.video.borrow();
+        let p = v.as_ref().ok_or_else(|| "video player missing".to_string())?;
+        p.enable_split(sink, None).map_err(|e| e.to_string())?;
+        drop(v);
+        *self.split_paintable.borrow_mut() = Some(paintable);
+        self.split_ready.set(true);
+        Ok(())
+    }
+
+    /// Start a radio station. The current station fades out, then the new one fades in over about 800 ms.
+    pub fn play_radio(&self, uri: &str, title: &str, subtitle: &str) -> Result<String, String> {
+        self.pod.borrow_mut().stop();
         self.ensure_music()?;
         let cmds = self.arbiter.borrow_mut().started(ArbPlayer::Music);
         self.apply_cmds(&cmds);
         *self.active.borrow_mut() = Some(ArbPlayer::Music);
+        self.user_paused.set(false);
+        let p = self.music.borrow().as_ref().ok_or_else(|| "music player missing".to_string())?.clone();
+        p.set_buffer_secs(10);
+        self.note_source(uri);
+        self.live_audio.set(true);
+        *self.replay.borrow_mut() = Some(Replay::Radio { uri: uri.to_string(), title: title.to_string(), subtitle: subtitle.to_string() });
+        let uri = uri.to_string();
+        let was_playing = p.is_playing();
+        let gen = self.fade_gen.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+        let fade_gen = self.fade_gen.clone();
+        std::thread::spawn(move || {
+            let current = |g: &std::sync::atomic::AtomicU64| g.load(std::sync::atomic::Ordering::Relaxed) == gen;
+            if was_playing {
+                for step in (0..4).rev() {
+                    if !current(&fade_gen) {
+                        return;
+                    }
+                    p.set_volume(step as f64 / 4.0);
+                    std::thread::sleep(std::time::Duration::from_millis(50));
+                }
+            }
+            if !current(&fade_gen) {
+                return;
+            }
+            p.set_volume(0.0);
+            if p.play_uri(&uri).is_err() {
+                if current(&fade_gen) {
+                    p.set_volume(1.0);
+                }
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(120));
+            for step in 1..=16 {
+                if !current(&fade_gen) {
+                    return;
+                }
+                p.set_volume(step as f64 / 16.0);
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        });
+        let sub = if subtitle.is_empty() { "Buffering" } else { subtitle };
+        *self.stream_title.borrow_mut() = String::new();
+        self.remember_chip(title, sub);
+        Ok(format!("Buffering {title}\u{2026}"))
+    }
+
+    pub fn stream_title(&self) -> Option<String> {
+        let current = self.stream_title.borrow().clone();
+        (!current.is_empty()).then_some(current)
+    }
+
+    /// Read ICY/stream tags off the music bus and keep the latest title.
+    pub fn poll_stream_title(&self) -> Option<String> {
+        let music = self.music.borrow();
+        let Some(p) = music.as_ref() else { return None };
+        let bus = p.bus();
+        let mut found = None;
+        while let Some(msg) = bus.pop() {
+            if let gstreamer::MessageView::Buffering(b) = msg.view() {
+                let pct = b.percent();
+                // A file or podcast pauses until the buffer is full. A live station does not: those
+                // reports keep coming below 100 and would hold the cover over audio that is already playing.
+                if !self.live_audio.get() {
+                    p.on_buffering(pct);
+                }
+                self.music_pct.set(pct);
+                let text = if pct < 100 { format!("Buffering {pct}%") } else { "Buffered".into() };
+                if *self.last_buffer_msg.borrow() != text {
+                    *self.last_buffer_msg.borrow_mut() = text;
+                }
+            }
+            if let gstreamer::MessageView::Tag(tag) = msg.view() {
+                if let Some(title) = tag.tags().get::<gstreamer::tags::Title>().map(|t| t.get().to_string()).filter(|s| !s.trim().is_empty()) {
+                    found = Some(title);
+                }
+            }
+        }
+        if let Some(title) = found.clone() {
+            *self.stream_title.borrow_mut() = title.clone();
+            let station = self.chip_title.borrow().clone();
+            if !station.is_empty() {
+                self.remember_chip(&station, &title);
+            }
+        }
+        let current = self.stream_title.borrow().clone();
+        (!current.is_empty()).then_some(current)
+    }
+
+    /// Start music / radio / podcast URI.
+    pub fn play_music(&self, uri: &str) -> Result<String, String> {
+        self.pod.borrow_mut().stop();
+        self.ensure_music()?;
+        let cmds = self.arbiter.borrow_mut().started(ArbPlayer::Music);
+        self.apply_cmds(&cmds);
+        *self.active.borrow_mut() = Some(ArbPlayer::Music);
+        self.user_paused.set(false);
+        self.note_source(uri);
+        self.live_audio.set(false);
+        *self.replay.borrow_mut() = Some(Replay::Music(uri.to_string()));
         let m = self.music.borrow();
         let p = m.as_ref().ok_or_else(|| "music player missing".to_string())?;
         p.play_uri(uri).map_err(|e| e.to_string())?;
+        let short = uri.rsplit('/').next().unwrap_or(uri);
+        self.remember_chip("Music", short);
         Ok("Music — buffering…".into())
+    }
+
+    /// Start a podcast episode. It resumes where the listener left off, at their chosen speed.
+    pub fn play_podcast(&self, uri: &str, title: &str, show: &str, track_id: &str) -> Result<String, String> {
+        self.ensure_music()?;
+        let cmds = self.arbiter.borrow_mut().started(ArbPlayer::Music);
+        self.apply_cmds(&cmds);
+        *self.active.borrow_mut() = Some(ArbPlayer::Music);
+        self.user_paused.set(false);
+        self.note_source(uri);
+        self.live_audio.set(false);
+        *self.stream_title.borrow_mut() = String::new();
+        *self.replay.borrow_mut() = Some(Replay::Podcast { uri: uri.into(), title: title.into(), show: show.into(), id: track_id.into() });
+        self.pod.borrow_mut().start(track_id);
+        let m = self.music.borrow();
+        let p = m.as_ref().ok_or_else(|| "music player missing".to_string())?;
+        p.play_uri(uri).map_err(|e| e.to_string())?;
+        drop(m);
+        self.remember_chip(title, show);
+        Ok(format!("Playing {title}\u{2026}"))
+    }
+
+    /// Called about twice a second: save the place, resume, apply the speed, mark finished, run the sleep timer, and publish
+    /// the state the episode card shows.
+    pub fn tick_podcast(&self) {
+        let playing_podcast = self.pod.borrow().active() && matches!(*self.active.borrow(), Some(ArbPlayer::Music));
+        if !playing_podcast {
+            crate::podcasts::publish(None);
+            return;
+        }
+        let now = std::time::Instant::now();
+        let (pos, dur, playing) = {
+            let m = self.music.borrow();
+            let Some(p) = m.as_ref() else { return };
+            (p.position_secs(), p.duration_secs(), p.is_playing())
+        };
+        let (plan, track_id, rate, sleep_min, left) = {
+            let mut s = self.pod.borrow_mut();
+            let plan = s.plan(pos, dur, now);
+            (plan, s.track_id.clone(), s.rate, s.sleep_min, s.sleep_left_min(now))
+        };
+        {
+            let m = self.music.borrow();
+            if let Some(p) = m.as_ref() {
+                if let Some(t) = plan.seek_to {
+                    let _ = p.seek_secs(t);
+                }
+                if let Some(r) = plan.set_rate {
+                    let _ = p.set_rate(r);
+                }
+                if plan.sleep_now {
+                    let _ = p.pause();
+                }
+            }
+        }
+        if plan.sleep_now {
+            self.user_paused.set(true);
+            *self.buffer_note.borrow_mut() = Some("Sleep timer: paused".into());
+        }
+        if plan.mark_played {
+            nm::podcasts::library::set_played(&track_id, true);
+        }
+        if dur > 0 {
+            nm::podcasts::note_progress(&track_id, pos);
+        }
+        crate::podcasts::publish(Some(crate::podcasts::Status { track_id, pos, dur, playing: playing && !self.user_paused.get(), rate, sleep_min, sleep_left_min: left }));
+    }
+
+    /// Step the podcast speed (1x, 1.25x, ...); applies at once when an episode is playing.
+    pub fn cycle_speed(&self) -> String {
+        let rate = self.pod.borrow_mut().cycle_speed();
+        if self.pod.borrow().active() {
+            if let Some(p) = self.music.borrow().as_ref() {
+                let _ = p.set_rate(rate);
+            }
+        }
+        format!("Speed {}", nm::leanback::podcasts::speed_label(rate))
+    }
+
+    /// Step the sleep timer (off, 15, 30, 45, 60, 90 minutes).
+    pub fn cycle_sleep(&self) -> String {
+        match self.pod.borrow_mut().cycle_sleep(std::time::Instant::now()) {
+            0 => "Sleep timer off".into(),
+            m => format!("Sleep in {m} min"),
+        }
+    }
+
+    /// Jump to an absolute position (a chapter) in the audio that is playing.
+    pub fn seek_to(&self, secs: u64) -> String {
+        if let Some(p) = self.music.borrow().as_ref() {
+            let _ = p.seek_secs(secs);
+        }
+        format!("{}", nm::leanback::clock(secs))
     }
 
     /// Video gained UI focus (Q11): pause music via arbiter.
@@ -119,6 +557,13 @@ impl HostMedia {
         }
         self.apply_cmds(&cmds);
         *self.active.borrow_mut() = Some(ArbPlayer::Video);
+        self.user_paused.set(true);
+        // Keep the chip/MPRIS, but show paused after Music yields the speakers.
+        let title = self.chip_title.borrow().clone();
+        let sub = self.chip_subtitle.borrow().clone();
+        if !title.is_empty() {
+            self.mpris.publish(&title, &sub, false, true);
+        }
         Some("Music paused".into())
     }
 
@@ -131,21 +576,24 @@ impl HostMedia {
         }
         self.apply_cmds(&cmds);
         *self.active.borrow_mut() = Some(ArbPlayer::Music);
+        self.user_paused.set(false);
         Some("Video paused".into())
     }
 
     pub fn toggle_pause(&self) -> String {
-        match *self.active.borrow() {
+        match { let a = *self.active.borrow(); a } {
             Some(ArbPlayer::Video) => {
                 if let Some(p) = self.video.borrow().as_ref() {
                     match p.state() {
                         PlayState::Playing => {
                             let _ = p.pause();
+                            self.user_paused.set(true);
                             self.arbiter.borrow_mut().paused(ArbPlayer::Video);
                             "Paused".into()
                         }
                         _ => {
                             let _ = p.play();
+                            self.user_paused.set(false);
                             let cmds = self.arbiter.borrow_mut().started(ArbPlayer::Video);
                             self.apply_cmds(&cmds);
                             "Playing".into()
@@ -159,10 +607,12 @@ impl HostMedia {
                 if let Some(p) = self.music.borrow().as_ref() {
                     if p.is_playing() {
                         let _ = p.pause();
+                        self.user_paused.set(true);
                         self.arbiter.borrow_mut().paused(ArbPlayer::Music);
                         "Paused".into()
                     } else {
                         let _ = p.play();
+                        self.user_paused.set(false);
                         let cmds = self.arbiter.borrow_mut().started(ArbPlayer::Music);
                         self.apply_cmds(&cmds);
                         "Playing".into()
@@ -176,7 +626,7 @@ impl HostMedia {
     }
 
     pub fn seek(&self, seconds: i64) -> String {
-        match *self.active.borrow() {
+        match { let a = *self.active.borrow(); a } {
             Some(ArbPlayer::Video) => {
                 if let Some(p) = self.video.borrow().as_ref() {
                     let pos = (p.position_secs() + seconds as f64).max(0.0);
@@ -197,13 +647,17 @@ impl HostMedia {
     }
 
     pub fn stop_active(&self) -> String {
-        match self.active.borrow_mut().take() {
+        self.pod.borrow_mut().stop();
+        match { let a = self.active.borrow_mut().take(); a } {
             Some(ArbPlayer::Video) => {
                 if let Some(p) = self.video.borrow().as_ref() {
                     p.stop();
                 }
                 let cmds = self.arbiter.borrow_mut().stopped(ArbPlayer::Video);
                 self.apply_cmds(&cmds);
+                self.mpris.clear();
+                *self.chip_title.borrow_mut() = String::new();
+                *self.chip_subtitle.borrow_mut() = String::new();
                 "Stopped".into()
             }
             Some(ArbPlayer::Music) => {
@@ -212,6 +666,9 @@ impl HostMedia {
                 }
                 let cmds = self.arbiter.borrow_mut().stopped(ArbPlayer::Music);
                 self.apply_cmds(&cmds);
+                self.mpris.clear();
+                *self.chip_title.borrow_mut() = String::new();
+                *self.chip_subtitle.borrow_mut() = String::new();
                 "Stopped".into()
             }
             None => "Nothing to stop".into(),
@@ -223,27 +680,176 @@ impl HostMedia {
     }
 
     /// Drain GStreamer events; return a toast when buffering % changes or an error lands.
-    pub fn take_buffer_toast(&self) -> Option<String> {
-        let v = self.video.borrow();
-        let Some(p) = v.as_ref() else { return None };
-        let mut note = None;
-        for ev in p.poll_events() {
-            match ev {
-                PlayerEvent::Buffering(pct) => {
-                    let msg = if pct < 100 {
-                        format!("Buffering {pct}%")
-                    } else {
-                        "Buffered".into()
-                    };
-                    if *self.last_buffer_msg.borrow() != msg {
-                        *self.last_buffer_msg.borrow_mut() = msg.clone();
-                        note = Some(msg);
-                    }
+    /// Live radio keeps the tuner on screen. The buffering cover is for video.
+    pub fn live_radio(&self) -> bool {
+        self.live_audio.get()
+    }
+
+    pub fn music_is_current(&self) -> bool {
+        matches!(*self.active.borrow(), Some(ArbPlayer::Music))
+    }
+
+    fn drain_video_buffer(&self) {
+        if let Some(p) = self.video.borrow().as_ref() {
+            for ev in p.poll_events() {
+                match ev {
+                    PlayerEvent::Buffering(pct) => self.video_pct.set(pct),
+                    PlayerEvent::Error(e) => *self.buffer_note.borrow_mut() = Some(format!("Playback error: {e}")),
+                    _ => {}
                 }
-                PlayerEvent::Error(e) => note = Some(format!("Playback error: {e}")),
-                _ => {}
             }
         }
-        note
+    }
+
+    /// Errors from the video pipeline. Buffering itself is the full-screen cover, not a toast.
+    pub fn take_buffer_toast(&self) -> Option<String> {
+        self.drain_video_buffer();
+        self.buffer_note.borrow_mut().take()
+    }
+
+    fn note_source(&self, uri: &str) {
+        let host = uri.split("://").nth(1).unwrap_or("").split('/').next().unwrap_or("").split('@').next_back().unwrap_or("").split(':').next().unwrap_or("");
+        *self.source_host.borrow_mut() = host.to_string();
+        self.music_pct.set(-1);
+        self.video_pct.set(-1);
+        self.pos_mark.set((0, -1.0));
+        self.play_at.set(0);
+        self.buffer_ready.set(false);
+        self.live_audio.set(false);
+    }
+
+    /// What the buffering cover should show. A viewer pause is not a wait.
+    pub fn buffer_face(&self, now_ms: u64) -> crate::bufcover::Face {
+        self.drain_video_buffer();
+        let user = self.user_paused.get();
+        if self.play_at.get() == 0 {
+            self.play_at.set(now_ms);
+        }
+        let age = now_ms.saturating_sub(self.play_at.get());
+        let host = self.source_host.borrow().clone();
+        let idle = crate::bufcover::Face { waiting: false, signals: nv::bufscreen::Signals::default(), host: host.clone(), percent: None };
+        match { let a = *self.active.borrow(); a } {
+            Some(ArbPlayer::Video) => {
+                let v = self.video.borrow();
+                let Some(p) = v.as_ref() else { return idle };
+                let playing = p.state() == PlayState::Playing;
+                let pos = p.position_secs();
+                let (at, last) = self.pos_mark.get();
+                let advancing = if (pos - last).abs() > 0.25 {
+                    self.pos_mark.set((now_ms, pos));
+                    playing && at != 0
+                } else {
+                    playing && at != 0 && now_ms.saturating_sub(at) < 700
+                };
+                let pct = self.video_pct.get();
+                let buffering = p.is_buffering() || (0..100).contains(&pct);
+                if pct == 100 || advancing || (playing && !buffering && age > 1_200) {
+                    self.buffer_ready.set(true);
+                }
+                let waiting = !user && !self.buffer_ready.get();
+                crate::bufcover::Face {
+                    waiting,
+                    signals: nv::bufscreen::Signals {
+                        reconnect: None,
+                        prerolled: playing || pct > 0,
+                        started: playing || pct >= 0,
+                        buffered: None,
+                        stalled: waiting && (playing || pct > 0),
+                    },
+                    host,
+                    percent: (0..100).contains(&pct).then_some(pct),
+                }
+            }
+            Some(ArbPlayer::Music) => {
+                let m = self.music.borrow();
+                let Some(p) = m.as_ref() else { return idle };
+                let playing = p.is_playing();
+                let pct = self.music_pct.get();
+                let buffering = (0..100).contains(&pct);
+                let ready = if self.live_audio.get() { playing && age > 800 } else { pct == 100 || (playing && !buffering && age > 1_200) };
+                if ready {
+                    self.buffer_ready.set(true);
+                }
+                let waiting = !user && !self.buffer_ready.get();
+                crate::bufcover::Face {
+                    waiting,
+                    signals: nv::bufscreen::Signals {
+                        reconnect: None,
+                        prerolled: playing || pct > 0,
+                        started: playing || pct >= 0,
+                        buffered: None,
+                        stalled: buffering,
+                    },
+                    host,
+                    percent: (0..100).contains(&pct).then_some(pct),
+                }
+            }
+            None => idle,
+        }
+    }
+
+    /// OK on the buffering cover: start the same thing again.
+    pub fn retry_current(&self) -> Result<String, String> {
+        // Copy it out first: the match must not hold the borrow while play_* re-records the replay.
+        let replay = self.replay.borrow().clone();
+        match replay {
+            Some(Replay::Video { uri, live }) => self.play_video(&uri, live),
+            Some(Replay::YouTube { video, audio, title, live }) => self.play_youtube_urls(&video, &audio, &title, live),
+            Some(Replay::Radio { uri, title, subtitle }) => self.play_radio(&uri, &title, &subtitle),
+            Some(Replay::Music(uri)) => self.play_music(&uri),
+            Some(Replay::Podcast { uri, title, show, id }) => self.play_podcast(&uri, &title, &show, &id),
+            None => Err("Nothing to retry".into()),
+        }
+    }
+
+    /// Fade the picture's sound with the cover. The music pipeline already pauses itself while it refills.
+    pub fn set_buffer_gain(&self, gain: f64) {
+        if let Some(p) = self.video.borrow().as_ref() {
+            p.set_fade_gain(gain);
+        }
+    }
+}
+
+/// Pull a YouTube video id out of a host effect (`play:youtube:`, `open:youtube|yt:`, or a launch deep link).
+pub fn youtube_id_of(key: &str) -> Option<&str> {
+    let id = if let Some(id) = key.strip_prefix("play:youtube:") {
+        id
+    } else if let Some(id) = key.strip_prefix("launch:video:youtube:watch:") {
+        id
+    } else if let Some(rest) = key.strip_prefix("open:") {
+        let part = rest.split('|').nth(1)?;
+        part.strip_prefix("yt:").unwrap_or(part)
+    } else {
+        return None;
+    };
+    (id.len() == 11 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')).then_some(id)
+}
+
+/// Resolve one video with yt-dlp. Runs off the UI thread. Returns `(video_url, audio_url, live, title)`.
+pub fn resolve_youtube(id: &str) -> Result<(String, String, bool, String), String> {
+    let cache = nv::youtube::ResolveCache::default();
+    let caps = nv::profile::Capabilities::from_factories(&["avdec_h264", "avdec_aac", "avdec_opus", "avdec_vp9"]);
+    let policy = nv::youtube::HwPolicy::from_caps(&caps, 0);
+    let mut item = nv::model::Item::default();
+    item.id = nv::youtube::item_id(id);
+    item.backend_id = nv::youtube::BACKEND_ID.into();
+    item.kind = nv::model::ItemKind::YouTube;
+    item.title = "YouTube".into();
+    let plan = nv::youtube::plan(&cache, &item, &nv::backend::PlayOpts::default(), &policy).map_err(|e| e.to_string())?;
+    let live = plan.container.as_deref() == Some("hls");
+    Ok((plan.url, plan.audio_url.unwrap_or_default(), live, "YouTube".into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::youtube_id_of;
+
+    #[test]
+    fn youtube_ids_come_from_play_open_and_launch_keys() {
+        assert_eq!(youtube_id_of("play:youtube:dQw4w9WgXcQ"), Some("dQw4w9WgXcQ"));
+        assert_eq!(youtube_id_of("open:youtube|yt:dQw4w9WgXcQ"), Some("dQw4w9WgXcQ"));
+        assert_eq!(youtube_id_of("launch:video:youtube:watch:dQw4w9WgXcQ"), Some("dQw4w9WgXcQ"));
+        assert_eq!(youtube_id_of("open:youtube|short"), None);
+        assert_eq!(youtube_id_of("play:video:http://x"), None);
     }
 }

@@ -7,10 +7,18 @@
 //! Back opens Sleep / Restart / Power off. Power commands only run in the set-top session (see `power.rs`).
 
 mod adapters;
+mod bufcover;
+mod card_view;
+mod live;
+mod live_preview;
 mod media;
+mod radio_card;
+mod mpris_host;
+mod podcasts;
 mod wny_saver;
 
-use adapters::{MusicApp, VideoApp, WnyApp};
+use adapters::{step_radio, MusicApp, VideoApp, WnyApp};
+use live_preview::LivePreview;
 use media::HostMedia;
 use wny_saver::TourSaver;
 use gtk4 as gtk;
@@ -73,9 +81,62 @@ fn hosted_apps(restricted: bool) -> Vec<Box<dyn LeanbackApp>> {
     ]
 }
 
-/// Expected settop Home rail: apps + WNY (Q8), Settings, Power. Sections live inside apps.
+/// Expected settop Home rail (Round 3 Q5–7 / W1141 minus Photos; host adds Settings + Power).
+fn panel_heading(tv: &Tv) -> String {
+    match tv.top().route() {
+        Route::YouTubeGuide => "YouTube".into(),
+        Route::Search => "Search".into(),
+        Route::LiveGuide => "Live TV".into(),
+        Route::Movies => "Movies".into(),
+        Route::Shows => "TV".into(),
+        Route::Playback => "Playback".into(),
+        Route::MusicHome => "Music".into(),
+        Route::Other(ref k) if k.starts_with("youtube:") => "YouTube".into(),
+        Route::Other(ref k) if k.contains("radio") => "Radio".into(),
+        Route::Other(ref k) if k.contains("podcast") => "Podcasts".into(),
+        Route::Other(ref k) if k.contains("wny") || k == "cameras" => "WNY Now".into(),
+        _ => tv.active().label().to_string(),
+    }
+}
+
 fn expected_rail() -> &'static [&'static str] {
-    &["Video", "Music", "WNY Now", "Settings", "Power"]
+    &[
+        "Search",
+        "Movies",
+        "TV",
+        "Live TV",
+        "YouTube",
+        "Music",
+        "Radio",
+        "Podcasts",
+        "WNY Now",
+        "Settings",
+        "Power",
+    ]
+}
+
+/// Which Home rail label belongs to the open hosted route (in-app chrome highlight).
+fn active_rail_label(tv: &Tv) -> Option<&'static str> {
+    match tv.top().route() {
+        Route::Search => Some("Search"),
+        Route::Movies | Route::Bookmarks => Some("Movies"),
+        Route::Shows => Some("TV"),
+        Route::LiveGuide => Some("Live TV"),
+        Route::YouTubeGuide | Route::Playback => Some("YouTube"),
+        Route::MusicHome => Some("Music"),
+        Route::Other(ref k) if k.contains("radio") => Some("Radio"),
+        Route::Other(ref k) if k.contains("podcast") => Some("Podcasts"),
+        Route::Other(ref k) if k == "music.root" => Some("Music"),
+        Route::Other(ref k) if k == "video.root" => Some("Movies"),
+        Route::Other(ref k) if k.contains("wny") || k == "cameras" => Some("WNY Now"),
+        Route::Other(ref k) if k.starts_with("youtube:") => Some("YouTube"),
+        _ => match tv.active() {
+            AppId::Music => Some("Music"),
+            AppId::Wny => Some("WNY Now"),
+            AppId::Video => Some("Movies"),
+            _ => None,
+        },
+    }
 }
 
 fn build_settop(restricted: bool, appliance: bool, first_boot: bool) -> Tv {
@@ -111,7 +172,11 @@ struct Ui {
     rail: gtk::Box,
     panel: gtk::Box,
     status: gtk::Label,
+    /// Now Playing pill in the status strip (W1143).
+    chip: gtk::Label,
     clock: gtk::Label,
+    /// Unread-notification count beside the clock (W1147).
+    badge: gtk::Label,
     started: Instant,
     profile: Option<String>,
     /// One pipeline for every input: GTK keys, remotes and gamepads (evdev). De-duplicates a remote that shows up as both.
@@ -122,6 +187,9 @@ struct Ui {
     held: RefCell<HashSet<leanback::Action>>,
     /// Where the Settings list started on the last frame (so it scrolls by the least it can).
     scroll_start: Cell<usize>,
+    /// Window into a long hosted list (YouTube rows). Reset when the route changes.
+    panel_scroll: Cell<usize>,
+    panel_route: RefCell<String>,
     last_state: RefCell<String>,
     /// Messages from privileged actions that finished on a worker thread; shown by the 500 ms timer.
     finished: Arc<Mutex<Vec<String>>>,
@@ -156,6 +224,30 @@ struct Ui {
     media: HostMedia,
     /// WNY tour stop captions for the screensaver.
     tour_saver: RefCell<TourSaver>,
+    /// Live TV timeline paint (paired with [`live::LiveSlot`]).
+    live_view: RefCell<Option<leanback::guide_view::TimelineView>>,
+    /// Muted corner preview over the guide slot (W853).
+    live_preview: LivePreview,
+    /// Full-screen main video surface (Tune / Playback).
+    video_pic: gtk::Picture,
+    /// The Now Playing chip has the focus (Up from the top of Home).
+    chip_focused: Cell<bool>,
+    /// Queue-options row while the chip menu is open (`None` when it is closed).
+    chip_menu: Cell<Option<usize>>,
+    notes: RefCell<leanback::notify::Notifications>,
+    /// Open notification list, and which row is focused.
+    notes_open: Cell<Option<usize>>,
+    /// WNY Now tour canvas. Held so the tour keeps running while that screen is open.
+    wny_page: RefCell<Option<nv::ui::WnyPage>>,
+    /// System volume (PipeWire, 5% steps) and the bar that shows it. Same controller the desktop apps use.
+    volume: RefCell<leanback::volume::VolumeController<leanback::volume::Wpctl>>,
+    osd: leanback::osd_view::OsdView,
+    /// Full-screen buffering cover: fades, steps, and the percent, as on the desktop.
+    buf: bufcover::BufCover,
+    /// The full-screen Radio card: history of past tracks and the last stream title seen.
+    radio: RefCell<radio_card::RadioState>,
+    /// True while the full-screen Radio card is up (the Now Playing pill would sit on top of it).
+    radio_full: Cell<bool>,
 }
 
 fn clear(b: &gtk::Box) {
@@ -165,6 +257,232 @@ fn clear(b: &gtk::Box) {
 }
 
 /// The "more above / below" cue the lists show when they scroll.
+fn load_art(url: Option<&str>, pic: &gtk::Picture) {
+    let Some(url) = url.filter(|u| !u.is_empty()) else { return };
+    let cache = mde_media_core::imaging::ImageCache::new("mde-leanback", "MDELeanback/2026");
+    if let Some(path) = cache.cached(url) {
+        pic.set_filename(Some(path));
+        return;
+    }
+    let url = url.to_string();
+    let weak = pic.downgrade();
+    nv::ui::bg(
+        move || mde_media_core::imaging::ImageCache::new("mde-leanback", "MDELeanback/2026").fetch(&url).ok(),
+        move |path| {
+            if let (Some(pic), Some(path)) = (weak.upgrade(), path) {
+                pic.set_filename(Some(path));
+            }
+        },
+    );
+}
+
+/// Cards are a fixed size, so a row never changes shape as the focus moves; the window of visible cards slides so the focused
+/// card stays on screen with a neighbour or two either side. The focused card has a ring, and the row says where it is in the list.
+fn paint_shelves(panel: &gtk::Box, shelves: &[leanback::screen::Shelf], wide: bool) {
+    let (w, h, visible): (i32, i32, usize) = if wide { (300, 168, 4) } else { (210, 210, 5) };
+    let focused_row = shelves.iter().position(|s| s.focus.is_some()).unwrap_or(0);
+    let from = focused_row.saturating_sub(1);
+    let to = (focused_row + 2).min(shelves.len());
+    for shelf in shelves.iter().skip(from).take(to.saturating_sub(from)) {
+        let n = shelf.cards.len();
+        let focus = shelf.focus.unwrap_or(0).min(n.saturating_sub(1));
+        let head = gtk::Box::new(gtk::Orientation::Horizontal, 16);
+        let title = gtk::Label::builder().label(&shelf.title).xalign(0.0).build();
+        title.add_css_class("lb-heading");
+        head.append(&title);
+        if n > visible && shelf.focus.is_some() {
+            let pos = gtk::Label::builder().label(format!("{} of {n}", focus + 1)).xalign(0.0).build();
+            pos.add_css_class("lb-dim");
+            head.append(&pos);
+        }
+        panel.append(&head);
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        row.set_halign(gtk::Align::Start);
+        // Slide the window only as far as needed to keep the focus inside it, with two cards of context before it.
+        let start = focus.saturating_sub(2).min(n.saturating_sub(visible));
+        let end = (start + visible).min(n);
+        for (i, card) in shelf.cards.iter().enumerate().skip(start).take(end.saturating_sub(start)) {
+            let tile = gtk::Box::new(gtk::Orientation::Vertical, 6);
+            tile.set_size_request(w + 22, -1);
+            tile.set_hexpand(false);
+            tile.set_halign(gtk::Align::Start);
+            tile.add_css_class("lb-card");
+            if shelf.focus == Some(i) {
+                tile.add_css_class("lb-card-focus");
+                tile.add_css_class("lb-row-focused");
+            }
+            let pic = gtk::Picture::new();
+            pic.set_size_request(w, h);
+            pic.set_hexpand(false);
+            pic.set_halign(gtk::Align::Start);
+            pic.set_content_fit(gtk::ContentFit::Cover);
+            pic.set_can_shrink(true);
+            load_art(card.art_url.as_deref(), &pic);
+            tile.append(&pic);
+            let chars = (w / 19).max(9) as i32;
+            let name = gtk::Label::builder().label(&card.title).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).width_chars(chars).max_width_chars(chars).build();
+            tile.append(&name);
+            let sub = gtk::Label::builder().label(&card.subtitle).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).width_chars(chars).max_width_chars(chars).build();
+            sub.add_css_class("lb-dim");
+            tile.append(&sub);
+            row.append(&tile);
+        }
+        panel.append(&row);
+    }
+}
+
+const TUNER_LOGO: i32 = 220;
+
+/// Last, the station on air, and next. Every logo is the same plate, so a channel step reads as a dial.
+fn paint_radio(panel: &gtk::Box, shelves: &[leanback::screen::Shelf], now: Option<String>) {
+    let Some(shelf) = shelves.iter().find(|s| s.focus.is_some()).or_else(|| shelves.first()) else {
+        return;
+    };
+    if shelf.cards.is_empty() {
+        let title = gtk::Label::builder().label(if shelf.title.is_empty() { "Finding stations" } else { shelf.title.as_str() }).xalign(0.0).build();
+        title.add_css_class("lb-title");
+        panel.append(&title);
+        return;
+    }
+    let n = shelf.cards.len();
+    let focus = shelf.focus.unwrap_or(0) % n;
+    let last = (focus + n - 1) % n;
+    let next = (focus + 1) % n;
+
+    let stage = gtk::Box::new(gtk::Orientation::Vertical, 28);
+    stage.set_halign(gtk::Align::Center);
+    stage.set_valign(gtk::Align::Center);
+    stage.set_vexpand(true);
+    stage.set_margin_top(4);
+    stage.set_margin_bottom(12);
+
+    let row = gtk::Box::new(gtk::Orientation::Horizontal, 56);
+    row.set_halign(gtk::Align::Center);
+    if n == 1 {
+        row.append(&tuner_station(&shelf.cards[focus], focus + 1, "ON AIR", true, now.as_deref()));
+    } else {
+        row.append(&tuner_station(&shelf.cards[last], last + 1, "LAST", false, None));
+        row.append(&tuner_station(&shelf.cards[focus], focus + 1, "ON AIR", true, now.as_deref()));
+        row.append(&tuner_station(&shelf.cards[next], next + 1, "NEXT", false, None));
+    }
+    stage.append(&row);
+
+    let hint = gtk::Label::builder()
+        .label(format!("{:02} of {n}      Channel +  next      Channel \u{2212}  last", focus + 1))
+        .halign(gtk::Align::Center)
+        .build();
+    hint.add_css_class("lb-dim");
+    stage.append(&hint);
+    panel.append(&stage);
+}
+
+fn tuner_station(card: &leanback::screen::ShelfCard, number: usize, kicker: &str, on_air: bool, now: Option<&str>) -> gtk::Box {
+    let col = gtk::Box::new(gtk::Orientation::Vertical, 10);
+    col.set_halign(gtk::Align::Center);
+    col.set_valign(gtk::Align::Start);
+    if !on_air {
+        col.add_css_class("lb-tuner-side");
+    }
+    let kick = gtk::Label::builder().label(kicker).halign(gtk::Align::Center).build();
+    kick.add_css_class(if on_air { "lb-tuner-kicker-now" } else { "lb-tuner-kicker" });
+    col.append(&kick);
+
+    let plate = gtk::Overlay::new();
+    plate.set_size_request(TUNER_LOGO, TUNER_LOGO);
+    plate.set_halign(gtk::Align::Center);
+    plate.set_overflow(gtk::Overflow::Hidden);
+    plate.add_css_class("lb-tuner-plate");
+    plate.add_css_class(tuner_tint(&card.title));
+    if on_air {
+        plate.add_css_class("lb-tuner-now");
+    }
+    // Same square for every station. A missing logo is the station's initials, not an empty hole.
+    let mark = gtk::Label::builder().label(tuner_mark(&card.title)).halign(gtk::Align::Center).valign(gtk::Align::Center).build();
+    mark.add_css_class("lb-tuner-mark");
+    plate.set_child(Some(&mark));
+    if card.art_url.as_deref().is_some_and(|u| !u.is_empty()) {
+        let pic = gtk::Picture::new();
+        pic.set_size_request(TUNER_LOGO, TUNER_LOGO);
+        pic.set_halign(gtk::Align::Fill);
+        pic.set_valign(gtk::Align::Fill);
+        pic.set_hexpand(true);
+        pic.set_vexpand(true);
+        pic.set_content_fit(gtk::ContentFit::Cover);
+        pic.set_can_shrink(true);
+        load_art(card.art_url.as_deref(), &pic);
+        plate.add_overlay(&pic);
+    }
+    let bug = gtk::Label::builder().label(format!("{:02}", number)).halign(gtk::Align::Start).valign(gtk::Align::End).build();
+    bug.add_css_class("lb-tuner-bug");
+    plate.add_overlay(&bug);
+    col.append(&plate);
+
+    let name = gtk::Label::builder()
+        .label(&card.title)
+        .halign(gtk::Align::Center)
+        .justify(gtk::Justification::Center)
+        .ellipsize(gtk::pango::EllipsizeMode::End)
+        .max_width_chars(18)
+        .wrap(false)
+        .build();
+    name.set_width_request(TUNER_LOGO);
+    name.add_css_class("lb-heading");
+    col.append(&name);
+    // Same height under every plate, so a track title does not shove the dial when it arrives.
+    let meta = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    meta.set_size_request(TUNER_LOGO + 48, 72);
+    if on_air {
+        if !card.subtitle.is_empty() {
+            let sub = gtk::Label::builder()
+                .label(&card.subtitle)
+                .halign(gtk::Align::Center)
+                .justify(gtk::Justification::Center)
+                .ellipsize(gtk::pango::EllipsizeMode::End)
+                .max_width_chars(28)
+                .build();
+            sub.set_width_request(TUNER_LOGO + 40);
+            sub.add_css_class("lb-dim");
+            meta.append(&sub);
+        }
+        if let Some(now) = now.filter(|s| !s.is_empty()) {
+            let line = gtk::Label::builder()
+                .label(format!("Now  {now}"))
+                .halign(gtk::Align::Center)
+                .justify(gtk::Justification::Center)
+                .ellipsize(gtk::pango::EllipsizeMode::End)
+                .max_width_chars(32)
+                .build();
+            line.set_width_request(TUNER_LOGO + 48);
+            line.add_css_class("lb-heading");
+            meta.append(&line);
+        }
+    }
+    col.append(&meta);
+    col
+}
+
+/// Two letters, stable for the station, so a list with no artwork still reads as a dial.
+fn tuner_mark(name: &str) -> String {
+    let parts: Vec<&str> = name.split_whitespace().filter(|w| w.chars().any(|c| c.is_alphanumeric())).collect();
+    let letter = |w: &str| w.chars().find(|c| c.is_alphanumeric()).map(|c| c.to_uppercase().to_string()).unwrap_or_default();
+    match parts.as_slice() {
+        [a, b, ..] => format!("{}{}", letter(a), letter(b)),
+        [a] => {
+            let mut chars = a.chars().filter(|c| c.is_alphanumeric());
+            let first = chars.next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
+            let second = chars.next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
+            format!("{first}{second}")
+        }
+        _ => "•".into(),
+    }
+}
+
+fn tuner_tint(name: &str) -> &'static str {
+    const TINTS: [&str; 8] = ["lb-tuner-c0", "lb-tuner-c1", "lb-tuner-c2", "lb-tuner-c3", "lb-tuner-c4", "lb-tuner-c5", "lb-tuner-c6", "lb-tuner-c7"];
+    let h = name.bytes().fold(0u32, |acc, b| acc.wrapping_mul(31).wrapping_add(b as u32));
+    TINTS[(h as usize) % TINTS.len()]
+}
+
 fn more_cue(up: bool) -> gtk::Label {
     let l = gtk::Label::builder().label(if up { "\u{25B2} more" } else { "\u{25BC} more" }).xalign(0.0).build();
     l.add_css_class("lb-dim");
@@ -207,6 +525,47 @@ impl Ui {
         self.status_at.set(self.now_ms());
     }
 
+    /// yt-dlp on a worker, then the UI timer starts the pipeline. Failures stay on the status line.
+    fn begin_youtube(&self, id: &str) {
+        self.media.announce("YouTube", id);
+        self.video_pic.set_visible(true);
+        self.say("Loading YouTube…");
+        tracing::info!(%id, "resolving YouTube");
+        let id = id.to_string();
+        let done = self.finished.clone();
+        std::thread::spawn(move || {
+            let msg = match media::resolve_youtube(&id) {
+                Ok((video, audio, live, title)) => {
+                    let body = serde_json::json!({ "video": video, "audio": audio, "live": live, "title": title });
+                    format!("YTJSON:{body}")
+                }
+                Err(e) => {
+                    tracing::warn!(%id, error = %e, "YouTube resolve failed");
+                    format!("YouTube: {e}")
+                }
+            };
+            if let Ok(mut q) = done.lock() {
+                q.push(msg);
+            }
+        });
+    }
+
+    /// Resolve a Pluto channel id, play it on the main surface, and push Playback above the guide.
+    fn tune_live(&self, channel_id: &str) -> Result<String, String> {
+        let _ = self.media.video_focused();
+        self.live_preview.on_full_tune(self.now_ms());
+        let uri = live::LiveSlot::with(|s| s.stream_uri(channel_id))
+            .unwrap_or_else(|| Err("Live guide is not open".into()))?;
+        let msg = self.media.play_video(&uri, true)?;
+        self.video_pic.set_visible(true);
+        if self.tv.borrow().top().route() != Route::Playback {
+            let fx = self.tv.borrow_mut().open_app_route(AppId::Video, Route::Playback);
+            // Avoid re-entering tune: effects from open are Open-resolved inside Tv; run the rest.
+            self.run_effects(fx);
+        }
+        Ok(msg)
+    }
+
     /// A status message stays up for six seconds, then goes (it was left on screen indefinitely before).
     /// "Opening Video/Music…" clears as soon as that process is alive so Home does not keep advertising a launch
     /// that already succeeded.
@@ -240,6 +599,17 @@ impl Ui {
         // Where the window really is, so a window that does not fill the screen is visible from outside.
         snap["monitor"] = serde_json::json!(self.monitor.map(|(w, h)| format!("{w}x{h}")));
         snap["window"] = serde_json::json!(format!("{}x{}", self.win.width(), self.win.height()));
+        if self.idle.borrow().state(self.now_ms()) == leanback::idle::IdleState::Screensaver {
+            snap["screen"] = serde_json::json!("screensaver");
+            snap["tour"] = serde_json::json!(self.tour_saver.borrow().label());
+        }
+        if let Some((_, np)) = self.media.now_playing_chip() {
+            snap["now_playing"] = serde_json::json!({
+                "title": np.title,
+                "subtitle": np.subtitle,
+                "playing": np.playing,
+            });
+        }
         let json = snap.to_string();
         if *self.last_state.borrow() != json {
             let _ = std::fs::write(state::runtime_dir().join(state::FILE), &json);
@@ -258,6 +628,10 @@ impl Ui {
             if on_home { root.add_css_class("lb-over-wallpaper") } else { root.remove_css_class("lb-over-wallpaper") }
         }
         self.credit.set_visible(on_home && !self.credit.text().is_empty());
+        let on_wny = tv.active() == AppId::Wny && tv.depth() > 1;
+        if !on_wny && self.wny_page.borrow().is_some() {
+            *self.wny_page.borrow_mut() = None;
+        }
         // Screensaver: a quiet dark screen with a big clock, centred, drifting a little each minute so nothing is lit in the
         // same place for long (burn-in), with no rail, status or corner clock.
         if self.idle.borrow().state(self.now_ms()) == leanback::idle::IdleState::Screensaver {
@@ -270,7 +644,9 @@ impl Ui {
             let (dx, dy) = leanback::host::saver::drift(minute);
             self.rail.set_visible(false);
             self.clock.set_visible(false);
+            self.badge.set_visible(false);
             self.status.set_visible(false);
+            self.chip.set_visible(false);
             self.panel.set_halign(gtk::Align::Center);
             self.panel.set_valign(gtk::Align::Center);
             self.panel.set_margin_start(self.margins.gap + dx);
@@ -287,8 +663,11 @@ impl Ui {
             self.panel.append(&n);
             return;
         }
-        // Back to the normal layout (the screensaver hid and moved things).
-        self.rail.set_visible(true);
+        // Back to the normal layout (the screensaver hid and moved things). Radio is a full-screen card: no rail beside it.
+        let card = tv.top().card();
+        let on_radio = matches!(tv.top().route(), Route::Other(ref k) if k.contains("radio")) || card.is_some();
+        self.rail.set_visible(!on_radio);
+        self.radio_full.set(on_radio);
         self.clock.set_visible(true);
         self.status.set_visible(true);
         self.panel.set_halign(gtk::Align::Fill);
@@ -566,41 +945,180 @@ impl Ui {
             }
             return;
         }
+        // Full-screen live / VOD after Tune (Playback sits above LiveGuide on the stack).
+        if tv.depth() > 1 && tv.top().route() == Route::Playback {
+            clear(&self.rail);
+            self.rail.set_visible(false);
+            clear(&self.panel);
+            self.live_preview.box_.set_visible(false);
+            self.video_pic.set_visible(true);
+            let h = gtk::Label::builder().label(self.media.chip_heading()).xalign(0.0).build();
+            h.add_css_class("lb-title");
+            self.panel.append(&h);
+            let s = gtk::Label::builder().label("OK pause · Back returns to the guide").xalign(0.0).build();
+            s.add_css_class("lb-dim");
+            self.panel.append(&s);
+            if let Ok(now) = gtk::glib::DateTime::now_local() {
+                if let Ok(t) = now.format("%H:%M") {
+                    self.clock.set_text(&t);
+                }
+            }
+            return;
+        }
+        self.video_pic.set_visible(false);
+        // Live TV: paint the real timeline guide when the LiveSlot is open.
+        if tv.depth() > 1 && tv.top().route() == Route::LiveGuide {
+            clear(&self.rail);
+            self.rail.set_visible(false);
+            clear(&self.panel);
+            self.live_preview.box_.set_visible(true);
+            self.live_preview.on_guide_resume();
+            if let Some(slot_guide) = live::LiveSlot::with(|s| s.guide.clone()) {
+                let mut view = self.live_view.borrow_mut();
+                if view.is_none() {
+                    let mut tvw = leanback::guide_view::TimelineView::new(&self.metrics);
+                    tvw.set_logo_loader(|url, pic| load_art(Some(url), pic));
+                    tvw.mount_preview(&self.live_preview.box_);
+                    let rows = tvw.rows_fit();
+                    slot_guide.borrow_mut().set_viewport(rows, 6);
+                    *view = Some(tvw);
+                }
+                if let Some(v) = view.as_mut() {
+                    v.update(&slot_guide.borrow());
+                    self.panel.append(v.widget());
+                }
+                let focused = slot_guide
+                    .borrow()
+                    .focused_channel()
+                    .filter(|c| c.streamable)
+                    .map(|c| c.id.clone());
+                self.live_preview.follow_focus(focused.as_deref(), true, self.now_ms());
+            } else {
+                let h = gtk::Label::builder().label("Live TV").xalign(0.0).build();
+                h.add_css_class("lb-title");
+                self.panel.append(&h);
+                let s = gtk::Label::builder().label("Loading channels\u{2026}").xalign(0.0).build();
+                s.add_css_class("lb-dim");
+                self.panel.append(&s);
+                self.live_preview.follow_focus(None, true, self.now_ms());
+            }
+            if let Ok(now) = gtk::glib::DateTime::now_local() {
+                if let Ok(t) = now.format("%H:%M") {
+                    self.clock.set_text(&t);
+                }
+            }
+            return;
+        }
+        live::LiveSlot::clear_if_closed(&tv.routes());
+        if !tv.routes().iter().any(|r| matches!(r, Route::LiveGuide)) {
+            self.live_preview.box_.unparent();
+            *self.live_view.borrow_mut() = None;
+            self.live_preview.follow_focus(None, false, self.now_ms());
+            self.live_preview.box_.set_visible(false);
+            self.rail.set_visible(!on_radio);
+        }
         // Hosted Video / Music / WNY screens (in-process): host rail + browse_lines from the app screen.
         if tv.depth() > 1 && matches!(tv.active(), AppId::Video | AppId::Music | AppId::Wny) {
             clear(&self.rail);
+            self.rail.set_visible(!on_radio);
             let title = gtk::Label::builder().label(identity::NAME).xalign(0.0).build();
             title.add_css_class("lb-title");
             self.rail.append(&title);
-            for label in tv.home_labels() {
-                let on = match (tv.active(), label.as_str()) {
-                    (AppId::Video, "Video") | (AppId::Music, "Music") | (AppId::Wny, "WNY Now") => true,
-                    _ => false,
-                };
-                self.rail.append(&row(label, on));
+            let active = active_rail_label(&tv);
+            let labels = tv.home_labels();
+            let focus_idx = active.and_then(|a| labels.iter().position(|l| l == a)).unwrap_or(0);
+            let (start, end) = leanback::host::settings_view::window(labels.len(), focus_idx, self.scroll_start.get(), self.visible_rows);
+            self.scroll_start.set(start);
+            if start > 0 {
+                self.rail.append(&more_cue(true));
+            }
+            for label in labels.iter().skip(start).take(end.saturating_sub(start)) {
+                self.rail.append(&row(label, active == Some(label.as_str())));
+            }
+            if end < labels.len() {
+                self.rail.append(&more_cue(false));
             }
             clear(&self.panel);
-            let app = tv.active().label();
-            let h = gtk::Label::builder().label(app).xalign(0.0).build();
-            h.add_css_class("lb-title");
-            self.panel.append(&h);
-            if let Some((lines, focused)) = tv.top().browse_lines() {
-                for (i, line) in lines.iter().enumerate() {
+            if matches!(tv.active(), AppId::Wny) {
+                self.rail.set_visible(false);
+                if self.wny_page.borrow().is_none() {
+                    let display = gtk::prelude::WidgetExt::display(&self.win);
+                    let h = self.monitor.map(|(_, h)| h).unwrap_or(1080);
+                    *self.wny_page.borrow_mut() = Some(nv::ui::WnyPage::start(&display, h));
+                }
+                if let Some(page) = self.wny_page.borrow().as_ref() {
+                    self.panel.append(&page.widget);
+                }
+                if let Ok(now) = gtk::glib::DateTime::now_local() {
+                    if let Ok(t) = now.format("%H:%M") {
+                        self.clock.set_text(&t);
+                    }
+                }
+                return;
+            }
+            let app = panel_heading(&tv);
+            if !on_radio {
+                let h = gtk::Label::builder().label(&app).xalign(0.0).build();
+                h.add_css_class("lb-title");
+                self.panel.append(&h);
+            }
+            if let Some(card) = card.as_ref() {
+                card_view::paint(&self.panel, card);
+            } else if let Some(shelves) = tv.top().shelves() {
+                if on_radio {
+                    let on_air = shelves.iter().find(|s| s.focus.is_some()).or_else(|| shelves.first());
+                    let title = self.media.stream_title();
+                    if let Some(shelf) = on_air {
+                        if let Some(card) = shelf.cards.get(shelf.focus.unwrap_or(0) % shelf.cards.len().max(1)) {
+                            self.radio.borrow_mut().observe(&card.title, title.as_deref(), chrono::Utc::now().timestamp());
+                        }
+                        radio_card::paint(&self.panel, shelf, title.as_deref(), &self.radio.borrow());
+                    }
+                } else {
+                    paint_shelves(&self.panel, &shelves, matches!(tv.top().route(), Route::YouTubeGuide));
+                }
+            } else if let Some((lines, focused)) = tv.top().browse_lines() {
+                let route_key = format!("{:?}", tv.top().route());
+                if self.panel_route.borrow().as_str() != route_key {
+                    self.panel_scroll.set(0);
+                    *self.panel_route.borrow_mut() = route_key;
+                }
+                let focus = focused.unwrap_or(0);
+                let max = self.visible_rows.max(6);
+                let (start, end) = leanback::host::settings_view::window(lines.len(), focus, self.panel_scroll.get(), max);
+                self.panel_scroll.set(start);
+                if start > 0 {
+                    self.panel.append(&more_cue(true));
+                }
+                for (i, line) in lines.iter().enumerate().skip(start).take(end.saturating_sub(start)) {
                     self.panel.append(&row(line, focused == Some(i)));
                 }
-            } else {
-                let focus = tv.top().focused().unwrap_or(0);
-                let s = gtk::Label::builder()
-                    .label(format!("In-process {app} · focus {focus}. Back returns to Home."))
-                    .xalign(0.0)
-                    .wrap(true)
-                    .build();
-                s.add_css_class("lb-dim");
-                self.panel.append(&s);
+                if end < lines.len() {
+                    self.panel.append(&more_cue(false));
+                }
             }
-            let hint = gtk::Label::builder().label("Back returns to Home.").xalign(0.0).build();
-            hint.add_css_class("lb-dim");
-            self.panel.append(&hint);
+            // The keys for this screen, as one quiet line at the bottom (not under the first card).
+            let radio = matches!(tv.top().route(), Route::Other(ref k) if k.contains("radio"));
+            let legend = tv.top().legend();
+            if !radio && card.is_none() && !legend.is_empty() {
+                let bits: Vec<String> = [
+                    legend.red.as_deref().map(|s| format!("Red {s}")),
+                    legend.green.as_deref().map(|s| format!("Green {s}")),
+                    legend.yellow.as_deref().map(|s| format!("Yellow {s}")),
+                    legend.blue.as_deref().map(|s| format!("Blue {s}")),
+                    Some("Back returns".to_string()),
+                ]
+                .into_iter()
+                .flatten()
+                .collect();
+                let spacer = gtk::Box::new(gtk::Orientation::Vertical, 0);
+                spacer.set_vexpand(true);
+                self.panel.append(&spacer);
+                let line = gtk::Label::builder().label(bits.join("   \u{00B7}   ")).xalign(0.0).wrap(true).build();
+                line.add_css_class("lb-dim");
+                line.set_margin_bottom(64);
+                self.panel.append(&line);
+            }
             if let Ok(now) = gtk::glib::DateTime::now_local() {
                 if let Ok(t) = now.format("%H:%M") {
                     self.clock.set_text(&t);
@@ -618,11 +1136,54 @@ impl Ui {
         // Only one thing holds the focus: not the rail while the viewer is inside the video shelf either.
         let in_shelf = tv.shelf_view().is_some_and(|(_, f)| f.is_some());
         let rail_focus = if on_prompt || in_shelf { None } else { Some(focus) };
-        for (i, label) in tv.home_labels().iter().enumerate() {
+        // Full Round 3 rail is longer than the screen: scroll so the focused row stays visible (W1141).
+        let labels = tv.home_labels();
+        let (start, end) = if on_prompt {
+            (0, labels.len())
+        } else {
+            let (s, e) = leanback::host::settings_view::window(labels.len(), focus, self.scroll_start.get(), self.visible_rows);
+            self.scroll_start.set(s);
+            (s, e)
+        };
+        if start > 0 {
+            self.rail.append(&more_cue(true));
+        }
+        for (i, label) in labels.iter().enumerate().skip(start).take(end.saturating_sub(start)) {
             self.rail.append(&row(label, rail_focus == Some(i)));
         }
+        if end < labels.len() {
+            self.rail.append(&more_cue(false));
+        }
         clear(&self.panel);
-        if on_prompt {
+        if let Some(i) = self.chip_menu.get() {
+            let h = gtk::Label::builder().label("Playing now").xalign(0.0).build();
+            h.add_css_class("lb-title");
+            self.panel.append(&h);
+            for (n, label) in ["Pause", "Stop", "Stay here"].iter().enumerate() {
+                self.panel.append(&row(label, n == i));
+            }
+            let hint = gtk::Label::builder().label("OK chooses. Back closes.").xalign(0.0).build();
+            hint.add_css_class("lb-dim");
+            self.panel.append(&hint);
+        } else if let Some(i) = self.notes_open.get() {
+            let h = gtk::Label::builder().label("Notifications").xalign(0.0).build();
+            h.add_css_class("lb-title");
+            self.panel.append(&h);
+            let notes = self.notes.borrow();
+            if notes.list().is_empty() {
+                let empty = gtk::Label::builder().label("No notifications").xalign(0.0).build();
+                empty.add_css_class("lb-dim");
+                self.panel.append(&empty);
+            }
+            for (n, note) in notes.list().iter().enumerate().take(8) {
+                let mark = if note.read { "" } else { "● " };
+                self.panel.append(&row(&format!("{mark}{}", note.text), n == i));
+            }
+            drop(notes);
+            let hint = gtk::Label::builder().label("OK dismisses. Back marks them read.").xalign(0.0).build();
+            hint.add_css_class("lb-dim");
+            self.panel.append(&hint);
+        } else if on_prompt {
             let h = gtk::Label::builder().label("What would you like to do?").xalign(0.0).build();
             h.add_css_class("lb-heading");
             self.panel.append(&h);
@@ -633,13 +1194,19 @@ impl Ui {
             hint.add_css_class("lb-dim");
             self.panel.append(&hint);
         } else {
-            let name = tv.home_labels().get(focus).cloned().unwrap_or_default();
+            let name = labels.get(focus).cloned().unwrap_or_default();
             let h = gtk::Label::builder().label(&name).xalign(0.0).build();
             h.add_css_class("lb-title");
             self.panel.append(&h);
             let sub = match name.as_str() {
-                "Video" => "Movies, TV, Live TV and YouTube. Press OK to open.",
-                "Music" => "Your music library, radio and podcasts. Press OK to open.",
+                "Search" => "Search movies, shows and YouTube. Press OK.",
+                "Movies" => "Your movie library. Press OK to browse.",
+                "TV" => "TV shows and episodes. Press OK to browse.",
+                "Live TV" => "Pluto guide with live preview. Press OK.",
+                "YouTube" => "Subscriptions and feed. Press OK. Right opens New from your subscriptions when listed.",
+                "Music" => "Your music library. Press OK to open.",
+                "Radio" => "Live radio stations. Press OK.",
+                "Podcasts" => "Podcasts and episodes. Press OK.",
                 "WNY Now" => "Western New York weather, cameras and tour. Press OK.",
                 "Settings" => "Network, display, sound, system and more. Press OK.",
                 "Power" => "Sleep, restart or power off. Press OK.",
@@ -665,9 +1232,41 @@ impl Ui {
                 }
             }
         }
+        self.refresh_now_playing_chip();
+        self.refresh_badge();
         if let Ok(now) = gtk::glib::DateTime::now_local() {
             if let Ok(t) = now.format("%H:%M") {
                 self.clock.set_text(&t);
+            }
+        }
+    }
+
+    fn refresh_badge(&self) {
+        match self.notes.borrow().badge() {
+            Some(text) => {
+                self.badge.set_text(&text);
+                self.badge.set_visible(true);
+            }
+            None => self.badge.set_visible(false),
+        }
+    }
+
+    fn refresh_now_playing_chip(&self) {
+        match self.media.now_playing_chip() {
+            Some((app, np)) => {
+                let chip = leanback::chip::Chip::new(app, &np);
+                let mark = if np.playing { "▶" } else { "❚❚" };
+                self.chip.set_text(&format!("{mark}  {}", chip.text));
+                self.chip.set_visible(!chip.text.is_empty() && !self.radio_full.get());
+                if self.chip_focused.get() {
+                    self.chip.add_css_class("lb-focused");
+                } else {
+                    self.chip.remove_css_class("lb-focused");
+                }
+            }
+            None => {
+                self.chip.set_text("");
+                self.chip.set_visible(false);
             }
         }
     }
@@ -806,7 +1405,15 @@ impl Ui {
                                 leanback::host::dnfupdate::Check::Failed(_) => "Could not check for updates".to_string(),
                             };
                             if let Ok(mut q) = done.lock() {
-                                q.push(msg);
+                                q.push(msg.clone());
+                                let note = match msg.as_str() {
+                                    "Up to date" => "CLEAR\u{1e}update".into(),
+                                    "Could not check for updates" => String::new(),
+                                    other => format!("NOTE\u{1e}update\u{1e}update\u{1e}{other}"),
+                                };
+                                if !note.is_empty() {
+                                    q.push(note);
+                                }
                             }
                         });
                         continue;
@@ -897,8 +1504,28 @@ impl Ui {
                         }
                         continue;
                     }
+                    if let Some(key) = key.strip_prefix("ytlater:") {
+                        self.say(&adapters::toggle_watch_later(key));
+                        continue;
+                    }
+                    if let Some(key) = key.strip_prefix("ytwatched:") {
+                        self.say(&adapters::toggle_watched(key));
+                        continue;
+                    }
+                    if let Some(id) = media::youtube_id_of(&key) {
+                        let id = id.to_string();
+                        if key.starts_with("play:youtube:") {
+                            self.begin_youtube(&id);
+                        } else {
+                            let fx = self.tv.borrow_mut().open_app_route(AppId::Video, Route::Other(format!("youtube:watch:{id}")));
+                            self.run_effects(fx);
+                        }
+                        continue;
+                    }
                     if key == "stop:media" {
-                        self.say(&self.media.stop_active());
+                        self.video_pic.set_visible(false);
+                        let _ = self.media.stop_active();
+                        self.say("");
                         continue;
                     }
                     if let Some(uri) = key.strip_prefix("play:video:") {
@@ -909,6 +1536,47 @@ impl Ui {
                         }
                         continue;
                     }
+                    if let Some(rest) = key.strip_prefix("radio\u{1e}") {
+                        let mut parts = rest.split('\u{1e}');
+                        let title = parts.next().unwrap_or("Radio");
+                        let subtitle = parts.next().unwrap_or("");
+                        let uri = parts.next().unwrap_or("");
+                        match self.media.play_radio(uri, title, subtitle) {
+                            Ok(_) => self.say(""),
+                            Err(e) => self.say(&e),
+                        }
+                        continue;
+                    }
+                    if let Some(rest) = key.strip_prefix("podcast\u{1e}") {
+                        let mut it = rest.split('\u{1e}');
+                        if let (Some(id), Some(title), Some(show), Some(url)) = (it.next(), it.next(), it.next(), it.next()) {
+                            match self.media.play_podcast(url, title, show, id) {
+                                Ok(msg) => self.say(&msg),
+                                Err(e) => self.say(&e),
+                            }
+                        }
+                        continue;
+                    }
+                    if let Some(n) = key.strip_prefix("pc:seek\u{1e}") {
+                        let msg = self.media.seek(n.parse().unwrap_or(0));
+                        self.say(&msg);
+                        continue;
+                    }
+                    if let Some(t) = key.strip_prefix("pc:seekto\u{1e}") {
+                        let msg = self.media.seek_to(t.parse().unwrap_or(0));
+                        self.say(&msg);
+                        continue;
+                    }
+                    if key == "pc:speed" {
+                        let msg = self.media.cycle_speed();
+                        self.say(&msg);
+                        continue;
+                    }
+                    if key == "pc:sleep" {
+                        let msg = self.media.cycle_sleep();
+                        self.say(&msg);
+                        continue;
+                    }
                     if let Some(uri) = key.strip_prefix("play:music:") {
                         match self.media.play_music(uri) {
                             Ok(msg) => self.say(&msg),
@@ -917,17 +1585,15 @@ impl Ui {
                         continue;
                     }
                     if let Some(spec) = key.strip_prefix("tune:") {
-                        // Live tile / Pluto: open LiveGuide, claim speakers, play URI when one is known.
-                        let fx = self.tv.borrow_mut().open_app_route(AppId::Video, Route::LiveGuide);
-                        self.run_effects(fx);
-                        let _ = self.media.video_focused();
-                        if let Ok(uri) = std::env::var("MDE_LB_LIVE_URI") {
-                            match self.media.play_video(&uri, true) {
-                                Ok(msg) => self.say(&format!("Tuning {spec} — {msg}")),
-                                Err(e) => self.say(&format!("Tuning {spec}: {e}")),
+                        match self.tune_live(spec) {
+                            Ok(msg) => self.say(&msg),
+                            Err(e) => {
+                                if self.tv.borrow().top().route() != Route::LiveGuide {
+                                    let fx = self.tv.borrow_mut().open_app_route(AppId::Video, Route::LiveGuide);
+                                    self.run_effects(fx);
+                                }
+                                self.say(&format!("Tuning {spec}: {e}"));
                             }
-                        } else {
-                            self.say(&format!("Tuning {spec} — buffering…"));
                         }
                         self.render();
                         continue;
@@ -960,15 +1626,26 @@ impl Ui {
                 }
                 Effect::TogglePause => self.say(&self.media.toggle_pause()),
                 Effect::Seek { seconds } => self.say(&self.media.seek(seconds)),
-                Effect::Step(n) => self.say(&format!("Step {n:+}")),
-                Effect::Tune(n) => self.say(&format!("Channel {n}")),
-                Effect::VolumeStep(n) => self.say(&format!("Volume {n:+}")),
-                Effect::VolumeMute => self.say("Mute"),
-                Effect::Osd(model) => {
-                    let _ = model;
-                    /* OSD widget wiring next — keep input responsive */
+                Effect::Step(n) => self.step_channel(n),
+                Effect::Tune(n) => {
+                    let id = live::LiveSlot::with(|s| s.channel_for_tune(n).map(|c| c.id.clone())).flatten();
+                    match id {
+                        Some(id) => match self.tune_live(&id) {
+                            Ok(msg) => self.say(&format!("Channel {n} — {msg}")),
+                            Err(e) => self.say(&e),
+                        },
+                        None => self.say(&format!("No channel {n}")),
+                    }
                 }
-                Effect::OpenOptions => self.say("Options"),
+                Effect::VolumeStep(n) => self.volume_step(n),
+                Effect::VolumeMute => self.volume_mute(),
+                Effect::Osd(model) => self.show_osd(model),
+                Effect::OpenOptions => {
+                    // Settings is the only preferences surface (Q9). Options panels are not a second home.
+                    self.say("Playback choices are in Settings");
+                    let fx = self.tv.borrow_mut().open_app_route(AppId::Home, Route::Other(leanback::host::tv::ROUTE_SETTINGS.into()));
+                    self.run_effects(fx);
+                }
                 _ => {}
             }
         }
@@ -1118,6 +1795,147 @@ impl Ui {
         }
         let acts = self.hub.borrow_mut().tick(now);
         self.actions(acts);
+        self.media.poll_stream_title();
+        let mut face = self.media.buffer_face(now);
+        // Channel changes stay on the dial. The full-screen cover is for video, where there is no tuner.
+        if self.media.live_radio() {
+            face.waiting = false;
+        }
+        let (gain, timeout) = self.buf.frame(&face);
+        self.media.set_buffer_gain(gain);
+        if timeout {
+            self.buffer_give_up();
+        }
+    }
+
+    /// The cover ran out of time, or Back cancelled it. Same give-up as the desktop player.
+    fn buffer_give_up(&self) {
+        self.buf.cancel();
+        let msg = self.media.stop_active();
+        self.say(&format!("{msg}. Going back"));
+        if self.tv.borrow().top().route() == Route::Playback {
+            let fx = self.tv.borrow_mut().handle(leanback::Action::Back, self.now_ms());
+            self.run_effects(fx);
+        }
+        self.render();
+    }
+
+    /// Notifications (W1147). Info on Home opens the list. The badge by the clock is the unread count.
+    fn notes_key(&self, action: leanback::Action) -> bool {
+        use leanback::action::Action;
+        if matches!(action, Action::VolumeUp | Action::VolumeDown | Action::Mute | Action::ChannelUp | Action::ChannelDown) {
+            return false;
+        }
+        if let Some(i) = self.notes_open.get() {
+            let n = self.notes.borrow().list().len();
+            match action {
+                Action::Up => self.notes_open.set(Some(i.saturating_sub(1))),
+                Action::Down if n > 0 => self.notes_open.set(Some((i + 1).min(n - 1))),
+                Action::Back => {
+                    self.notes.borrow_mut().mark_all_read();
+                    self.notes_open.set(None);
+                }
+                Action::Ok if n > 0 => {
+                    let id = self.notes.borrow().list().get(i).map(|note| note.id);
+                    if let Some(id) = id {
+                        self.notes.borrow_mut().dismiss(id);
+                    }
+                    let left = self.notes.borrow().list().len();
+                    if left == 0 {
+                        self.notes_open.set(None);
+                    } else {
+                        self.notes_open.set(Some(i.min(left - 1)));
+                    }
+                }
+                _ => {}
+            }
+            return true;
+        }
+        let on_home = {
+            let tv = self.tv.borrow();
+            tv.depth() == 1 && tv.top().route() == Route::Home
+        };
+        if action == Action::Info && on_home {
+            if self.notes.borrow().list().is_empty() {
+                self.say("No notifications");
+            } else {
+                self.notes_open.set(Some(0));
+            }
+            return true;
+        }
+        false
+    }
+
+    /// Now Playing chip (W1143). Up from the top of Home focuses it. OK opens the player. A long press opens Pause / Stop / Stay here.
+    fn chip_key(&self, action: leanback::Action) -> bool {
+        use leanback::action::Action;
+        use leanback::chip::{Chip, QUEUE_OPTIONS};
+        // Volume and channel always reach the host, including while the chip menu is open.
+        if matches!(action, Action::VolumeUp | Action::VolumeDown | Action::Mute | Action::ChannelUp | Action::ChannelDown) {
+            return false;
+        }
+        if let Some(i) = self.chip_menu.get() {
+            match action {
+                Action::Up => self.chip_menu.set(Some(i.saturating_sub(1))),
+                Action::Down => self.chip_menu.set(Some((i + 1).min(2))),
+                Action::Ok | Action::PlayPause => {
+                    match i {
+                        0 => self.say(&self.media.toggle_pause()),
+                        1 => {
+                            self.video_pic.set_visible(false);
+                            self.say(&self.media.stop_active());
+                        }
+                        _ => self.say(""),
+                    }
+                    self.chip_menu.set(None);
+                    self.chip_focused.set(false);
+                }
+                Action::Back => self.chip_menu.set(None),
+                _ => {}
+            }
+            return true;
+        }
+        let on_home = {
+            let tv = self.tv.borrow();
+            tv.depth() == 1 && tv.top().route() == Route::Home
+        };
+        if !on_home || self.media.now_playing_chip().is_none() {
+            self.chip_focused.set(false);
+            return false;
+        }
+        if !self.chip_focused.get() {
+            let at_top = self.tv.borrow().top().focused() == Some(0);
+            if action == Action::Up && at_top {
+                self.chip_focused.set(true);
+                self.say("Now playing. OK opens it. Hold OK for pause and stop.");
+                return true;
+            }
+            return false;
+        }
+        let Some((app, np)) = self.media.now_playing_chip() else {
+            self.chip_focused.set(false);
+            return false;
+        };
+        match action {
+            Action::Down | Action::Back => {
+                self.chip_focused.set(false);
+                self.say("");
+                true
+            }
+            other => {
+                let fx = Chip::new(app, &np).handle(other);
+                if fx.is_empty() {
+                    return true;
+                }
+                if fx.iter().any(|e| matches!(e, Effect::Custom(k) if k == QUEUE_OPTIONS)) {
+                    self.chip_menu.set(Some(0));
+                    return true;
+                }
+                self.chip_focused.set(false);
+                self.run_effects(fx);
+                true
+            }
+        }
     }
 
     fn key(&self, action: leanback::Action) {
@@ -1127,13 +1945,143 @@ impl Ui {
             self.render();
             return;
         }
+        if self.buf.is_active() {
+            use leanback::Action as A;
+            match action {
+                A::Back | A::Stop => {
+                    self.buffer_give_up();
+                    return;
+                }
+                A::Ok | A::Play | A::PlayPause => {
+                    self.buf.retry();
+                    self.say(&self.media.retry_current().unwrap_or_else(|e| e));
+                    self.render();
+                    return;
+                }
+                A::Info | A::Menu => {
+                    self.buf.toggle_info();
+                    return;
+                }
+                A::ChannelUp | A::ChannelDown | A::Next | A::Previous => self.buf.retry(),
+                A::VolumeUp | A::VolumeDown | A::Mute => {}
+                _ => return,
+            }
+        }
+        if self.notes_key(action) {
+            self.render();
+            return;
+        }
+        if self.chip_key(action) {
+            self.render();
+            return;
+        }
         let fx = self.tv.borrow_mut().handle(action, now);
+        let volume_done = fx.iter().any(|e| matches!(e, Effect::VolumeStep(_) | Effect::VolumeMute));
+        let channel_done = fx.iter().any(|e| match e {
+            Effect::Tune(_) | Effect::Step(_) => true,
+            Effect::Custom(s) => s.starts_with("radio\u{1e}"),
+            _ => false,
+        });
         self.run_effects(fx);
+        if !volume_done {
+            match action {
+                leanback::Action::VolumeUp => self.volume_step(1),
+                leanback::Action::VolumeDown => self.volume_step(-1),
+                leanback::Action::Mute => self.volume_mute(),
+                _ => {}
+            }
+        }
+        if !channel_done {
+            match action {
+                leanback::Action::ChannelUp => self.step_radio(1),
+                leanback::Action::ChannelDown => self.step_radio(-1),
+                _ => {}
+            }
+        }
         self.render();
+    }
+
+    fn show_osd(&self, model: leanback::osd::OsdModel) {
+        self.osd.show(model, self.now_ms());
+    }
+
+    /// One remote press is 5% on the default sink, then the volume bar. Raising the volume unmutes.
+    fn volume_step(&self, steps: i32) {
+        let result = self.volume.borrow_mut().step(steps);
+        self.show_volume(result);
+    }
+
+    fn volume_mute(&self) {
+        let result = self.volume.borrow_mut().toggle_mute();
+        self.show_volume(result);
+    }
+
+    fn show_volume(&self, result: Result<leanback::volume::Vol, String>) {
+        match result {
+            Ok(v) => {
+                let pct = (v.level * 100.0).round() as i32;
+                let text = if v.muted { "Muted".to_string() } else { format!("Volume {pct}%") };
+                self.show_osd(leanback::osd::OsdModel::Volume { level: v.level, muted: v.muted });
+                self.say(&text);
+            }
+            Err(e) => self.say(&e),
+        }
+    }
+
+    /// Channel Up/Down while a film or the guide is up: the next Pluto channel. Elsewhere, while radio is playing, the next station.
+    fn step_channel(&self, delta: i32) {
+        let live = self.tv.borrow().routes().last().cloned() == Some(Route::Playback);
+        if live {
+            if let Some(ch) = live::LiveSlot::with(|s| s.step(delta)).flatten() {
+                match self.tune_live(&ch.id) {
+                    Ok(msg) => {
+                        self.show_osd(leanback::osd::OsdModel::ChannelBanner { number: Some(ch.number), name: ch.name.clone() });
+                        self.say(&format!("{} — {msg}", ch.name));
+                    }
+                    Err(e) => self.say(&e),
+                }
+                return;
+            }
+        }
+        if self.media.music_is_current() {
+            self.step_radio(delta);
+        }
+    }
+
+    fn step_radio(&self, delta: i32) {
+        if !self.media.music_is_current() {
+            return;
+        }
+        let Some((title, subtitle, url)) = step_radio(delta) else { return };
+        match self.media.play_radio(&url, &title, &subtitle) {
+            Ok(msg) => {
+                self.show_osd(leanback::osd::OsdModel::ChannelBanner { number: None, name: title.clone() });
+                self.say(&format!("{title} — {msg}"));
+            }
+            Err(e) => self.say(&e),
+        }
     }
 }
 
+/// A panic inside a GLib callback cannot unwind, so it aborts the whole shell. Record why first: the message, where,
+/// and a backtrace, in the journal (stderr) and in `<state dir>/mde/leanback-panic.log`.
+fn install_panic_log() {
+    std::panic::set_hook(Box::new(|info| {
+        let text = format!("mde-leanback panic: {info}\n{}\n", std::backtrace::Backtrace::force_capture());
+        eprintln!("{text}");
+        if let Some(dir) = dirs::state_dir().or_else(dirs::data_local_dir) {
+            let dir = dir.join("mde");
+            let _ = std::fs::create_dir_all(&dir);
+            use std::io::Write;
+            if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(dir.join("leanback-panic.log")) {
+                let _ = f.write_all(text.as_bytes());
+            }
+        }
+    }));
+}
+
 fn main() -> gtk::glib::ExitCode {
+    install_panic_log();
     // `mde-leanback --fetch-wallpaper`: fetch today's Bing picture now (support / first boot), print what it got.
     if std::env::args().any(|a| a == "--fetch-wallpaper") {
         let Some(dir) = leanback::host::bing::cache_dir() else {
@@ -1158,6 +2106,8 @@ fn main() -> gtk::glib::ExitCode {
     let windowed = std::env::args().any(|a| a == "--windowed");
     let app = gtk::Application::builder().application_id("org.mde.Leanback").build();
     app.connect_activate(move |app| {
+        gstreamer::init().expect("initialise GStreamer");
+        gstgtk4::plugin_register_static().expect("register gtk4paintablesink");
         let display = gtk::gdk::Display::default().expect("a display");
         let metrics = leanback::view::metrics_for_display(&display);
         leanback::view::install_theme(&display, &metrics);
@@ -1168,10 +2118,10 @@ fn main() -> gtk::glib::ExitCode {
         let win = gtk::ApplicationWindow::builder().application(app).title(identity::NAME).build();
         if !windowed {
             // Ask for the whole monitor explicitly: left to itself the window took its content's width (1366 px on a
-            // 1920 px screen, leaving an empty strip down the right side).
-            if let Some((w, h)) = leanback::view::monitor_size(&display) {
-                win.set_default_size(w, h);
-            }
+            // 1920 px screen, leaving an empty strip down the right side). When GDK has no monitors yet, use
+            // mde-comp's mde-outputs.json so we still open at HDMI size instead of a tiny 800×450 fallback.
+            let (w, h) = leanback::view::monitor_size(&display).unwrap_or((1920, 1080));
+            win.set_default_size(w, h);
             win.fullscreen();
         } else {
             // A development window the size of a 720p TV, so a screenshot looks like the real thing.
@@ -1194,8 +2144,15 @@ fn main() -> gtk::glib::ExitCode {
         panel.set_margin_end(margins.edge_x);
         let status = gtk::Label::builder().xalign(0.0).build();
         status.add_css_class("lb-dim");
+        let chip = gtk::Label::builder().xalign(0.5).ellipsize(gtk::pango::EllipsizeMode::End).max_width_chars(48).build();
+        chip.add_css_class("lb-guide-chip");
+        chip.add_css_class("lb-guide-chip-active");
+        chip.set_visible(false);
         let clock = gtk::Label::builder().xalign(1.0).build();
         clock.add_css_class("lb-heading");
+        let badge = gtk::Label::builder().xalign(1.0).build();
+        badge.add_css_class("lb-guide-chip");
+        badge.set_visible(false);
         let top = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         top.append(&rail);
         top.append(&panel);
@@ -1209,7 +2166,9 @@ fn main() -> gtk::glib::ExitCode {
         credit.add_css_class("lb-dim");
         credit.set_visible(false);
         strip.append(&status);
+        strip.append(&chip);
         strip.append(&credit);
+        strip.append(&badge);
         strip.append(&clock);
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
         root.append(&top);
@@ -1225,10 +2184,31 @@ fn main() -> gtk::glib::ExitCode {
         scrim.add_css_class("lb-wallpaper-scrim");
         scrim.set_can_target(false);
         scrim.set_visible(false);
+        let live_preview = LivePreview::new();
+        live_preview.box_.set_visible(false);
+        let video_pic = gtk::Picture::new();
+        video_pic.set_content_fit(gtk::ContentFit::Contain);
+        video_pic.set_hexpand(true);
+        video_pic.set_vexpand(true);
+        video_pic.set_halign(gtk::Align::Fill);
+        video_pic.set_valign(gtk::Align::Fill);
+        video_pic.set_can_target(false);
+        video_pic.set_visible(false);
+        video_pic.add_css_class("lb-video");
         let overlay = gtk::Overlay::new();
         overlay.set_child(Some(&wallpaper));
         overlay.add_overlay(&scrim);
         overlay.add_overlay(&root);
+        // Guide corner preview floats over the safe area; full-screen video sits above everything when tuned.
+        overlay.add_overlay(&video_pic);
+        let buf = bufcover::BufCover::new();
+        overlay.add_overlay(buf.widget());
+        let osd = leanback::osd_view::OsdView::new();
+        osd.widget().set_margin_bottom(96);
+        osd.widget().set_margin_start(120);
+        osd.widget().set_margin_end(120);
+        osd.widget().set_visible(false);
+        overlay.add_overlay(osd.widget());
         win.set_child(Some(&overlay));
         let scrim_css = gtk::CssProvider::new();
         scrim_css.load_from_string(
@@ -1242,20 +2222,14 @@ fn main() -> gtk::glib::ExitCode {
         // Remotes (CEC, IR, MCE, Flirc) and gamepads straight from /dev/input, on the box (or with MDE_TV_EVDEV=1).
         let (tx, raw) = channel();
         let devices = if appliance || std::env::var("MDE_TV_EVDEV").as_deref() == Ok("1") { { leanback::hidremote::start_raw(tx.clone()); leanback::evdev::start_raw(tx) } } else { 0 };
-        // One update check a minute after start (the network is up by then), so the Updates row can say something true; the
-    // viewer can check again from Settings. Not in a development run, and never in safe mode.
-    if power::allowed(profile.as_deref(), std::env::var("MDE_TV_ALLOW_POWER").ok().as_deref()) {
-        std::thread::spawn(|| {
-            std::thread::sleep(std::time::Duration::from_secs(60));
-            let _ = leanback::host::dnfupdate::run_check();
-        });
-    }
     let ui = Rc::new(Ui {
             tv: RefCell::new(build_settop(false, appliance, (appliance || std::env::var("MDE_TV_FIRSTBOOT").as_deref() == Ok("1")) && !leanback::host::firstboot::is_done())),
             rail,
             panel,
             status,
+            chip,
             clock,
+            badge,
             started: Instant::now(),
             profile,
             hub: RefCell::new(InputHub::new(leanback::evdev::load_keymap())),
@@ -1263,6 +2237,8 @@ fn main() -> gtk::glib::ExitCode {
             raw,
             held: RefCell::new(HashSet::new()),
             scroll_start: Cell::new(0),
+            panel_scroll: Cell::new(0),
+            panel_route: RefCell::new(String::new()),
             last_state: RefCell::new(String::new()),
             finished: Arc::new(Mutex::new(Vec::new())),
             idle: RefCell::new(leanback::idle::Idle::new(0)),
@@ -1287,7 +2263,24 @@ fn main() -> gtk::glib::ExitCode {
             metrics,
             media: HostMedia::new(),
             tour_saver: RefCell::new(TourSaver::new()),
+            live_view: RefCell::new(None),
+            live_preview,
+            video_pic: video_pic.clone(),
+            chip_focused: Cell::new(false),
+            chip_menu: Cell::new(None),
+            notes: RefCell::new(leanback::notify::Notifications::new()),
+            notes_open: Cell::new(None),
+            wny_page: RefCell::new(None),
+            volume: RefCell::new(leanback::volume::VolumeController::new(leanback::volume::Wpctl)),
+            osd,
+            buf,
+            radio: RefCell::new(radio_card::RadioState::new()),
+            radio_full: Cell::new(false),
         });
+        if let Err(e) = ui.media.bind_video_picture(&video_pic) {
+            eprintln!("mde-leanback: video surface: {e}");
+        }
+        ui.media.ensure_mpris();
         leanback::idle::set_screensaver_minutes(leanback::host::rowprefs::saver_minutes(leanback::host::rowprefs::load().screensaver_secs));
         eprintln!("mde-leanback: {devices} remote/gamepad device(s) opened (mpris={})", ui.media.mpris_name());
         // The session found the host crash-looping: start in safe mode instead of Home. (`MDE_TV_SAFEMODE=1` forces it in
@@ -1299,6 +2292,37 @@ fn main() -> gtk::glib::ExitCode {
         ui.load_wallpaper();
         ui.refresh_shelf();
         ui.render();
+        if power::allowed(ui.profile.as_deref(), std::env::var("MDE_TV_ALLOW_POWER").ok().as_deref()) {
+            let done = ui.finished.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs(60));
+                let msg = match leanback::host::dnfupdate::run_check() {
+                    leanback::host::dnfupdate::Check::UpToDate => "CLEAR\u{1e}update".into(),
+                    leanback::host::dnfupdate::Check::Available(p) => format!("NOTE\u{1e}update\u{1e}update\u{1e}{}", leanback::host::dnfupdate::summary(&p)),
+                    leanback::host::dnfupdate::Check::Failed(_) => String::new(),
+                };
+                if !msg.is_empty() {
+                    if let Ok(mut q) = done.lock() {
+                        q.push(msg);
+                    }
+                }
+                let disk = leanback::host::storagefacts::read("/");
+                let note = if let Some(pct) = disk.split('(').nth(1).and_then(|s| s.trim().trim_end_matches(" %)").parse::<u64>().ok()) {
+                    if pct >= 90 {
+                        format!("NOTE\u{1e}disk\u{1e}disk\u{1e}Disk is {pct}% full")
+                    } else {
+                        "CLEAR\u{1e}disk".into()
+                    }
+                } else {
+                    String::new()
+                };
+                if !note.is_empty() {
+                    if let Ok(mut q) = done.lock() {
+                        q.push(note);
+                    }
+                }
+            });
+        }
         // Development only: `MDE_TV_DEMO=settings` presses the keys that open Settings (and `settings-system` goes on to the
         // System page), so a screenshot can be taken without a remote or `xdotool`.
         if let Ok(demo) = std::env::var("MDE_TV_DEMO") {
@@ -1346,11 +2370,45 @@ fn main() -> gtk::glib::ExitCode {
         let ui3 = ui.clone();
         gtk::glib::timeout_add_local(std::time::Duration::from_millis(500), move || {
             if let Some(msg) = ui3.finished.lock().ok().and_then(|mut q| if q.is_empty() { None } else { Some(q.remove(0)) }) {
-                ui3.say(&msg);
+                if let Some(rest) = msg.strip_prefix("NOTE\u{1e}") {
+                    let mut parts = rest.split('\u{1e}');
+                    let key = parts.next().unwrap_or("info").to_string();
+                    let kind = match parts.next() {
+                        Some("update") => leanback::notify::Kind::Update,
+                        Some("disk") => leanback::notify::Kind::DiskFull,
+                        Some("server") => leanback::notify::Kind::ServerOffline,
+                        _ => leanback::notify::Kind::Info,
+                    };
+                    let text = parts.next().unwrap_or("").to_string();
+                    ui3.notes.borrow_mut().post(&key, kind, &text, ui3.now_ms());
+                } else if let Some(key) = msg.strip_prefix("CLEAR\u{1e}") {
+                    ui3.notes.borrow_mut().resolve(key);
+                } else if let Some(body) = msg.strip_prefix("YTJSON:") {
+                    match serde_json::from_str::<serde_json::Value>(body) {
+                        Ok(v) => {
+                            let video = v.get("video").and_then(|s| s.as_str()).unwrap_or("");
+                            let audio = v.get("audio").and_then(|s| s.as_str()).unwrap_or("");
+                            let title = v.get("title").and_then(|s| s.as_str()).unwrap_or("YouTube");
+                            let live = v.get("live").and_then(|s| s.as_bool()).unwrap_or(false);
+                            match ui3.media.play_youtube_urls(video, audio, title, live) {
+                                Ok(m) => {
+                                    ui3.video_pic.set_visible(true);
+                                    ui3.say(&m);
+                                }
+                                Err(e) => ui3.say(&e),
+                            }
+                            ui3.render();
+                        }
+                        Err(e) => ui3.say(&format!("YouTube failed: {e}")),
+                    }
+                } else {
+                    ui3.say(&msg);
+                }
             }
             if let Some(msg) = ui3.media.take_buffer_toast() {
                 ui3.say(&msg);
             }
+            ui3.media.drain_mpris();
             ui3.refresh_shelf();
             ui3.tick_wallpaper();
             ui3.expire_status();
@@ -1365,6 +2423,31 @@ fn main() -> gtk::glib::ExitCode {
             let now = ui3.now_ms();
             let fx = ui3.tv.borrow_mut().tick(now);
             ui3.run_effects(fx);
+            // Guide clock + reminder ticks, and the settled-focus preview start.
+            if live::poll() {
+                ui3.render();
+            }
+            if let Some(msg) = live::take_note() {
+                ui3.say(&msg);
+            }
+            if ui3.tv.borrow().top().route() == Route::LiveGuide {
+                let unix = chrono::Utc::now().timestamp();
+                if let Some(guide_fx) = live::LiveSlot::with(|s| {
+                    let mut g = s.guide.borrow_mut();
+                    g.set_now(unix);
+                    g.tick(unix)
+                }) {
+                    ui3.run_effects(guide_fx);
+                }
+                ui3.live_preview.tick(now);
+            }
+            ui3.media.poll_stream_title();
+            ui3.media.tick_podcast();
+            if let Some(msg) = ui3.media.take_buffer_toast() {
+                ui3.show_osd(leanback::osd::OsdModel::Toast(msg.clone()));
+                ui3.say(&msg);
+            }
+            ui3.osd.refresh(ui3.now_ms());
             ui3.render();
             gtk::glib::ControlFlow::Continue
         });

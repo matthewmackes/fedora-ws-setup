@@ -31,6 +31,25 @@
 | 24 | This epic rewritten/superseded in place |
 | 25 | Acceptance = remote media fluidity across YT/Music/Podcasts/Radio/Pluto |
 
+## Cutover
+
+`mde-tv` is deleted. The set-top session starts `mde-session` with `MDE_SESSION_PROFILE=settop`, which keeps one `mde-leanback` process. Installer profile name is `MDE_Leanback` (`Settop_Box` is accepted as an alias and normalized). Plymouth theme directory and the firewall zone file stay `mde-tv` so existing boot assets keep their paths. Desktop `neighbourhood-video` / `neighbourhood-music` remain mouse-UI binaries; the set-top does not spawn them.
+
+Engines stay in `mde-video` and `mde-music` because those crates depend on the `mde-leanback` toolkit (`nv::` / `nm::`). The product binary (`mde-leanback-app`, installed as `mde-leanback`) is the one PID that hosts Video, Music, and WNY.
+
+## Effect inventory (in-process)
+
+| Effect | Set-top handling |
+|--------|------------------|
+| `Effect::Open(Video, youtube:watch:<id>)` | Push playback screen and emit `play:youtube:<id>` |
+| `play:youtube:<id>` | Resolve with yt-dlp off the UI thread, then play (split A/V or muxed) |
+| `open:<backend>\|<id>` | Same YouTube id, then the watch route above |
+| `launch:video` / `launch:music` | Only when that app is not hosted. Set-top hosts both |
+| `tune:<id>` / `play:video:` / `play:music:` | In-process `HostMedia` |
+| `pause:music` / `pause:video` | Arbiter (Q11) |
+| `OpenOptions` | Opens host Settings (no per-app Options panel) |
+| `settings:*` / `power:*` | Existing host rows and the leave prompt |
+
 ---
 
 # Legacy epic body (historical)

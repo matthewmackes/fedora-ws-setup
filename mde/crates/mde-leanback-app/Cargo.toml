@@ -11,10 +11,15 @@ name = "mde-leanback"
 path = "src/main.rs"
 
 [dependencies]
+dirs = { workspace = true }
 mde-leanback = { path = "../mde-leanback", features = ["gtk"] }
 mde-video = { path = "../mde-video" }
 mde-music = { path = "../mde-music" }
 mde-media-core = { path = "../mde-media-core" }
 serde = { workspace = true }
 serde_json = { workspace = true }
+tracing = { workspace = true }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 gtk4 = { version = "0.9", features = ["v4_14"] }
+gstreamer = "0.23"
+gst-plugin-gtk4 = "0.13"

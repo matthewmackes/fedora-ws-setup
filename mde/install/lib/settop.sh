@@ -75,7 +75,7 @@ SETTOP_FORBIDDEN_PKGS=(
   cage gcc libseat-devel
 )
 
-is_settop_profile() { [[ "${MDE_PROFILE:-}" == "Settop_Box" ]]; }
+is_settop_profile() { [[ "${MDE_PROFILE:-}" == "MDE_Leanback" || "${MDE_PROFILE:-}" == "Settop_Box" ]]; }
 
 # RPM Fusion: FREE carries libavcodec-freeworld (H.264/HEVC for GStreamer), NONFREE carries intel-media-driver.
 settop_enable_rpmfusion() {
@@ -109,7 +109,7 @@ settop_install_packages() {
 settop_dry_run_report() {
   local n
   n="$(settop_all_pkgs | wc -l)"
-  info "DRY-RUN: Settop_Box package set ($n packages):"
+  info "DRY-RUN: MDE_Leanback package set ($n packages):"
   settop_all_pkgs | sed 's/^/  - /' >&2
   info "DRY-RUN: forbidden on this profile: ${SETTOP_FORBIDDEN_PKGS[*]}"
 }
@@ -214,19 +214,19 @@ settop_identity() {
     return 0
   fi
   settop_write /etc/mde-tv-release <<EOF
-NAME="MDE TV"
-VARIANT="MDE TV"
-VARIANT_ID=mde-tv
+NAME="MDE Leanback"
+VARIANT="MDE Leanback"
+VARIANT_ID=mde-leanback
 VERSION="${MDE_VERSION_FULL:-2026.0}"
-PROFILE=Settop_Box
+PROFILE=MDE_Leanback
 EOF
   # TTY2 is the maintenance console; the banner says so and shows the address.
   settop_write /etc/issue <<'EOF'
-MDE TV maintenance console (\l)
+MDE Leanback maintenance console (\l)
 Address: \4  Host: \n
 EOF
   settop_write /etc/motd <<'EOF'
-MDE TV maintenance console. The TV session runs on VT1.
+MDE Leanback maintenance console. The TV session runs on VT1.
 Settings > System > Diagnostics has logs; changes here are not tracked by the appliance.
 EOF
   if [[ -z "$SETTOP_ROOT" ]]; then
@@ -394,8 +394,8 @@ settop_install_grub() {
 # --- Binaries (W1124b) ----------------------------------------------------------
 SETTOP_BIN_SRC="${SETTOP_BIN_SRC:-$MDE_ROOT/crates/target-user/release}"
 # Needed for the session to start at all; a missing one stops the install.
-SETTOP_BINS_REQUIRED=(mde-comp mde-session mde-privileged mde-tv)
-# The apps run as their own processes until W1124c embeds them in mde-tv; a missing one is a warning.
+SETTOP_BINS_REQUIRED=(mde-comp mde-session mde-privileged mde-leanback)
+# Desktop mouse-UI binaries. The set-top hosts Video and Music in mde-leanback; a missing app binary is only a warning.
 SETTOP_BINS_APPS=(neighbourhood-video neighbourhood-music mde-mediacached)
 
 settop_install_binaries() {
@@ -409,7 +409,7 @@ settop_install_binaries() {
     if [[ -x "$SETTOP_BIN_SRC/$b" ]]; then install -m 0755 "$SETTOP_BIN_SRC/$b" "$dest/$b"; else missing+=("$b"); fi
   done
   if ((${#missing[@]})); then
-    die "Settop_Box: missing required binaries in $SETTOP_BIN_SRC: ${missing[*]} (build with: cargo build --release -p mde-comp -p mde-session -p mde-privileged -p mde-tv)"
+    die "MDE_Leanback: missing required binaries in $SETTOP_BIN_SRC: ${missing[*]} (build with: cargo build --release -p mde-comp -p mde-session -p mde-privileged -p mde-leanback-app)"
   fi
   for b in "${SETTOP_BINS_APPS[@]}"; do
     if [[ -x "$SETTOP_BIN_SRC/$b" ]]; then install -m 0755 "$SETTOP_BIN_SRC/$b" "$dest/$b"; else warn "Settop_Box: $b not built, skipped"; fi

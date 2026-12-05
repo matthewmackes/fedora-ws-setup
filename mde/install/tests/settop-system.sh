@@ -31,8 +31,8 @@ run() {  # run <env...> -- <function>; sources the libs in a clean shell
 # --- W1117 identity
 export SETTOP_ROOT="$T/root"
 run settop_identity >/dev/null
-grep -q '^VARIANT_ID=mde-tv$' "$T/root/etc/mde-tv-release" && ok "mde-tv-release has VARIANT_ID" || bad "mde-tv-release missing VARIANT_ID"
-grep -q '^NAME="MDE TV"$' "$T/root/etc/mde-tv-release" && ok "release names MDE TV" || bad "release name wrong"
+grep -q '^VARIANT_ID=mde-leanback$' "$T/root/etc/mde-tv-release" && ok "mde-tv-release has VARIANT_ID" || bad "mde-tv-release missing VARIANT_ID"
+grep -q '^NAME="MDE Leanback"$' "$T/root/etc/mde-tv-release" && ok "release names MDE Leanback" || bad "release name wrong"
 grep -q 'maintenance console' "$T/root/etc/issue" && ok "/etc/issue banner" || bad "issue banner missing"
 grep -q 'maintenance console' "$T/root/etc/motd" && ok "motd banner" || bad "motd missing"
 
@@ -123,17 +123,17 @@ grep -q 'desktop-color: "#0b0d10"' "$T/root/boot/grub2/themes/mde-tv/theme.txt" 
 
 # --- W1124b binaries
 mkdir -p "$T/src"
-for b in mde-comp mde-session mde-privileged mde-tv neighbourhood-video neighbourhood-music; do printf '#!/bin/sh\n' >"$T/src/$b"; chmod +x "$T/src/$b"; done
+for b in mde-comp mde-session mde-privileged mde-leanback neighbourhood-video neighbourhood-music; do printf '#!/bin/sh\n' >"$T/src/$b"; chmod +x "$T/src/$b"; done
 SETTOP_BIN_SRC="$T/src" run settop_install_binaries >/dev/null
-for b in mde-comp mde-session mde-privileged mde-tv neighbourhood-video neighbourhood-music; do
+for b in mde-comp mde-session mde-privileged mde-leanback neighbourhood-video neighbourhood-music; do
   [[ -x "$T/root/usr/bin/$b" ]] && ok "binary $b installed" || bad "binary $b missing"
 done
-rm "$T/src/mde-tv"
-if SETTOP_BIN_SRC="$T/src" run settop_install_binaries >/dev/null 2>&1; then bad "missing mde-tv did not stop the install"; else ok "missing required binary stops the install"; fi
-rm "$T/src/neighbourhood-music"; touch "$T/src/mde-tv"; chmod +x "$T/src/mde-tv"
+rm "$T/src/mde-leanback"
+if SETTOP_BIN_SRC="$T/src" run settop_install_binaries >/dev/null 2>&1; then bad "missing mde-leanback did not stop the install"; else ok "missing required binary stops the install"; fi
+rm "$T/src/neighbourhood-music"; touch "$T/src/mde-leanback"; chmod +x "$T/src/mde-leanback"
 out="$(SETTOP_BIN_SRC="$T/src" run settop_install_binaries)" && grep -q 'neighbourhood-music not built' <<<"$out" && ok "missing app is only a warning" || bad "missing app handling wrong"
 grep -q 'MDE_TV_PLYMOUTH=1' "$ROOT/install/bin/mde-settop-session" && ok "launcher enables the splash hand-off" || bad "launcher missing hand-off flag"
-grep -q ' mde-tv; do' "$ROOT/crates/scripts/install-bins.sh" && ok "install-bins.sh includes mde-tv" || bad "install-bins.sh missing mde-tv"
+grep -q ' mde-leanback; do' "$ROOT/crates/scripts/install-bins.sh" && ok "install-bins.sh includes mde-leanback" || bad "install-bins.sh missing mde-leanback"
 
 # --- W1174 KDE Connect unit
 run settop_install_kdeconnect >/dev/null

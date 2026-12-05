@@ -25,10 +25,12 @@ for p in libwayland-server intel-media-driver libcec v4l-utils pipewire wireplum
   grep -qx "$p" <<<"$pk" && ok "list has $p" || bad "list missing $p"
 done
 
-# 3. Dry-run with the profile succeeds and reports the profile.
-log="$("$ROOT/install.sh" --dry-run --profile=Settop_Box 2>&1)" || bad "dry-run exited non-zero"
-grep -q "profile=Settop_Box" <<<"$log" && ok "dry-run reports profile" || bad "dry-run did not report profile"
-grep -q "Settop_Box package set" <<<"$log" && ok "dry-run prints the package set" || bad "dry-run missing package set"
+# 3. Dry-run with the profile succeeds and reports the profile. Settop_Box is the old name.
+log="$("$ROOT/install.sh" --dry-run --profile=MDE_Leanback 2>&1)" || bad "dry-run exited non-zero"
+grep -q "profile=MDE_Leanback" <<<"$log" && ok "dry-run reports profile" || bad "dry-run did not report profile"
+grep -q "MDE_Leanback package set" <<<"$log" && ok "dry-run prints the package set" || bad "dry-run missing package set"
+alias="$("$ROOT/install.sh" --dry-run --profile=Settop_Box 2>&1)" || bad "alias dry-run exited non-zero"
+grep -q "profile=MDE_Leanback" <<<"$alias" && ok "Settop_Box alias normalizes to MDE_Leanback" || bad "alias did not normalize"
 grep -q "install Rust platform helpers" <<<"$log" && bad "desktop helpers would be installed" || ok "desktop helpers skipped"
 
 # 3b. Both RPM Fusion flavours are enabled (intel-media-driver is nonfree) and the driver is its own step. Run against a
@@ -46,7 +48,7 @@ if "$ROOT/install.sh" --dry-run --profile=bogus >/dev/null 2>&1; then bad "bogus
 
 # 5. W1114: session entry, launcher and autologin config.
 grep -q '^Exec=mde-settop-session$' "$ROOT/data/wayland-sessions/mde-settop.desktop" && ok "session Exec is mde-settop-session" || bad "session Exec wrong"
-grep -q '^Name=MDE TV$' "$ROOT/data/wayland-sessions/mde-settop.desktop" && ok "session is named MDE TV" || bad "session name wrong"
+grep -q '^Name=MDE Leanback$' "$ROOT/data/wayland-sessions/mde-settop.desktop" && ok "session is named MDE Leanback" || bad "session name wrong"
 [[ -x "$ROOT/install/bin/mde-settop-session" ]] && ok "launcher is executable" || bad "launcher not executable"
 grep -q 'MDE_SESSION_PROFILE=settop' "$ROOT/install/bin/mde-settop-session" && ok "launcher sets the settop profile" || bad "launcher missing profile"
 grep -q '\[initial_session\]' <<<"$log" && ok "dry-run shows greetd autologin" || bad "no initial_session in dry-run"
