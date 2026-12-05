@@ -1983,7 +1983,12 @@ impl Ui {
             Effect::Custom(s) => s.starts_with("radio\u{1e}"),
             _ => false,
         });
+        // A transport key the screen did not use still controls whatever is playing, in every interface.
+        let consumed = !fx.is_empty();
         self.run_effects(fx);
+        if !consumed {
+            self.transport(action);
+        }
         if !volume_done {
             match action {
                 leanback::Action::VolumeUp => self.volume_step(1),
@@ -2000,6 +2005,49 @@ impl Ui {
             }
         }
         self.render();
+    }
+
+    /// Play, Pause, Stop, Rewind, Fast-forward, Next and Previous act on what is playing wherever the viewer is: Home, Settings, the
+    /// guide, a card. A screen that wants a key for itself (the radio dial's Next, the player's seek) handles it first and this
+    /// is never reached for that press.
+    fn transport(&self, action: leanback::Action) {
+        use leanback::Action as A;
+        if !matches!(action, A::PlayPause | A::Play | A::Pause | A::Stop | A::SeekBack | A::SeekForward | A::Next | A::Previous) || !self.media.has_playback() {
+            return;
+        }
+        // Typing a search must not be interrupted.
+        if self.tv.borrow().top().route() == Route::Search {
+            return;
+        }
+        let live = self.media.is_live();
+        let paused = self.media.is_user_paused();
+        let msg = match action {
+            A::PlayPause => Some(self.media.toggle_pause()),
+            A::Play => paused.then(|| self.media.toggle_pause()),
+            A::Pause => (!paused).then(|| self.media.toggle_pause()),
+            A::Stop => Some(self.media.stop_active()),
+            A::SeekBack if live => Some("Live: nothing to rewind".to_string()),
+            A::SeekForward if live => Some("Live: already at the latest".to_string()),
+            A::SeekBack => Some(self.media.seek(-15)),
+            A::SeekForward => Some(self.media.seek(30)),
+            // Next and Previous: the next station or channel when one is playing, else a skip.
+            A::Next | A::Previous => {
+                let delta = if action == A::Next { 1 } else { -1 };
+                if self.media.live_radio() {
+                    self.step_radio(delta);
+                    None
+                } else if live && self.tv.borrow().routes().last().cloned() == Some(Route::Playback) {
+                    self.step_channel(delta);
+                    None
+                } else {
+                    Some(self.media.seek(if delta > 0 { 30 } else { -15 }))
+                }
+            }
+            _ => None,
+        };
+        if let Some(m) = msg {
+            self.say(&m);
+        }
     }
 
     fn show_osd(&self, model: leanback::osd::OsdModel) {

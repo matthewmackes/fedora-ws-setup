@@ -550,6 +550,21 @@ impl HostMedia {
         }
     }
 
+    /// Something is playing or paused (video, music, radio, a podcast).
+    pub fn has_playback(&self) -> bool {
+        self.active.borrow().is_some()
+    }
+
+    /// The viewer has paused it.
+    pub fn is_user_paused(&self) -> bool {
+        self.user_paused.get()
+    }
+
+    /// What is playing is live (a channel or a station): it cannot be sought.
+    pub fn is_live(&self) -> bool {
+        self.live_audio.get() || matches!(*self.replay.borrow(), Some(Replay::Video { live: true, .. }) | Some(Replay::YouTube { live: true, .. }))
+    }
+
     /// Step the podcast speed (1x, 1.25x, ...); applies at once when an episode is playing.
     pub fn cycle_speed(&self) -> String {
         let rate = self.pod.borrow_mut().cycle_speed();
