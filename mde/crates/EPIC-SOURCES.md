@@ -41,3 +41,19 @@ Detailed question rounds, one service at a time, starting with X1/X2 (Internet A
   commercials library and the MBO transitions in an endless programme (ident, pods of two commercials with a bumper / eyecatch / stinger between, an
   interstitial in the middle) and shows in the playback bar. It appears when `/var/lib/mde-media/commercials` has clips. Source: Prelinger Archives via
   `mde/tools/fetch-commercials.py`. The Internet Archive as a browsable source (X1/X2) is still to do.
+
+## On-demand movies and shows beside Jellyfin (decided 2026-12-05)
+
+Decisions: Tubi, Pluto TV On Demand, Samsung TV Plus on demand and the Internet Archive are wanted under Movies and TV. Movies: one list, your films first, each
+with a source badge, in the single-movie pager. A film that is both on your server and on a service is one entry (your copy first, "Also on Pluto"; a key switches).
+TV: the same shelves as Jellyfin, a source tag on each poster, service shows added as extra shelves.
+
+What the research found:
+- **Pluto**: `service-vod.clusters.pluto.tv/v4/vod/categories?includeItems=true&...` with the boot session token as a Bearer header lists ~20,000 items
+  (movies and series, with summary, rating, genre, duration, poster). A title streams from `<stitcher>/stitch/hls/episode/<id>/master.m3u8?<stitcherParams>&jwt=<token>`.
+- **Internet Archive**: `advancedsearch.php` (collection `feature_films`, ~30,000 items) and `metadata/<id>` give listing and an mp4 per title.
+- **Samsung TV Plus**: the community feed (i.mjh.nz) carries live channels only; there is no on-demand catalogue to add.
+- **Tubi**: no public listing endpoint found without an account (the web paths return the site, not data); needs a separate look.
+
+Built so far: the "already on your server" check (`jf::LocalIndex`: title + year, a remake is never mistaken for the original), the ON SERVER badge on Streaming
+guide programmes, the "Play your copy / Watch the stream" question before a streamed film, and a bar line with Blue to switch. Not yet: the on-demand catalogues themselves.

@@ -9,6 +9,7 @@
 mod adapters;
 mod bufcover;
 mod card_view;
+mod choice_view;
 mod commercials;
 mod cue;
 mod icons;
@@ -290,6 +291,9 @@ struct Ui {
     live_pending: RefCell<Option<String>>,
     /// A film or episode waiting for the stinger and ident that lead into it.
     jf_pending: RefCell<Option<jf::Ready>>,
+    /// "You already have this film": the question on screen (if any), and the view that draws it.
+    choice: RefCell<Option<LocalChoice>>,
+    choice_view: choice_view::ChoiceView,
     /// MBO Classic is tuned: what is left of the stretch, and the clip on now (for the bar).
     classic: Cell<bool>,
     classic_queue: RefCell<std::collections::VecDeque<commercials::Item>>,
@@ -581,6 +585,15 @@ fn more_cue(up: bool) -> gtk::Label {
 }
 
 /// A rail or menu row with its Carbon icon (24 px at 1080p, in the accent colour) beside the label.
+/// The question asked before a streamed film that is also on the household's server.
+struct LocalChoice {
+    title: String,
+    local: jf::LocalFilm,
+    /// The channel to tune if the stream is chosen.
+    channel: String,
+    selected: usize,
+}
+
 /// The rail's entries with a gap between groups; Search and Set up (the last group) are drawn quietly.
 fn rail_entry(label: &str, prev: Option<&str>, focused: bool, scale: f64) -> gtk::Box {
     let wrap = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -902,6 +915,32 @@ impl Ui {
 
     /// Resolve a Pluto channel id, play it on the main surface, and push Playback above the guide.
     fn tune_live(&self, channel_id: &str) -> Result<String, String> {
+        self.tune_live_ask(channel_id, false)
+    }
+
+    /// The programme on air now on this channel when it is a film you also have on your server.
+    fn local_for_channel(&self, channel_id: &str) -> Option<(String, jf::LocalFilm)> {
+        let guide = live::LiveSlot::with(|s| s.guide.clone())?;
+        let g = guide.borrow();
+        if g.focused_channel().map(|c| c.id.as_str()) != Some(channel_id) {
+            return None;
+        }
+        let p = g.focused_programme()?;
+        let now = chrono::Utc::now().timestamp();
+        if !(p.start <= now && now < p.end) || (p.end - p.start) / 60 < nv::lb::guide_src::FILM_SLOT_MIN as i64 {
+            return None;
+        }
+        jf::local_copy(&p.title, None).map(|f| (p.title.clone(), f))
+    }
+
+    /// Tune a Live channel. With `ask`, a film that is also on your server first asks which copy to play.
+    fn tune_live_ask(&self, channel_id: &str, ask: bool) -> Result<String, String> {
+        if ask {
+            if let Some((title, local)) = self.local_for_channel(channel_id) {
+                *self.choice.borrow_mut() = Some(LocalChoice { title, local, channel: channel_id.to_string(), selected: 0 });
+                return Ok(String::new());
+            }
+        }
         cue::boop();
         let _ = self.media.video_focused();
         self.live_preview.on_full_tune(self.now_ms());
@@ -2040,7 +2079,8 @@ impl Ui {
                         continue;
                     }
                     if let Some(spec) = key.strip_prefix("tune:") {
-                        match self.tune_live(spec) {
+                        match self.tune_live_ask(spec, true) {
+                            Ok(msg) if msg.is_empty() => {}
                             Ok(msg) => self.say(&msg),
                             Err(e) => {
                                 if self.tv.borrow().top().route() != Route::LiveGuide {
@@ -2085,7 +2125,8 @@ impl Ui {
                 Effect::Tune(n) => {
                     let id = live::LiveSlot::with(|s| s.channel_for_tune(n).map(|c| c.id.clone())).flatten();
                     match id {
-                        Some(id) => match self.tune_live(&id) {
+                        Some(id) => match self.tune_live_ask(&id, true) {
+                            Ok(msg) if msg.is_empty() => {}
                             Ok(msg) => self.say(&format!("Channel {n} — {msg}")),
                             Err(e) => self.say(&e),
                         },
@@ -2524,6 +2565,79 @@ impl Ui {
         }
     }
 
+    /// The "you already have this film" question: Up/Down choose, OK plays the one chosen, Back cancels. Also the Blue key, while a
+    /// streamed film plays, to move over to your own copy. Returns true when the key was used.
+    fn choice_key(&self, action: leanback::Action) -> bool {
+        use leanback::Action as A;
+        let open = self.choice.borrow().is_some();
+        if !open {
+            // While a streamed film that you also own is playing, Blue plays your copy instead.
+            if action == A::Blue && self.tv.borrow().top().route() == Route::Playback {
+                if let Some((_, local)) = self.playing_local() {
+                    let fx = vec![Effect::Toast("Playing your copy\u{2026}".into()), Effect::Custom(format!("jfplay\u{1e}{}\u{1e}{}", local.id, local.title))];
+                    self.run_effects(fx);
+                    return true;
+                }
+            }
+            return false;
+        }
+        match action {
+            A::Up | A::Down | A::Left | A::Right => {
+                if let Some(c) = self.choice.borrow_mut().as_mut() {
+                    c.selected = 1 - c.selected.min(1);
+                }
+            }
+            A::Back => {
+                *self.choice.borrow_mut() = None;
+            }
+            A::Ok | A::Play | A::PlayPause => {
+                let c = self.choice.borrow_mut().take();
+                if let Some(c) = c {
+                    if c.selected == 0 {
+                        self.run_effects(vec![Effect::Custom(format!("jfplay\u{1e}{}\u{1e}{}", c.local.id, c.local.title))]);
+                    } else {
+                        // The stream: tune it without asking again.
+                        match self.tune_live_ask(&c.channel, false) {
+                            Ok(msg) => self.say(&msg),
+                            Err(e) => self.say(&e),
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        true
+    }
+
+    /// The film on the Live channel now playing, when you also have it on your server.
+    fn playing_local(&self) -> Option<(String, jf::LocalFilm)> {
+        if self.classic.get() || self.yt_now.borrow().is_some() || self.jf_now.borrow().is_some() || !self.media.is_live() {
+            return None;
+        }
+        let guide = live::LiveSlot::with(|s| s.guide.clone())?;
+        let g = guide.borrow();
+        let p = g.focused_programme()?;
+        let now = chrono::Utc::now().timestamp();
+        if !(p.start <= now && now < p.end) || (p.end - p.start) / 60 < nv::lb::guide_src::FILM_SLOT_MIN as i64 {
+            return None;
+        }
+        jf::local_copy(&p.title, None).map(|f| (p.title.clone(), f))
+    }
+
+    /// Show or hide the question.
+    fn update_choice(&self) {
+        match self.choice.borrow().as_ref() {
+            Some(c) => {
+                let options = vec![
+                    (format!("Play your copy"), c.local.label()),
+                    ("Watch the stream".to_string(), "Live, already under way, with ads".to_string()),
+                ];
+                self.choice_view.show(&c.title, "You already have this film on your server.", &options, c.selected);
+            }
+            None => self.choice_view.hide(),
+        }
+    }
+
     /// The playback bar's keys while a video is full screen. Returns true when the key was used.
     fn playbar_key(&self, action: leanback::Action) -> bool {
         use leanback::playbar::Raise;
@@ -2647,6 +2761,9 @@ impl Ui {
         let (title, subtitle) = self.media.chip_lines();
         let mut i = PlayInfo { title, subtitle, position, duration, live, paused, buffered, buffering, behind_live: behind, cover: self.ad_cover.get().is_some(), ..Default::default() };
         let yt = self.yt_now.borrow().clone();
+        if let Some((_, local)) = self.playing_local() {
+            i.local_note = Some(format!("Also on your server \u{b7} {} \u{b7} Blue plays it", local.label()));
+        }
         if let (Some(r), false) = (self.jf_now.borrow().as_ref(), self.classic.get() || yt.is_some()) {
             i.source = "Jellyfin".into();
             i.title = r.title.clone();
@@ -2827,6 +2944,10 @@ impl Ui {
                 A::VolumeUp | A::VolumeDown | A::Mute => {}
                 _ => return,
             }
+        }
+        if self.choice_key(action) {
+            self.render();
+            return;
         }
         if self.notes_key(action) {
             self.render();
@@ -3167,6 +3288,8 @@ fn main() -> gtk::glib::ExitCode {
         let bar_view = playbar_view::PlayBarView::new(leanback::view::monitor_size(&display).map(|m| m.1).unwrap_or(1080));
         overlay.add_overlay(bar_view.widget());
         overlay.add_overlay(bar_view.skip_widget());
+        let choice_view = choice_view::ChoiceView::new();
+        overlay.add_overlay(choice_view.widget());
         win.set_child(Some(&overlay));
         let scrim_css = gtk::CssProvider::new();
         scrim_css.load_from_string(
@@ -3253,6 +3376,8 @@ fn main() -> gtk::glib::ExitCode {
             break_outro: Cell::new(false),
             live_pending: RefCell::new(None),
             jf_pending: RefCell::new(None),
+            choice: RefCell::new(None),
+            choice_view,
             classic: Cell::new(false),
             classic_queue: RefCell::new(Default::default()),
             classic_now: RefCell::new(None),
@@ -3457,6 +3582,7 @@ fn main() -> gtk::glib::ExitCode {
                 ui3.next_song();
             }
             ui3.update_playbar();
+            ui3.update_choice();
             ui3.check_theme();
             ui3.marquee_step.set(ui3.marquee_step.get().wrapping_add(1));
             if let Some(v) = ui3.live_view.borrow().as_ref() {

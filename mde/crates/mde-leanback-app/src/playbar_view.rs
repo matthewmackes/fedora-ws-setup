@@ -294,7 +294,7 @@ impl PlayBarView {
         self.title.set_text(&i.display_title());
         self.subtitle.set_text(&i.subtitle);
         self.subtitle.set_visible(!i.subtitle.is_empty());
-        let desc = if i.cover { "A classic commercial while it loads.".to_string() } else { i.description.clone() };
+        let desc = if i.cover { "A classic commercial while it loads.".to_string() } else if let Some(n) = &i.local_note { n.clone() } else { i.description.clone() };
         self.desc.set_text(&desc);
         self.desc.set_visible(!desc.is_empty());
         let mut line: Vec<String> = Vec::new();

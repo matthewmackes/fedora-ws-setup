@@ -125,6 +125,8 @@ pub struct PlayInfo {
     pub next: Option<NextUp>,
     /// A commercial is covering a load: the bar says the video is loading.
     pub cover: bool,
+    /// A streamed film you also own: what your copy is and how to switch to it.
+    pub local_note: Option<String>,
     /// Audio only (radio, music, podcast without picture): no thumbnail fill, the artwork is the picture.
     pub audio_only: bool,
 }
