@@ -1,0 +1,66 @@
+//! Try the write-back calls against the real server and put everything back as it was.
+//!
+//!     cargo run -p mde-music --example sync_probe
+//!
+//! Uses the first Subsonic/Airsonic server in the saved places. It stars then un-stars one song, rates it then clears the rating, saves
+//! then deletes a bookmark, sends a "now playing" (not a play count), and saves then (only when none is saved) saves and clears a play queue.
+use nm::backend::subsonic::SubsonicBackend;
+use nm::backend::MediaBackend;
+use nm::model::BackendKind;
+
+fn main() -> anyhow::Result<()> {
+    let clear_only = std::env::args().any(|a| a == "--clear-queue");
+    let servers = nm::places::list_servers()?;
+    let target = servers.into_iter().find(|s| s.kind == BackendKind::Subsonic).ok_or_else(|| anyhow::anyhow!("no Subsonic/Airsonic server in the saved places"))?;
+    println!("server: {} ({})", target.name, target.base_url);
+    let be = SubsonicBackend::connect(&target)?;
+    if clear_only {
+        be.save_play_queue(&[], None, 0)?;
+        println!("play queue now: {:?}", be.play_queue()?);
+        return Ok(());
+    }
+    let mut song = None;
+    for q in ["", "the", "love", "e", "a"] {
+        if let Some(t) = be.search(q)?.tracks.into_iter().next() {
+            song = Some(t);
+            break;
+        }
+    }
+    let song = song.ok_or_else(|| anyhow::anyhow!("the server has no songs"))?;
+    println!("using song {} \u{2014} {}", song.id, song.title);
+
+    be.set_favorite(&song.id, true)?;
+    be.set_favorite(&song.id, false)?;
+    println!("star / unstar: ok");
+
+    be.set_rating(&song.id, 4)?;
+    be.set_rating(&song.id, 0)?;
+    println!("rating set / cleared: ok");
+
+    be.create_bookmark(&song.id, 12_345, "sync probe")?;
+    let found = be.bookmarks()?.into_iter().find(|b| b.entry_id == song.id && b.comment == "sync probe");
+    println!("bookmark saved and read back: {:?}", found.as_ref().map(|b| b.position_ms));
+    anyhow::ensure!(found.map(|b| b.position_ms) == Some(12_345), "the bookmark did not come back");
+    be.delete_bookmark(&song.id)?;
+    anyhow::ensure!(!be.bookmarks()?.iter().any(|b| b.entry_id == song.id && b.comment == "sync probe"), "the bookmark was not deleted");
+    println!("bookmark deleted: ok");
+
+    be.scrobble_at(&song.id, chrono::Utc::now().timestamp_millis(), false)?;
+    println!("now playing: ok");
+
+    // The saved play queue is the household's: only try it when nothing is saved, and clear it again afterwards. (An earlier version of
+    // this probe overwrote a saved queue it could not restore; never touch one that is there.)
+    match be.play_queue()? {
+        Some(q) => println!("a play queue is saved ({} items, current {:?}); not touching it", q.ids.len(), q.current),
+        None => {
+            be.save_play_queue(&[song.id.clone()], Some(&song.id), 4_000)?;
+            let back = be.play_queue()?;
+            println!("queue saved and read back: {back:?}");
+            anyhow::ensure!(back.as_ref().map(|q| q.ids.clone()) == Some(vec![song.id.clone()]), "the queue did not come back");
+            be.save_play_queue(&[], None, 0)?;
+            println!("queue cleared again: {:?}", be.play_queue()?);
+        }
+    }
+    println!("ALL OK");
+    Ok(())
+}

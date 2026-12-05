@@ -998,3 +998,163 @@ mod composer_tests {
         assert_eq!(composer_of(&json!({"displayComposer": "  "})), None);
     }
 }
+
+// ------------------------------------------------------------------------------------------ write-back (S100) ---
+
+/// A saved resume point (Subsonic bookmark).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Bookmark {
+    pub entry_id: String,
+    pub title: String,
+    pub position_ms: u64,
+    pub comment: String,
+    /// Unix milliseconds the bookmark was last changed, when the server says.
+    pub changed_ms: Option<i64>,
+}
+
+/// The saved play queue (shared between the household's players).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlayQueue {
+    pub ids: Vec<String>,
+    pub current: Option<String>,
+    pub position_ms: u64,
+    pub changed_by: String,
+}
+
+/// `id=<id>&rating=<0-5>`: 0 removes the rating, anything over 5 is 5.
+pub fn rating_query(id: &str, rating: u8) -> String {
+    format!("id={}&rating={}", urlencoding::encode(id), rating.min(5))
+}
+
+/// `id=<id>&position=<ms>[&comment=<text>]`.
+pub fn bookmark_query(id: &str, position_ms: u64, comment: &str) -> String {
+    let mut q = format!("id={}&position={position_ms}", urlencoding::encode(id));
+    if !comment.is_empty() {
+        q.push_str(&format!("&comment={}", urlencoding::encode(comment)));
+    }
+    q
+}
+
+/// `id=..&id=..&current=<id>&position=<ms>`: the whole queue, in order.
+pub fn play_queue_query(ids: &[String], current: Option<&str>, position_ms: u64) -> String {
+    let mut q: Vec<String> = ids.iter().map(|i| format!("id={}", urlencoding::encode(i))).collect();
+    if let Some(c) = current {
+        q.push(format!("current={}", urlencoding::encode(c)));
+    }
+    q.push(format!("position={position_ms}"));
+    q.join("&")
+}
+
+/// `id=<song>&time=<unix ms>&submission=<bool>`: a play that happened at `time_ms`.
+pub fn scrobble_query(id: &str, time_ms: i64, submission: bool) -> String {
+    format!("id={}&time={time_ms}&submission={submission}", urlencoding::encode(id))
+}
+
+fn json_millis(v: Option<&Value>) -> Option<i64> {
+    let v = v?;
+    v.as_i64().or_else(|| v.as_str().and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok()).map(|d| d.timestamp_millis()))
+}
+
+/// The bookmarks in a `getBookmarks` response.
+pub fn parse_bookmarks(v: &Value) -> Vec<Bookmark> {
+    json_vec(v.pointer("/subsonic-response/bookmarks/bookmark"))
+        .iter()
+        .filter_map(|b| {
+            let entry = b.get("entry")?;
+            Some(Bookmark {
+                entry_id: json_id_value(entry.get("id"))?,
+                title: entry.get("title").and_then(|t| t.as_str()).unwrap_or("").to_string(),
+                position_ms: b.get("position").and_then(|p| p.as_u64()).unwrap_or(0),
+                comment: b.get("comment").and_then(|c| c.as_str()).unwrap_or("").to_string(),
+                changed_ms: json_millis(b.get("changed")),
+            })
+        })
+        .collect()
+}
+
+/// The queue in a `getPlayQueue` response (None when nothing is saved).
+pub fn parse_play_queue(v: &Value) -> Option<PlayQueue> {
+    let q = v.pointer("/subsonic-response/playQueue")?;
+    let ids: Vec<String> = json_vec(q.get("entry")).iter().filter_map(|e| json_id_value(e.get("id"))).collect();
+    if ids.is_empty() {
+        return None;
+    }
+    Some(PlayQueue {
+        ids,
+        current: json_id_value(q.get("current")),
+        position_ms: q.get("position").and_then(|p| p.as_u64()).unwrap_or(0),
+        changed_by: q.get("changedBy").and_then(|c| c.as_str()).unwrap_or("").to_string(),
+    })
+}
+
+impl SubsonicBackend {
+    /// A play that happened at `time_ms` (unix milliseconds): counts it and puts it in "recently played".
+    pub fn scrobble_at(&self, track_id: &str, time_ms: i64, submission: bool) -> Result<()> {
+        self.get("scrobble.view", &scrobble_query(track_id, time_ms, submission))?;
+        Ok(())
+    }
+
+    /// A star rating, 1-5 (0 clears it).
+    pub fn set_rating(&self, id: &str, rating: u8) -> Result<()> {
+        self.get("setRating.view", &rating_query(id, rating))?;
+        Ok(())
+    }
+
+    /// Save a resume point (replaces the bookmark for that item).
+    pub fn create_bookmark(&self, id: &str, position_ms: u64, comment: &str) -> Result<()> {
+        self.get("createBookmark.view", &bookmark_query(id, position_ms, comment))?;
+        Ok(())
+    }
+
+    pub fn bookmarks(&self) -> Result<Vec<Bookmark>> {
+        Ok(parse_bookmarks(&self.get("getBookmarks.view", "")?))
+    }
+
+    pub fn delete_bookmark(&self, id: &str) -> Result<()> {
+        self.get("deleteBookmark.view", &format!("id={}", urlencoding::encode(id)))?;
+        Ok(())
+    }
+
+    /// Save the play queue (the whole list, which one is current and where in it).
+    pub fn save_play_queue(&self, ids: &[String], current: Option<&str>, position_ms: u64) -> Result<()> {
+        self.get("savePlayQueue.view", &play_queue_query(ids, current, position_ms))?;
+        Ok(())
+    }
+
+    pub fn play_queue(&self) -> Result<Option<PlayQueue>> {
+        Ok(parse_play_queue(&self.get("getPlayQueue.view", "")?))
+    }
+}
+
+#[cfg(test)]
+mod writeback_tests {
+    use super::*;
+
+    #[test]
+    fn the_write_calls_build_the_queries_the_api_wants() {
+        assert_eq!(rating_query("a b", 9), "id=a%20b&rating=5", "ids are encoded and a rating tops out at 5");
+        assert_eq!(rating_query("7", 0), "id=7&rating=0");
+        assert_eq!(bookmark_query("42", 90_500, ""), "id=42&position=90500");
+        assert_eq!(bookmark_query("42", 1, "ep 3"), "id=42&position=1&comment=ep%203");
+        assert_eq!(play_queue_query(&["1".into(), "2".into()], Some("2"), 5000), "id=1&id=2&current=2&position=5000");
+        assert_eq!(play_queue_query(&[], None, 0), "position=0");
+        assert_eq!(scrobble_query("9", 1_700_000_000_000, true), "id=9&time=1700000000000&submission=true");
+    }
+
+    #[test]
+    fn bookmarks_and_the_play_queue_are_read_whether_the_server_sends_one_item_or_many() {
+        let many = serde_json::json!({"subsonic-response": {"status": "ok", "bookmarks": {"bookmark": [
+            {"position": 61000, "comment": "x", "changed": "2026-12-05T10:00:00Z", "entry": {"id": "5", "title": "Episode"}},
+            {"position": 5, "entry": {"id": 6, "title": "Song"}}]}}});
+        let b = parse_bookmarks(&many);
+        assert_eq!((b.len(), b[0].entry_id.as_str(), b[0].position_ms, b[1].entry_id.as_str()), (2, "5", 61000, "6"));
+        assert!(b[0].changed_ms.is_some() && b[1].changed_ms.is_none());
+        let one = serde_json::json!({"subsonic-response": {"status": "ok", "bookmarks": {"bookmark": {"position": 9, "entry": {"id": "1", "title": "T"}}}}});
+        assert_eq!(parse_bookmarks(&one).len(), 1);
+        assert!(parse_bookmarks(&serde_json::json!({"subsonic-response": {"status": "ok"}})).is_empty());
+
+        let q = serde_json::json!({"subsonic-response": {"status": "ok", "playQueue": {"current": "2", "position": 4000, "changedBy": "tv", "entry": [{"id": "1"}, {"id": "2"}]}}});
+        assert_eq!(parse_play_queue(&q), Some(PlayQueue { ids: vec!["1".into(), "2".into()], current: Some("2".into()), position_ms: 4000, changed_by: "tv".into() }));
+        assert_eq!(parse_play_queue(&serde_json::json!({"subsonic-response": {"status": "ok"}})), None, "nothing saved");
+    }
+}

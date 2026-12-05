@@ -35,8 +35,8 @@ for what Airsonic cannot hold), and everything fetched from the web is fetched *
 
 | ID | Item | Acceptance | Status |
 |---|---|---|---|
-| S100 | Subsonic write API in `mde-music` backend: `scrobble` (now playing and submission), `star`/`unstar`, `setRating`, `createBookmark`/`getBookmarks`/`deleteBookmark`, `savePlayQueue`/`getPlayQueue` | Each call tested against the real server; errors returned, not swallowed | todo |
-| S101 | Outbox (`mde-media-core`): durable queue, retry with back-off, one worker, survives restart | Kill the app mid-queue; nothing is lost or sent twice | todo |
+| S100 | Subsonic write API in `mde-music` backend: `scrobble` (now playing and submission), `star`/`unstar`, `setRating`, `createBookmark`/`getBookmarks`/`deleteBookmark`, `savePlayQueue`/`getPlayQueue` | Each call tested against the real server; errors returned, not swallowed | **done 2026-12-05**: `SubsonicBackend::{scrobble_at, set_rating, create_bookmark, bookmarks, delete_bookmark, save_play_queue, play_queue}` (star and un-star already existed); `cargo run -p mde-music --example sync_probe` runs them against the saved Airsonic and puts things back |
+| S101 | Outbox (`mde-media-core`): durable queue, retry with back-off, one worker, survives restart | Kill the app mid-queue; nothing is lost or sent twice | **done 2026-12-05** (`mde-media-core::outbox`, unit-tested: on disk before returning, survives a restart, strict order, back-off, refused entries dropped, newer entry replaces an unsent one with the same key). Not yet connected to the apps |
 | S102 | Scrobbles and now playing from the set-top (tracks, podcast episodes, radio songs) at 30 s or half the length | Plays appear in Airsonic "recently played" | todo |
 | S103 | Stars and ratings: Like key and 1-5 on the remote, shown on cards; existing stars shown | Round trip with the web UI | todo |
 | S104 | Resume sync: podcast and long-track positions as bookmarks; merge rule R-S2 | Stop on the TV, resume on another device at the same second | todo |
@@ -57,3 +57,8 @@ for what Airsonic cannot hold), and everything fetched from the web is fetched *
 - **Deleting on the server is automatic** (decision above), so R-S4 sets safe defaults (finished, not starred, 7 days). Say if the delay should be different or deletes should wait for a confirmation.
 - **Writing tags into audio files (S109)** changes the owner's files; only art and lyrics, and only by safe replace. A switch to turn it off is provided.
 - The Airsonic login used is the shared `admin` account; a dedicated service account is safer for a TV.
+
+## 5. Notes from building S100
+
+- The probe once overwrote the server's saved play queue: Airsonic refuses an empty `savePlayQueue` ("Current track is not included in play queue"), so a queue cannot be cleared through the API. The probe now leaves any saved queue alone and only tries one when none is saved.
+- Airsonic keeps whatever `current` it had if none is sent, so a queue must always name a current track that is in the list.

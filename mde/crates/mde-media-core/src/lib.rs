@@ -12,5 +12,6 @@ pub mod jellyfin;
 pub mod jellyfin_replay;
 #[cfg(feature = "mpris")]
 pub mod mpris;
+pub mod outbox;
 pub mod model;
 pub mod ytdlp;
