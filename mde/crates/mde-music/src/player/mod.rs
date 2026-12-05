@@ -831,6 +831,19 @@ impl Player {
         Ok(playing)
     }
 
+    /// Keep the audio sink's own volume at full (see the video player's `ensure_sink_volume`): the sound server remembers a
+    /// stream that was ever at zero and starts every later one there.
+    pub fn ensure_sink_volume(&self) {
+        let pipeline = self.inner.lock().pipeline.clone();
+        let Some(bin) = pipeline.downcast_ref::<gst::Bin>() else { return };
+        let mut it = bin.iterate_recurse();
+        while let Ok(Some(e)) = it.next() {
+            if e.factory().is_some_and(|f| f.name() == "pulsesink") && e.find_property("volume").is_some() && e.property::<f64>("volume") < 0.98 {
+                e.set_property("volume", 1.0f64);
+            }
+        }
+    }
+
     pub fn is_playing(&self) -> bool {
         let g = self.inner.lock();
         let (_, state, _) = g.pipeline.state(gst::ClockTime::ZERO);

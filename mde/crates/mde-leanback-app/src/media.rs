@@ -569,6 +569,13 @@ impl HostMedia {
     /// The app's own stream volume is always full (the loudness is the system volume), so if music is playing, no fade has
     /// started in the last few seconds and the volume is below full, put it back.
     pub fn guard_music_volume(&self) {
+        // Whatever is playing, its sink stays at full volume (the sound server must never remember a silent stream).
+        if let Some(p) = self.video.borrow().as_ref() {
+            p.ensure_sink_volume();
+        }
+        if let Some(p) = self.music.borrow().as_ref() {
+            p.ensure_sink_volume();
+        }
         let fading = now_ms().saturating_sub(self.fade_started_ms.get()) < 3_000;
         if fading || !matches!(*self.active.borrow(), Some(ArbPlayer::Music)) {
             return;

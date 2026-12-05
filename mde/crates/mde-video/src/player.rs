@@ -722,6 +722,25 @@ impl Player {
         }
     }
 
+    /// Keep the audio sink's own volume at full. The sound server (WirePlumber) remembers a stream's volume per application and
+    /// restores it to every new stream: one moment at zero (a fade, a pause) and every later stream starts silent. The loudness
+    /// is the system volume; this app's streams always run at full, with fades done inside the pipeline.
+    pub fn ensure_sink_volume(&self) {
+        let mut roots: Vec<gst::Element> = vec![self.pb().clone()];
+        if let Some(sp) = self.split.lock().as_ref() {
+            roots.push(sp.pipeline.clone());
+        }
+        for root in roots {
+            let Some(bin) = root.downcast_ref::<gst::Bin>() else { continue };
+            let mut it = bin.iterate_recurse();
+            while let Ok(Some(e)) = it.next() {
+                if e.factory().is_some_and(|f| f.name() == "pulsesink") && e.find_property("volume").is_some() && e.property::<f64>("volume") < 0.98 {
+                    e.set_property("volume", 1.0f64);
+                }
+            }
+        }
+    }
+
     pub fn set_volume(&self, v: f64) {
         *self.user_volume.lock() = v.clamp(0.0, 2.0);
         self.apply_volume();
