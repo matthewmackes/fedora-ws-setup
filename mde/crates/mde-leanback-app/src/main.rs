@@ -235,6 +235,8 @@ struct Ui {
     liked: RefCell<std::collections::HashSet<String>>,
     /// The songs still to play after the one on now (an album or an artist's songs).
     music_queue: RefCell<std::collections::VecDeque<nm::leanback::QueuedSong>>,
+    /// The song of the queue that is playing (for the Now Playing bar).
+    music_now: RefCell<Option<nm::leanback::QueuedSong>>,
     metrics: leanback::metrics::Metrics,
     /// In-process Video + Music GStreamer pipelines + speaker arbiter.
     media: HostMedia,
@@ -1988,7 +1990,7 @@ impl Ui {
                             let msg = match nm::leanback::songs_for(&spec) {
                                 Ok(songs) if songs.is_empty() => "Nothing to play there".to_string(),
                                 Ok(songs) => {
-                                    let list: Vec<serde_json::Value> = songs.iter().map(|s| serde_json::json!({"id": s.id, "title": s.title, "artist": s.artist, "album": s.album, "uri": s.uri})).collect();
+                                    let list: Vec<serde_json::Value> = songs.iter().map(|s| serde_json::json!({"id": s.id, "title": s.title, "artist": s.artist, "album": s.album, "uri": s.uri, "art": s.art})).collect();
                                     format!("MUSICLIST:{}", serde_json::Value::Array(list))
                                 }
                                 Err(e) => format!("Music: {e}"),
@@ -2367,6 +2369,8 @@ impl Ui {
         match self.media.play_music(&song.uri) {
             Ok(_) => {
                 self.media.announce(&song.title, &format!("{} \u{b7} {}", song.artist, song.album));
+                *self.music_now.borrow_mut() = Some(song.clone());
+                self.bar.borrow_mut().raise(self.now_ms(), leanback::playbar::Raise::Event);
                 self.say(&format!("{} \u{2014} {}", song.title, song.artist));
                 true
             }
@@ -2593,8 +2597,39 @@ impl Ui {
         }
     }
 
+    /// What the bar shows for the song that is playing from the library.
+    fn music_info(&self) -> leanback::playbar::PlayInfo {
+        use leanback::playbar::{NextUp, PlayInfo};
+        let (position, duration, _, buffered, buffering, _, paused) = self.media.music_numbers();
+        let mut i = PlayInfo { position, duration, paused, buffered, buffering, audio_only: true, source: "Music".into(), ..Default::default() };
+        if let Some(s) = self.music_now.borrow().as_ref() {
+            i.title = s.title.clone();
+            i.subtitle = s.artist.clone();
+            i.channel = s.album.clone();
+            i.art_url = s.art.clone();
+        }
+        if self.liked.borrow().contains(&self.media.sync_song_id().unwrap_or_default()) {
+            i.aired = "\u{2605} Liked".into();
+        }
+        i.next = self.music_queue.borrow().front().map(|n| NextUp { title: format!("{} \u{2014} {}", n.title, n.artist), art_url: n.art.clone() });
+        i
+    }
+
     /// Show, update or hide the playback bar (called by the half-second timer).
     fn update_playbar(&self) {
+        // A song from the library that is playing: the same bar tells what it is, on whatever screen the viewer is on.
+        let music = self.music_now.borrow().is_some() && self.media.sync_song_id().is_some() && self.tv.borrow().top().route() != Route::Playback;
+        if music {
+            let now = self.now_ms();
+            if !self.bar.borrow_mut().visible(now, self.media.is_user_paused()) {
+                self.bar_view.hide();
+            } else {
+                let secs = chrono::Local::now().time();
+                use chrono::Timelike;
+                self.bar_view.update(&self.music_info(), &self.bar.borrow(), secs.num_seconds_from_midnight());
+            }
+            return;
+        }
         let playing = self.tv.borrow().top().route() == Route::Playback && self.media.has_playback();
         // A commercial break: everything but the picture is dimmed, and the Skip bubble shows once the video is ready.
         let cover = playing && self.ad_cover.get().is_some();
@@ -2722,7 +2757,16 @@ impl Ui {
             // Next and Previous: the next station or channel when one is playing, else a skip.
             A::Next | A::Previous => {
                 let delta = if action == A::Next { 1 } else { -1 };
-                if self.media.live_radio() {
+                if self.music_now.borrow().is_some() && self.media.sync_song_id().is_some() {
+                    // A queue of library songs: Next goes on, Previous starts this one again.
+                    if delta > 0 {
+                        self.next_song();
+                    } else {
+                        let _ = self.media.seek(-100_000);
+                    }
+                    self.bar.borrow_mut().raise(self.now_ms(), leanback::playbar::Raise::Event);
+                    None
+                } else if self.media.live_radio() {
                     self.step_radio(delta);
                     None
                 } else if live && self.tv.borrow().routes().last().cloned() == Some(Route::Playback) {
@@ -3035,6 +3079,7 @@ fn main() -> gtk::glib::ExitCode {
             marquee_step: Cell::new(0),
             liked: RefCell::new(Default::default()),
             music_queue: RefCell::new(Default::default()),
+            music_now: RefCell::new(None),
             metrics,
             media: HostMedia::new(),
             tour_saver: RefCell::new(TourSaver::new()),
@@ -3183,6 +3228,7 @@ fn main() -> gtk::glib::ExitCode {
                                 artist: v["artist"].as_str().unwrap_or("").to_string(),
                                 album: v["album"].as_str().unwrap_or("").to_string(),
                                 uri: v["uri"].as_str()?.to_string(),
+                                art: v["art"].as_str().map(str::to_string),
                             })
                         })
                         .collect();

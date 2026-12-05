@@ -509,6 +509,14 @@ impl HostMedia {
         Ok(format!("Playing {title}\u{2026}"))
     }
 
+    /// Numbers for the bar while a song plays: position, length, live (false), buffered (unknown), refilling, behind live (none), paused.
+    pub fn music_numbers(&self) -> (f64, Option<f64>, bool, Option<f64>, bool, Option<f64>, bool) {
+        let m = self.music.borrow();
+        let Some(p) = m.as_ref() else { return (0.0, None, false, None, false, None, false) };
+        let dur = p.duration_secs();
+        (p.position_secs() as f64, (dur > 0).then_some(dur as f64), false, None, false, None, self.user_paused.get())
+    }
+
     /// A song of the queue has finished (the music pipeline reached the end of its stream). True once per end.
     pub fn take_music_eos(&self) -> bool {
         if !matches!(*self.active.borrow(), Some(ArbPlayer::Music)) || self.live_audio.get() || self.pod.borrow().active() {

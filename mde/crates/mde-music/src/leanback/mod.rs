@@ -128,6 +128,7 @@ pub struct QueuedSong {
     pub artist: String,
     pub album: String,
     pub uri: String,
+    pub art: Option<String>,
 }
 
 /// The songs behind an `album:<id>` or `artist:<id>` card, in order (an artist's are its albums' songs, newest album last, at most 100).
@@ -155,7 +156,7 @@ pub fn songs_for(spec: &str) -> Result<Vec<QueuedSong>, String> {
         .into_iter()
         .filter_map(|t| {
             let uri = be.stream_url(&t, mode).ok().filter(|u| u.contains("://"))?;
-            Some(QueuedSong { id: t.id.clone(), title: t.title.clone(), artist: t.artist.clone(), album: t.album.clone(), uri: crate::urlfix::normalize_http_url(&uri) })
+            Some(QueuedSong { id: t.id.clone(), title: t.title.clone(), artist: t.artist.clone(), album: t.album.clone(), uri: crate::urlfix::normalize_http_url(&uri), art: t.cover_url.clone() })
         })
         .collect())
 }
