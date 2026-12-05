@@ -65,6 +65,8 @@ pub struct HostMedia {
     pod: RefCell<crate::podcasts::Session>,
     /// The video reached its end (set by the player's event, taken by the window).
     video_eos: std::cell::Cell<bool>,
+    /// The Airsonic song being played, for sync: id, when it started (unix ms), whether the play was counted, and the last resume point sent.
+    sync_track: RefCell<Option<SyncTrack>>,
     /// When the last station fade started (wall clock ms).
     fade_started_ms: std::cell::Cell<u64>,
     /// Watches video for a stall (position frozen while it should be playing) and reconnects.
@@ -106,6 +108,7 @@ impl HostMedia {
             mpris: HostMprisHandle::new(),
             pod: RefCell::new(crate::podcasts::Session::default()),
             video_eos: std::cell::Cell::new(false),
+            sync_track: RefCell::new(None),
             fade_started_ms: std::cell::Cell::new(0),
             stall: RefCell::new(crate::stall::StallWatch::default()),
         }
@@ -264,6 +267,7 @@ impl HostMedia {
 
     /// Start or switch to a video URI (Pluto / YouTube / file). Live HLS should pass `live=true`.
     pub fn play_video(&self, uri: &str, live: bool) -> Result<String, String> {
+        self.sync_track.borrow_mut().take();
         self.ensure_video()?;
         self.stall.borrow_mut().reset(self.play_at.get());
         let cmds = self.arbiter.borrow_mut().started(ArbPlayer::Video);
@@ -301,6 +305,7 @@ impl HostMedia {
 
     /// Play a resolved YouTube pair. Empty `audio` means one muxed URL.
     pub fn play_youtube_urls(&self, video: &str, audio: &str, title: &str, live: bool) -> Result<String, String> {
+        self.sync_track.borrow_mut().take();
         self.ensure_video()?;
         let cmds = self.arbiter.borrow_mut().started(ArbPlayer::Video);
         self.apply_cmds(&cmds);
@@ -457,6 +462,12 @@ impl HostMedia {
     /// Start music / radio / podcast URI.
     pub fn play_music(&self, uri: &str) -> Result<String, String> {
         self.pod.borrow_mut().stop();
+        // A song from the Airsonic server is reported back: "now playing" at once, the play when it has been heard.
+        *self.sync_track.borrow_mut() = crate::sync::stream_id(uri).map(|id| {
+            let started_ms = chrono::Utc::now().timestamp_millis();
+            crate::sync::scrobble(&id, started_ms, false);
+            SyncTrack { id, started_ms, counted: false, last_bookmark: std::time::Instant::now() }
+        });
         self.ensure_music()?;
         let cmds = self.arbiter.borrow_mut().started(ArbPlayer::Music);
         self.apply_cmds(&cmds);
@@ -475,6 +486,7 @@ impl HostMedia {
 
     /// Start a podcast episode. It resumes where the listener left off, at their chosen speed.
     pub fn play_podcast(&self, uri: &str, title: &str, show: &str, track_id: &str) -> Result<String, String> {
+        self.sync_track.borrow_mut().take();
         self.ensure_music()?;
         let cmds = self.arbiter.borrow_mut().started(ArbPlayer::Music);
         self.apply_cmds(&cmds);
@@ -495,6 +507,34 @@ impl HostMedia {
         drop(m);
         self.remember_chip(title, show);
         Ok(format!("Playing {title}\u{2026}"))
+    }
+
+    /// Called about twice a second: report the Airsonic song that is playing. A play counts after 30 s or half the song, and a long
+    /// one (ten minutes or more: a mix, an audiobook) has its place saved every 30 s so another device can carry on from it.
+    pub fn sync_tick(&self) {
+        if !matches!(*self.active.borrow(), Some(ArbPlayer::Music)) || self.pod.borrow().active() || self.live_audio.get() {
+            return;
+        }
+        let (pos, dur, playing) = {
+            let m = self.music.borrow();
+            let Some(p) = m.as_ref() else { return };
+            (p.position_secs(), p.duration_secs(), p.is_playing())
+        };
+        let mut guard = self.sync_track.borrow_mut();
+        let Some(t) = guard.as_mut() else { return };
+        if !playing {
+            return;
+        }
+        // A play counts after 30 s, or half of a song shorter than a minute.
+        let (pos, dur) = (pos as f64, dur as f64);
+        if !t.counted && pos >= (dur * 0.5).clamp(1.0, 30.0) && (dur > 0.0 || pos >= 30.0) {
+            t.counted = true;
+            crate::sync::scrobble(&t.id, t.started_ms, true);
+        }
+        if dur >= 600.0 && pos >= 10.0 && t.last_bookmark.elapsed() >= std::time::Duration::from_secs(30) {
+            t.last_bookmark = std::time::Instant::now();
+            crate::sync::bookmark(&t.id, pos as u64);
+        }
     }
 
     /// Called about twice a second: save the place, resume, apply the speed, mark finished, run the sleep timer, and publish
@@ -960,6 +1000,14 @@ pub fn youtube_id_of(key: &str) -> Option<&str> {
         return None;
     };
     (id.len() == 11 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')).then_some(id)
+}
+
+/// A song from the Airsonic server that is playing, as far as sync is concerned.
+struct SyncTrack {
+    id: String,
+    started_ms: i64,
+    counted: bool,
+    last_bookmark: std::time::Instant,
 }
 
 /// Resolved YouTube videos waiting to be played, so the next one starts at once: id -> (when resolved, result).

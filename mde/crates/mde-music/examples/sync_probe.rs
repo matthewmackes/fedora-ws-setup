@@ -9,11 +9,18 @@ use nm::backend::MediaBackend;
 use nm::model::BackendKind;
 
 fn main() -> anyhow::Result<()> {
+    let show_bookmarks = std::env::args().any(|a| a == "--show-bookmarks");
     let clear_only = std::env::args().any(|a| a == "--clear-queue");
     let servers = nm::places::list_servers()?;
     let target = servers.into_iter().find(|s| s.kind == BackendKind::Subsonic).ok_or_else(|| anyhow::anyhow!("no Subsonic/Airsonic server in the saved places"))?;
     println!("server: {} ({})", target.name, target.base_url);
     let be = SubsonicBackend::connect(&target)?;
+    if show_bookmarks {
+        for b in be.bookmarks()? {
+            println!("bookmark {} {:?} at {} ms: {:?}", b.entry_id, b.title, b.position_ms, b.comment);
+        }
+        return Ok(());
+    }
     if clear_only {
         be.save_play_queue(&[], None, 0)?;
         println!("play queue now: {:?}", be.play_queue()?);

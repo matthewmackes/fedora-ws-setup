@@ -19,6 +19,7 @@ mod media;
 mod radio_card;
 mod playbar_view;
 mod stall;
+mod sync;
 mod yt_guide;
 mod mpris_host;
 mod podcasts;
@@ -2781,6 +2782,7 @@ fn install_panic_log() {
 
 fn main() -> gtk::glib::ExitCode {
     install_panic_log();
+    sync::start();
     // `mde-leanback --fetch-wallpaper`: fetch today's Bing picture now (support / first boot), print what it got.
     if std::env::args().any(|a| a == "--fetch-wallpaper") {
         let Some(dir) = leanback::host::bing::cache_dir() else {
@@ -3154,6 +3156,7 @@ fn main() -> gtk::glib::ExitCode {
             }
             ui3.media.poll_stream_title();
             ui3.media.tick_podcast();
+            ui3.media.sync_tick();
             ui3.update_playbar();
             ui3.check_theme();
             ui3.marquee_step.set(ui3.marquee_step.get().wrapping_add(1));
