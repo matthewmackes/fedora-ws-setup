@@ -27,7 +27,7 @@ pub fn paint(panel: &gtk::Box, c: &Card) {
     page.set_hexpand(true);
     page.set_vexpand(true);
     page.set_margin_top(8);
-    page.set_margin_bottom(64);
+    page.set_margin_bottom(112);
 
     let body = gtk::Box::new(gtk::Orientation::Horizontal, 52);
     body.set_vexpand(true);
@@ -70,6 +70,16 @@ pub fn paint(panel: &gtk::Box, c: &Card) {
     }
 
     // Progress, with what is happening and the badges beside it.
+    if let Some(icon) = crate::icons::for_status(c.mark) {
+        let colour = c.mark.colour().unwrap_or(crate::icons::ACCENT);
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, 10);
+        row.set_margin_top(6);
+        row.append(&crate::icons::picture(icon, 28, colour));
+        let l = gtk::Label::builder().xalign(0.0).build();
+        l.set_markup(&format!("<span foreground=\"{colour}\" weight=\"bold\">{}</span>", gtk::glib::markup_escape_text(&c.mark.label())));
+        row.append(&l);
+        words.append(&row);
+    }
     if c.progress.is_some() || !c.status.is_empty() || !c.badges.is_empty() {
         let row = gtk::Box::new(gtk::Orientation::Vertical, 6);
         row.set_margin_top(10);
@@ -89,7 +99,7 @@ pub fn paint(panel: &gtk::Box, c: &Card) {
     }
 
     if !c.body.is_empty() {
-        let notes = gtk::Label::builder().label(&c.body).xalign(0.0).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).lines(5).ellipsize(gtk::pango::EllipsizeMode::End).max_width_chars(80).build();
+        let notes = gtk::Label::builder().label(&c.body).xalign(0.0).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).lines(3).ellipsize(gtk::pango::EllipsizeMode::End).max_width_chars(80).build();
         notes.add_css_class("lb-dim");
         notes.add_css_class("lb-serif");
         notes.set_margin_top(6);

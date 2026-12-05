@@ -1,0 +1,2 @@
+These icons are from the IBM Carbon Design System (https://github.com/carbon-design-system/carbon, packages/icons),
+licensed under the Apache License 2.0 (https://www.apache.org/licenses/LICENSE-2.0).

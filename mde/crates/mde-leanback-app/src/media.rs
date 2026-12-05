@@ -538,24 +538,30 @@ impl HostMedia {
     }
 
     /// Called about twice a second: if video that should be moving has frozen, reconnect it and give the next buffer more cushion.
-    pub fn watch_stall(&self, now_ms: u64) {
-        let (pos, expected) = {
+    pub fn watch_stall(&self, now_ms: u64) -> bool {
+        let (pos, expected, started) = {
             let v = self.video.borrow();
-            let Some(p) = v.as_ref() else { return };
+            let Some(p) = v.as_ref() else { return false };
             let video_active = matches!(*self.active.borrow(), Some(ArbPlayer::Video));
             let pos = p.position_secs();
             let dur = p.duration_secs();
             let at_end = dur.is_some_and(|d| d > 0.0 && pos + 3.0 >= d);
-            // Moving is expected while playing, not paused by the viewer, not waiting on the buffer, and not at the end.
-            (pos, video_active && p.state() == PlayState::Playing && !self.user_paused.get() && !p.is_buffering() && !at_end)
+            let playing = p.state() == PlayState::Playing;
+            // Moving is expected whenever a video is meant to be playing: not paused by the viewer and not at the end. A stream
+            // that never gets as far as "playing" (or sits buffering for ever) counts too: it must not leave a black screen.
+            (pos, video_active && !self.user_paused.get() && !at_end, playing && !p.is_buffering())
         };
-        let action = self.stall.borrow_mut().tick(now_ms, pos, expected);
-        if let crate::stall::Action::Reconnect { target_secs } = action {
-            if let Some(p) = self.video.borrow().as_ref() {
-                p.set_live_target_secs(target_secs);
+        match self.stall.borrow_mut().tick(now_ms, pos, expected, started) {
+            crate::stall::Action::Reconnect { target_secs } => {
+                if let Some(p) = self.video.borrow().as_ref() {
+                    p.set_live_target_secs(target_secs);
+                }
+                *self.buffer_note.borrow_mut() = Some("Connection hiccup: reconnecting\u{2026}".into());
+                let _ = self.retry_current();
+                false
             }
-            *self.buffer_note.borrow_mut() = Some("Connection hiccup: reconnecting\u{2026}".into());
-            let _ = self.retry_current();
+            crate::stall::Action::GiveUp => true,
+            crate::stall::Action::None => false,
         }
     }
 

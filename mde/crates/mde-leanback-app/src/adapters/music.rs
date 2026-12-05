@@ -97,7 +97,7 @@ impl HostedMusic {
                             title: st.name,
                             subtitle: format!("{} \u{b7} music channel", st.source),
                             art_url: st.logo,
-                            play: Some(format!("{}{}", crate::live_music::SCHEME, st.id)),
+                            play: Some(format!("{}{}", crate::live_music::SCHEME, st.id)), ..Default::default()
                         });
                     }
                     vec![shelf]
@@ -274,7 +274,7 @@ impl Screen for HostedMusic {
                     title: empty.hint.unwrap_or_default(),
                     subtitle: String::new(),
                     art_url: None,
-                    play: None,
+                    play: None, ..Default::default()
                 }],
                 focus: Some(0),
             }]);

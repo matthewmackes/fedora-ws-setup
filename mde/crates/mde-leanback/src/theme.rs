@@ -150,6 +150,12 @@ window.lb-window, .lb-root {{ background: {bg}; color: {text}; font-family: {FON
 .lb-guide-mini {{ background: alpha(black, 0.8); padding: {pad}px {gap}px; }}
 .lb-guide-prompt {{ background: alpha(black, 0.88); border: {ring}px solid {ACCENT}; border-radius: {rad}px; padding: {gap}px; }}
 /* Radio dial: last, on air, and next. Every logo sits in the same plate. */
+.lb-status-chip {{ background: alpha(black, 0.66); border-radius: 999px; padding: 2px 10px; }}
+.lb-bar-new progress {{ background: {NEWC}; }}
+.lb-bar-progress progress {{ background: {PROGC}; }}
+.lb-bar-watched progress {{ background: {WATCHC}; }}
+.lb-bar-new trough, .lb-bar-progress trough, .lb-bar-watched trough {{ min-height: 6px; background: alpha(white, 0.18); border-radius: 999px; }}
+.lb-bar-new progress, .lb-bar-progress progress, .lb-bar-watched progress {{ min-height: 6px; border-radius: 999px; }}
 .lb-card {{ padding: 8px; border: 3px solid transparent; border-radius: 16px; }}
 .lb-card-focus {{ border-color: {ACCENT}; background: alpha({ACCENT}, 0.14); }}
 .lb-tuner-index {{ font-family: {TECH}; font-size: {title}px; font-weight: 700; letter-spacing: 0.06em; }}
@@ -179,6 +185,9 @@ window.lb-window, .lb-root {{ background: {bg}; color: {text}; font-family: {FON
 "#,
         BRAND = crate::brand::css(),
         MONO = TECH_FONT_FAMILY,
+        NEWC = crate::status::NEW_COLOUR,
+        PROGC = crate::status::IN_PROGRESS_COLOUR,
+        WATCHC = crate::status::WATCHED_COLOUR,
         SERIF = SERIF_FAMILY,
         COND = CONDENSED_FAMILY,
         title5 = m.title5_px,

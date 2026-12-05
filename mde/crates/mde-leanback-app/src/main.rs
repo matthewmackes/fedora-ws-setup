@@ -10,6 +10,7 @@ mod adapters;
 mod bufcover;
 mod card_view;
 mod cue;
+mod icons;
 mod live;
 mod live_music;
 mod live_preview;
@@ -321,7 +322,43 @@ fn paint_shelves(panel: &gtk::Box, shelves: &[leanback::screen::Shelf], wide: bo
             pic.set_content_fit(gtk::ContentFit::Cover);
             pic.set_can_shrink(true);
             load_art(card.art_url.as_deref(), &pic);
-            tile.append(&pic);
+            // Status: a coloured badge on the art, a bar under it, and Watched art dimmed.
+            if let (Some(icon), Some(colour)) = (icons::for_status(card.status), card.status.colour()) {
+                let over = gtk::Overlay::new();
+                over.set_child(Some(&pic));
+                let chip = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+                chip.add_css_class("lb-status-chip");
+                chip.set_halign(gtk::Align::Start);
+                chip.set_valign(gtk::Align::Start);
+                chip.set_margin_start(8);
+                chip.set_margin_top(8);
+                chip.append(&icons::picture(icon, 22, colour));
+                if let leanback::status::CardStatus::InProgress(_) = card.status {
+                    let t = gtk::Label::new(None);
+                    t.set_markup(&format!("<span foreground=\"{colour}\" weight=\"bold\">{}</span>", card.status.label()));
+                    chip.append(&t);
+                }
+                over.add_overlay(&chip);
+                if card.status == leanback::status::CardStatus::Watched {
+                    pic.set_opacity(0.55);
+                }
+                tile.append(&over);
+                let bar = gtk::ProgressBar::new();
+                bar.add_css_class(match card.status {
+                    leanback::status::CardStatus::New => "lb-bar-new",
+                    leanback::status::CardStatus::InProgress(_) => "lb-bar-progress",
+                    _ => "lb-bar-watched",
+                });
+                bar.set_fraction(match card.status {
+                    leanback::status::CardStatus::InProgress(p) => p as f64 / 100.0,
+                    _ => 1.0,
+                });
+                bar.set_size_request(w, 6);
+                bar.set_halign(gtk::Align::Start);
+                tile.append(&bar);
+            } else {
+                tile.append(&pic);
+            }
             let chars = (w / 19).max(9) as i32;
             let name = gtk::Label::builder().label(&card.title).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).width_chars(chars).max_width_chars(chars).build();
             tile.append(&name);
@@ -490,6 +527,22 @@ fn more_cue(up: bool) -> gtk::Label {
     let l = gtk::Label::builder().label(if up { "\u{25B2} more" } else { "\u{25BC} more" }).xalign(0.0).build();
     l.add_css_class("lb-dim");
     l
+}
+
+/// A rail or menu row with its Carbon icon (24 px at 1080p, in the accent colour) beside the label.
+fn rail_row(text: &str, focused: bool, scale: f64) -> gtk::Widget {
+    let Some(icon) = icons::for_label(text) else { return row(text, focused).upcast() };
+    let b = gtk::Box::new(gtk::Orientation::Horizontal, 16);
+    b.add_css_class("lb-menu-item");
+    if focused {
+        b.add_css_class("lb-focused");
+    }
+    // Not hexpand: an expanding label would make the whole rail compete with the panel for width.
+    b.set_hexpand(false);
+    b.append(&icons::picture(icon, (30.0 * scale).round() as i32, icons::ACCENT));
+    let l = gtk::Label::builder().label(text).xalign(0.0).hexpand(false).ellipsize(gtk::pango::EllipsizeMode::End).build();
+    b.append(&l);
+    b.upcast()
 }
 
 fn row(text: &str, focused: bool) -> gtk::Label {
@@ -1038,7 +1091,7 @@ impl Ui {
                 self.rail.append(&more_cue(true));
             }
             for label in labels.iter().skip(start).take(end.saturating_sub(start)) {
-                self.rail.append(&row(label, active == Some(label.as_str())));
+                self.rail.append(&rail_row(label, active == Some(label.as_str()), self.metrics.scale));
             }
             if end < labels.len() {
                 self.rail.append(&more_cue(false));
@@ -1173,7 +1226,7 @@ impl Ui {
             self.rail.append(&more_cue(true));
         }
         for (i, label) in labels.iter().enumerate().skip(start).take(end.saturating_sub(start)) {
-            self.rail.append(&row(label, rail_focus == Some(i)));
+            self.rail.append(&rail_row(label, rail_focus == Some(i), self.metrics.scale));
         }
         if end < labels.len() {
             self.rail.append(&more_cue(false));
@@ -2544,7 +2597,10 @@ fn main() -> gtk::glib::ExitCode {
             if let Some((title, subtitle, url)) = live_music::take_ready() {
                 ui3.start_station(&title, &subtitle, &url);
             }
-            ui3.media.watch_stall(ui3.now_ms());
+            if ui3.media.watch_stall(ui3.now_ms()) {
+                ui3.say("Can't reach this channel");
+                ui3.buffer_give_up();
+            }
             if let Some(msg) = ui3.media.take_buffer_toast() {
                 ui3.show_osd(leanback::osd::OsdModel::Toast(msg.clone()));
                 ui3.say(&msg);

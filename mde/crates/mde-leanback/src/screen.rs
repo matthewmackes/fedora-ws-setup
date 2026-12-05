@@ -170,16 +170,20 @@ pub struct Card {
     /// Neighbours: what is before and after this one (empty at the ends).
     pub prev: String,
     pub next: String,
+    /// New / In Progress / Watched for this item (drawn as an icon and word in its colour).
+    pub mark: crate::status::CardStatus,
 }
 
 /// One tile on a hosted shelf.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ShelfCard {
     pub title: String,
     pub subtitle: String,
     pub art_url: Option<String>,
     /// What OK should play or open (`play:music:…` is applied by the screen, not the host).
     pub play: Option<String>,
+    /// New / In Progress / Watched, drawn as a badge, a bar and (for Watched) dimmed art.
+    pub status: crate::status::CardStatus,
 }
 
 /// A horizontal row of cards. `focus` is the card index when this row holds the cursor.

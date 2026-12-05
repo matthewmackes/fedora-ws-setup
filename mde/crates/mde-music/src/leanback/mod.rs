@@ -110,7 +110,7 @@ fn card_from_album(a: &crate::model::Album) -> ::leanback::screen::ShelfCard {
         title: a.name.clone(),
         subtitle: a.artist.clone(),
         art_url: a.cover_url.clone(),
-        play: None,
+        play: None, ..Default::default()
     }
 }
 
@@ -134,7 +134,7 @@ pub fn music_home_shelves() -> Vec<::leanback::screen::Shelf> {
                             title: a.name,
                             subtitle: a.album_count.map(|n| format!("{n} albums")).unwrap_or_default(),
                             art_url: a.cover_url,
-                            play: None,
+                            play: None, ..Default::default()
                         })
                         .collect();
                     if !cards.is_empty() {
@@ -173,11 +173,11 @@ pub fn radio_shelf() -> ::leanback::screen::Shelf {
         .iter()
         .map(|s| {
             let t = s.to_track();
-            ::leanback::screen::ShelfCard { title: s.name.clone(), subtitle: s.subtitle(), art_url: radio::art_for(s), play: Some(s.stream_url.clone()) }
+            ::leanback::screen::ShelfCard { title: s.name.clone(), subtitle: s.subtitle(), art_url: radio::art_for(s), play: Some(s.stream_url.clone()), ..Default::default() }
         })
         .collect();
     if let Some(msg) = note {
-        cards.push(::leanback::screen::ShelfCard { title: msg, subtitle: String::new(), art_url: None, play: None });
+        cards.push(::leanback::screen::ShelfCard { title: msg, subtitle: String::new(), art_url: None, play: None, ..Default::default() });
     }
     ::leanback::screen::Shelf { title: "Stations".into(), cards, focus: Some(0) }
 }
@@ -191,7 +191,7 @@ pub fn podcast_shelf() -> ::leanback::screen::Shelf {
             title: s.title.clone(),
             subtitle: if s.author.trim().is_empty() { s.source.clone() } else { s.author.clone() },
             art_url: s.artwork.clone(),
-            play: Some(format!("show:{}", s.id)),
+            play: Some(format!("show:{}", s.id)), ..Default::default()
         })
         .collect();
     ::leanback::screen::Shelf { title: "Shows".into(), cards, focus: Some(0) }
@@ -212,7 +212,7 @@ pub fn episode_shelf(show: &crate::podcasts::Show) -> ::leanback::screen::Shelf 
                 title: e.title,
                 subtitle,
                 art_url: e.artwork.or_else(|| show.artwork.clone()),
-                play: Some(e.stream_url),
+                play: Some(e.stream_url), ..Default::default()
             }
         })
         .collect();

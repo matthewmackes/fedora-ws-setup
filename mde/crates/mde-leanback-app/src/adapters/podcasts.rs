@@ -48,6 +48,12 @@ fn clip(s: &str, n: usize) -> String {
     }
 }
 
+/// Days since an episode was published (an RSS date or an ISO one), or `None` when it cannot be read.
+fn published_age_days(published: &str) -> Option<i64> {
+    let t = chrono::DateTime::parse_from_rfc2822(published.trim()).or_else(|_| chrono::DateTime::parse_from_rfc3339(published.trim())).ok()?;
+    Some((chrono::Utc::now() - t.with_timezone(&chrono::Utc)).num_days())
+}
+
 fn initials(name: &str) -> String {
     let mut it = name.split_whitespace().filter_map(|w| w.chars().find(|c| c.is_alphanumeric()));
     let a = it.next().map(|c| c.to_uppercase().to_string()).unwrap_or_default();
@@ -256,7 +262,7 @@ impl Screen for HostedPodcasts {
         let d = self.data.lock().ok()?;
         if !d.shows_loaded {
             let e = leanback::emptystate::describe(leanback::emptystate::Why::Loading, "podcasts", None);
-            return Some(vec![Shelf { title: "Shows".into(), cards: vec![ShelfCard { title: e.hint.unwrap_or(e.title), subtitle: String::new(), art_url: None, play: None }], focus: Some(0) }]);
+            return Some(vec![Shelf { title: "Shows".into(), cards: vec![ShelfCard { title: e.hint.unwrap_or(e.title), subtitle: String::new(), art_url: None, play: None, ..Default::default() }], focus: Some(0) }]);
         }
         let mut cards: Vec<ShelfCard> = d
             .shows
@@ -265,11 +271,11 @@ impl Screen for HostedPodcasts {
                 title: s.title.clone(),
                 subtitle: if s.author.trim().is_empty() { s.source.clone() } else { s.author.clone() },
                 art_url: s.artwork.clone(),
-                play: Some(format!("show:{}", s.id)),
+                play: Some(format!("show:{}", s.id)), ..Default::default()
             })
             .collect();
         if cards.is_empty() {
-            cards.push(ShelfCard { title: "No podcasts found".into(), subtitle: d.shows_note.clone().unwrap_or_default(), art_url: None, play: None });
+            cards.push(ShelfCard { title: "No podcasts found".into(), subtitle: d.shows_note.clone().unwrap_or_default(), art_url: None, play: None, ..Default::default() });
         }
         let focus = self.col.get().min(cards.len() - 1);
         Some(vec![Shelf { title: format!("Shows  \u{b7}  {}", d.shows.len()), cards, focus: Some(focus) }])
@@ -303,6 +309,8 @@ impl Screen for HostedPodcasts {
         let dur = live.as_ref().map(|s| s.dur).filter(|d| *d > 0).or(ep.duration_secs).unwrap_or(0);
         let played = library::is_played(&track_id);
 
+        let position = live.as_ref().map(|s| s.pos).or(saved).unwrap_or(0);
+        let mark = leanback::status::status_for(ep.published.as_deref().and_then(published_age_days), position, dur, played);
         let mut facts = Vec::new();
         if let Some(date) = ep.published.as_deref().and_then(nm::podcasts::short_date) {
             facts.push(date);
@@ -375,6 +383,7 @@ impl Screen for HostedPodcasts {
             ],
             prev,
             next,
+            mark,
         })
     }
 }

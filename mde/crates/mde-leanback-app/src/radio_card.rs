@@ -84,7 +84,7 @@ pub fn paint(panel: &gtk::Box, shelf: &Shelf, raw_title: Option<&str>, state: &R
     page.set_hexpand(true);
     page.set_vexpand(true);
     page.set_margin_top(8);
-    page.set_margin_bottom(64);
+    page.set_margin_bottom(112);
 
     let body = gtk::Box::new(gtk::Orientation::Horizontal, 56);
     body.set_vexpand(true);

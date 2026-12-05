@@ -367,7 +367,7 @@ impl Screen for HostedYouTube {
                         title: t.title.clone(),
                         subtitle: t.subtitle.clone().unwrap_or_default(),
                         art_url: t.art_url.clone(),
-                        play: None,
+                        play: None, ..Default::default()
                     }
                 })
                 .collect();
@@ -472,7 +472,7 @@ impl Screen for HostedSearch {
             let empty = leanback::emptystate::describe(leanback::emptystate::Why::NoMatches, "titles", Some(self.0.query()));
             return Some(vec![leanback::screen::Shelf {
                 title: empty.title,
-                cards: vec![leanback::screen::ShelfCard { title: empty.hint.unwrap_or_default(), subtitle: String::new(), art_url: None, play: None }],
+                cards: vec![leanback::screen::ShelfCard { title: empty.hint.unwrap_or_default(), subtitle: String::new(), art_url: None, play: None, ..Default::default() }],
                 focus: Some(0),
             }]);
         }
@@ -491,7 +491,7 @@ impl Screen for HostedSearch {
                             title: t.title.clone(),
                             subtitle: t.subtitle.clone().unwrap_or_default(),
                             art_url: t.art_url.clone(),
-                            play: None,
+                            play: None, ..Default::default()
                         })
                         .collect();
                     let focus = focus_id.and_then(|id| {
