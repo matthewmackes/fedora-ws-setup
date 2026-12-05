@@ -136,9 +136,10 @@ pub fn probe_channel_live(channel_id: &str) -> Option<LiveHit> {
     if channel_id.is_empty() || !channel_id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
         return None;
     }
-    let url = format!("https://www.youtube.com/channel/{channel_id}/live");
+    let url = format!("https://www.youtube.com/channel/{channel_id}/live?hl=en&gl=US");
     let html = ureq::get(&url)
         .set("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36")
+        .set("Accept-Language", "en-US,en;q=0.9")
         .timeout(Duration::from_secs(6))
         .call()
         .ok()?
@@ -202,7 +203,7 @@ pub fn apply_live_probes(mut entries: Vec<Entry>, channel_ids: &[String], channe
 }
 
 pub fn fetch_channel(channel_id: &str) -> Result<Vec<Entry>> {
-    match ureq::get(&rss_url(channel_id)).timeout(Duration::from_secs(8)).call() {
+    match ureq::get(&rss_url(channel_id)).set("Accept-Language", "en-US,en;q=0.9").timeout(Duration::from_secs(8)).call() {
         Ok(r) => Ok(parse_rss(&r.into_string()?)),
         Err(ureq::Error::Status(404, _)) => Ok(vec![]),
         Err(ureq::Error::Status(c, _)) => bail!("YouTube answered HTTP {c}"),

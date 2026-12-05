@@ -63,6 +63,7 @@ pub mod screen;
 pub mod searchgroups;
 pub mod screensaver;
 pub mod segments;
+pub mod radiocard;
 pub mod seek;
 pub mod servers;
 pub mod settings;

@@ -38,6 +38,26 @@ use std::sync::Arc;
 /// True while the window is in Lean Back (read by the player page to hide desktop controls).
 pub static LEAN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+/// The live WNY Now canvas, with the tour already running. Keep this value: dropping it stops the tour.
+pub struct WnyPage {
+    pub widget: gtk::Widget,
+    /// Held so workers and the tour clock stay alive after `widget` is parented.
+    #[allow(dead_code)]
+    tab: std::rc::Rc<wnynow::live::WnyTab>,
+}
+
+impl WnyPage {
+    pub fn start(display: &gdk::Display, height: i32) -> Self {
+        let _ = wnynow::install_css(display, height, nv::cameras::theme::Tint { night: 0.15 });
+        let tab = wnynow::live::build();
+        let widget = tab.widget.clone();
+        widget.set_hexpand(true);
+        widget.set_vexpand(true);
+        tab.ensure_loaded();
+        Self { widget, tab }
+    }
+}
+
 pub const APP_ID: &str = "org.mde.NeighbourhoodVideo";
 
 /// What is playing, shared with MPRIS and the control API (other threads).

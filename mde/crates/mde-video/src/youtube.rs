@@ -317,6 +317,8 @@ pub struct Fmt {
     pub protocol: String,
     /// HLS master playlist that lists every rendition (live streams).
     pub manifest_url: Option<String>,
+    /// The audio language yt-dlp reports ("en", "en-US", "es"), when a video has several audio tracks.
+    pub language: Option<String>,
 }
 
 impl Fmt {
@@ -369,6 +371,7 @@ pub fn parse_formats(info: &Value) -> Vec<Fmt> {
                         tbr: f["tbr"].as_f64().unwrap_or(0.0) as f32,
                         protocol: f["protocol"].as_str().unwrap_or("").to_string(),
                         manifest_url: f["manifest_url"].as_str().filter(|u| u.starts_with("http")).map(str::to_string),
+                        language: f["language"].as_str().filter(|l| !l.is_empty()).map(str::to_string),
                     })
                 })
                 .collect()
@@ -442,9 +445,11 @@ pub struct Choice {
 }
 
 fn better_audio(a: &Fmt, b: &Fmt) -> bool {
-    // AAC (mp4a) first: smaller, and every decoder has it; then by bitrate.
+    // English first (a video with several audio tracks, or an auto-dub, must never pick another language by accident),
+    // then AAC (mp4a): smaller, and every decoder has it; then by bitrate.
+    let english = |f: &Fmt| f.language.as_deref().is_some_and(|l| l.eq_ignore_ascii_case("en") || l.to_ascii_lowercase().starts_with("en-"));
     let aac = |f: &Fmt| f.acodec.as_deref().is_some_and(|c| c.starts_with("mp4a"));
-    (aac(a), a.abr as i64) > (aac(b), b.abr as i64)
+    (english(a), aac(a), a.abr as i64) > (english(b), aac(b), b.abr as i64)
 }
 
 /// Pure choice of streams. `live` picks a muxed HLS stream instead.
@@ -650,7 +655,22 @@ mod tests {
     }
 
     fn fmt(id: &str, v: Option<&str>, a: Option<&str>, h: u32, dr: Option<&str>, abr: f32) -> Fmt {
-        Fmt { id: id.into(), url: format!("https://gv.example/{id}?expire=9000000000"), vcodec: v.map(str::to_string), acodec: a.map(str::to_string), height: h, fps: 30.0, dynamic_range: dr.map(str::to_string), abr, tbr: h as f32, protocol: "https".into(), manifest_url: None }
+        Fmt { id: id.into(), url: format!("https://gv.example/{id}?expire=9000000000"), vcodec: v.map(str::to_string), acodec: a.map(str::to_string), height: h, fps: 30.0, dynamic_range: dr.map(str::to_string), abr, tbr: h as f32, protocol: "https".into(), manifest_url: None, language: None }
+    }
+
+    #[test]
+    fn a_video_with_several_audio_tracks_gets_the_english_one_even_when_another_is_bigger() {
+        let mut es = fmt("es", None, Some("mp4a.40.2"), 0, None, 256.0);
+        es.language = Some("es-US".into());
+        let mut en = fmt("en", None, Some("opus"), 0, None, 128.0);
+        en.language = Some("en-US".into());
+        let mut orig = fmt("orig", None, Some("mp4a.40.2"), 0, None, 192.0);
+        orig.language = None;
+        assert!(better_audio(&en, &es) && !better_audio(&es, &en), "English beats a higher-bitrate Spanish track");
+        assert!(better_audio(&en, &orig), "a tagged English track beats an untagged one");
+        let mut en2 = fmt("en2", None, Some("mp4a.40.2"), 0, None, 96.0);
+        en2.language = Some("en".into());
+        assert!(better_audio(&en2, &en), "among English tracks AAC then bitrate still decide");
     }
 
     /// A table shaped like a real YouTube video: separate streams, H.264 to 1080p, VP9 to 4K, an HDR 4K, audio.

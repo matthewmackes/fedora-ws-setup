@@ -122,8 +122,13 @@ fn ytdlp_base_cmd() -> Command {
     }
     // Pull the EJS challenge solver so signature/`n` challenges succeed.
     cmd.args(["--remote-components", "ejs:github"]);
+    // YouTube is always English here: ask for English pages and, where a title or description has a translation, that one.
+    cmd.args(["--add-header", ENGLISH_HEADER, "--extractor-args", "youtube:lang=en"]);
     cmd
 }
+
+/// The `Accept-Language` every YouTube request carries. Titles, descriptions and search results come back in English.
+pub const ENGLISH_HEADER: &str = "Accept-Language:en-US,en;q=0.9";
 
 fn cache_dir() -> PathBuf {
     dirs::cache_dir()
@@ -344,6 +349,13 @@ pub fn choose_downloaded(parent: &Path, stem: &str) -> Result<PathBuf> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn every_command_asks_youtube_for_english() {
+        let args: Vec<String> = super::command().get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert!(args.windows(2).any(|w| w[0] == "--add-header" && w[1].starts_with("Accept-Language:en")), "{args:?}");
+        assert!(args.windows(2).any(|w| w[0] == "--extractor-args" && w[1] == "youtube:lang=en"), "{args:?}");
+    }
+
     use super::{choose_downloaded, download_best, native_probe_accepted};
 
     #[test]

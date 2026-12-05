@@ -84,6 +84,25 @@ window.lb-window, .lb-root {{ background: {BG}; color: {TEXT}; font-family: {FON
 .lb-guide-web {{ font-size: {small}px; color: alpha({TEXT}, 0.5); font-style: italic; }}
 .lb-guide-mini {{ background: alpha(black, 0.8); padding: {pad}px {gap}px; }}
 .lb-guide-prompt {{ background: alpha(black, 0.88); border: {ring}px solid {ACCENT}; border-radius: {rad}px; padding: {gap}px; }}
+/* Radio dial: last, on air, and next. Every logo sits in the same plate. */
+.lb-card {{ padding: 8px; border: 3px solid transparent; border-radius: 16px; }}
+.lb-card-focus {{ border-color: {ACCENT}; background: alpha({ACCENT}, 0.14); }}
+.lb-tuner-index {{ font-family: {TECH}; font-size: {title}px; font-weight: 700; letter-spacing: 0.06em; }}
+.lb-tuner-kicker {{ font-size: {small}px; font-weight: 700; letter-spacing: 0.18em; color: alpha({TEXT}, 0.5); }}
+.lb-tuner-kicker-now {{ font-size: {small}px; font-weight: 700; letter-spacing: 0.18em; color: {ACCENT}; }}
+.lb-tuner-plate {{ background: #1f4b7a; border-radius: 22px; border: 3px solid transparent; }}
+.lb-tuner-now {{ border-color: {ACCENT}; }}
+.lb-tuner-side {{ opacity: 0.78; }}
+.lb-tuner-mark {{ font-size: 72px; font-weight: 700; color: white; }}
+.lb-tuner-bug {{ font-family: {TECH}; font-size: {small}px; font-weight: 700; color: white; background: alpha(black, 0.55); border-radius: 8px; padding: 2px 8px; margin: 12px; }}
+.lb-tuner-c0 {{ background: #1f4b7a; }}
+.lb-tuner-c1 {{ background: #7a3e1f; }}
+.lb-tuner-c2 {{ background: #1f5c45; }}
+.lb-tuner-c3 {{ background: #5c2d55; }}
+.lb-tuner-c4 {{ background: #3d4a22; }}
+.lb-tuner-c5 {{ background: #2a3f66; }}
+.lb-tuner-c6 {{ background: #6b3030; }}
+.lb-tuner-c7 {{ background: #3a3a62; }}
 {BRAND}
 "#,
         BRAND = crate::brand::css(),

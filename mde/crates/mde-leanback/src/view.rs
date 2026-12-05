@@ -66,18 +66,47 @@ pub fn install_badge_theme(display: &gtk::gdk::Display) -> gtk::CssProvider {
 }
 
 /// Metrics for the monitor a window is on (falls back to 1080p).
-/// The first monitor's size in logical pixels, if it reports one.
+/// Prefer mde-comp's published HDMI size on the appliance: GDK can report a tiny/wrong geometry
+/// before xdg-output settles (we have seen 800×450 / 800×800 while HDMI is 1920×1080).
 pub fn monitor_size(display: &gtk::gdk::Display) -> Option<(i32, i32)> {
-    let g = display.monitors().item(0).and_then(|o| o.downcast::<gtk::gdk::Monitor>().ok()).map(|m| m.geometry())?;
-    (g.width() > 0 && g.height() > 0).then_some((g.width(), g.height()))
+    if let Some((w, h)) = output_size_from_runtime() {
+        return Some((w, h));
+    }
+    let gdk = display
+        .monitors()
+        .item(0)
+        .and_then(|o| o.downcast::<gtk::gdk::Monitor>().ok())
+        .map(|m| m.geometry())
+        .filter(|g| g.width() > 0 && g.height() > 0)
+        .map(|g| (g.width(), g.height()));
+    if let Some((w, h)) = gdk {
+        if w >= 1280 && h >= 720 {
+            return Some((w, h));
+        }
+    }
+    // Settop: never open as a postage stamp when outputs.json is missing and GDK is wrong.
+    if std::env::var("MDE_SESSION_PROFILE").as_deref() == Ok("settop") {
+        return Some((1920, 1080));
+    }
+    gdk
+}
+
+/// `$XDG_RUNTIME_DIR/mde-outputs.json` written by mde-comp (`{"outputs":[{"width":1920,"height":1080,…}]}`).
+pub fn output_size_from_runtime() -> Option<(i32, i32)> {
+    let dir = std::env::var_os("XDG_RUNTIME_DIR")?;
+    let path = std::path::PathBuf::from(dir).join("mde-outputs.json");
+    let text = std::fs::read_to_string(path).ok()?;
+    let v: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let o = v.get("outputs")?.as_array()?.first()?;
+    let w = o.get("width")?.as_u64()? as i32;
+    let h = o.get("height")?.as_u64()? as i32;
+    (w > 0 && h > 0).then_some((w, h))
 }
 
 pub fn metrics_for_display(display: &gtk::gdk::Display) -> Metrics {
-    let monitors = display.monitors();
-    let geo = monitors.item(0).and_then(|o| o.downcast::<gtk::gdk::Monitor>().ok()).map(|m| m.geometry());
-    match geo {
-        Some(g) if g.height() > 0 => Metrics::for_output(g.width(), g.height()),
-        _ => Metrics::default(),
+    match monitor_size(display) {
+        Some((w, h)) => Metrics::for_output(w, h),
+        None => Metrics::default(),
     }
 }
 

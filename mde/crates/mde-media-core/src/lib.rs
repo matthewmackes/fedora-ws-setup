@@ -7,6 +7,7 @@ pub mod control;
 pub mod eq;
 pub mod history;
 pub mod imaging;
+pub mod stationart;
 pub mod jellyfin;
 pub mod jellyfin_replay;
 #[cfg(feature = "mpris")]

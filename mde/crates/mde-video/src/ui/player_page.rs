@@ -406,12 +406,12 @@ impl PlayerView {
 /// A key from an IR / CEC remote. In the player it controls playback; elsewhere it moves focus, activates
 /// the focused item, or goes back.
 pub fn handle_remote_key(app: &Rc<App>, key: nv::ir::RemoteKey) {
+    use leanback::Action as A;
     use nv::ir::RemoteKey as K;
     if super::LEAN.load(std::sync::atomic::Ordering::Relaxed) {
         return; // Lean Back has its own input path (ui/lb.rs)
     }
     {
-        use leanback::Action as A;
         let act = match key {
             K::Back | K::Stop => Some(A::Back),
             K::Select | K::Play | K::PlayPause => Some(A::Ok),
@@ -434,20 +434,20 @@ pub fn handle_remote_key(app: &Rc<App>, key: nv::ir::RemoteKey) {
         v.set_controls_visible(true);
         // End-of-YouTube countdown owns the remote until it fires or is cancelled.
         if v.autonext_deadline_ms.get().is_some() {
-            match key {
-                K::Select | K::Play | K::PlayPause => {
+            match key.to_action() {
+                A::Ok | A::Play | A::PlayPause => {
                     if let Some(it) = take_autonext(&v) {
                         start_youtube(app, &it);
                     }
                 }
-                K::Stop | K::Back => leave(app, &v),
+                A::Stop | A::Back => leave(app, &v),
                 _ => {}
             }
             return;
         }
-        match key {
+        match key.to_action() {
             // W1222: when the Skip chip is up (SponsorBlock intro/outro/etc.), OK skips that segment.
-            K::Play | K::Pause | K::PlayPause | K::Select => {
+            A::Play | A::Pause | A::PlayPause | A::Ok => {
                 if v.skip.is_visible() {
                     let seg = v.pb.borrow().as_ref().and_then(|p| current_segment(p, app.player.position_secs()));
                     if let Some(s) = seg {
@@ -457,14 +457,15 @@ pub fn handle_remote_key(app: &Rc<App>, key: nv::ir::RemoteKey) {
                 }
                 toggle_play(app);
             }
-            K::Left | K::Rewind => seek_by(app, -10.0),
-            K::Right | K::FastForward => seek_by(app, 30.0),
-            K::Up => app.player.set_volume(app.player.volume() + 0.05),
-            K::Down => app.player.set_volume(app.player.volume() - 0.05),
-            K::Next => play_adjacent(app, 1),
-            K::Previous => play_adjacent(app, -1),
-            K::Stop | K::Back => leave(app, &v),
-            K::Menu => cycle_subtitles(app, &v),
+            A::Left | A::SeekBack => seek_by(app, -10.0),
+            A::Right | A::SeekForward => seek_by(app, 30.0),
+            A::Up | A::VolumeUp => app.player.set_volume(app.player.volume() + 0.05),
+            A::Down | A::VolumeDown => app.player.set_volume(app.player.volume() - 0.05),
+            A::Next | A::ChannelUp => play_adjacent(app, 1),
+            A::Previous | A::ChannelDown => play_adjacent(app, -1),
+            A::Stop | A::Back => leave(app, &v),
+            A::Menu | A::Info => cycle_subtitles(app, &v),
+            _ => {}
         }
         return;
     }

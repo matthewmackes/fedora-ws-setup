@@ -18,6 +18,16 @@ pub fn snapshot(tv: &Tv, status: &str) -> Value {
     let top = tv.top().route();
     let screen = match &top {
         Route::Settings => "settings",
+        Route::LiveGuide => "live",
+        Route::Playback => "playback",
+        Route::YouTubeGuide => "youtube",
+        Route::Movies => "movies",
+        Route::Shows => "shows",
+        Route::Bookmarks => "bookmarks",
+        Route::Search => "search",
+        Route::MusicHome => "music",
+        Route::Other(k) if k == "music.radio" => "music-radio",
+        Route::Other(k) if k == "music.podcasts" => "music-podcasts",
         Route::Other(k) if k == crate::leave::ROUTE_KEY => "leave",
         Route::Other(k) if k == "tv.safemode" => "safemode",
         Route::Other(k) if k == "tv.net-menu" => "net-menu",
@@ -29,6 +39,9 @@ pub fn snapshot(tv: &Tv, status: &str) -> Value {
         Route::Other(k) if k == "tv.setup-list" => "setup",
         Route::Other(k) if k == crate::keytest::ROUTE => "keytest",
         Route::Other(k) if k == crate::settings::pin_entry::ROUTE => "pin",
+        Route::Other(k) if k == "video.root" => "video",
+        Route::Other(k) if k == "music.root" => "music",
+        Route::Other(k) if k == "wny.root" || k == "cameras" => "wny",
         Route::Keyboard => "keyboard",
         _ => "home",
     };
@@ -45,6 +58,13 @@ pub fn snapshot(tv: &Tv, status: &str) -> Value {
     }
     if let Some((lines, focus)) = tv.shelf_view() {
         v["shelf"] = json!({ "items": lines, "focus": focus });
+    }
+    if let Some((lines, focus)) = tv.top().browse_lines() {
+        v["browse"] = json!({
+            "items": lines.iter().take(24).cloned().collect::<Vec<_>>(),
+            "focus": focus,
+            "count": lines.len(),
+        });
     }
     if let Some(s) = tv.settings_view() {
         v["settings"] = json!({

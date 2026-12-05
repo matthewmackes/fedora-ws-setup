@@ -117,7 +117,13 @@ impl<T: Screen> Screen for SharedScreen<T> {
     fn captures_back(&self) -> bool {
         self.0.borrow().captures_back()
     }
+    fn browse_lines(&self) -> Option<(Vec<String>, Option<usize>)> {
+        self.0.borrow().browse_lines()
+    }
 }
+
+/// The deepest the screen stack may grow before it is cut back to Home.
+const MAX_DEPTH: usize = 12;
 
 impl Tv {
     /// `root` is the screen shown first (the startup screen, later Home).
@@ -1372,14 +1378,36 @@ impl Tv {
             }
             match self.host.dispatch(&request) {
                 Dispatch::Opened { app, screen } => {
-                    // Q11: Video focus pauses Music (arbiter + sibling HTTP). Music focus pauses Video (no auto-resume).
-                    if app == AppId::Video && self.active == AppId::Music {
+                    // Loop guard: a screen the app already has open is returned to, never nested inside itself
+                    // (an app's menu that re-opens its own home, or an unknown route that falls back to the
+                    // app root, must not stack copies without end).
+                    if app == self.active {
+                        let route = screen.route();
+                        if let Some(i) = self.nav.routes().iter().skip(1).position(|r| *r == route) {
+                            self.nav.truncate_to(i + 2);
+                            continue;
+                        }
+                    }
+                    // Hard ceiling: past MAX_DEPTH start again from Home rather than grow forever.
+                    if self.nav.depth() >= MAX_DEPTH {
+                        self.nav.pop_to_root();
+                    }
+                    // Q11: when Video gains focus (from Home or Music), pause Music. Music focus pauses Video.
+                    if app == AppId::Video && self.active != AppId::Video {
                         out.push(Effect::Custom("pause:music".into()));
-                    } else if app == AppId::Music && self.active == AppId::Video {
+                    } else if app == AppId::Music && self.active != AppId::Music {
                         out.push(Effect::Custom("pause:video".into()));
                     }
                     self.nav.push(screen);
                     self.active = app;
+                    // Hosted YouTube: the screen is the playback surface; the window resolves and plays the id.
+                    if let Effect::Open(_, Route::Other(route)) = &request {
+                        if let Some(id) = route.strip_prefix("youtube:watch:") {
+                            if id.len() == 11 && id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_') {
+                                out.push(Effect::Custom(format!("play:youtube:{id}")));
+                            }
+                        }
+                    }
                 }
                 // Not hosted here: let the window layer start the sibling binary.
                 Dispatch::Spawn(app) => {
@@ -1922,6 +1950,15 @@ mod tests {
     }
 
     #[test]
+    fn a_hosted_youtube_link_plays_in_process() {
+        let mut tv = tv_with(&[AppId::Video]);
+        let fx = tv.resolve(vec![Effect::Open(AppId::Video, Route::Other("youtube:watch:dQw4w9WgXcQ".into()))]);
+        assert!(fx.iter().any(|e| matches!(e, Effect::Custom(k) if k == "play:youtube:dQw4w9WgXcQ")), "{fx:?}");
+        assert!(fx.iter().all(|e| !matches!(e, Effect::Custom(k) if k.starts_with("launch:"))), "hosted video must not spawn");
+        assert_eq!(tv.top().route(), Route::Other("youtube:watch:dQw4w9WgXcQ".into()));
+    }
+
+    #[test]
     fn editing_the_hostname_opens_the_keyboard_on_the_current_name_and_submit_stores_it_and_asks_for_the_change() {
         let mut host = Host::new();
         host.add(Box::new(Fake { id: AppId::Video, playing: false }));
@@ -2003,7 +2040,17 @@ mod tests {
             Box::new(Opener { route: Route::Other(format!("{}.root", self.id.label())), on_ok: Some(Effect::Push(Route::Movies)) })
         }
         fn open(&mut self, route: &Route) -> Option<Box<dyn Screen>> {
-            (*route == Route::Movies && self.id == AppId::Video).then(|| Box::new(Opener { route: Route::Movies, on_ok: None }) as Box<dyn Screen>)
+            if *route == Route::Movies && self.id == AppId::Video {
+                return Some(Box::new(Opener { route: Route::Movies, on_ok: None }));
+            }
+            if self.id == AppId::Video {
+                if let Route::Other(s) = route {
+                    if s.starts_with("youtube:") {
+                        return Some(Box::new(Opener { route: route.clone(), on_ok: None }));
+                    }
+                }
+            }
+            None
         }
         fn rail_entries(&self) -> Vec<RailEntry> {
             vec![RailEntry { id: self.id.label().into(), label: self.id.label().into(), app: self.id, route: Route::Home, allowed_when_restricted: self.id == AppId::Video }]
@@ -2036,7 +2083,8 @@ mod tests {
     #[test]
     fn ok_on_home_opens_a_hosted_app_in_process_and_home_goes_back() {
         let mut tv = tv_with(&[AppId::Video, AppId::Music]);
-        assert!(tv.handle(Action::Ok, 0).is_empty());
+        // Q11: Video gaining focus from Home pauses Music.
+        assert_eq!(tv.handle(Action::Ok, 0), vec![Effect::Custom("pause:music".into())]);
         assert_eq!((tv.active(), tv.depth()), (AppId::Video, 2));
         assert_eq!(tv.top().route(), Route::Other("Video.root".into()));
         // The app's own screen pushes a route of its app, resolved against the active app.
@@ -2046,6 +2094,28 @@ mod tests {
         // Home returns to the root and to the Home app.
         tv.handle(Action::Home, 20);
         assert_eq!((tv.active(), tv.depth()), (AppId::Home, 1));
+    }
+
+    #[test]
+    fn an_app_that_reopens_its_own_screen_never_nests_it() {
+        let mut tv = tv_with(&[AppId::Video]);
+        tv.handle(Action::Ok, 0);
+        assert_eq!(tv.depth(), 2);
+        // Opening the screen already shown, or the app root again and again, must not stack copies.
+        for _ in 0..30 {
+            tv.resolve(vec![Effect::Open(AppId::Video, Route::Home)]);
+            assert!(tv.depth() <= 2, "depth {}", tv.depth());
+        }
+        tv.resolve(vec![Effect::Open(AppId::Video, Route::Movies)]);
+        assert_eq!(tv.depth(), 3);
+        for _ in 0..30 {
+            tv.resolve(vec![Effect::Open(AppId::Video, Route::Movies)]);
+            tv.resolve(vec![Effect::Push(Route::Movies)]);
+        }
+        assert_eq!(tv.depth(), 3);
+        // Going back to an earlier screen closes what was above it.
+        tv.resolve(vec![Effect::Open(AppId::Video, Route::Home)]);
+        assert_eq!(tv.depth(), 2);
     }
 
     #[test]

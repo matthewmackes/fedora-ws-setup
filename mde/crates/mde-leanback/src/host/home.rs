@@ -1,5 +1,5 @@
-//! Settop Home rail (Video, Music, Settings, Power). Phase-1 still uses `Host::add_external` (spawn
-//! sibling binaries). The goal is in-process `Host::add` for Video/Music/WNY in one `mde-leanback` PID.
+//! Settop Home rail. The appliance uses [`host_with`] (in-process Video, Music, WNY). [`host`] remains
+//! the spawn fallback for tests and a desktop that has not embedded the apps.
 //! Power opens the Sleep / Restart / Power off prompt.
 
 use crate::host::tv::{Tv, ROUTE_LEAVE, ROUTE_SETTINGS, ROUTE_SETUP};
@@ -59,9 +59,9 @@ impl HomeScreen {
         Some((self.shelf.iter().map(|i| i.label.clone()).collect(), self.in_shelf.then_some(self.idx)))
     }
 
-    /// The Video entry holds the focus (only it has the subscriptions shelf).
+    /// YouTube (or legacy Video) holds the focus — that is the subscriptions shelf column.
     fn video_focused(&self) -> bool {
-        Rail::focused(&self.rail).is_some_and(|e| e.id == "video")
+        Rail::focused(&self.rail).is_some_and(|e| e.id == "youtube" || e.id == "video")
     }
 
     /// Take the "Set up this TV" entry off the rail (setup finished). Returns the labels now showing.

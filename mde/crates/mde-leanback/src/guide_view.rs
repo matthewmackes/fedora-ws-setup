@@ -101,6 +101,12 @@ pub struct TimelineView {
     logo_px: i32,
     logo_loader: Option<Box<dyn Fn(&str, &gtk::Picture)>>,
     chips: gtk::Box,
+    /// The preview well. The host mounts the live picture here so it stays in the slot.
+    slot: gtk::Overlay,
+    live_badge: gtk::Label,
+    /// Channel logo in the preview well, until the host's live picture covers it.
+    preview_logo: gtk::Picture,
+    preview_logo_url: std::cell::RefCell<Option<String>>,
     header: gtk::Fixed,
     body: gtk::Box,
     rows: Vec<RowWidgets>,
@@ -115,6 +121,8 @@ pub struct TimelineView {
 impl TimelineView {
     pub fn new(m: &Metrics) -> Self {
         let root = gtk::Box::new(gtk::Orientation::Vertical, (m.gap / 3).max(2));
+        root.set_hexpand(true);
+        root.set_vexpand(true);
         root.add_css_class("lb-root");
         let chips = gtk::Box::new(gtk::Orientation::Horizontal, m.gap / 2);
         let header = gtk::Fixed::new();
@@ -127,9 +135,23 @@ impl TimelineView {
         let pw = inner_w * 3 / 10;
         let preview = (pw, pw * 9 / 16);
         let band = gtk::Box::new(gtk::Orientation::Horizontal, m.gap);
-        let slot = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let slot = gtk::Overlay::new();
         slot.set_size_request(preview.0, preview.1);
         slot.set_hexpand(false);
+        slot.set_overflow(gtk::Overflow::Hidden);
+        slot.add_css_class("lb-guide-cell");
+        let preview_logo = gtk::Picture::new();
+        preview_logo.set_content_fit(gtk::ContentFit::Contain);
+        preview_logo.set_can_shrink(true);
+        preview_logo.set_hexpand(true);
+        preview_logo.set_vexpand(true);
+        slot.set_child(Some(&preview_logo));
+        let live = label("LIVE", &["lb-badge", "lb-badge-live"]);
+        live.set_halign(gtk::Align::Start);
+        live.set_valign(gtk::Align::End);
+        live.set_margin_start(8);
+        live.set_margin_bottom(8);
+        slot.add_overlay(&live);
         let panel = FocusPanelView::new(m);
         panel.widget().set_hexpand(true);
         panel.widget().set_valign(gtk::Align::Fill);
@@ -146,17 +168,56 @@ impl TimelineView {
         let gap = (m.gap / 4).max(2);
         let used = preview.1 + m.row_h + m.row_h + 3 * (m.gap / 3).max(2);
         let rows_fit = (((inner_h - used) / (m.row_h + gap)).max(3)) as usize;
-        Self { root, panel, preview, rows_fit, logo_px, logo_loader: None, chips, header, body, rows: Vec::new(), col_px, chan_px, row_px: m.row_h, last_sig: Default::default(), row_sigs: Default::default() }
+        Self {
+            root,
+            panel,
+            preview,
+            rows_fit,
+            logo_px,
+            logo_loader: None,
+            chips,
+            slot,
+            live_badge: live,
+            preview_logo,
+            preview_logo_url: Default::default(),
+            header,
+            body,
+            rows: Vec::new(),
+            col_px,
+            chan_px,
+            row_px: m.row_h,
+            last_sig: Default::default(),
+            row_sigs: Default::default(),
+        }
     }
 
     /// How channel logos get loaded and shown (the host decodes and caches images).
     pub fn set_logo_loader(&mut self, f: impl Fn(&str, &gtk::Picture) + 'static) {
-        self.logo_loader = Some(Box::new(f));
+        let f = std::rc::Rc::new(f);
+        self.panel.set_art_loader(f.clone());
+        self.logo_loader = Some(Box::new(move |url, pic| f(url, pic)));
     }
 
-    /// Size of the preview slot (px), top-left of the safe area, that the host floats the live picture over.
+    /// Size of the preview slot (px).
     pub fn preview_size(&self) -> (i32, i32) {
         self.preview
+    }
+
+    /// Put the live picture in the preview well, under the LIVE badge. Call `unparent` on it before dropping this view.
+    pub fn mount_preview(&self, picture: &impl IsA<gtk::Widget>) {
+        let w = picture.upcast_ref::<gtk::Widget>();
+        w.unparent();
+        w.set_halign(gtk::Align::Fill);
+        w.set_valign(gtk::Align::Fill);
+        w.set_hexpand(true);
+        w.set_vexpand(true);
+        w.set_margin_start(0);
+        w.set_margin_top(0);
+        w.set_margin_end(0);
+        w.set_margin_bottom(0);
+        w.set_size_request(self.preview.0, self.preview.1);
+        self.slot.add_overlay(w);
+        w.insert_before(&self.live_badge, Some(&self.slot));
     }
 
     /// How many channel rows fit under the top band.
@@ -182,7 +243,9 @@ impl TimelineView {
         while self.rows.len() < n {
             let root = gtk::Box::new(gtk::Orientation::Horizontal, 0);
             let chan = label("", &[]);
-            chan.set_hexpand(true);
+            // Must not hexpand: in a wide host panel the channel column stole the free space and
+            // shoved the timeline Fixed to the far right (empty middle, cells stacked on the edge).
+            chan.set_hexpand(false);
             let logo = gtk::Picture::new();
             logo.set_can_shrink(true);
             logo.set_content_fit(gtk::ContentFit::Contain);
@@ -190,10 +253,12 @@ impl TimelineView {
             let chan_box = gtk::Box::new(gtk::Orientation::Horizontal, 10);
             chan_box.add_css_class("lb-guide-chan");
             chan_box.set_size_request(self.chan_px, self.row_px);
+            chan_box.set_hexpand(false);
             chan_box.append(&logo);
             chan_box.append(&chan);
             let cells = gtk::Fixed::new();
             cells.set_size_request(self.col_px * cols as i32, self.row_px);
+            cells.set_hexpand(true);
             root.append(&chan_box);
             root.append(&cells);
             self.body.append(&root);
@@ -217,6 +282,15 @@ impl TimelineView {
             return;
         }
         self.last_sig.set(Some(sig));
+        if let Some(ch) = g.focused_channel() {
+            if *self.preview_logo_url.borrow() != ch.logo_url {
+                *self.preview_logo_url.borrow_mut() = ch.logo_url.clone();
+                self.preview_logo.set_paintable(None::<&gtk::gdk::Paintable>);
+                if let (Some(url), Some(load)) = (&ch.logo_url, &self.logo_loader) {
+                    load(url, &self.preview_logo);
+                }
+            }
+        }
         if let Some(p) = &panel {
             self.panel.update(p);
         }
@@ -225,7 +299,17 @@ impl TimelineView {
 
         clear_box(&self.chips);
         for c in g.chips() {
-            self.chips.append(&label(&c.label, &if c.active { vec!["lb-guide-chip", "lb-guide-chip-active"] } else { vec!["lb-guide-chip"] }));
+            // Chips keep their natural width (no ellipsis): a long genre list scrolls rather than
+            // collapsing every label to "…".
+            let l = gtk::Label::new(Some(&c.label));
+            l.set_xalign(0.0);
+            l.set_single_line_mode(true);
+            for cls in if c.active { ["lb-guide-chip", "lb-guide-chip-active"] } else { ["lb-guide-chip", ""] } {
+                if !cls.is_empty() {
+                    l.add_css_class(cls);
+                }
+            }
+            self.chips.append(&l);
         }
 
         clear_fixed(&self.header);
@@ -275,7 +359,22 @@ impl TimelineView {
             rw.chan.remove_css_class("lb-guide-chan-fav");
         }
         let mut pool = rw.pool.borrow_mut();
-        while pool.len() < v.cells.len() {
+        let placeholders = if v.cells.is_empty() { vec![crate::guide_model::Cell {
+            programme_id: String::new(),
+            title: "Updating the guide\u{2026}".into(),
+            col_start: 0.0,
+            col_span: 2.0,
+            clipped_left: false,
+            clipped_right: false,
+            progress: 0.0,
+            airing: false,
+            soon: false,
+            badges: Default::default(),
+            reminder: false,
+            focused: false,
+        }] } else { Vec::new() };
+        let cells: Vec<&crate::guide_model::Cell> = if v.cells.is_empty() { placeholders.iter().collect() } else { v.cells.iter().collect() };
+        while pool.len() < cells.len() {
             let cell = gtk::Box::new(gtk::Orientation::Vertical, 0);
             cell.add_css_class("lb-guide-cell");
             cell.add_css_class("lb-focusable");
@@ -293,7 +392,7 @@ impl TimelineView {
             pool.push(CellWidgets { cell, title, badges, badge_key: Default::default(), progress });
         }
         for (i, cw) in pool.iter().enumerate() {
-            let Some(c) = v.cells.get(i) else {
+            let Some(c) = cells.get(i) else {
                 cw.cell.set_visible(false);
                 continue;
             };
@@ -451,7 +550,9 @@ pub struct FocusPanelView {
     extra: gtk::Label,
     badges: gtk::Box,
     progress: gtk::ProgressBar,
-    poster: gtk::Box,
+    poster: gtk::Picture,
+    poster_url: std::cell::RefCell<Option<String>>,
+    art_loader: std::cell::RefCell<Option<std::rc::Rc<dyn Fn(&str, &gtk::Picture)>>>,
     skeleton: gtk::Box,
 }
 
@@ -459,9 +560,11 @@ impl FocusPanelView {
     pub fn new(m: &Metrics) -> Self {
         let root = gtk::Box::new(gtk::Orientation::Horizontal, m.gap);
         root.add_css_class("lb-guide-panel");
-        let poster = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let poster = gtk::Picture::new();
         poster.add_css_class("lb-tile");
         poster.set_size_request(m.tile_w * 2 / 3, m.tile_h * 2 / 3);
+        poster.set_content_fit(gtk::ContentFit::Cover);
+        poster.set_can_shrink(true);
         let col = gtk::Box::new(gtk::Orientation::Vertical, m.gap / 3);
         col.set_hexpand(true);
         let title = label("", &["lb-heading"]);
@@ -487,7 +590,7 @@ impl FocusPanelView {
         }
         root.append(&poster);
         root.append(&col);
-        Self { root, title, line, desc, web, extra, badges, progress, poster, skeleton }
+        Self { root, title, line, desc, web, extra, badges, progress, poster, poster_url: Default::default(), art_loader: Default::default(), skeleton }
     }
 
     pub fn widget(&self) -> &gtk::Box {
@@ -498,13 +601,24 @@ impl FocusPanelView {
         self.skeleton.is_visible()
     }
 
+    pub fn set_art_loader(&self, f: std::rc::Rc<dyn Fn(&str, &gtk::Picture)>) {
+        *self.art_loader.borrow_mut() = Some(f);
+    }
+
     pub fn update(&self, p: &FocusPanel) {
         self.skeleton.set_visible(p.loading);
+        let show_art = p.poster_url.is_some() && !p.loading;
+        self.poster.set_visible(show_art);
+        if self.poster_url.borrow().as_ref() != p.poster_url.as_ref() {
+            *self.poster_url.borrow_mut() = p.poster_url.clone();
+            self.poster.set_paintable(None::<&gtk::gdk::Paintable>);
+            if let (Some(url), Some(load)) = (p.poster_url.as_deref(), self.art_loader.borrow().clone()) {
+                load(url, &self.poster);
+            }
+        }
         for w in [self.title.upcast_ref::<gtk::Widget>(), self.line.upcast_ref(), self.desc.upcast_ref(), self.extra.upcast_ref(), self.badges.upcast_ref()] {
             w.set_visible(!p.loading);
         }
-        // Posters are not decoded yet (W848, stage 2): no empty placeholder block meanwhile.
-        self.poster.set_visible(false);
         if p.loading {
             self.progress.set_visible(false);
             self.web.set_visible(false);

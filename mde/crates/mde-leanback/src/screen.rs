@@ -122,6 +122,72 @@ pub trait Screen {
     fn browse_lines(&self) -> Option<(Vec<String>, Option<usize>)> {
         None
     }
+
+    /// Poster or thumbnail shelves (YouTube rows, album art, station logos). The host paints these
+    /// instead of [`Self::browse_lines`] when a screen has them.
+    fn shelves(&self) -> Option<Vec<Shelf>> {
+        None
+    }
+
+    /// A full-screen card (one item, with everything about it) instead of shelves. The host hides its rail and paints this.
+    fn card(&self) -> Option<Card> {
+        None
+    }
+}
+
+/// A titled list on a card: chapters, the next episodes, a cast list. A row is its text and whether it is the current one.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct CardSection {
+    pub title: String,
+    pub rows: Vec<(String, bool)>,
+}
+
+/// Everything a full-screen card shows. The screen builds it from its own state each time it is drawn (about twice a second),
+/// so a progress bar or a clock on it stays current.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Card {
+    /// Small caps line above the title ("EPISODE 3 OF 40").
+    pub kicker: String,
+    pub title: String,
+    /// The line under the title in the accent colour (the show, the artist).
+    pub subtitle: String,
+    /// Dim facts joined with dots (date, length, size).
+    pub facts: Vec<String>,
+    /// Badges beside the progress ("1.25x", "Sleep 30 min", "Played").
+    pub badges: Vec<String>,
+    pub art_url: Option<String>,
+    /// Initials on the plate while there is no picture.
+    pub art_label: String,
+    /// Progress 0..1 with the text beside it ("12:30 / 45:00").
+    pub progress: Option<(f64, String)>,
+    /// What is happening ("Playing", "Paused", "Loading episodes").
+    pub status: String,
+    /// Notes or description (plain text).
+    pub body: String,
+    pub sections: Vec<CardSection>,
+    /// The keys that work here, as "Key  what" pairs, shown along the bottom.
+    pub keys: Vec<String>,
+    /// Neighbours: what is before and after this one (empty at the ends).
+    pub prev: String,
+    pub next: String,
+}
+
+/// One tile on a hosted shelf.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShelfCard {
+    pub title: String,
+    pub subtitle: String,
+    pub art_url: Option<String>,
+    /// What OK should play or open (`play:music:…` is applied by the screen, not the host).
+    pub play: Option<String>,
+}
+
+/// A horizontal row of cards. `focus` is the card index when this row holds the cursor.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Shelf {
+    pub title: String,
+    pub cards: Vec<ShelfCard>,
+    pub focus: Option<usize>,
 }
 
 /// How long the "press Back again" prompt stays armed.
@@ -200,6 +266,12 @@ impl Navigator {
         } else {
             false
         }
+    }
+
+    /// Keep the first `len` screens (at least the root); the rest are closed.
+    pub fn truncate_to(&mut self, len: usize) {
+        self.stack.truncate(len.max(1));
+        self.leave_armed_at = None;
     }
 
     pub fn pop_to_root(&mut self) {

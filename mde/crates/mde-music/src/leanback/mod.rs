@@ -37,7 +37,7 @@ mod suggest;
 pub mod text_panel;
 mod vol_cap;
 pub mod signal_path;
-mod podcasts;
+pub mod podcasts;
 mod radio;
 mod servers;
 pub mod spectrum;
@@ -103,6 +103,120 @@ pub fn clock(secs: u64) -> String {
     } else {
         format!("{m}:{s:02}")
     }
+}
+
+fn card_from_album(a: &crate::model::Album) -> ::leanback::screen::ShelfCard {
+    ::leanback::screen::ShelfCard {
+        title: a.name.clone(),
+        subtitle: a.artist.clone(),
+        art_url: a.cover_url.clone(),
+        play: None,
+    }
+}
+
+/// Shelves for the Music rail entry: library art when a server is saved, plus radio and podcasts.
+pub fn music_home_shelves() -> Vec<::leanback::screen::Shelf> {
+    let mut shelves = Vec::new();
+    if let Ok(servers) = crate::places::list_servers() {
+        if let Some(server) = crate::places::startup_server(servers, None) {
+            if let Ok(be) = crate::backend::connect(&server) {
+                if let Ok(albums) = be.albums() {
+                    let cards: Vec<_> = albums.iter().take(18).map(card_from_album).collect();
+                    if !cards.is_empty() {
+                        shelves.push(::leanback::screen::Shelf { title: "Albums".into(), cards, focus: None });
+                    }
+                }
+                if let Ok(artists) = be.artists() {
+                    let cards: Vec<_> = artists
+                        .into_iter()
+                        .take(12)
+                        .map(|a| ::leanback::screen::ShelfCard {
+                            title: a.name,
+                            subtitle: a.album_count.map(|n| format!("{n} albums")).unwrap_or_default(),
+                            art_url: a.cover_url,
+                            play: None,
+                        })
+                        .collect();
+                    if !cards.is_empty() {
+                        shelves.push(::leanback::screen::Shelf { title: "Artists".into(), cards, focus: None });
+                    }
+                }
+            }
+        }
+    }
+    let mut radio = radio_shelf();
+    radio.focus = None;
+    if !radio.cards.is_empty() {
+        radio.cards.truncate(12);
+        shelves.push(radio);
+    }
+    let mut shows = podcast_shelf();
+    shows.focus = None;
+    if !shows.cards.is_empty() {
+        shows.cards.truncate(12);
+        shelves.push(shows);
+    }
+    shelves
+}
+
+pub fn radio_shelf() -> ::leanback::screen::Shelf {
+    let (stations, note) = match radio::server_stations() {
+        Ok(list) if list.is_empty() => (Vec::new(), Some("No stations on server".to_string())),
+        Ok(list) => (radio::stations(list), None),
+        Err(why) => {
+            tracing::warn!("radio: {why}");
+            (Vec::new(), Some(if why.contains("no Airsonic") { "Add an Airsonic server".to_string() } else { "Server unreachable".to_string() }))
+        }
+    };
+    // Every station the server lists, in its order (no cap).
+    let mut cards: Vec<::leanback::screen::ShelfCard> = stations
+        .iter()
+        .map(|s| {
+            let t = s.to_track();
+            ::leanback::screen::ShelfCard { title: s.name.clone(), subtitle: s.subtitle(), art_url: radio::art_for(s), play: Some(s.stream_url.clone()) }
+        })
+        .collect();
+    if let Some(msg) = note {
+        cards.push(::leanback::screen::ShelfCard { title: msg, subtitle: String::new(), art_url: None, play: None });
+    }
+    ::leanback::screen::Shelf { title: "Stations".into(), cards, focus: Some(0) }
+}
+
+pub fn podcast_shelf() -> ::leanback::screen::Shelf {
+    let shows = podcasts::shows(podcasts::server_shows().unwrap_or_default());
+    let cards = shows
+        .iter()
+        .take(24)
+        .map(|s| ::leanback::screen::ShelfCard {
+            title: s.title.clone(),
+            subtitle: if s.author.trim().is_empty() { s.source.clone() } else { s.author.clone() },
+            art_url: s.artwork.clone(),
+            play: Some(format!("show:{}", s.id)),
+        })
+        .collect();
+    ::leanback::screen::Shelf { title: "Shows".into(), cards, focus: Some(0) }
+}
+
+pub fn podcast_shows() -> Vec<crate::podcasts::Show> {
+    podcasts::shows(podcasts::server_shows().unwrap_or_default())
+}
+
+pub fn episode_shelf(show: &crate::podcasts::Show) -> ::leanback::screen::Shelf {
+    let cards = crate::podcasts::episodes_for_feed(show)
+        .unwrap_or_default()
+        .into_iter()
+        .take(40)
+        .map(|e| {
+            let subtitle = e.subtitle_meta();
+            ::leanback::screen::ShelfCard {
+                title: e.title,
+                subtitle,
+                art_url: e.artwork.or_else(|| show.artwork.clone()),
+                play: Some(e.stream_url),
+            }
+        })
+        .collect();
+    ::leanback::screen::Shelf { title: show.title.clone(), cards, focus: Some(0) }
 }
 
 #[cfg(test)]

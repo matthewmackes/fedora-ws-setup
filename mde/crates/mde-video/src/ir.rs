@@ -27,6 +27,31 @@ pub enum RemoteKey {
     Menu,
 }
 
+impl RemoteKey {
+    /// The shared remote action. Playback and Lean Back both follow [`leanback::Action`]; this enum only
+    /// names what the kernel event decoded.
+    pub fn to_action(self) -> leanback::Action {
+        use leanback::Action as A;
+        match self {
+            RemoteKey::Up => A::Up,
+            RemoteKey::Down => A::Down,
+            RemoteKey::Left => A::Left,
+            RemoteKey::Right => A::Right,
+            RemoteKey::Select => A::Ok,
+            RemoteKey::Back => A::Back,
+            RemoteKey::Play => A::Play,
+            RemoteKey::Pause => A::Pause,
+            RemoteKey::PlayPause => A::PlayPause,
+            RemoteKey::Stop => A::Stop,
+            RemoteKey::Rewind => A::SeekBack,
+            RemoteKey::FastForward => A::SeekForward,
+            RemoteKey::Next => A::Next,
+            RemoteKey::Previous => A::Previous,
+            RemoteKey::Menu => A::Menu,
+        }
+    }
+}
+
 /// Linux input key codes (`linux/input-event-codes.h`) → remote actions.
 pub fn map_key(code: u16) -> Option<RemoteKey> {
     Some(match code {
@@ -113,6 +138,8 @@ mod tests {
         assert_eq!(map_key(352), Some(RemoteKey::Select));
         assert_eq!(map_key(158), Some(RemoteKey::Back));
         assert_eq!(map_key(164), Some(RemoteKey::PlayPause));
+        assert_eq!(RemoteKey::PlayPause.to_action(), leanback::Action::PlayPause);
+        assert_eq!(RemoteKey::Rewind.to_action(), leanback::Action::SeekBack);
         assert_eq!(map_key(30), None, "the letter A is not a remote key");
     })();
         (|| {

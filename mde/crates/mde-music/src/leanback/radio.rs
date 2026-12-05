@@ -1,58 +1,69 @@
-//! Radio in Lean Back (W1006): one list of stations, in the order a listener expects: your favourites, then your server's
-//! own stations, then the most-voted internet stations. Each station is a tile; OK plays the whole list from that
-//! station, so Channel Up/Down (and Next/Previous) tune the next and previous station, and a number jumps to that channel.
+//! Radio in Lean Back: a mirror of the station list on the user's Airsonic (Subsonic) server — the same stations, in the
+//! server's order, nothing added from the web or the local favourites. Each station is a tile; OK plays the whole list from
+//! that station, so Channel Up/Down (and Next/Previous) tune the next and previous station, and a number jumps to that channel.
 
 use super::Tile;
 use crate::model::Track;
 use crate::radio::{self, Query, Station};
 
-/// How many internet stations to add after your own.
-pub const ONLINE_LIMIT: u32 = 60;
-
-/// Merge the lists in order, each station once (by its track id), keeping only stations that can actually be opened.
-pub fn merge(favourites: Vec<Station>, server: Vec<Station>, online: Vec<Station>) -> Vec<Station> {
+/// The server's own list, in its order, each station once (by its track id), keeping only stations that can be opened.
+pub fn mirror(server: Vec<Station>) -> Vec<Station> {
     let mut seen = std::collections::HashSet::new();
-    favourites.into_iter().chain(server).chain(online).filter(|s| s.stream_url.contains("://") && seen.insert(s.track_id())).collect()
+    server.into_iter().filter(|s| s.stream_url.contains("://") && seen.insert(s.track_id())).collect()
 }
 
-/// The station list for the Radio section. Network calls (the server's stations, radio-browser) fail quietly to what is available.
+/// The stations on the user's music server right now (Airsonic `getInternetRadioStations`). An error says why the list is
+/// missing (no server saved, cannot connect, server refused) instead of looking like an empty list.
+pub fn server_stations() -> Result<Vec<Station>, String> {
+    let servers = crate::places::list_servers().map_err(|e| format!("{e:#}"))?;
+    // Stations live on the Airsonic/Subsonic server (a Jellyfin "video" place has none), so only those are considered.
+    let servers: Vec<_> = servers.into_iter().filter(|s| matches!(s.kind, crate::model::BackendKind::Subsonic)).collect();
+    let server = crate::places::startup_server(servers, None).ok_or_else(|| "no Airsonic server is set up".to_string())?;
+    let be = crate::backend::connect(&server).map_err(|e| format!("{e:#}"))?;
+    let list = be.radio_stations().map_err(|e| format!("{e:#}"))?;
+    Ok(list.iter().filter_map(Station::from_server).collect())
+}
+
+/// The station list for the Radio section: the server's list, mirrored. Pictures are found by the platform's station-art
+/// resolver (`mde_media_core::stationart`) in the background; they never change which stations are listed or hold the list up.
 pub fn stations(server: Vec<Station>) -> Vec<Station> {
-    let online = radio::search(&Query { limit: ONLINE_LIMIT, ..Default::default() }).unwrap_or_default();
-    let mut all = merge(radio::load_favorites(), server, online);
-    add_logos(&mut all);
+    let all = mirror(server);
+    register_art(&all);
     all
 }
 
-/// How many stations without a logo are looked up in the directory per refresh (each is one network call).
-const LOGO_LOOKUPS: usize = 12;
-
-/// A server's own station list carries no logo, so look the first few up in the radio directory (radio-browser) by name and use the
-/// station's own listed logo (owner's choice, W1006). A failed lookup leaves the plain tile.
-fn add_logos(list: &mut [Station]) {
-    let mut looked_up = 0;
-    for st in list.iter_mut() {
-        if st.to_track().cover_url.is_some() || looked_up >= LOGO_LOOKUPS {
-            continue;
-        }
-        looked_up += 1;
-        let found = radio::search(&Query { name: st.name.clone(), limit: 8, ..Default::default() }).unwrap_or_default();
-        if let Some(logo) = pick_logo(&st.name, &found) {
-            st.favicon = Some(logo);
-        }
-    }
+/// Radio-browser as the directory for the resolver's second source: entries whose name matches, with their logo and page.
+fn directory(name: &str) -> Vec<mde_media_core::stationart::DirEntry> {
+    radio::search(&Query { name: name.to_string(), limit: 10, ..Default::default() })
+        .unwrap_or_default()
+        .into_iter()
+        .map(|s| mde_media_core::stationart::DirEntry { name: s.name, favicon: s.favicon, homepage: s.homepage })
+        .collect()
 }
 
-/// The logo of the directory entry whose name is the station's name (ignoring case and spacing) and whose logo can be drawn.
-fn pick_logo(name: &str, found: &[Station]) -> Option<String> {
-    let norm = |s: &str| s.split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase();
-    let want = norm(name);
-    found.iter().filter(|f| norm(&f.name) == want).find_map(|f| radio::raster_cover(f.favicon.as_deref()))
+/// Hand the stations to the artwork resolver. Those already shown with a logo are left alone.
+pub fn register_art(list: &[Station]) {
+    use mde_media_core::stationart::{self, Hints};
+    stationart::set_directory(directory);
+    let hints: Vec<Hints> =
+        list.iter().filter(|s| own_logo(s).is_none()).map(|s| Hints { name: s.name.clone(), homepage: s.homepage.clone(), stream_url: s.stream_url.clone() }).collect();
+    stationart::register(&hints);
+}
+
+/// The picture for a station: the one it came with, else what the resolver has found so far.
+pub fn art_for(s: &Station) -> Option<String> {
+    own_logo(s).or_else(|| mde_media_core::stationart::lookup(&s.name))
+}
+
+/// The logo the station itself was listed with. The guessed `favicon.ico` that `Station::to_track` falls back to is not one.
+fn own_logo(s: &Station) -> Option<String> {
+    radio::raster_cover(s.favicon.as_deref()).filter(|u| !mde_media_core::stationart::is_placeholder(u))
 }
 
 /// A tile for a station: its name, what it is (country, codec, bitrate, tags) and its logo.
 pub fn tile(s: &Station) -> Tile {
     let t = s.to_track();
-    Tile { id: t.id, title: s.name.clone(), subtitle: s.subtitle(), art_url: t.cover_url, badge: Some("RADIO".into()) }
+    Tile { id: t.id, title: s.name.clone(), subtitle: s.subtitle(), art_url: art_for(s), badge: Some("RADIO".into()) }
 }
 
 /// The tracks the player queues for these stations (same order).
@@ -69,23 +80,10 @@ mod tests {
     }
 
     #[test]
-    fn a_logo_is_taken_only_from_the_entry_with_the_same_name_and_only_if_it_can_be_drawn() {
-        let mk = |name: &str, fav: Option<&str>| Station { name: name.into(), favicon: fav.map(Into::into), ..Default::default() };
-        let found = vec![mk("Other Station", Some("https://x/other.png")), mk("WBFO  ", Some("https://x/w.svg")), mk("wbfo", Some("https://x/wbfo.png"))];
-        assert_eq!(pick_logo("WBFO", &found).as_deref(), Some("https://x/wbfo.png"), "the SVG one is skipped, the other WBFO is used");
-        assert_eq!(pick_logo("Nothing", &found), None);
-        assert_eq!(pick_logo("Other Station", &found).as_deref(), Some("https://x/other.png"));
-        assert_eq!(pick_logo("X", &[]), None);
-    }
-
-    #[test]
-    fn favourites_come_first_then_the_servers_then_the_web_each_station_once_and_unopenable_ones_are_dropped() {
-        let fav = vec![st("f1", "Fav One", "http://a/f1"), st("shared", "Shared", "http://a/shared")];
-        let server = vec![st("server:s1", "Server One", "http://b/s1")];
-        let online = vec![st("shared", "Shared (web copy)", "http://c/shared"), st("w1", "Web One", "http://c/w1"), st("bad", "No stream", "")];
-        let m = merge(fav, server, online);
-        let names: Vec<&str> = m.iter().map(|s| s.name.as_str()).collect();
-        assert_eq!(names, ["Fav One", "Shared", "Server One", "Web One"], "{names:?}");
+    fn the_list_mirrors_the_server_in_its_order_each_station_once_and_drops_unopenable_ones() {
+        let server = vec![st("server:2", "Zed FM", "http://b/z"), st("server:1", "Alpha", "http://b/a"), st("server:2", "Zed FM again", "http://b/z"), st("server:3", "No stream", "")];
+        let names: Vec<String> = mirror(server).into_iter().map(|s| s.name).collect();
+        assert_eq!(names, ["Zed FM", "Alpha"], "server order kept, no web or favourites added: {names:?}");
     }
 
     #[test]

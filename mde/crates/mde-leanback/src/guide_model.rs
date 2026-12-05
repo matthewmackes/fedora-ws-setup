@@ -491,6 +491,11 @@ impl TimelineGuide {
         self.rows
     }
 
+    /// Programmes currently held for the visible window. Zero means the grid has channel names only.
+    pub fn loaded_programmes(&self) -> usize {
+        self.cache.values().map(|r| r.progs.len()).sum()
+    }
+
     /// Time header: the start of each visible column.
     pub fn header(&self) -> Vec<i64> {
         (0..self.cols as i64).map(|i| self.window_start + i * COL_SECS).collect()

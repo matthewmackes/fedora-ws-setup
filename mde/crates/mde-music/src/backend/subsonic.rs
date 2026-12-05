@@ -779,10 +779,7 @@ impl MediaBackend for SubsonicBackend {
     }
 
     fn radio_stations(&self) -> Result<Vec<RadioStation>> {
-        let v = match self.get("getInternetRadioStations.view", "") {
-            Ok(v) => v,
-            Err(_) => return Ok(vec![]),
-        };
+        let v = self.get("getInternetRadioStations.view", "")?;
         let arr = json_vec(v.pointer("/subsonic-response/internetRadioStations/internetRadioStation"));
         Ok(arr
             .iter()
