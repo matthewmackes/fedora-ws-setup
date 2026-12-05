@@ -157,8 +157,8 @@ mod tests {
         assert_eq!(css(&m, Look::Normal), "");
         let c = css(&m, Look::Large);
         assert!(c.contains("font-size: 35px"), "{c}");
-        assert!(c.contains("font-size: 70px"), "title 56 -> 70");
-        assert!(c.contains("font-size: 28px") || c.contains("27px") || c.contains("28"), "small text grows too: {c}");
+        assert!(c.contains("font-size: 79px"), "title 63 -> 79");
+        assert!(c.contains("font-size: 30px"), "small text (24) grows too: {c}");
         assert!(!c.contains("#000000"), "no colour changes in the large look");
     }
 

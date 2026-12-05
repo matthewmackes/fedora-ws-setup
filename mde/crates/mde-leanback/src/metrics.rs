@@ -1,5 +1,8 @@
 //! 10-foot sizing (Q17, W834): everything scales with the output height so 1080p, 4K and a small
 //! laptop panel all look right at couch distance.
+//!
+//! Type scale at 1080p (px): caption 24, body 28, subheading 30, heading 42, title 48, screen title 63, hero 81. That is
+//! Carbon's productive scale (14/16/20/28/32/42/54) multiplied by 1.5, with the smallest step lifted to the 24 px floor.
 
 /// 1080p is the reference: 28 px text, tiles of at least 200×300.
 const REF_HEIGHT: f64 = 1080.0;
@@ -11,6 +14,11 @@ pub struct Metrics {
     pub font_px: f64,
     pub title_px: f64,
     pub small_px: f64,
+    /// The rest of the type scale (Carbon's productive scale x1.5 for a TV; nothing is below 24 px at 1080p).
+    pub sub_px: f64,
+    pub head_px: f64,
+    pub title5_px: f64,
+    pub hero_px: f64,
     pub tile_w: i32,
     pub tile_h: i32,
     pub gap: i32,
@@ -30,8 +38,12 @@ impl Metrics {
         Metrics {
             scale,
             font_px: px(28.0),
-            title_px: px(56.0),
-            small_px: px(22.0),
+            title_px: px(63.0),
+            small_px: px(24.0),
+            sub_px: px(30.0),
+            head_px: px(42.0),
+            title5_px: px(48.0),
+            hero_px: px(81.0),
             tile_w: px(220.0) as i32,
             tile_h: px(330.0) as i32,
             gap: px(24.0) as i32,
@@ -73,6 +85,9 @@ mod tests {
         assert_eq!(uhd.tile_w, 440);
         let small = Metrics::for_output(1366, 768);
         assert!(small.font_px < 28.0 && small.font_px > 18.0);
+        let m = Metrics::for_output(1920, 1080);
+        assert_eq!(m.small_px, 24.0, "nothing is smaller than 24 px at 1080p");
+        assert!(m.small_px < m.font_px && m.font_px < m.sub_px && m.sub_px < m.head_px && m.head_px < m.title5_px && m.title5_px < m.title_px && m.title_px < m.hero_px, "the scale rises step by step");
         assert!(small.tile_w >= 150, "still usable on the T480 panel");
     })();
     })();

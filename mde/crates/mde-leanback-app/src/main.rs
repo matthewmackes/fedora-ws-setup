@@ -765,7 +765,7 @@ impl Ui {
         if let Some((lines, focus)) = tv.setup_view() {
             clear(&self.rail);
             let title = gtk::Label::builder().label(identity::NAME).xalign(0.0).build();
-            title.add_css_class("lb-title");
+            title.add_css_class("lb-brand");
             self.rail.append(&title);
             clear(&self.panel);
             let h = gtk::Label::builder().label("Set up this TV").xalign(0.0).build();
@@ -845,7 +845,7 @@ impl Ui {
         if let Some((labels, focus, note)) = tv.safe_view() {
             clear(&self.rail);
             let title = gtk::Label::builder().label(identity::NAME).xalign(0.0).build();
-            title.add_css_class("lb-title");
+            title.add_css_class("lb-brand");
             self.rail.append(&title);
             clear(&self.panel);
             let h = gtk::Label::builder().label("Safe mode").xalign(0.0).build();
@@ -1022,7 +1022,7 @@ impl Ui {
             clear(&self.rail);
             self.rail.set_visible(!on_radio);
             let title = gtk::Label::builder().label(identity::NAME).xalign(0.0).build();
-            title.add_css_class("lb-title");
+            title.add_css_class("lb-brand");
             self.rail.append(&title);
             let active = active_rail_label(&tv);
             let labels = tv.home_labels();
@@ -1130,7 +1130,7 @@ impl Ui {
         let focus = tv.top().focused().unwrap_or(0) as usize;
         clear(&self.rail);
         let title = gtk::Label::builder().label(identity::NAME).xalign(0.0).build();
-        title.add_css_class("lb-title");
+        title.add_css_class("lb-brand");
         self.rail.append(&title);
         // On the prompt the rail stays visible, but nothing in it is focused.
         // Only one thing holds the focus: not the rail while the viewer is inside the video shelf either.
@@ -2150,6 +2150,7 @@ fn main() -> gtk::glib::ExitCode {
         chip.set_visible(false);
         let clock = gtk::Label::builder().xalign(1.0).build();
         clock.add_css_class("lb-heading");
+        clock.add_css_class("lb-mono");
         let badge = gtk::Label::builder().xalign(1.0).build();
         badge.add_css_class("lb-guide-chip");
         badge.set_visible(false);

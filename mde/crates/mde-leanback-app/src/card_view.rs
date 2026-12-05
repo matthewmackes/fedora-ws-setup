@@ -78,7 +78,7 @@ pub fn paint(panel: &gtk::Box, c: &Card) {
             bar.set_fraction(*fraction);
             bar.set_hexpand(true);
             row.append(&bar);
-            row.append(&label(text, "lb-dim"));
+            row.append(&label(text, "lb-mono"));
         }
         let line: Vec<String> = std::iter::once(c.status.clone()).filter(|s| !s.is_empty()).chain(c.badges.iter().cloned()).collect();
         if !line.is_empty() {
@@ -91,6 +91,7 @@ pub fn paint(panel: &gtk::Box, c: &Card) {
     if !c.body.is_empty() {
         let notes = gtk::Label::builder().label(&c.body).xalign(0.0).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).lines(5).ellipsize(gtk::pango::EllipsizeMode::End).max_width_chars(80).build();
         notes.add_css_class("lb-dim");
+        notes.add_css_class("lb-serif");
         notes.set_margin_top(6);
         words.append(&notes);
     }

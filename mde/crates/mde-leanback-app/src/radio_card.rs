@@ -166,6 +166,7 @@ pub fn paint(panel: &gtk::Box, shelf: &Shelf, raw_title: Option<&str>, state: &R
                 if !i.bio.is_empty() {
                     let bio = gtk::Label::builder().label(&i.bio).xalign(0.0).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).lines(4).ellipsize(gtk::pango::EllipsizeMode::End).max_width_chars(70).build();
                     bio.add_css_class("lb-dim");
+                    bio.add_css_class("lb-serif");
                     bio.set_margin_top(8);
                     words.append(&bio);
                 }
@@ -188,7 +189,7 @@ pub fn paint(panel: &gtk::Box, shelf: &Shelf, raw_title: Option<&str>, state: &R
     }
     for p in &played {
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 18);
-        let when = label(&clock(p.at), "lb-dim");
+        let when = label(&clock(p.at), "lb-mono");
         when.set_width_request(64);
         row.append(&when);
         let text = if p.artist.is_empty() { p.title.clone() } else { format!("{}  \u{2014}  {}", p.artist, p.title) };

@@ -16,6 +16,8 @@ SETTOP_RUNTIME_PKGS=(
   gtk4 libadwaita libseat libinput mesa-libgbm libxkbcommon mesa-dri-drivers libwayland-server
   mesa-vulkan-drivers xdg-desktop-portal glib-networking sqlite libsecret
   gnome-keyring
+  # The Lean Back type system: IBM Plex Sans (UI), Mono (numbers and times), Serif (notes) and Sans Condensed (dense lists).
+  ibm-plex-sans-fonts ibm-plex-mono-fonts ibm-plex-serif-fonts
 )
 
 # Video: GStreamer + codecs. RPM Fusion supplies the Intel media driver and
