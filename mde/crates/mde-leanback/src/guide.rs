@@ -44,6 +44,9 @@ pub struct Badges {
     pub live: bool,
     pub hd: bool,
     pub repeat: bool,
+    /// The same film is on the household's own server (a local copy is available).
+    #[serde(default)]
+    pub local: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

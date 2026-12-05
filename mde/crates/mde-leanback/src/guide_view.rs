@@ -52,6 +52,9 @@ fn badge_text(b: &crate::guide::Badges) -> Vec<&'static str> {
     if b.repeat {
         v.push("R");
     }
+    if b.local {
+        v.push("ON SERVER");
+    }
     v
 }
 

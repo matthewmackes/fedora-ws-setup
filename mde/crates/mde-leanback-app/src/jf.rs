@@ -334,3 +334,202 @@ mod tests {
         assert_eq!(status(&done, true), CardStatus::Watched);
     }
 }
+
+// ----------------------------------------------------------------------------------------- local copies ---
+
+/// One film on the household's server, as far as "do you already have this?" needs.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct LocalFilm {
+    pub id: String,
+    pub title: String,
+    pub year: Option<i32>,
+    pub runtime_min: u64,
+    /// Picture height in pixels, when the server says.
+    pub height: Option<u32>,
+}
+
+impl LocalFilm {
+    /// "1080p", "4K", "720p" or "SD".
+    pub fn quality(&self) -> &'static str {
+        match self.height {
+            Some(h) if h >= 2000 => "4K",
+            Some(h) if h >= 1000 => "1080p",
+            Some(h) if h >= 700 => "720p",
+            Some(_) => "SD",
+            None => "",
+        }
+    }
+
+    /// "Your copy: 1080p, 1 h 52 min, no ads".
+    pub fn label(&self) -> String {
+        let len = if self.runtime_min >= 60 { format!("{} h {:02} min", self.runtime_min / 60, self.runtime_min % 60) } else { format!("{} min", self.runtime_min) };
+        [Some("Your copy".to_string()), (!self.quality().is_empty()).then(|| self.quality().to_string()), (self.runtime_min > 0).then_some(len), Some("no ads".into())]
+            .into_iter()
+            .flatten()
+            .enumerate()
+            .fold(String::new(), |acc, (i, p)| if i == 0 { p } else if i == 1 { format!("{acc}: {p}") } else { format!("{acc}, {p}") })
+    }
+}
+
+/// A title reduced to what identifies it: lower case, "&" as "and", no punctuation, no leading article, and any "(1999)" split off.
+pub fn normalize(title: &str) -> (String, Option<i32>) {
+    let mut t = title.trim().to_string();
+    let mut year = None;
+    if let (Some(open), true) = (t.rfind('('), t.ends_with(')')) {
+        if let Ok(y) = t[open + 1..t.len() - 1].trim().parse::<i32>() {
+            if (1880..2100).contains(&y) {
+                year = Some(y);
+                t.truncate(open);
+            }
+        }
+    }
+    let t = t.to_lowercase().replace('&', " and ");
+    let words: Vec<String> = t.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_string).collect();
+    let skip = usize::from(words.len() > 1 && matches!(words[0].as_str(), "the" | "a" | "an"));
+    (words[skip..].join(" "), year)
+}
+
+#[derive(Debug, Default)]
+pub struct LocalIndex {
+    films: Vec<LocalFilm>,
+    by_title: std::collections::HashMap<String, Vec<usize>>,
+}
+
+impl LocalIndex {
+    pub fn new(films: Vec<LocalFilm>) -> Self {
+        let mut by_title: std::collections::HashMap<String, Vec<usize>> = std::collections::HashMap::new();
+        for (i, f) in films.iter().enumerate() {
+            by_title.entry(normalize(&f.title).0).or_default().push(i);
+        }
+        Self { films, by_title }
+    }
+
+    pub fn len(&self) -> usize {
+        self.films.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.films.is_empty()
+    }
+
+    /// The local copy of a film, matched by title and year (within a year, as release years differ between sources). With no year to
+    /// go by, a title alone matches only when exactly one film on the server has it (so a remake is never mistaken for the original).
+    pub fn find(&self, title: &str, year: Option<i32>) -> Option<&LocalFilm> {
+        let (key, in_title) = normalize(title);
+        let year = year.or(in_title);
+        let idx = self.by_title.get(&key)?;
+        match year {
+            Some(y) => idx.iter().map(|i| &self.films[*i]).find(|f| f.year.is_some_and(|fy| (fy - y).abs() <= 1)),
+            None if idx.len() == 1 => Some(&self.films[idx[0]]),
+            None => None,
+        }
+    }
+}
+
+static LOCAL: std::sync::RwLock<Option<Arc<LocalIndex>>> = std::sync::RwLock::new(None);
+
+fn index_path() -> std::path::PathBuf {
+    dirs::cache_dir().unwrap_or_else(|| std::path::PathBuf::from(".")).join("neighbourhood-video").join("local-films.json")
+}
+
+/// The films already on this server, for "you have this" checks. `None` until it has been loaded (from disk at start, then refreshed).
+pub fn local_films() -> Option<Arc<LocalIndex>> {
+    LOCAL.read().ok().and_then(|g| g.clone())
+}
+
+/// The local copy of a film (by title, and year when known), if the library has been indexed.
+pub fn local_copy(title: &str, year: Option<i32>) -> Option<LocalFilm> {
+    local_films()?.find(title, year).cloned()
+}
+
+fn film_of(item: &Item) -> LocalFilm {
+    LocalFilm { id: item.id.clone(), title: item.title.clone(), year: item.year, runtime_min: item.runtime_secs.unwrap_or(0) / 60, height: item.media.height }
+}
+
+fn install(films: Vec<LocalFilm>) {
+    if let Ok(mut g) = LOCAL.write() {
+        *g = Some(Arc::new(LocalIndex::new(films)));
+    }
+}
+
+/// Load the saved index, then (when it is more than a day old, or missing) rebuild it from the server in the background.
+pub fn start_local_index() {
+    let path = index_path();
+    if let Some(films) = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str::<Vec<LocalFilm>>(&t).ok()) {
+        install(films);
+    }
+    let fresh = std::fs::metadata(&path).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|e| e.as_secs() < 24 * 3600);
+    if fresh {
+        return;
+    }
+    std::thread::Builder::new()
+        .name("local-films".into())
+        .spawn(move || {
+            let Ok(be) = backend() else { return };
+            let lib = library_of(&be, "movies");
+            let mut films: Vec<LocalFilm> = Vec::new();
+            let mut start = 0u64;
+            loop {
+                let q = ItemQuery { parent_id: lib.clone(), kinds: vec![ItemKind::Movie], sort_by: Some("SortName".into()), start, limit: PAGE, ..Default::default() };
+                let Ok(page) = be.items(&q) else { return };
+                let got = page.items.len() as u64;
+                films.extend(page.items.iter().map(film_of));
+                start += got;
+                if got == 0 || start >= page.total {
+                    break;
+                }
+            }
+            if let Ok(text) = serde_json::to_string(&films) {
+                if let Some(dir) = path.parent() {
+                    let _ = std::fs::create_dir_all(dir);
+                }
+                let tmp = path.with_extension("json.tmp");
+                if std::fs::write(&tmp, text).is_ok() {
+                    let _ = std::fs::rename(&tmp, &path);
+                }
+            }
+            install(films);
+        })
+        .ok();
+}
+
+#[cfg(test)]
+mod local_tests {
+    use super::*;
+
+    fn film(id: &str, title: &str, year: Option<i32>, h: Option<u32>) -> LocalFilm {
+        LocalFilm { id: id.into(), title: title.into(), year, runtime_min: 112, height: h }
+    }
+
+    #[test]
+    fn titles_are_compared_without_case_punctuation_articles_or_a_year_in_brackets() {
+        assert_eq!(normalize("The Dark Knight"), ("dark knight".to_string(), None));
+        assert_eq!(normalize("WarGames"), ("wargames".to_string(), None));
+        assert_eq!(normalize("Mission: Impossible II (2000)"), ("mission impossible ii".to_string(), Some(2000)));
+        assert_eq!(normalize("Fast & Furious"), ("fast and furious".to_string(), None));
+        assert_eq!(normalize("A"), ("a".to_string(), None), "a title that is only an article stays");
+        assert_eq!(normalize("Ocean's Eleven (not a year)").1, None);
+    }
+
+    #[test]
+    fn a_stream_matches_the_copy_you_own_by_title_and_year_and_a_remake_is_not_mistaken_for_it() {
+        let idx = LocalIndex::new(vec![film("1", "Total Recall", Some(1990), Some(1080)), film("2", "Total Recall", Some(2012), Some(720)), film("3", "WarGames", Some(1983), Some(1080))]);
+        assert_eq!(idx.find("Total Recall (1990)", None).map(|f| f.id.as_str()), Some("1"));
+        assert_eq!(idx.find("total recall", Some(2012)).map(|f| f.id.as_str()), Some("2"));
+        assert_eq!(idx.find("Total Recall", Some(1991)).map(|f| f.id.as_str()), Some("1"), "a year out is still the same film");
+        assert_eq!(idx.find("Total Recall", None), None, "two films by that name and no year: do not guess");
+        assert_eq!(idx.find("Total Recall", Some(2001)), None);
+        assert_eq!(idx.find("The WarGames", None).map(|f| f.id.as_str()), Some("3"), "a leading article is ignored");
+        assert_eq!(idx.find("WarGames 2", None), None, "a different title");
+        assert_eq!(idx.find("WARGAMES", None).map(|f| f.id.as_str()), Some("3"), "one film by that name: no year needed");
+        assert_eq!(idx.find("Nothing Like It", None), None);
+    }
+
+    #[test]
+    fn the_copy_is_labelled_with_what_it_is() {
+        assert_eq!(film("1", "X", None, Some(1080)).label(), "Your copy: 1080p, 1 h 52 min, no ads");
+        assert_eq!(film("1", "X", None, Some(2160)).quality(), "4K");
+        assert_eq!(film("1", "X", None, Some(480)).quality(), "SD");
+        assert_eq!(LocalFilm { runtime_min: 0, ..film("1", "X", None, None) }.label(), "Your copy: no ads");
+    }
+}

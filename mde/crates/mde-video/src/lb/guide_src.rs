@@ -27,6 +27,23 @@ fn window_of(t: i64) -> i64 {
 
 // ------------------------------------------------------------------ Pluto ---
 
+/// Whether a film of this title is on the household's own server (set by the window, which owns that library): given the title and the
+/// length of the slot in minutes. Only film-length slots are asked.
+pub type LocalMatcher = Box<dyn Fn(&str, u64) -> bool + Send + Sync>;
+static LOCAL_MATCHER: std::sync::OnceLock<LocalMatcher> = std::sync::OnceLock::new();
+
+pub fn set_local_matcher(m: LocalMatcher) {
+    let _ = LOCAL_MATCHER.set(m);
+}
+
+/// A slot this long or longer can be a film.
+pub const FILM_SLOT_MIN: u64 = 75;
+
+fn local_copy(title: &str, start: i64, stop: i64) -> bool {
+    let minutes = ((stop - start).max(0) / 60) as u64;
+    minutes >= FILM_SLOT_MIN && LOCAL_MATCHER.get().is_some_and(|m| m(title, minutes))
+}
+
 pub fn pluto_programme(p: &pluto::Program, now: i64) -> GuideProgramme {
     GuideProgramme {
         id: format!("{}-{}", p.start, p.title),
@@ -38,7 +55,7 @@ pub fn pluto_programme(p: &pluto::Program, now: i64) -> GuideProgramme {
         poster_url: p.thumbnail.clone(),
         poster_from: Default::default(),
         // Pluto marks nothing as new/repeat; "live" is whatever airs now.
-        badges: Badges { live: p.start <= now && now < p.stop, ..Default::default() },
+        badges: Badges { live: p.start <= now && now < p.stop, local: local_copy(&p.title, p.start, p.stop), ..Default::default() },
         watched: false,
     }
 }
@@ -245,7 +262,7 @@ pub fn parse_programs(v: &serde_json::Value) -> Vec<GuideProgramme> {
                         description_from: Default::default(),
                         poster_url: None,
                         poster_from: Default::default(),
-                        badges: Badges { new: p["IsNew"].as_bool().unwrap_or(false), live: p["IsLive"].as_bool().unwrap_or(false), hd: p["IsHD"].as_bool().unwrap_or(false), repeat: p["IsRepeat"].as_bool().unwrap_or(false) },
+                        badges: Badges { new: p["IsNew"].as_bool().unwrap_or(false), live: p["IsLive"].as_bool().unwrap_or(false), hd: p["IsHD"].as_bool().unwrap_or(false), repeat: p["IsRepeat"].as_bool().unwrap_or(false), ..Default::default() },
                         watched: false,
                     })
                 })

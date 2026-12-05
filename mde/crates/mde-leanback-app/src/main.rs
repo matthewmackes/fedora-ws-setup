@@ -3033,6 +3033,9 @@ fn install_panic_log() {
 fn main() -> gtk::glib::ExitCode {
     install_panic_log();
     sync::start();
+    // The films on the household's server, so the Streaming guide can say which programmes you already have.
+    jf::start_local_index();
+    nv::lb::guide_src::set_local_matcher(Box::new(|title, _minutes| jf::local_copy(title, None).is_some()));
     // `mde-leanback --fetch-wallpaper`: fetch today's Bing picture now (support / first boot), print what it got.
     if std::env::args().any(|a| a == "--fetch-wallpaper") {
         let Some(dir) = leanback::host::bing::cache_dir() else {

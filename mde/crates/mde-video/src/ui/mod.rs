@@ -442,7 +442,7 @@ pub fn demo_guide() -> glib::ExitCode {
                 out.push(GuideProgramme {
                     id: format!("{id}-{k}"), title: format!("{} {}", ["News Now", "Classic Movie", "Cooking Hour", "Cartoons", "Nature Special"][((n + k) % 5) as usize], k + 1),
                     start: t, end: t + len, description: Some("A made-up programme for the demo".into()), description_from: Provenance::Provider, poster_url: None, poster_from: Provenance::Provider,
-                    badges: Badges { new: (n + k) % 4 == 0, live: false, hd: true, repeat: (n + k) % 7 == 0 }, watched: false,
+                    badges: Badges { new: (n + k) % 4 == 0, live: false, hd: true, repeat: (n + k) % 7 == 0, ..Default::default() }, watched: false,
                 });
                 t += len;
                 k += 1;

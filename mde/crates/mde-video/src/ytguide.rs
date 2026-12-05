@@ -273,7 +273,7 @@ impl GuideSource for YouTubeGuide {
                     description_from: Provenance::Provider,
                     poster_url: Some(thumbnail(&s.video_id)),
                     poster_from: Provenance::Provider,
-                    badges: Badges { new: fresh, live: s.live, hd: false, repeat: s.watched },
+                    badges: Badges { new: fresh, live: s.live, hd: false, repeat: s.watched, ..Default::default() },
                     watched: s.watched,
                 }
             })
