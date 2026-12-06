@@ -102,3 +102,9 @@ Video (Lean Back tiles and the desktop detail page): gold for lossless, a lighte
 purple for surround sound, teal for video codecs, blue for picture and discs. They are our own wordmark badges, not the formats'
 official logos (most are licensed trademarks). A badge appears only when the server reports the format; nothing is guessed.
 The mapping lives in `mde-leanback/src/brand.rs`.
+
+## Polish layer (2026-12-06)
+
+Music-only styles live in `src/leanback/polish.rs` (installed after the shared theme, so Video and Settings keep theirs). Twenty passes: amber-ring focus on rows; rounded art; quiet number column; pill badges; list header with a count and "3 of 14"; cover placeholder note; elapsed / length at the two ends of a thicker progress bar; PLAYING / PAUSED chip; amber UP NEXT caption; quiet queue numbers; toasts as the approved dark panel above the legend; play button halo; two-line titles; Options rows as a compact panel with amber "N more" cues; amber shelf marks and active-tab underline on Home.
+
+To look at every screen with made-up albums (no server, nothing plays): `gtk4-broadwayd :7 &` then `GDK_BACKEND=broadway BROADWAY_DISPLAY=:7 NV_MUSIC_GALLERY=/some/dir cargo test -p mde-music --lib music_gallery -- --nocapture` writes `music-*.png`.

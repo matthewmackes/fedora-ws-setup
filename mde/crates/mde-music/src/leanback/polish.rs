@@ -27,6 +27,10 @@ pub fn css(font: f64, small: f64) -> String {
 .mu-status {{ font-weight: 700; color: {ACCENT}; letter-spacing: 0.08em; }}
 .mu-status-paused {{ color: alpha(white, 0.55); }}
 .lb-osd.mu-osd {{ background-image: none; background: rgba(8,10,13,0.94); border: 2px solid alpha(white, 0.16); border-radius: 16px; padding: 14px 32px; }}
+.mu-row.mu-row-tight {{ padding: 0 18px; margin: 1px 0; }}
+.mu-tab-on {{ box-shadow: inset 0 -4px 0 {ACCENT}; border-radius: 0; }}
+.mu-shelf {{ border-left: 6px solid {ACCENT}; padding-left: 14px; margin: 6px 0 4px 0; }}
+.mu-more {{ font-size: {small}px; color: {ACCENT}; padding: 4px 18px; }}
 .mu-play {{ padding: 10px; border-radius: 999px; background: alpha({ACCENT}, 0.16); box-shadow: inset 0 0 0 2px alpha({ACCENT}, 0.7); }}
 "#
     )

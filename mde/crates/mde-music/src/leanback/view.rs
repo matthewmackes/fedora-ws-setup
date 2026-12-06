@@ -2419,6 +2419,7 @@ impl Inner {
                     l.add_css_class("lb-focused");
                 } else if *s == h.section() {
                     l.add_css_class("lb-heading");
+                    l.add_css_class("mu-tab-on");
                 }
                 l.update_property(&[gtk::accessible::Property::Label(s.label())]);
                 self.home_menu.append(&l);
@@ -2474,6 +2475,7 @@ impl Inner {
             if let Some(title) = titles.get(ri).filter(|t| !t.is_empty()) {
                 let l = title_label(title, "lb-heading");
                 l.set_halign(gtk::Align::Start);
+                l.add_css_class("mu-shelf");
                 self.home_rows.append(&l);
             }
             let row = gtk::Box::new(gtk::Orientation::Horizontal, m.gap);
@@ -2609,17 +2611,19 @@ impl Inner {
             let items = o.items();
             let range = super::options::window(items.len(), cur.unwrap_or(0) as usize, super::options::MAX_ROWS);
             if range.start > 0 {
-                self.options_page.append(&label(&format!("\u{25b2} {} more", range.start), "lb-dim"));
+                self.options_page.append(&label(&format!("\u{25b2} {} more", range.start), "mu-more"));
             }
             for i in range.clone() {
                 let l = label(&items[i].label, "lb-menu-item");
+                l.add_css_class("mu-row");
+                l.add_css_class("mu-row-tight");
                 if cur == Some(i as u32) {
                     l.add_css_class("lb-focused");
                 }
                 self.options_page.append(&l);
             }
             if range.end < items.len() {
-                self.options_page.append(&label(&format!("\u{25bc} {} more", items.len() - range.end), "lb-dim"));
+                self.options_page.append(&label(&format!("\u{25bc} {} more", items.len() - range.end), "mu-more"));
             }
         }
     }
