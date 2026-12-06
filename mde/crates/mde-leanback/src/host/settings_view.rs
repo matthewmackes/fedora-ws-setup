@@ -54,36 +54,72 @@ pub fn cache_state(path: &std::path::Path) -> (String, Vec<(u64, String, String)
     let v: serde_json::Value = std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
     let jobs = v["jobs"].as_array().cloned().unwrap_or_default();
     let (mut running, mut waiting, mut paused, mut failed, mut done) = (0, 0, 0, 0, 0);
-    let mut lines = Vec::new();
+    // (order: running, waiting, paused, failed, saved; newest first within each)
+    let mut lines: Vec<(u8, u64, String, String)> = Vec::new();
     for j in &jobs {
         let id = j["id"].as_u64().unwrap_or(0);
-        let title = j["title"].as_str().unwrap_or("?");
+        // One line has to fit beside the row: long titles and error texts are shortened.
+        let title: String = {
+            let t = j["title"].as_str().unwrap_or("?");
+            if t.chars().count() > 42 { format!("{}\u{2026}", t.chars().take(41).collect::<String>()) } else { t.to_string() }
+        };
+        let title = title.as_str();
         let (done_b, total) = (j["bytes_done"].as_u64().unwrap_or(0), j["bytes_total"].as_u64());
-        let (state, what) = match &j["state"] {
+        let (rank, (state, what)) = match &j["state"] {
             serde_json::Value::String(s) if s == "Running" => {
                 running += 1;
                 let pct = total.filter(|t| *t > 0).map(|t| format!("{} %", done_b.min(t) * 100 / t)).unwrap_or_else(|| human_bytes(done_b));
-                (format!("recording {pct}"), "OK pauses it")
+                (0u8, (format!("recording {pct}"), "OK pauses it"))
             }
             serde_json::Value::String(s) if s == "Queued" => {
                 waiting += 1;
-                ("waiting".to_string(), "OK pauses it")
+                (1, ("waiting".to_string(), "OK pauses it"))
             }
             serde_json::Value::String(s) if s == "Paused" => {
                 paused += 1;
-                ("paused".to_string(), "OK resumes it")
+                (2, ("paused".to_string(), "OK resumes it"))
             }
             serde_json::Value::String(s) if s == "Done" => {
                 done += 1;
-                (format!("saved {}", human_bytes(done_b)), "OK keeps it from being deleted (or lets it go)")
+                (4, (format!("saved {}", human_bytes(done_b)), "OK keeps it from being deleted (or lets it go)"))
             }
             serde_json::Value::Object(o) if o.contains_key("Failed") => {
                 failed += 1;
-                (format!("failed: {}", o["Failed"].as_str().unwrap_or("").chars().take(60).collect::<String>()), "OK tries again")
+                (3, (format!("failed: {}", o["Failed"].as_str().unwrap_or("").trim_start_matches("ERROR: ").chars().take(26).collect::<String>()), "OK tries again"))
             }
             _ => continue,
         };
-        lines.push((id, format!("{title} \u{2014} {state}"), what.to_string()));
+        lines.push((rank, id, format!("{title} \u{2014} {state}"), what.to_string()));
+    }
+    lines.sort_by_key(|(rank, id, ..)| (*rank, std::cmp::Reverse(*id)));
+    // A long history is not worth a long page: everything active, then the latest failures and saved items.
+    let (mut failed_shown, mut saved_shown, mut hidden) = (0, 0, 0);
+    let lines: Vec<(u64, String, String)> = lines
+        .into_iter()
+        .filter(|(rank, ..)| match rank {
+            3 if failed_shown >= 8 => {
+                hidden += 1;
+                false
+            }
+            3 => {
+                failed_shown += 1;
+                true
+            }
+            4 if saved_shown >= 15 => {
+                hidden += 1;
+                false
+            }
+            4 => {
+                saved_shown += 1;
+                true
+            }
+            _ => true,
+        })
+        .map(|(_, id, line, what)| (id, line, what))
+        .collect();
+    let mut lines = lines;
+    if hidden > 0 {
+        lines.push((0, format!("{hidden} older items are not shown"), String::new()));
     }
     let mut parts = Vec::new();
     for (n, w) in [(running, "running"), (waiting, "waiting"), (paused, "paused"), (failed, "failed"), (done, "saved")] {
