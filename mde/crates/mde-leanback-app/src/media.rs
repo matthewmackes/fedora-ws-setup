@@ -490,7 +490,7 @@ impl HostMedia {
         *self.sync_track.borrow_mut() = crate::sync::stream_id(uri).map(|id| {
             let started_ms = chrono::Utc::now().timestamp_millis();
             crate::sync::scrobble(&id, started_ms, false);
-            SyncTrack { id, started_ms, counted: false, last_bookmark: std::time::Instant::now() }
+            SyncTrack { id, started_ms, counted: false, last_bookmark: std::time::Instant::now(), resume_asked: false }
         });
         self.ensure_music()?;
         let cmds = self.arbiter.borrow_mut().started(ArbPlayer::Music);
@@ -589,6 +589,25 @@ impl HostMedia {
         if !t.counted && pos >= (dur * 0.5).clamp(1.0, 30.0) && (dur > 0.0 || pos >= 30.0) {
             t.counted = true;
             crate::sync::scrobble(&t.id, t.started_ms, true);
+        }
+        // A long song (10 minutes or more) carries on where another device, or an earlier listen, stopped.
+        if dur >= 600.0 && !t.resume_asked {
+            t.resume_asked = true;
+            let id = t.id.clone();
+            crate::sync::pull_bookmark(&t.id.clone(), move |secs| {
+                if let Ok(mut r) = RESUME.lock() {
+                    *r = Some((id, secs));
+                }
+            });
+        }
+        let arrived = RESUME.lock().ok().and_then(|mut r| if r.as_ref().is_some_and(|(id, _)| *id == t.id) { r.take() } else { None });
+        if let Some((_, secs)) = arrived {
+            if let Some(to) = resume_target(secs, pos, dur) {
+                if let Some(p) = self.music.borrow().as_ref() {
+                    let _ = p.seek_secs(to);
+                }
+                t.last_bookmark = std::time::Instant::now();
+            }
         }
         if dur >= 600.0 && pos >= 10.0 && t.last_bookmark.elapsed() >= std::time::Duration::from_secs(30) {
             t.last_bookmark = std::time::Instant::now();
@@ -1122,6 +1141,16 @@ struct SyncTrack {
     started_ms: i64,
     counted: bool,
     last_bookmark: std::time::Instant,
+    /// The server's resume point has been asked for (once per play, for long songs).
+    resume_asked: bool,
+}
+
+/// A resume point that arrived from the server: (song id, seconds).
+static RESUME: std::sync::Mutex<Option<(String, u64)>> = std::sync::Mutex::new(None);
+
+/// Where to carry on from, if at all: a place worth resuming (30 s or more in), well before the end, and the song only just started.
+pub fn resume_target(bookmark_secs: u64, position_secs: f64, duration_secs: f64) -> Option<u64> {
+    (bookmark_secs >= 30 && position_secs < 15.0 && (bookmark_secs as f64) + 30.0 < duration_secs).then_some(bookmark_secs)
 }
 
 /// Resolved YouTube videos waiting to be played, so the next one starts at once: id -> (when resolved, result).
@@ -1179,5 +1208,18 @@ fn log_stall(what: &str) {
     let _ = std::fs::create_dir_all(&dir);
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(format!("{dir}/stall.log")) {
         let _ = writeln!(f, "{} {what}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"));
+    }
+}
+
+#[cfg(test)]
+mod resume_tests {
+    use super::resume_target;
+
+    #[test]
+    fn a_long_song_resumes_from_the_servers_place_only_when_it_is_worth_it() {
+        assert_eq!(resume_target(1200, 2.0, 3600.0), Some(1200));
+        assert_eq!(resume_target(10, 2.0, 3600.0), None, "a few seconds in is not worth it");
+        assert_eq!(resume_target(1200, 300.0, 3600.0), None, "already well into it: leave it be");
+        assert_eq!(resume_target(3590, 2.0, 3600.0), None, "it was almost finished: start again");
     }
 }
