@@ -3,6 +3,7 @@
 pub mod cache;
 pub mod cachejobs;
 pub mod hlsrec;
+pub mod hlsring;
 pub mod cast;
 pub mod control;
 #[cfg(feature = "gst")]

@@ -103,14 +103,21 @@ pub fn parse_media(text: &str) -> Media {
     m
 }
 
-fn join(base: &str, link: &str) -> Result<String> {
+pub fn join(base: &str, link: &str) -> Result<String> {
     Ok(url::Url::parse(base).context("playlist address")?.join(link).context("segment address")?.to_string())
 }
 
-fn get_text(http: &ureq::Agent, url: &str) -> Result<String> {
+pub fn get_text(http: &ureq::Agent, url: &str) -> Result<String> {
+    Ok(get_text_at(http, url)?.0)
+}
+
+/// The text and the address it was finally served from (after redirects): relative links in it are relative to that address.
+pub fn get_text_at(http: &ureq::Agent, url: &str) -> Result<(String, String)> {
+    let resp = http.get(url).call().with_context(|| format!("fetch {url}"))?;
+    let at = resp.get_url().to_string();
     let mut t = String::new();
-    http.get(url).call().with_context(|| format!("fetch {url}"))?.into_reader().take(2_000_000).read_to_string(&mut t)?;
-    Ok(t)
+    resp.into_reader().take(2_000_000).read_to_string(&mut t)?;
+    Ok((t, at))
 }
 
 /// Record `master_url` into `out` until `until` (unix seconds; `None` = until the stream ends), `stop` is set, or the stream stops
