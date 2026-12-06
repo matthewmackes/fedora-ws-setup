@@ -726,6 +726,10 @@ impl WnyTab {
                 }
                 self.refresh_sheet();
             }
+            // W918: NITTEC's own traffic map, in the browser (one fixed address, nothing is passed to it).
+            6 => {
+                let _ = gtk::gio::AppInfo::launch_default_for_uri("https://www.nittec.org/", None::<&gtk::gio::AppLaunchContext>);
+            }
             _ => {}
         }
     }

@@ -237,6 +237,8 @@ fn settings(d: &Data) -> Vec<Row> {
         Row::new("play", "Tour", "The map tours by itself", on(d.tour_on)),
         Row::new("siren", "Alert chime", "A quiet tone for Severe and above", on(d.chime_on)),
         Row::new("newspaper", "Ticker", "News and alerts along the bottom", on(d.ticker_on)),
+        // W918: a link-out only; the map itself stays on NITTEC's site.
+        Row::new("external-link", "NITTEC traffic map", "Opens nittec.org in the browser", "open"),
         Row::heading("ABOUT AND CREDITS"),
     ];
     for (icon, line) in CREDITS {
@@ -355,6 +357,7 @@ mod tests {
         assert_eq!(val(&blank, "511NY key"), "not set");
         assert_eq!(val(&blank, "Broadcastify account"), "not set");
         assert_eq!(val(&blank, "Tour"), "on");
+        assert_eq!(val(&blank, "NITTEC traffic map"), "open");
         let cfg = CameraConfig { ny511_key: Some("abcdef123456".into()), broadcastify_user: Some("matt".into()), broadcastify_password: Some("pw".into()), ..Default::default() };
         let set = rows_for(Tab::Settings, &data(&f, &cfg, &feeds));
         let key = val(&set, "511NY key");
