@@ -2813,6 +2813,13 @@ impl Ui {
             return false;
         }
         let now = self.now_ms();
+        // Fast-forward and rewind seek a film or an episode. (The player screen is built as a live one, whose seek keys only show
+        // information, so a recording's seek keys are taken here.)
+        if matches!(action, A::SeekBack | A::SeekForward) && self.ad_cover.get().is_none() && !self.media.is_live() && self.media.active_is_video() {
+            self.bar.borrow_mut().raise(now, Raise::Event);
+            self.transport(action);
+            return true;
+        }
         // During a commercial break the video is ready and waiting: OK, Right or Next skips to it.
         if self.skip_ready() && matches!(action, A::Ok | A::Right | A::Next | A::SeekForward) {
             if self.start_live_pending() || self.start_jf_pending() {
