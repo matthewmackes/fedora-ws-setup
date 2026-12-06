@@ -5,6 +5,22 @@ fn main() -> gtk4::glib::ExitCode {
         mde_media_core::ytdlp::set_local_dir(nv::ytupkeep::local_dir());
         std::process::exit(nv::selftest::run());
     }
+    // One overnight pre-cache run of the most-watched channels (W1225); put it on a timer to make it nightly.
+    if std::env::args().any(|a| a == "--precache-yt") {
+        tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::new("warn")).init();
+        mde_media_core::ytdlp::set_local_dir(nv::ytupkeep::local_dir());
+        let dir = nv::settings::Settings::load().download_path().join("YouTube").join("Overnight");
+        match nv::ytprecache::run(&dir, &nv::ytprecache::Limits::default()) {
+            Ok(msg) => {
+                println!("{msg}");
+                std::process::exit(0);
+            }
+            Err(e) => {
+                eprintln!("precache failed: {e:#}");
+                std::process::exit(1);
+            }
+        }
+    }
     // Fill the YouTube subscriptions from a Google Takeout export: a subscriptions.csv, or the .tgz / .zip that holds one.
     if let Some(i) = std::env::args().position(|a| a == "--import-takeout") {
         let Some(file) = std::env::args().nth(i + 1) else {
