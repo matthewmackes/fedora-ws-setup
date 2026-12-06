@@ -103,11 +103,6 @@ pub fn parse_media(text: &str) -> Media {
     m
 }
 
-/// A segment's identity: its address without the query (the signature in it changes on every fetch of the playlist).
-fn key(url: &str) -> String {
-    url.split('?').next().unwrap_or(url).to_string()
-}
-
 fn join(base: &str, link: &str) -> Result<String> {
     Ok(url::Url::parse(base).context("playlist address")?.join(link).context("segment address")?.to_string())
 }
@@ -129,10 +124,9 @@ pub fn record(master_url: &str, out: &Path, until: Option<i64>, max_height: u32,
         None => master_url.to_string(),
     };
     let mut file = std::fs::File::create(out).with_context(|| format!("create {}", out.display()))?;
-    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut next_seq: Option<u64> = None;
     let mut skipped_ads = 0.0;
     let mut last_new = Instant::now();
-    let mut first = true;
     loop {
         if stop.load(Ordering::Relaxed) {
             break;
@@ -145,23 +139,17 @@ pub fn record(master_url: &str, out: &Path, until: Option<i64>, max_height: u32,
         if m.encrypted {
             bail!("this stream is copy-protected, so it is not recorded");
         }
-        // A live recording starts from now: on the first look, what the playlist already lists (minutes of backlog) is passed over
-        // except the last two segments.
-        if first {
-            first = false;
-            let keep = m.segments.len().saturating_sub(2);
-            for seg in &m.segments[..keep] {
-                if let Ok(u) = join(&media_url, &seg.uri) {
-                    seen.insert(key(&u));
-                }
-            }
-        }
+        // Segments are told apart by their sequence number (the addresses can change on every fetch of the playlist). A live
+        // recording starts from now: on the first look only the last two segments are taken.
+        let start = *next_seq.get_or_insert(m.first_seq + m.segments.len().saturating_sub(2) as u64);
         let mut got = false;
-        for seg in &m.segments {
-            let url = join(&media_url, &seg.uri)?;
-            if !seen.insert(key(&url)) {
+        for (i, seg) in m.segments.iter().enumerate() {
+            let seq = m.first_seq + i as u64;
+            if seq < start.max(next_seq.unwrap_or(0)) {
                 continue;
             }
+            next_seq = Some(seq + 1);
+            let url = join(&media_url, &seg.uri)?;
             got = true;
             if seg.ad {
                 skipped_ads += seg.secs;
