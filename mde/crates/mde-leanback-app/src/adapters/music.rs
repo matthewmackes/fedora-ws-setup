@@ -218,6 +218,15 @@ impl Screen for HostedMusic {
                 }
                 vec![]
             }
+            // Red: keep this station on your Airsonic server (the ones that came from it already are there).
+            Action::Red if self.kind == Kind::Radio => {
+                let station = RADIO.lock().ok().and_then(|g| g.stations.get(self.col.get()).cloned());
+                match station {
+                    Some((_, sub, _)) if sub.contains("On this server") => vec![Effect::Toast("Already on your server".into())],
+                    Some((title, _, url)) if url.contains("://") => vec![Effect::Toast(format!("Saving {title} to your server\u{2026}")), Effect::Custom(format!("savestation\u{1e}{title}\u{1e}{url}"))],
+                    _ => vec![],
+                }
+            }
             Action::ChannelUp | Action::Next if self.kind == Kind::Radio => self.tune_step(1),
             Action::ChannelDown | Action::Previous if self.kind == Kind::Radio => self.tune_step(-1),
             Action::Digit(d) if self.kind == Kind::Radio => {
@@ -267,7 +276,7 @@ impl Screen for HostedMusic {
 
     fn legend(&self) -> Legend {
         if self.kind == Kind::Radio {
-            Legend { green: Some("Tune".into()), ..Default::default() }
+            Legend { green: Some("Tune".into()), red: Some("Save station".into()), ..Default::default() }
         } else {
             Legend { green: Some("Play".into()), ..Default::default() }
         }

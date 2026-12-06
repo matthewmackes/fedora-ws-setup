@@ -2206,6 +2206,13 @@ impl Ui {
                         });
                         continue;
                     }
+                    if let Some(rest) = key.strip_prefix("savestation\u{1e}") {
+                        let mut it = rest.split('\u{1e}');
+                        let (title, url) = (it.next().unwrap_or(""), it.next().unwrap_or(""));
+                        sync::station(title, url, "");
+                        self.say(&format!("{title} will be saved to your server"));
+                        continue;
+                    }
                     if let Some(rest) = key.strip_prefix("saveplaylist\u{1e}") {
                         let mut it = rest.split('\u{1e}');
                         let (spec, title) = (it.next().unwrap_or("").to_string(), it.next().unwrap_or("").to_string());
