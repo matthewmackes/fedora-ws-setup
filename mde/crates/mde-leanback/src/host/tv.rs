@@ -34,6 +34,8 @@ pub struct Tv {
     join: Option<Vec<String>>,
     /// The Bluetooth screen while it is open (the window feeds it events and runs its commands).
     bt: Option<Rc<RefCell<crate::host::btscreen::BtScreen>>>,
+    /// The Remap buttons screen while it is open.
+    remap: Option<Rc<RefCell<crate::host::remap::RemapScreen>>>,
     /// The state Settings was built from (so the Privacy rows can be rebuilt when the PIN changes), the PIN-set screen, the
     /// clock of the last key/tick, and whether Settings is waiting behind the PIN screen.
     settings_state: Option<crate::settings::pages::State>,
@@ -130,7 +132,7 @@ const MAX_DEPTH: usize = 12;
 impl Tv {
     /// `root` is the screen shown first (the startup screen, later Home).
     pub fn new(host: Host, root: Box<dyn Screen>) -> Self {
-        Self { host, nav: Navigator::new(root), active: AppId::Home, restricted: false, appliance: false, home_labels: Vec::new(), settings: None, pin: None, wake: Default::default(), home: None, keyboard: None, pending_toast: None, editing: None, wifi: Vec::new(), bt: None, pick: None, join: None, settings_state: None, pinset: None, now_ms: 0, settings_pending: false, first_boot: false, safe: None, diag: None, diag_report: String::new(), usb_override: None, keytest: None, setup_list: None, want_focus: None, net_conn: None, net_facts: None, net_draft: Vec::new(), net_menu: None, net_keep: None, net_cmds: None, net_revert_at: None, net_prev: None, vpns: Vec::new(), vpn_override: None, vpn_menu: None, vpn_files: Vec::new(), vpn_files_screen: None, ports_menu: None, ports_items: Vec::new(), server_pick: None, server_pick_ids: Vec::new(), server_pick_remove: false, priv_run: None, safe_flag: if cfg!(test) { None } else { crate::host::safeflag::flag_path() }, setup_marker: if cfg!(test) { None } else { crate::host::firstboot::marker_path() }, pin_path: if cfg!(test) { None } else { crate::host::pin_store::default_path() } }
+        Self { host, nav: Navigator::new(root), active: AppId::Home, restricted: false, appliance: false, home_labels: Vec::new(), settings: None, pin: None, wake: Default::default(), home: None, keyboard: None, pending_toast: None, editing: None, wifi: Vec::new(), bt: None, remap: None, pick: None, join: None, settings_state: None, pinset: None, now_ms: 0, settings_pending: false, first_boot: false, safe: None, diag: None, diag_report: String::new(), usb_override: None, keytest: None, setup_list: None, want_focus: None, net_conn: None, net_facts: None, net_draft: Vec::new(), net_menu: None, net_keep: None, net_cmds: None, net_revert_at: None, net_prev: None, vpns: Vec::new(), vpn_override: None, vpn_menu: None, vpn_files: Vec::new(), vpn_files_screen: None, ports_menu: None, ports_items: Vec::new(), server_pick: None, server_pick_ids: Vec::new(), server_pick_remove: false, priv_run: None, safe_flag: if cfg!(test) { None } else { crate::host::safeflag::flag_path() }, setup_marker: if cfg!(test) { None } else { crate::host::firstboot::marker_path() }, pin_path: if cfg!(test) { None } else { crate::host::pin_store::default_path() } }
     }
 
     /// A restricted profile hides rail entries the owner marked as not allowed (R7).
@@ -881,6 +883,41 @@ impl Tv {
         self.nav.push(Box::new(SharedScreen(screen)));
     }
 
+    /// Open Remap buttons (Settings > Remotes).
+    pub fn open_remap(&mut self) {
+        if self.remap_view().is_some() {
+            return;
+        }
+        let screen = Rc::new(RefCell::new(crate::host::remap::RemapScreen::new()));
+        self.remap = Some(screen.clone());
+        self.nav.push(Box::new(SharedScreen(screen)));
+    }
+
+    /// What to draw while Remap buttons is on top: (heading, sentence, lines, focused line).
+    pub fn remap_view(&self) -> Option<(String, String, Vec<String>, usize)> {
+        if self.nav.top().route() != Route::Other(crate::host::remap::ROUTE.into()) {
+            return None;
+        }
+        self.remap.as_ref().map(|r| r.borrow().view())
+    }
+
+    /// True while Remap buttons waits for a button: the window then gives it the next raw key code instead of acting on it.
+    pub fn remap_waiting(&self) -> bool {
+        self.remap_view().is_some() && self.remap.as_ref().is_some_and(|r| r.borrow().waiting())
+    }
+
+    /// The raw code of the button the viewer pressed: written to the shared keymap file (not in tests).
+    pub fn remap_capture(&mut self, code: u16) -> Vec<Effect> {
+        let Some((code, action)) = self.remap.as_ref().and_then(|r| r.borrow_mut().capture(code)) else { return vec![] };
+        if cfg!(test) {
+            return vec![];
+        }
+        match crate::keymap_file::config_dir().ok_or_else(|| "no config folder".to_string()).and_then(|c| crate::host::remap::save(&c, code, action)) {
+            Ok(()) => vec![],
+            Err(e) => vec![Effect::Toast(format!("Could not save: {e}"))],
+        }
+    }
+
     /// Ask for a new name for the device the Bluetooth screen is showing.
     fn open_bt_rename(&mut self) -> Vec<Effect> {
         let Some((mac, current)) = self.bt.as_ref().and_then(|b| b.borrow_mut().take_rename_request()) else { return vec![] };
@@ -1394,6 +1431,10 @@ impl Tv {
                 if key == "settings:run:remotes.bluetooth" || key == "settings:run:sound.bluetooth" {
                     self.open_bluetooth();
                     out.push(Effect::Custom("bt:open".into()));
+                    continue;
+                }
+                if key == "settings:run:remotes.remap" {
+                    self.open_remap();
                     continue;
                 }
                 if key == "bt:rename" {

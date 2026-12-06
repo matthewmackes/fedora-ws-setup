@@ -18,6 +18,7 @@ pub mod rowprefs;
 pub mod home;
 pub mod hwdecode;
 pub mod pick;
+pub mod remap;
 pub mod pin_store;
 pub mod ports;
 pub mod power;

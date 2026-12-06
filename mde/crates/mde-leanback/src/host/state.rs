@@ -34,6 +34,7 @@ pub fn snapshot(tv: &Tv, status: &str) -> Value {
         Route::Other(k) if k == "tv.net-keep" => "net-keep",
         Route::Other(k) if k == "tv.wifi" => "wifi",
         Route::Other(k) if k == crate::host::btscreen::ROUTE => "bluetooth",
+        Route::Other(k) if k == crate::host::remap::ROUTE => "remap",
         Route::Other(k) if k == "tv.vpn" => "vpn",
         Route::Other(k) if k == "tv.vpn-files" => "vpn-files",
         Route::Other(k) if k == "tv.diag" => "diagnostics",
@@ -115,6 +116,19 @@ mod tests {
         assert_eq!(tv.depth(), 2, "opening twice does not stack");
         tv.handle(Action::Back, 5);
         assert!(!tv.bluetooth_on_top() && snapshot(&tv, "")["screen"] == "home");
+    }
+
+    #[test]
+    fn remap_waits_for_a_button_and_takes_the_next_code() {
+        let mut tv = home::build(false, true);
+        tv.open_remap();
+        assert_eq!(snapshot(&tv, "")["screen"], "remap");
+        assert!(!tv.remap_waiting());
+        tv.handle(Action::Ok, 1);
+        assert!(tv.remap_waiting());
+        assert!(tv.remap_capture(305).is_empty(), "nothing is written under test");
+        assert!(!tv.remap_waiting());
+        assert_eq!(tv.remap_view().unwrap().0, "Saved");
     }
 
     #[test]

@@ -182,7 +182,7 @@ pub const NOT_CONNECTED_YET: &[&str] = &[
     // switches and sliders
     "display.hdr", "display.afr", "display.overscan", "sound.bitperfect", "sound.rate",
     // actions and counts that open nothing yet
-    "display.mode", "sound.eq", "accounts.add", "remotes.remap",
+    "display.mode", "sound.eq", "accounts.add",
     "remotes.phones", "remotes.phone_pair", "storage.smart", "storage.usb", "storage.shares", "storage.format",
     "apps.mqtt", "system.channel",
     // wired: sound.bluetooth and remotes.bluetooth (the Bluetooth screen), storage.fill (the share of the disk the cache may use), system.reset, privacy.ports, accounts.find/pick_default/remove, apps.default_server,

@@ -1298,6 +1298,26 @@ impl Ui {
         self.panel.set_margin_start(self.margins.gap);
         self.panel.set_margin_top(self.margins.panel_top);
         // The remote tester: every key and what the TV understood by it.
+        // Remap buttons: choose what a button should do, then press it.
+        if let Some((heading, sentence, lines, focus)) = tv.remap_view() {
+            clear(&self.rail);
+            let title = gtk::Label::builder().label("Settings").xalign(0.0).build();
+            title.add_css_class("lb-title");
+            self.rail.append(&title);
+            clear(&self.panel);
+            let h = gtk::Label::builder().label(heading.as_str()).xalign(0.0).wrap(true).build();
+            h.add_css_class("lb-heading");
+            self.panel.append(&h);
+            let hint = gtk::Label::builder().label(sentence.as_str()).xalign(0.0).wrap(true).build();
+            hint.add_css_class("lb-dim");
+            self.panel.append(&hint);
+            let (start, end) = settings_view::window(lines.len(), focus, self.scroll_start.get(), self.visible_rows);
+            self.scroll_start.set(start);
+            for (i, line) in lines.iter().enumerate().skip(start).take(end - start) {
+                self.panel.append(&row(line, i == focus));
+            }
+            return;
+        }
         if let Some(lines) = tv.keytest_view() {
             clear(&self.rail);
             let title = gtk::Label::builder().label("Settings").xalign(0.0).build();
@@ -2573,6 +2593,13 @@ impl Ui {
         let now = self.now_ms();
         while let Ok(r) = self.raw.try_recv() {
             // A key going down: tell the remote tester which raw code it was (it shows it beside what the TV made of it).
+            // Remap buttons is waiting for a button: this press is the answer, not a command.
+            if r.ev.ty == 1 && r.ev.value == 1 && self.tv.borrow().remap_waiting() {
+                let fx = self.tv.borrow_mut().remap_capture(r.ev.code);
+                self.run_effects(fx);
+                self.render();
+                continue;
+            }
             if r.ev.ty == 1 && r.ev.value == 1 {
                 self.tv.borrow_mut().note_raw(format!("code {}", r.ev.code));
                 // A remote button nothing is assigned to would otherwise show nothing at all in the tester.
