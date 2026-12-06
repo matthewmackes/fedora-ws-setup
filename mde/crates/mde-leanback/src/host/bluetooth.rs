@@ -486,6 +486,26 @@ impl Cmd {
     }
 }
 
+/// Battery warnings: the connected devices that just fell to 15% or less and have not been warned about yet. A device is warned
+/// once, and warned again only after it has recovered above 30% (charged). `warned` is the set of addresses already warned.
+pub fn low_battery(devices: &[Device], warned: &mut std::collections::HashSet<String>) -> Vec<String> {
+    let mut out = Vec::new();
+    for d in devices.iter().filter(|d| d.paired) {
+        match d.battery {
+            Some(b) if d.connected && b <= 15 => {
+                if warned.insert(d.mac.clone()) {
+                    out.push(format!("{} battery is low ({b}%)", d.name));
+                }
+            }
+            Some(b) if b > 30 => {
+                warned.remove(&d.mac);
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
 /// The sink to make the default, from `pactl list short sinks` output: the Bluetooth sink whose name carries the device's address.
 pub fn find_sink(pactl_short_sinks: &str, mac: &str) -> Option<String> {
     if !valid_mac(mac) {
@@ -652,6 +672,26 @@ mod tests {
         assert!(valid_alias("Kitchen speaker") && valid_alias("Caf\u{e9}"));
         assert!(!valid_alias("") && !valid_alias("   ") && !valid_alias("a\nb") && !valid_alias(&"x".repeat(49)));
         assert_eq!(Cmd::Rename("C2:2C:10:04:30:99".into(), "x".into()).line(), None);
+    }
+
+    #[test]
+    fn a_low_battery_is_announced_once_and_again_only_after_a_charge() {
+        let mut pad = dev("00:00:00:00:00:01", "Pad", Kind::Controller, true, None);
+        pad.connected = true;
+        pad.battery = Some(12);
+        let mut warned = std::collections::HashSet::new();
+        assert_eq!(low_battery(&[pad.clone()], &mut warned), vec!["Pad battery is low (12%)".to_string()]);
+        assert!(low_battery(&[pad.clone()], &mut warned).is_empty(), "once");
+        pad.battery = Some(20);
+        assert!(low_battery(&[pad.clone()], &mut warned).is_empty(), "not yet recovered");
+        pad.battery = Some(80);
+        low_battery(&[pad.clone()], &mut warned);
+        pad.battery = Some(10);
+        assert_eq!(low_battery(&[pad.clone()], &mut warned).len(), 1, "warned again after a charge");
+        pad.connected = false;
+        pad.battery = Some(5);
+        let mut fresh = std::collections::HashSet::new();
+        assert!(low_battery(&[pad], &mut fresh).is_empty(), "a device that is not connected is not announced");
     }
 
     #[test]

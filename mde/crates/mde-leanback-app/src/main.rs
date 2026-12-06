@@ -318,6 +318,10 @@ struct Ui {
     /// The Bluetooth screen's painter and, while that screen is open, the running bluetoothctl.
     bt_view: bt_view::BtView,
     bt_session: RefCell<Option<leanback::host::btsession::BtSession>>,
+    /// Battery watch: a look at the Bluetooth devices every five minutes (a worker), what it found, what was already announced.
+    bt_found: Arc<Mutex<Option<Vec<leanback::host::bluetooth::Device>>>>,
+    bt_warned: RefCell<HashSet<String>>,
+    bt_checked: Cell<Option<Instant>>,
     navbar: nav_view::NavBar,
     cache_widget: cache_widget::CacheWidget,
     /// The viewer asked for the caching widget (Stop when nothing plays); consumed by the next update.
@@ -725,6 +729,32 @@ impl Ui {
         }
         if let Some(v) = self.tv.borrow().bluetooth_view() {
             self.bt_view.show(&v);
+        }
+    }
+
+    /// Low batteries on connected remotes, controllers and headphones are announced even when the Bluetooth screen is closed: a
+    /// look every five minutes on a worker (the first one a minute after start), one toast per device until it has been charged.
+    fn watch_bluetooth_batteries(&self) {
+        let due = self.bt_checked.get().is_none_or(|t| t.elapsed() > std::time::Duration::from_secs(300));
+        if due && self.bt_session.borrow().is_none() {
+            self.bt_checked.set(Some(Instant::now()));
+            let out = self.bt_found.clone();
+            std::thread::spawn(move || {
+                if let leanback::host::bluetooth::Event::Snapshot(a, d) = leanback::host::btsession::snapshot() {
+                    if a.present && a.powered {
+                        if let Ok(mut o) = out.lock() {
+                            *o = Some(d);
+                        }
+                    }
+                }
+            });
+        }
+        let found = self.bt_found.lock().ok().and_then(|mut f| f.take());
+        if let Some(devices) = found {
+            let msgs = leanback::host::bluetooth::low_battery(&devices, &mut self.bt_warned.borrow_mut());
+            for m in msgs {
+                self.say(&m);
+            }
         }
     }
 
@@ -3901,6 +3931,9 @@ fn main() -> gtk::glib::ExitCode {
             choice_view,
             bt_view,
             bt_session: RefCell::new(None),
+            bt_found: Arc::new(Mutex::new(None)),
+            bt_warned: RefCell::new(HashSet::new()),
+            bt_checked: Cell::new(Some(Instant::now() - std::time::Duration::from_secs(240))),
             navbar,
             cache_widget,
             cache_called: Cell::new(false),
@@ -4109,6 +4142,7 @@ fn main() -> gtk::glib::ExitCode {
             let fx = ui3.tv.borrow_mut().tick(now);
             ui3.run_effects(fx);
             ui3.sync_bluetooth();
+            ui3.watch_bluetooth_batteries();
             // Guide clock + reminder ticks, and the settled-focus preview start.
             if live::poll() {
                 ui3.render();
