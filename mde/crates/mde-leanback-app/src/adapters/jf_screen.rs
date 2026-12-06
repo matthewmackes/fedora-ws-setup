@@ -98,7 +98,11 @@ impl Screen for JfScreen {
             Action::Ok | Action::Play | Action::PlayPause => match self.focused_card().and_then(|c| c.play.map(|p| (c.title, p))) {
                 Some((title, play)) => match play.strip_prefix(crate::jf::PLAY_PREFIX) {
                     Some(id) => vec![Effect::Toast(format!("Loading {title}\u{2026}")), Effect::Custom(format!("jfplay\u{1e}{id}\u{1e}{title}"))],
-                    None => vec![],
+                    // A show opens its episode page.
+                    None => match play.strip_prefix("show:") {
+                        Some(spec) => vec![Effect::Open(leanback::app::AppId::Video, Route::Other(format!("{}{spec}\u{1f}{title}", super::episode_screen::ROUTE_PREFIX)))],
+                        None => vec![],
+                    },
                 },
                 None => vec![Effect::Toast("Loading\u{2026}".into())],
             },

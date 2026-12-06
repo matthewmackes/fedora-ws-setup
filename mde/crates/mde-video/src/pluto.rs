@@ -166,6 +166,16 @@ impl Session {
         Ok(body)
     }
 
+    /// A series with its seasons and episodes, as JSON.
+    pub fn vod_series_json(&self, series_id: &str) -> Result<String> {
+        let id = uuid::Uuid::new_v4().to_string();
+        let sid = uuid::Uuid::new_v4().to_string();
+        let url = format!(
+            "https://service-vod.clusters.pluto.tv/v4/vod/series/{series_id}/seasons?appName=web&appVersion=9.0.0&deviceId={id}&deviceMake=chrome&deviceModel=web&deviceType=web&deviceVersion=100.0.0&sid={sid}&clientModelNumber=1.0.0"
+        );
+        http_get(&url, Some(&self.token))
+    }
+
     /// The HLS master playlist for a channel (ads in-stream).
     pub fn stream_url(&self, channel_id: &str) -> String {
         format!("{}/v2/stitch/hls/channel/{channel_id}/master.m3u8?{}&jwt={}&masterJWTPassthrough=true", self.stitcher, self.params, self.token)

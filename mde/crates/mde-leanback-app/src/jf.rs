@@ -76,7 +76,7 @@ fn card(be: &JellyfinVideo, item: &Item, show_status: bool) -> ShelfCard {
         title: if item.kind == ItemKind::Episode { item.title.clone() } else { item.title.clone() },
         subtitle: subtitle(item),
         art_url: art(be, item),
-        play: Some(format!("{PLAY_PREFIX}{}", item.id)),
+        play: Some(if item.kind == ItemKind::Series { format!("show:{}", show_spec("Jellyfin", &item.id)) } else { format!("{PLAY_PREFIX}{}", item.id) }),
         status: status(item, show_status),
     }
 }
@@ -312,6 +312,10 @@ pub fn tv_shelves() -> Result<Vec<Shelf>, String> {
     }
     let q = ItemQuery { parent_id: lib, kinds: vec![ItemKind::Series], sort_by: Some("SortName".into()), limit: 120, ..Default::default() };
     shelves.extend(shelf("All shows", &be, &be.items(&q).map(|p| p.items).unwrap_or_default(), false));
+    let streaming = streaming_shows();
+    if !streaming.is_empty() {
+        shelves.push(Shelf { title: "Pluto shows".into(), cards: streaming, focus: None });
+    }
     if shelves.is_empty() {
         return Err("No TV shows on the server yet.".into());
     }
@@ -687,7 +691,7 @@ pub fn start_vod_catalogs() {
 
 /// What to play for a streamed title: the stream address and a page's worth of detail.
 pub fn vod_ready(source: &str, id: &str) -> Result<Ready, String> {
-    let t = vod_titles().into_iter().find(|t| t.source == source && t.id == id).ok_or_else(|| "That title is no longer listed".to_string())?;
+    let t = vod_titles().into_iter().chain(EPISODES.lock().map(|g| g.clone()).unwrap_or_default()).find(|t| t.source == source && t.id == id).ok_or_else(|| "That title is no longer listed".to_string())?;
     let url = match source {
         nv::vod::PLUTO => pluto_session()?.vod_stream_url(&t.stream),
         nv::vod::ARCHIVE => nv::vod::archive_stream_url(&t.id).map_err(|e| format!("{e:#}"))?,
@@ -745,4 +749,99 @@ mod vod_tests {
         assert_eq!(movies.len(), 1);
         assert_eq!(movies[0].source, "Pluto");
     }
+}
+
+// ---------------------------------------------------------------------------------------------- episodes ---
+
+/// One episode on the episode page.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Episode {
+    pub id: String,
+    pub title: String,
+    pub season: u32,
+    pub number: u32,
+    pub overview: String,
+    pub runtime_min: u64,
+    pub resume_secs: u64,
+    pub played: bool,
+    pub art: Option<String>,
+    pub play: PlaySpec,
+}
+
+/// Pluto episodes seen so far, so playing one can find its stream path (the catalogue only lists the series).
+static EPISODES: Mutex<Vec<nv::vod::VodTitle>> = Mutex::new(Vec::new());
+
+/// What a show card opens: `jf:<id>` or `Pluto:<id>`.
+pub fn show_spec(source: &str, id: &str) -> String {
+    format!("{source}:{id}")
+}
+
+/// All the episodes of a show, in order (blocking). `spec` is `Jellyfin:<id>` or `Pluto:<id>`.
+pub fn show_episodes(spec: &str) -> Result<Vec<Episode>, String> {
+    let (source, id) = spec.split_once(':').ok_or_else(|| format!("not a show: {spec}"))?;
+    match source {
+        "Jellyfin" => {
+            let be = backend()?;
+            let eps = be.episodes(id, None).map_err(|e| format!("{e:#}"))?;
+            if eps.is_empty() {
+                return Err("That show has no episodes".into());
+            }
+            Ok(eps
+                .iter()
+                .map(|e| Episode {
+                    id: e.id.clone(),
+                    title: e.title.clone(),
+                    season: e.season_number.unwrap_or(0),
+                    number: e.episode_number.unwrap_or(0),
+                    overview: e.overview.clone(),
+                    runtime_min: e.runtime_secs.unwrap_or(0) / 60,
+                    resume_secs: e.resume_secs,
+                    played: e.played,
+                    art: art(&be, e),
+                    play: PlaySpec::Local,
+                })
+                .collect())
+        }
+        nv::vod::PLUTO => {
+            let json = pluto_session()?.vod_series_json(id).map_err(|e| format!("{e:#}"))?;
+            let list = nv::vod::parse_pluto_seasons(&json);
+            if list.is_empty() {
+                return Err("That show has no episodes".into());
+            }
+            if let Ok(mut g) = EPISODES.lock() {
+                for e in &list {
+                    g.retain(|t| t.id != e.id);
+                    g.push(nv::vod::VodTitle {
+                        source: nv::vod::PLUTO.into(),
+                        id: e.id.clone(),
+                        kind: nv::vod::Kind::Movie,
+                        title: e.title.clone(),
+                        year: None,
+                        overview: e.overview.clone(),
+                        runtime_min: e.runtime_min,
+                        rating: None,
+                        genre: None,
+                        art: e.art.clone(),
+                        stream: e.stream.clone(),
+                    });
+                }
+            }
+            Ok(list
+                .into_iter()
+                .map(|e| Episode { id: e.id.clone(), title: e.title, season: e.season, number: e.number, overview: e.overview, runtime_min: e.runtime_min, resume_secs: 0, played: false, art: e.art, play: PlaySpec::Service(nv::vod::PLUTO.into(), e.id) })
+                .collect())
+        }
+        other => Err(format!("Cannot list episodes from {other}")),
+    }
+}
+
+/// The streaming shows for the TV page's shelf: Pluto's series, A to Z.
+pub fn streaming_shows() -> Vec<ShelfCard> {
+    let mut shows: Vec<nv::vod::VodTitle> = vod_titles().into_iter().filter(|t| t.kind == nv::vod::Kind::Series).collect();
+    shows.sort_by_key(|t| t.title.to_lowercase());
+    shows
+        .into_iter()
+        .take(240)
+        .map(|t| ShelfCard { title: t.title.clone(), subtitle: format!("{} \u{b7} {}", t.source, t.genre.clone().unwrap_or_else(|| "Series".into())), art_url: t.art.clone(), play: Some(format!("show:{}", show_spec(&t.source, &t.id))), status: CardStatus::None })
+        .collect()
 }

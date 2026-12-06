@@ -91,6 +91,47 @@ pub fn parse_pluto(json: &str) -> Vec<VodTitle> {
     out
 }
 
+/// One episode of a Pluto series.
+#[derive(Debug, Clone, PartialEq)]
+pub struct EpisodeTitle {
+    pub id: String,
+    pub title: String,
+    pub season: u32,
+    pub number: u32,
+    pub overview: String,
+    pub runtime_min: u64,
+    pub art: Option<String>,
+    pub stream: String,
+}
+
+/// The episodes in a Pluto `series/<id>/seasons` reply, in season then episode order.
+pub fn parse_pluto_seasons(json: &str) -> Vec<EpisodeTitle> {
+    let Ok(v) = serde_json::from_str::<Value>(json) else { return Vec::new() };
+    let mut out = Vec::new();
+    for season in v["seasons"].as_array().into_iter().flatten() {
+        for e in season["episodes"].as_array().into_iter().flatten() {
+            let id = text(e, "_id");
+            let stream = e["stitched"]["paths"].as_array().into_iter().flatten().find(|p| p["type"].as_str() == Some("hls")).and_then(|p| p["path"].as_str()).unwrap_or("").to_string();
+            if id.is_empty() || stream.is_empty() {
+                continue;
+            }
+            let art = e["covers"].as_array().into_iter().flatten().find(|c| c["aspectRatio"].as_str() == Some("16:9")).or_else(|| e["covers"].get(0)).and_then(|c| c["url"].as_str()).map(str::to_string);
+            out.push(EpisodeTitle {
+                id,
+                title: text(e, "name"),
+                season: e["season"].as_u64().unwrap_or(0) as u32,
+                number: e["number"].as_u64().unwrap_or(0) as u32,
+                overview: if text(e, "description").is_empty() { text(e, "summary") } else { text(e, "description") },
+                runtime_min: e["originalContentDuration"].as_u64().or_else(|| e["duration"].as_u64()).unwrap_or(0) / 60_000,
+                art,
+                stream,
+            });
+        }
+    }
+    out.sort_by_key(|e| (e.season, e.number));
+    out
+}
+
 /// Fetch Pluto's catalogue with a signed-in session (blocking).
 pub fn pluto_titles(session: &crate::pluto::Session) -> Result<Vec<VodTitle>> {
     let json = session.vod_catalog_json()?;
@@ -210,6 +251,19 @@ mod tests {
         assert_eq!((m.art.as_deref(), m.stream.as_str()), (Some("http://x/poster.jpg"), "/stitch/hls/episode/m1/master.m3u8"));
         assert_eq!((l[1].kind, l[1].overview.as_str()), (Kind::Series, "About a show."));
         assert!(parse_pluto("not json").is_empty());
+    }
+
+    #[test]
+    fn a_series_gives_its_episodes_in_season_and_episode_order_and_skips_ones_with_no_stream() {
+        let j = r#"{"seasons":[
+          {"episodes":[{"_id":"e2","name":"Two","season":1,"number":2,"description":"d2","originalContentDuration":2400000,"covers":[{"aspectRatio":"16:9","url":"http://x/2.jpg"}],"stitched":{"paths":[{"type":"hls","path":"/h/e2"}]}},
+                       {"_id":"e1","name":"One","season":1,"number":1,"summary":"s1","stitched":{"paths":[{"type":"hls","path":"/h/e1"}]}},
+                       {"_id":"bad","name":"No stream","season":1,"number":3,"stitched":{"paths":[]}}]},
+          {"episodes":[{"_id":"e3","name":"Three","season":2,"number":1,"stitched":{"paths":[{"type":"hls","path":"/h/e3"}]}}]}]}"#;
+        let l = parse_pluto_seasons(j);
+        assert_eq!(l.iter().map(|e| (e.season, e.number, e.id.as_str())).collect::<Vec<_>>(), [(1, 1, "e1"), (1, 2, "e2"), (2, 1, "e3")]);
+        assert_eq!((l[1].runtime_min, l[1].overview.as_str(), l[1].art.as_deref(), l[0].overview.as_str()), (40, "d2", Some("http://x/2.jpg"), "s1"));
+        assert!(parse_pluto_seasons("{}").is_empty());
     }
 
     #[test]

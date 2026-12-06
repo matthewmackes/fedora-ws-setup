@@ -542,6 +542,10 @@ impl LeanbackApp for VideoApp {
             Route::Movies => Box::new(super::movie_screen::MovieScreen::new()),
             Route::Shows => Box::new(super::jf_screen::JfScreen::new(super::jf_screen::What::Tv)),
             Route::Home => self.root_screen(),
+            // A show: its episodes, one at a time.
+            Route::Other(s) if s.starts_with(super::episode_screen::ROUTE_PREFIX) => {
+                Box::new(super::episode_screen::EpisodeScreen::new(route.clone(), &s[super::episode_screen::ROUTE_PREFIX.len()..]))
+            }
             Route::Bookmarks => {
                 Box::new(HostedBrowse(BrowseScreen::new(route.clone(), browse_tiles_for(route), 5)))
             }
