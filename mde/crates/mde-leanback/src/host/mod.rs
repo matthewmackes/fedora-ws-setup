@@ -3,6 +3,9 @@
 
 pub mod appfacts;
 pub mod bing;
+pub mod bluetooth;
+pub mod btscreen;
+pub mod btsession;
 pub mod clearcache;
 pub mod diag;
 pub mod dnfupdate;

@@ -32,6 +32,8 @@ pub struct Tv {
     wifi: Vec<crate::host::wifi::Network>,
     pick: Option<Rc<RefCell<crate::host::pick::PickScreen>>>,
     join: Option<Vec<String>>,
+    /// The Bluetooth screen while it is open (the window feeds it events and runs its commands).
+    bt: Option<Rc<RefCell<crate::host::btscreen::BtScreen>>>,
     /// The state Settings was built from (so the Privacy rows can be rebuilt when the PIN changes), the PIN-set screen, the
     /// clock of the last key/tick, and whether Settings is waiting behind the PIN screen.
     settings_state: Option<crate::settings::pages::State>,
@@ -128,7 +130,7 @@ const MAX_DEPTH: usize = 12;
 impl Tv {
     /// `root` is the screen shown first (the startup screen, later Home).
     pub fn new(host: Host, root: Box<dyn Screen>) -> Self {
-        Self { host, nav: Navigator::new(root), active: AppId::Home, restricted: false, appliance: false, home_labels: Vec::new(), settings: None, pin: None, wake: Default::default(), home: None, keyboard: None, pending_toast: None, editing: None, wifi: Vec::new(), pick: None, join: None, settings_state: None, pinset: None, now_ms: 0, settings_pending: false, first_boot: false, safe: None, diag: None, diag_report: String::new(), usb_override: None, keytest: None, setup_list: None, want_focus: None, net_conn: None, net_facts: None, net_draft: Vec::new(), net_menu: None, net_keep: None, net_cmds: None, net_revert_at: None, net_prev: None, vpns: Vec::new(), vpn_override: None, vpn_menu: None, vpn_files: Vec::new(), vpn_files_screen: None, ports_menu: None, ports_items: Vec::new(), server_pick: None, server_pick_ids: Vec::new(), server_pick_remove: false, priv_run: None, safe_flag: if cfg!(test) { None } else { crate::host::safeflag::flag_path() }, setup_marker: if cfg!(test) { None } else { crate::host::firstboot::marker_path() }, pin_path: if cfg!(test) { None } else { crate::host::pin_store::default_path() } }
+        Self { host, nav: Navigator::new(root), active: AppId::Home, restricted: false, appliance: false, home_labels: Vec::new(), settings: None, pin: None, wake: Default::default(), home: None, keyboard: None, pending_toast: None, editing: None, wifi: Vec::new(), bt: None, pick: None, join: None, settings_state: None, pinset: None, now_ms: 0, settings_pending: false, first_boot: false, safe: None, diag: None, diag_report: String::new(), usb_override: None, keytest: None, setup_list: None, want_focus: None, net_conn: None, net_facts: None, net_draft: Vec::new(), net_menu: None, net_keep: None, net_cmds: None, net_revert_at: None, net_prev: None, vpns: Vec::new(), vpn_override: None, vpn_menu: None, vpn_files: Vec::new(), vpn_files_screen: None, ports_menu: None, ports_items: Vec::new(), server_pick: None, server_pick_ids: Vec::new(), server_pick_remove: false, priv_run: None, safe_flag: if cfg!(test) { None } else { crate::host::safeflag::flag_path() }, setup_marker: if cfg!(test) { None } else { crate::host::firstboot::marker_path() }, pin_path: if cfg!(test) { None } else { crate::host::pin_store::default_path() } }
     }
 
     /// A restricted profile hides rail entries the owner marked as not allowed (R7).
@@ -869,6 +871,41 @@ impl Tv {
         self.pinset.as_ref().map(|p| p.borrow().view())
     }
 
+    /// Open the Bluetooth screen (Settings > Remotes / Sound, or a hotkey). The window starts the session on `bt:open`.
+    pub fn open_bluetooth(&mut self) {
+        if self.bluetooth_on_top() {
+            return;
+        }
+        let screen = Rc::new(RefCell::new(crate::host::btscreen::BtScreen::new()));
+        self.bt = Some(screen.clone());
+        self.nav.push(Box::new(SharedScreen(screen)));
+    }
+
+    /// True while the Bluetooth screen is the one showing (the session lives exactly that long).
+    pub fn bluetooth_on_top(&self) -> bool {
+        self.bt.is_some() && self.nav.top().route() == Route::Other(crate::host::btscreen::ROUTE.into())
+    }
+
+    /// What to draw while the Bluetooth screen is on top.
+    pub fn bluetooth_view(&self) -> Option<crate::host::btscreen::View> {
+        if !self.bluetooth_on_top() {
+            return None;
+        }
+        self.bt.as_ref().map(|b| b.borrow().view())
+    }
+
+    /// Feed the screen what bluetoothctl said.
+    pub fn bluetooth_event(&mut self, ev: crate::host::bluetooth::Event) {
+        if let Some(b) = &self.bt {
+            b.borrow_mut().apply(ev);
+        }
+    }
+
+    /// The commands the Bluetooth screen is waiting to have run, once.
+    pub fn take_bluetooth_cmds(&mut self) -> Vec<crate::host::bluetooth::Cmd> {
+        self.bt.as_ref().map(|b| b.borrow_mut().take_cmds()).unwrap_or_default()
+    }
+
     fn open_pin_set(&mut self) {
         if self.pinset_view().is_some() {
             return;
@@ -1326,6 +1363,11 @@ impl Tv {
                         out.extend(self.server_pick_choice(i));
                         continue;
                     }
+                }
+                if key == "settings:run:remotes.bluetooth" || key == "settings:run:sound.bluetooth" {
+                    self.open_bluetooth();
+                    out.push(Effect::Custom("bt:open".into()));
+                    continue;
                 }
                 if key == "settings:run:privacy.change_pin" {
                     self.open_pin_set();

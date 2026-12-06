@@ -57,6 +57,20 @@ icons! {
     Forward => "vs-fast-forward",
     Back => "vs-arrow-left",
     Maximize => "vs-fullscreen",
+    Bluetooth => "bluetooth",
+    BluetoothOff => "bluetooth--off",
+    Gamepad => "game--console",
+    Headphones => "headphones",
+    Keyboard => "keyboard",
+    Phone => "phone",
+    Laptop => "laptop",
+    Speaker => "volume--up",
+    Add => "add",
+    Warning => "warning--filled",
+    Renew => "renew",
+    Trash => "trash-can",
+    RemoteControl => "bt-remote",
+    Mouse => "bt-mouse",
 }
 
 /// The icon for a rail or menu entry, by its label.

@@ -10,6 +10,7 @@ mod adapters;
 mod bufcover;
 mod card_view;
 mod choice_view;
+mod bt_view;
 mod commercials;
 mod cue;
 mod icons;
@@ -314,6 +315,9 @@ struct Ui {
     /// "You already have this film": the question on screen (if any), and the view that draws it.
     choice: RefCell<Option<LocalChoice>>,
     choice_view: choice_view::ChoiceView,
+    /// The Bluetooth screen's painter and, while that screen is open, the running bluetoothctl.
+    bt_view: bt_view::BtView,
+    bt_session: RefCell<Option<leanback::host::btsession::BtSession>>,
     navbar: nav_view::NavBar,
     cache_widget: cache_widget::CacheWidget,
     /// The viewer asked for the caching widget (Stop when nothing plays); consumed by the next update.
@@ -686,6 +690,42 @@ fn row2(label: &str, value: &str, focused: bool) -> gtk::Box {
 impl Ui {
     fn now_ms(&self) -> u64 {
         self.started.elapsed().as_millis() as u64
+    }
+
+    /// Keep the Bluetooth session and screen in step: while the screen is on top, a bluetoothctl runs, what it said goes to the
+    /// screen, the screen's commands go to it, and the screen is painted; when the screen is left, the session ends (scan off).
+    fn sync_bluetooth(&self) {
+        if !self.tv.borrow().bluetooth_on_top() {
+            if self.bt_session.borrow_mut().take().is_some() {
+                eprintln!("mde-leanback: bluetooth session closed");
+            }
+            self.bt_view.hide();
+            return;
+        }
+        if self.bt_session.borrow().is_none() {
+            match leanback::host::btsession::BtSession::start() {
+                Some(s) => *self.bt_session.borrow_mut() = Some(s),
+                None => {
+                    self.tv.borrow_mut().bluetooth_event(leanback::host::bluetooth::Event::NoAdapter);
+                }
+            }
+        }
+        for _ in 0..4 {
+            let events = self.bt_session.borrow().as_ref().map(|s| s.drain()).unwrap_or_default();
+            for e in events {
+                self.tv.borrow_mut().bluetooth_event(e);
+            }
+            let cmds = self.tv.borrow_mut().take_bluetooth_cmds();
+            if cmds.is_empty() {
+                break;
+            }
+            if let Some(s) = self.bt_session.borrow().as_ref() {
+                s.run(cmds);
+            }
+        }
+        if let Some(v) = self.tv.borrow().bluetooth_view() {
+            self.bt_view.show(&v);
+        }
     }
 
     fn say(&self, msg: &str) {
@@ -1144,6 +1184,7 @@ impl Ui {
 
     fn render(&self) {
         self.draw();
+        self.sync_bluetooth();
         // The state file changes only when the screen does (cheap to compare, tiny to write).
         let mut snap = state::snapshot(&self.tv.borrow(), &self.status.text());
         // Where the window really is, so a window that does not fill the screen is visible from outside.
@@ -1936,6 +1977,10 @@ impl Ui {
                     if key.starts_with("pin-ok:") {
                         // Unlocking Settings or confirming a gated row already applied — never "choose it again".
                         self.say("PIN accepted");
+                        continue;
+                    }
+                    if key == "bt:open" || key == "bt:cmds" {
+                        self.sync_bluetooth();
                         continue;
                     }
                     if key == "settings:changed:network.wifi" {
@@ -3754,6 +3799,8 @@ fn main() -> gtk::glib::ExitCode {
         overlay.add_overlay(big_clock.widget());
         let navbar = nav_view::NavBar::new();
         overlay.add_overlay(navbar.widget());
+        let bt_view = bt_view::BtView::new();
+        overlay.add_overlay(bt_view.widget());
         let mini = nav_view::MiniPlayer::new();
         overlay.add_overlay(mini.widget());
         win.set_child(Some(&overlay));
@@ -3852,6 +3899,8 @@ fn main() -> gtk::glib::ExitCode {
             jf_pending: RefCell::new(None),
             choice: RefCell::new(None),
             choice_view,
+            bt_view,
+            bt_session: RefCell::new(None),
             navbar,
             cache_widget,
             cache_called: Cell::new(false),
@@ -4059,6 +4108,7 @@ fn main() -> gtk::glib::ExitCode {
             let now = ui3.now_ms();
             let fx = ui3.tv.borrow_mut().tick(now);
             ui3.run_effects(fx);
+            ui3.sync_bluetooth();
             // Guide clock + reminder ticks, and the settled-focus preview start.
             if live::poll() {
                 ui3.render();

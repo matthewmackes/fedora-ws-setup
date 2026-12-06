@@ -33,6 +33,7 @@ pub fn snapshot(tv: &Tv, status: &str) -> Value {
         Route::Other(k) if k == "tv.net-menu" => "net-menu",
         Route::Other(k) if k == "tv.net-keep" => "net-keep",
         Route::Other(k) if k == "tv.wifi" => "wifi",
+        Route::Other(k) if k == crate::host::btscreen::ROUTE => "bluetooth",
         Route::Other(k) if k == "tv.vpn" => "vpn",
         Route::Other(k) if k == "tv.vpn-files" => "vpn-files",
         Route::Other(k) if k == "tv.diag" => "diagnostics",
@@ -66,6 +67,14 @@ pub fn snapshot(tv: &Tv, status: &str) -> Value {
             "count": lines.len(),
         });
     }
+    if let Some(b) = tv.bluetooth_view() {
+        v["bluetooth"] = json!({
+            "title": b.title,
+            "subtitle": b.subtitle,
+            "focus": b.focus,
+            "rows": b.rows.iter().map(|r| r.title.clone()).collect::<Vec<_>>(),
+        });
+    }
     if let Some(s) = tv.settings_view() {
         v["settings"] = json!({
             "category": s.categories.get(s.category),
@@ -92,6 +101,20 @@ mod tests {
         assert_eq!(v["rail"], json!(["Video", "Music", "Settings", "Power"]));
         assert_eq!(v["focused_label"], "Video");
         assert!(v.get("settings").is_none());
+    }
+
+    #[test]
+    fn the_bluetooth_screen_reports_itself_and_leaves_with_back() {
+        let mut tv = home::build(false, true);
+        tv.open_bluetooth();
+        assert!(tv.bluetooth_on_top());
+        let v = snapshot(&tv, "");
+        assert_eq!(v["screen"], "bluetooth");
+        assert_eq!(v["bluetooth"]["title"], "Bluetooth");
+        tv.open_bluetooth();
+        assert_eq!(tv.depth(), 2, "opening twice does not stack");
+        tv.handle(Action::Back, 5);
+        assert!(!tv.bluetooth_on_top() && snapshot(&tv, "")["screen"] == "home");
     }
 
     #[test]
