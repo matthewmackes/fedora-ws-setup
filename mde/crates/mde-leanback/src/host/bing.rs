@@ -9,8 +9,9 @@ use std::time::Duration;
 
 pub const API: &str = "https://www.bing.com/HPImageArchive.aspx?format=js&idx=0&n=1&mkt=en-US";
 pub const HOST: &str = "https://www.bing.com";
-/// A picture younger than this is not fetched again.
-pub const MAX_AGE_SECS: i64 = 24 * 3600;
+/// How often Bing is asked whether today's picture has changed (its picture changes once a day, at a time that is not ours). The
+/// answer is a few hundred bytes; the picture itself is only downloaded when its date is new.
+pub const MAX_AGE_SECS: i64 = 3 * 3600;
 const MIN_BYTES: usize = 30_000;
 const MAX_BYTES: usize = 12 * 1024 * 1024;
 
@@ -56,7 +57,7 @@ pub fn looks_like_jpeg(bytes: &[u8]) -> bool {
     (MIN_BYTES..=MAX_BYTES).contains(&bytes.len()) && bytes.starts_with(&[0xFF, 0xD8, 0xFF])
 }
 
-/// Fetch again? Yes when there is no record, or it is a day old (a clock that went backwards counts as old).
+/// Ask Bing again? Yes when there is no record, or the last look was [`MAX_AGE_SECS`] ago (a clock that went backwards counts as old).
 pub fn needs_refresh(fetched_at: Option<i64>, now: i64) -> bool {
     match fetched_at {
         None => true,
@@ -112,10 +113,30 @@ fn get(url: &str, timeout: Duration, limit: usize) -> Result<Vec<u8>, String> {
     Ok(buf)
 }
 
+/// Is `new` the picture already on disk (same Bing date)? Then only the time of the look is updated.
+pub fn same_picture(existing: Option<&Meta>, new: &Meta) -> bool {
+    existing.is_some_and(|m| !new.start_date.is_empty() && m.start_date == new.start_date)
+}
+
+fn store_meta(dir: &Path, meta: &Meta) -> std::io::Result<()> {
+    let m = json!({ "fetched_at": meta.fetched_at, "start_date": meta.start_date, "title": meta.title, "copyright": meta.copyright });
+    let mt = dir.join("bing.json.tmp");
+    std::fs::write(&mt, m.to_string())?;
+    std::fs::rename(&mt, meta_path(dir))
+}
+
 /// Download today's picture into `dir`. Returns its record, or why it could not (the old picture is untouched).
 pub fn fetch(dir: &Path, now: i64) -> Result<Meta, String> {
     let json = get(API, Duration::from_secs(15), 256 * 1024)?;
     let (path, mut meta) = parse_archive(&String::from_utf8_lossy(&json)).ok_or("Bing's answer was not what was expected")?;
+    // The same picture as the one on disk: note that Bing was asked, download nothing.
+    if let Some((_, have)) = current(dir) {
+        if same_picture(Some(&have), &meta) {
+            meta.fetched_at = now;
+            store_meta(dir, &meta).map_err(|e| e.to_string())?;
+            return Ok(meta);
+        }
+    }
     let url = image_url(&path).ok_or("Bing named a picture address that is not allowed")?;
     let jpeg = get(&url, Duration::from_secs(60), MAX_BYTES)?;
     if !looks_like_jpeg(&jpeg) {
@@ -171,13 +192,23 @@ mod tests {
     }
 
     #[test]
-    fn it_refreshes_when_missing_a_day_old_or_the_clock_went_backwards_and_not_before() {
+    fn it_asks_bing_again_when_missing_three_hours_old_or_the_clock_went_backwards_and_not_before() {
         let now = 1_000_000;
         assert!(needs_refresh(None, now));
         assert!(!needs_refresh(Some(now - 3600), now));
+        assert!(needs_refresh(Some(now - 4 * 3600), now), "a day-old answer is long out of date: Bing changes its picture daily");
         assert!(!needs_refresh(Some(now - MAX_AGE_SECS + 1), now));
         assert!(needs_refresh(Some(now - MAX_AGE_SECS), now));
         assert!(needs_refresh(Some(now + 500), now), "a record from the future is not trusted");
+    }
+
+    #[test]
+    fn the_same_bing_date_is_not_downloaded_again_but_a_new_date_is() {
+        let have = Meta { start_date: "20261205".into(), ..Default::default() };
+        assert!(same_picture(Some(&have), &Meta { start_date: "20261205".into(), ..Default::default() }));
+        assert!(!same_picture(Some(&have), &Meta { start_date: "20261206".into(), ..Default::default() }));
+        assert!(!same_picture(None, &have));
+        assert!(!same_picture(Some(&Meta::default()), &Meta::default()), "no date: never trusted as the same");
     }
 
     #[test]
