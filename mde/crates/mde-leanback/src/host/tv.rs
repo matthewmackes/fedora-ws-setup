@@ -186,6 +186,24 @@ impl Tv {
         }
     }
 
+    /// Re-read the caching queue into the Caching page while Settings is open (the page shows live progress). Focus stays put.
+    pub fn refresh_caching(&mut self) -> bool {
+        if self.nav.top().route() != Route::Settings {
+            return false;
+        }
+        let (Some(shell), Some(state)) = (self.settings.clone(), self.settings_state.as_mut()) else { return false };
+        let (summary, jobs, paused) = crate::host::settings_view::cache_state(&crate::host::settings_view::cache_queue_path());
+        if state.cache_summary == summary && state.cache_jobs == jobs && state.cache_paused == paused {
+            return false;
+        }
+        state.cache_summary = summary;
+        state.cache_jobs = jobs;
+        state.cache_paused = paused;
+        let rows = pages::caching(state);
+        shell.borrow_mut().set_rows(crate::settings::Page::Caching, rows);
+        true
+    }
+
     /// What to draw when Settings is on top.
     pub fn settings_view(&self) -> Option<crate::host::settings_view::View> {
         self.settings_view_from(0, crate::host::settings_view::VISIBLE_ROWS)

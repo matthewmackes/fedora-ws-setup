@@ -3947,6 +3947,9 @@ fn main() -> gtk::glib::ExitCode {
             ui3.refresh_now_playing_chip();
             ui3.update_nav();
             ui3.update_cache_widget();
+            if ui3.tv.borrow().top().route() == Route::Settings && ui3.tv.borrow_mut().refresh_caching() {
+                ui3.render();
+            }
             ui3.check_theme();
             ui3.marquee_step.set(ui3.marquee_step.get().wrapping_add(1));
             if let Some(v) = ui3.live_view.borrow().as_ref() {

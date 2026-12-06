@@ -36,7 +36,7 @@ pub fn read_facts() -> Facts {
     Facts { hostname, version: env!("CARGO_PKG_VERSION").to_string(), timezone, update_available: upd.0, update_note: upd.1, net: crate::host::netfacts::read(), storage: crate::host::storagefacts::read_media_or_root(), output: crate::host::soundfacts::read() }
 }
 
-fn cache_queue_path() -> std::path::PathBuf {
+pub fn cache_queue_path() -> std::path::PathBuf {
     dirs::data_dir().unwrap_or_else(|| std::path::PathBuf::from(".")).join("mde").join("cache-queue.json")
 }
 
