@@ -50,6 +50,9 @@ pub struct Job {
     pub bytes_total: Option<u64>,
     #[serde(default)]
     pub speed_bps: u64,
+    /// A recording's length in seconds (a live stream has no end of its own).
+    #[serde(default)]
+    pub duration_secs: Option<u64>,
     /// Jumps the queue ("now").
     #[serde(default)]
     pub priority: bool,
@@ -128,7 +131,16 @@ impl Queue {
         }
         self.next_id += 1;
         let id = self.next_id;
-        self.jobs.push(Job { id, kind, title: title.into(), source: source.into(), channel: channel.map(str::to_string), state: State::Queued, bytes_done: 0, bytes_total: None, speed_bps: 0, priority: false, added: now, finished_at: None, path: None, watched: false, archived: false, keep: false });
+        self.jobs.push(Job { id, kind, title: title.into(), source: source.into(), channel: channel.map(str::to_string), state: State::Queued, bytes_done: 0, bytes_total: None, speed_bps: 0, priority: false, duration_secs: None, added: now, finished_at: None, path: None, watched: false, archived: false, keep: false });
+        id
+    }
+
+    /// Queue a recording of `secs` seconds.
+    pub fn add_timed(&mut self, kind: Kind, title: &str, source: &str, channel: Option<&str>, secs: u64, now: i64) -> u64 {
+        let id = self.add(kind, title, source, channel, now);
+        if let Some(j) = self.get_mut(id) {
+            j.duration_secs = Some(secs);
+        }
         id
     }
 

@@ -19,13 +19,17 @@ Opened 2026-12-05 from a 25-question interview. **Goal (owner): favourite channe
 | Q23 | Eviction | Under the disk-cap setting: archived first, then watched, then oldest unwatched; never an item being watched or marked keep |
 | Q24 | Alerts | Widget and history only (red dot on the widget for a failure); no pop-ups |
 
+## Widget behaviour (owner, 2026-12-05, 5 questions): it slides in and out on every screen as activity dictates
+
+Replaces "always shown" (Q2). **Slides in** (from the right edge, upper right, inside the safe area; never over the playback bar or mini player) when: a job starts, finishes or fails; free disk is low; anything is actively caching (stays while jobs run); or the viewer calls it in with a key. **Stays 6 seconds** after the last change, then slides out right. **Over full-screen video, a commercial break or the buffering cover it stays hidden**, except for a failure or low disk. **Never takes focus**: the call-in key is Stop when nothing is playing (a second press opens Settings > Caching).
+
 ## Items
 
 | ID | Item | Status |
 |---|---|---|
 | C1 | Warm start: pre-resolve and ring-buffer the neighbouring channels; first frame under 1 s | **partly done 2026-12-05**: favourites are now saved (they were forgotten at every restart); a favourite tunes with no stinger or ident (picture within about a second on the box); the channels before and after (favourites and guide) have their playlists fetched in the background. Not yet: the disk ring buffer, and a timed first-frame measurement |
-| C2 | Cache engine (job queue, recorder, 4 workers, bandwidth share, yield to playback) | todo |
-| C3 | Home widget | todo |
+| C2 | Cache engine (job queue, recorder, 4 workers, bandwidth share, yield to playback) | **partly done 2026-12-05**: queue/eviction core (`mde-media-core::cachejobs`, tested) and the worker (`cachework.rs`: yt-dlp / gst-launch / curl, progress, pause, cancel, one job while playing, eviction after each finish, inbox folder for requests). Tried on the box: a 32 MB archive.org file downloaded fully and the queue showed Done; a bad address showed Failed with the reason. Live recording (gst-launch) and YouTube not yet tried; ad cutting and a measured 50 % bandwidth share not done |
+| C3 | Home widget | **partly done 2026-12-05**: `cache_widget.rs` slides in from the right on every screen (disk bar, running jobs, waiting count, red dot for failures), the show/hide rules are unit-tested, hidden over video except failures and low disk. Seen on the box on Home showing a failed job and the disk (30 GB free of 53 GB). Stop (when nothing plays) calls it in. Not yet: the disk bar splits Jellyfin/Airsonic media from other (shows cache, other, free), and it was not seen sliding out on screen |
 | C4 | Settings > Caching page | todo |
 | C5 | Record button (cards, guide, bar) with the not-on-servers rule | todo |
 | C6 | Favourite-channel recordings from the guide; YouTube latest-N | todo |

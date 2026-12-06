@@ -22,6 +22,8 @@ mod radio_card;
 mod nav_view;
 mod playbar_view;
 mod stall;
+mod cache_widget;
+mod cachework;
 mod sync;
 mod yt_guide;
 mod mpris_host;
@@ -302,6 +304,11 @@ struct Ui {
     choice: RefCell<Option<LocalChoice>>,
     choice_view: choice_view::ChoiceView,
     navbar: nav_view::NavBar,
+    cache_widget: cache_widget::CacheWidget,
+    /// The viewer asked for the caching widget (Stop when nothing plays); consumed by the next update.
+    cache_called: Cell<bool>,
+    /// The disk figures, read at most every ten seconds: (when, total, free, cached).
+    disk_seen: RefCell<(u64, Option<(u64, u64, u64)>)>,
     mini: nav_view::MiniPlayer,
     /// The page the playing queue was started from (to return to it from the mini player).
     music_page: RefCell<Option<String>>,
@@ -2740,6 +2747,34 @@ impl Ui {
         jf::local_copy(&p.title, None).map(|f| (p.title.clone(), f))
     }
 
+    /// Stop, when nothing is playing, calls the caching widget in; a second press while it shows opens Settings > Caching.
+    fn cache_key(&self, action: leanback::Action) -> bool {
+        if action != leanback::Action::Stop || self.media.has_playback() {
+            return false;
+        }
+        if self.cache_widget.is_shown() {
+            self.say("Caching settings are not built yet");
+        } else {
+            self.cache_called.set(true);
+        }
+        true
+    }
+
+    /// Slide the caching widget in or out (twice a second).
+    fn update_cache_widget(&self) {
+        let now = self.now_ms();
+        cachework::set_playing(self.media.has_playback());
+        let (at, _) = *self.disk_seen.borrow();
+        if at == 0 || now.saturating_sub(at) > 10_000 {
+            *self.disk_seen.borrow_mut() = (now.max(1), cachework::disk_figures());
+        }
+        let disk = self.disk_seen.borrow().1;
+        let route = self.tv.borrow().top().route();
+        let over_video = route == Route::Playback || self.ad_cover.get().is_some();
+        let called = self.cache_called.replace(false);
+        self.cache_widget.update(now, over_video, called, &cachework::snapshot(), disk);
+    }
+
     /// Info, while the mini player is showing (anywhere but Home, where Info opens the notifications), returns to the full player.
     fn mini_key(&self, action: leanback::Action) -> bool {
         if action != leanback::Action::Info || !self.mini.widget().is_visible() {
@@ -3161,7 +3196,7 @@ impl Ui {
                 _ => return,
             }
         }
-        if self.choice_key(action) || self.mini_key(action) {
+        if self.choice_key(action) || self.mini_key(action) || self.cache_key(action) {
             self.render();
             return;
         }
@@ -3374,6 +3409,7 @@ fn install_panic_log() {
 fn main() -> gtk::glib::ExitCode {
     install_panic_log();
     sync::start();
+        cachework::start();
     // The films on the household's server, so the Streaming guide can say which programmes you already have.
     jf::start_local_index();
     jf::start_vod_catalogs();
@@ -3511,6 +3547,8 @@ fn main() -> gtk::glib::ExitCode {
         overlay.add_overlay(bar_view.skip_widget());
         let choice_view = choice_view::ChoiceView::new();
         overlay.add_overlay(choice_view.widget());
+        let cache_widget = cache_widget::CacheWidget::new();
+        overlay.add_overlay(cache_widget.widget());
         let navbar = nav_view::NavBar::new();
         overlay.add_overlay(navbar.widget());
         let mini = nav_view::MiniPlayer::new();
@@ -3608,6 +3646,9 @@ fn main() -> gtk::glib::ExitCode {
             choice: RefCell::new(None),
             choice_view,
             navbar,
+            cache_widget,
+            cache_called: Cell::new(false),
+            disk_seen: RefCell::new((0, None)),
             mini,
             music_page: RefCell::new(None),
             classic: Cell::new(false),
@@ -3845,6 +3886,7 @@ fn main() -> gtk::glib::ExitCode {
             // The orange pill follows what is really playing (a song changes, playback ends, something pauses it) without waiting for a key.
             ui3.refresh_now_playing_chip();
             ui3.update_nav();
+            ui3.update_cache_widget();
             ui3.check_theme();
             ui3.marquee_step.set(ui3.marquee_step.get().wrapping_add(1));
             if let Some(v) = ui3.live_view.borrow().as_ref() {

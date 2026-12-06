@@ -1,0 +1,273 @@
+//! The cache worker (EPIC-CACHE C2): takes jobs from the queue and fetches them, one child process each, with progress, pause and
+//! cancel, fewer jobs while something plays, and the oldest things deleted when the disk budget is full.
+//!
+//! * YouTube: `yt-dlp` (every yt-dlp command here asks for English), best single file up to 1080p.
+//! * A stream address (`.m3u8`): `gst-launch-1.0` writes the stream as it is (no re-encoding) for the programme's length.
+//! * Anything else: `curl`.
+//!
+//! Requests can also be dropped as small JSON files in `cache-inbox/` beside the queue (used by tests and other tools).
+
+use mde_media_core::cachejobs::{self, Job, Kind, Queue, State};
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::time::Duration;
+
+static QUEUE: OnceLock<Mutex<Queue>> = OnceLock::new();
+static PLAYING: AtomicBool = AtomicBool::new(false);
+
+fn queue() -> &'static Mutex<Queue> {
+    QUEUE.get_or_init(|| Mutex::new(Queue::load(&Queue::default_path())))
+}
+
+fn now() -> i64 {
+    chrono::Utc::now().timestamp()
+}
+
+pub fn cache_dir() -> PathBuf {
+    Queue::default_path().with_file_name("cache")
+}
+
+fn inbox_dir() -> PathBuf {
+    Queue::default_path().with_file_name("cache-inbox")
+}
+
+/// How much of the disk the cache may fill, in percent (file `cache-fill-pct` beside the queue; default 20).
+fn fill_pct() -> u64 {
+    std::fs::read_to_string(Queue::default_path().with_file_name("cache-fill-pct")).ok().and_then(|t| t.trim().parse().ok()).filter(|p| (1..=95).contains(p)).unwrap_or(20)
+}
+
+/// The main window says whether something is playing: while it is, only one job runs and downloads are rate-limited.
+pub fn set_playing(on: bool) {
+    PLAYING.store(on, Ordering::Relaxed);
+}
+
+/// Queue a recording or download (nothing is fetched twice). Returns the job id.
+pub fn enqueue(kind: Kind, title: &str, source: &str, channel: Option<&str>, secs: Option<u64>) -> u64 {
+    let Ok(mut q) = queue().lock() else { return 0 };
+    let id = match secs {
+        Some(s) => q.add_timed(kind, title, source, channel, s, now()),
+        None => q.add(kind, title, source, channel, now()),
+    };
+    q.save(&Queue::default_path());
+    id
+}
+
+/// A copy of the queue for the widget and the Caching page.
+pub fn snapshot() -> Vec<Job> {
+    queue().lock().map(|q| q.jobs().to_vec()).unwrap_or_default()
+}
+
+/// Change the queue (pause, resume, cancel, priority, reorder, ...) and keep it.
+pub fn edit(f: impl FnOnce(&mut Queue)) {
+    if let Ok(mut q) = queue().lock() {
+        f(&mut q);
+        q.save(&Queue::default_path());
+    }
+}
+
+fn safe_name(s: &str) -> String {
+    let n: String = s.chars().map(|c| if c.is_alphanumeric() || c == '-' { c } else { '_' }).collect();
+    n.trim_matches('_').chars().take(60).collect()
+}
+
+fn command_for(j: &Job, out_stem: &std::path::Path, playing: bool) -> (Command, PathBuf) {
+    let is_stream = j.source.contains(".m3u8") || j.source.starts_with("live-manifest");
+    if j.kind == Kind::Youtube {
+        let mut c = mde_media_core::ytdlp::command();
+        c.args(["-f", "b[height<=1080][ext=mp4]/b[height<=1080]/b", "--no-playlist", "--no-part", "--newline"]);
+        if playing {
+            c.args(["--limit-rate", "2M"]);
+        }
+        c.arg("-o").arg(format!("{}.%(ext)s", out_stem.display())).arg(&j.source);
+        return (c, out_stem.to_path_buf());
+    }
+    if is_stream {
+        let path = out_stem.with_extension("ts");
+        let mut c = match j.duration_secs {
+            Some(s) => {
+                let mut c = Command::new("timeout");
+                c.args(["-s", "INT", &s.to_string(), "gst-launch-1.0"]);
+                c
+            }
+            None => Command::new("gst-launch-1.0"),
+        };
+        c.args(["-q", "-e", "souphttpsrc", &format!("location={}", j.source), "!", "hlsdemux2", "!", "filesink", &format!("location={}", path.display())]);
+        return (c, path);
+    }
+    let path = out_stem.with_extension("mp4");
+    let mut c = Command::new("curl");
+    c.args(["-sSL", "--fail", "-o"]).arg(&path);
+    if playing {
+        c.args(["--limit-rate", "2M"]);
+    }
+    c.arg(&j.source);
+    (c, path)
+}
+
+fn file_size(stem: &std::path::Path) -> u64 {
+    let (Some(dir), Some(name)) = (stem.parent(), stem.file_name().and_then(|n| n.to_str())) else { return 0 };
+    std::fs::read_dir(dir).map(|rd| rd.flatten().filter(|e| e.file_name().to_string_lossy().starts_with(name)).filter_map(|e| e.metadata().ok()).map(|m| m.len()).sum()).unwrap_or(0)
+}
+
+fn biggest_file(stem: &std::path::Path) -> Option<PathBuf> {
+    let (dir, name) = (stem.parent()?, stem.file_name()?.to_str()?);
+    std::fs::read_dir(dir).ok()?.flatten().filter(|e| e.file_name().to_string_lossy().starts_with(name) && !e.file_name().to_string_lossy().ends_with(".part")).max_by_key(|e| e.metadata().map(|m| m.len()).unwrap_or(0)).map(|e| e.path())
+}
+
+struct Running {
+    child: Child,
+    stem: PathBuf,
+    last_size: u64,
+}
+
+/// Read requests dropped in the inbox.
+fn read_inbox() {
+    let Ok(rd) = std::fs::read_dir(inbox_dir()) else { return };
+    for e in rd.flatten() {
+        let path = e.path();
+        if let Some(v) = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok()) {
+            let kind = match v["kind"].as_str() {
+                Some("youtube") => Kind::Youtube,
+                Some("live") => Kind::Live,
+                _ => Kind::OnDemand,
+            };
+            if let Some(src) = v["source"].as_str() {
+                enqueue(kind, v["title"].as_str().unwrap_or(src), src, v["channel"].as_str(), v["secs"].as_u64());
+            }
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+}
+
+/// Start the worker. Call once at start-up.
+pub fn start() {
+    let _ = queue();
+    std::thread::Builder::new()
+        .name("cache-worker".into())
+        .spawn(|| {
+            let mut running: HashMap<u64, Running> = HashMap::new();
+            loop {
+                std::thread::sleep(Duration::from_secs(2));
+                read_inbox();
+                let playing = PLAYING.load(Ordering::Relaxed);
+                let parallel = if playing { 1 } else { cachejobs::MAX_PARALLEL };
+                // Check on what is running.
+                let ids: Vec<u64> = running.keys().copied().collect();
+                for id in ids {
+                    let state = queue().lock().ok().and_then(|q| q.get(id).map(|j| j.state.clone()));
+                    let Some(r) = running.get_mut(&id) else { continue };
+                    if !matches!(state, Some(State::Running)) {
+                        // Paused or cancelled (or removed): stop the fetch.
+                        let _ = r.child.kill();
+                        let _ = r.child.wait();
+                        running.remove(&id);
+                        continue;
+                    }
+                    let size = file_size(&r.stem);
+                    let speed = size.saturating_sub(r.last_size) / 2;
+                    r.last_size = size;
+                    match r.child.try_wait() {
+                        Ok(Some(status)) => {
+                            let stem = r.stem.clone();
+                            let mut why = String::new();
+                            if let Some(mut err) = r.child.stderr.take() {
+                                use std::io::Read;
+                                let mut t = String::new();
+                                let _ = err.read_to_string(&mut t);
+                                why = t.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").trim().chars().take(160).collect();
+                            }
+                            running.remove(&id);
+                            // `timeout` ends a timed recording with status 124 (or 130 once the stream is closed): that is a good recording.
+                            let timed_ok = matches!(status.code(), Some(124) | Some(130) | Some(0));
+                            let file = biggest_file(&stem).filter(|f| f.metadata().map(|m| m.len() > 10_000).unwrap_or(false));
+                            let is_timed = queue().lock().ok().and_then(|q| q.get(id).and_then(|j| j.duration_secs)).is_some();
+                            let ok = file.is_some() && (status.success() || (is_timed && timed_ok));
+                            edit(|q| match (&file, ok) {
+                                (Some(f), true) => {
+                                    q.progress(id, f.metadata().map(|m| m.len()).unwrap_or(size), Some(f.metadata().map(|m| m.len()).unwrap_or(size)), 0);
+                                    q.finish(id, &f.to_string_lossy(), now());
+                                }
+                                _ => q.fail(id, if why.is_empty() { "the download ended early" } else { &why }, now()),
+                            });
+                            evict();
+                        }
+                        Ok(None) => {
+                            let total = queue().lock().ok().and_then(|q| q.get(id).and_then(|j| j.duration_secs.map(|s| s * 1_000_000)));
+                            let _ = total;
+                            edit(|q| q.progress(id, size, None, speed));
+                        }
+                        Err(_) => {}
+                    }
+                }
+                // Start what may start.
+                let todo = queue().lock().map(|q| q.runnable(parallel)).unwrap_or_default();
+                for id in todo {
+                    let Some(job) = queue().lock().ok().and_then(|q| q.get(id).cloned()) else { continue };
+                    let _ = std::fs::create_dir_all(cache_dir());
+                    let stem = cache_dir().join(format!("{id}-{}", safe_name(&job.title)));
+                    let (mut cmd, _path) = command_for(&job, &stem, playing);
+                    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
+                    match cmd.spawn() {
+                        Ok(child) => {
+                            edit(|q| q.start(id));
+                            running.insert(id, Running { child, stem, last_size: 0 });
+                        }
+                        Err(e) => edit(|q| q.fail(id, &format!("could not start: {e}"), now())),
+                    }
+                }
+            }
+        })
+        .ok();
+}
+
+/// Delete the oldest things when the cache is over its share of the disk.
+fn evict() {
+    let Some((total, _)) = cachejobs::disk_space(&cache_dir().parent().map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"))) else { return };
+    let budget = total / 100 * fill_pct();
+    let plan = queue().lock().map(|q| cachejobs::eviction_plan(&q, budget)).unwrap_or_default();
+    for id in plan {
+        if let Some(path) = queue().lock().ok().and_then(|q| q.get(id).and_then(|j| j.path.clone())) {
+            let _ = std::fs::remove_file(path);
+        }
+        edit(|q| q.remove(id));
+    }
+}
+
+/// Free space on the disk and what the cache itself holds, for the widget: `(total, free, cached)` in bytes.
+pub fn disk_figures() -> Option<(u64, u64, u64)> {
+    let dir = cache_dir();
+    let probe = if dir.exists() { dir } else { dir.parent().map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/")) };
+    let (total, free) = cachejobs::disk_space(&probe)?;
+    let cached = queue().lock().map(|q| q.cached_bytes()).unwrap_or(0);
+    Some((total, free, cached))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_are_made_safe_and_short() {
+        assert_eq!(safe_name("Film: The \"Best\" / 2024!"), "Film__The__Best____2024");
+        assert!(safe_name(&"x".repeat(200)).len() <= 60);
+    }
+
+    #[test]
+    fn a_stream_is_recorded_for_its_length_and_a_video_asks_for_english() {
+        let mut q = Queue::default();
+        let id = q.add_timed(Kind::Live, "News", "https://x/live/playlist.m3u8", Some("c"), 1800, 0);
+        let (cmd, path) = command_for(q.get(id).unwrap(), std::path::Path::new("/c/1-News"), false);
+        let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into()).collect();
+        assert_eq!(cmd.get_program().to_string_lossy(), "timeout");
+        assert!(args.contains(&"1800".to_string()) && args.iter().any(|a| a == "hlsdemux2"));
+        assert_eq!(path, PathBuf::from("/c/1-News.ts"));
+        let yid = q.add(Kind::Youtube, "V", "https://youtu.be/x", None, 0);
+        let (cmd, _) = command_for(q.get(yid).unwrap(), std::path::Path::new("/c/2-V"), true);
+        let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into()).collect();
+        assert!(args.windows(2).any(|w| w[0] == "--extractor-args" && w[1] == "youtube:lang=en"), "{args:?}");
+        assert!(args.contains(&"--limit-rate".to_string()), "rate-limited while something plays");
+    }
+}
