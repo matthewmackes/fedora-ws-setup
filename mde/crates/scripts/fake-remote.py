@@ -6,13 +6,13 @@ does for a real receiver), waits for the reader's rescan to find it, then presse
 
     fake-remote.py [--settle 8] down down ok wait:1.5 back
 
-Keys: up down left right ok back home menu info red green yellow blue play pause stop chup chdown volup voldown mute. `wait:N` sleeps N seconds.
+Keys: up down left right ok back home menu info red green yellow blue play pause stop chup chdown volup voldown mute playpause. `wait:N` sleeps N seconds; `hold:KEY:N` holds a key for N seconds with auto-repeat.
 """
 import fcntl, os, struct, sys, time
 
 EV_SYN, EV_KEY = 0, 1
 KEYS = {"up": 103, "down": 108, "left": 105, "right": 106, "ok": 28, "back": 158, "home": 172, "menu": 139, "info": 358,
-        "red": 398, "green": 399, "yellow": 400, "blue": 401, "play": 207, "pause": 119, "stop": 166,
+        "playpause": 164, "red": 398, "green": 399, "yellow": 400, "blue": 401, "play": 207, "pause": 119, "stop": 166,
         "chup": 402, "chdown": 403, "volup": 115, "voldown": 114, "mute": 113,
         "photos": 421}  # 421 has no action: the tester must still list it
 # ioctl numbers from <linux/uinput.h>
@@ -48,6 +48,17 @@ class Remote:
         emit(self.fd, EV_KEY, code, 0); emit(self.fd, EV_SYN, 0, 0)
         time.sleep(gap)
 
+    def hold(self, key, secs):
+        """Key down, auto-repeat like a real remote, then up after `secs` seconds."""
+        code = KEYS[key]
+        emit(self.fd, EV_KEY, code, 1); emit(self.fd, EV_SYN, 0, 0)
+        end = time.time() + secs
+        while time.time() < end:
+            time.sleep(0.1)
+            emit(self.fd, EV_KEY, code, 2); emit(self.fd, EV_SYN, 0, 0)
+        emit(self.fd, EV_KEY, code, 0); emit(self.fd, EV_SYN, 0, 0)
+        time.sleep(0.45)
+
     def __exit__(self, *exc):
         try:
             fcntl.ioctl(self.fd, UI_DEV_DESTROY)
@@ -66,6 +77,9 @@ def main():
         for tok in args:
             if tok.startswith("wait:"):
                 time.sleep(float(tok[5:]))
+            elif tok.startswith("hold:"):
+                _, k, secs = tok.split(":")
+                r.hold(k, float(secs))
             else:
                 r.press(tok)
         time.sleep(0.5)

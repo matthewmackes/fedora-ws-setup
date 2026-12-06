@@ -2515,7 +2515,9 @@ impl Ui {
         // Holding Play/Pause for half a second also returns to the full player (the press itself already acted).
         if self.play_down.get().is_some_and(|t| now.saturating_sub(t) >= 500) {
             self.play_down.set(None);
-            self.mini_key(leanback::Action::Info);
+            if self.media.has_playback() {
+                self.return_to_player();
+            }
         }
         self.media.poll_stream_title();
         let mut face = self.media.buffer_face(now);
@@ -2933,6 +2935,11 @@ impl Ui {
         if action != leanback::Action::Info || !self.mini.widget().is_visible() {
             return false;
         }
+        self.return_to_player()
+    }
+
+    /// Open the full player for what is playing, from any screen but Home and the player itself. False when there is nothing to return to.
+    fn return_to_player(&self) -> bool {
         let route = self.tv.borrow().top().route();
         if route == Route::Home || route == Route::Playback {
             return false;
