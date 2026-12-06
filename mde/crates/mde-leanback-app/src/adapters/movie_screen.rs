@@ -1,7 +1,7 @@
 //! The Movies page: one film at a time, large, with everything the server knows about it. Left and Right move to the next and the
 //! previous film; Up and Down jump ten. OK plays.
 
-use crate::jf::{Movie, MovieList};
+use crate::jf::{Movie, MovieList, PlaySpec};
 use leanback::action::Action;
 use leanback::screen::{Card, CardSection, Effect, Legend, Route, Screen};
 use std::cell::Cell;
@@ -52,7 +52,8 @@ pub fn runtime_text(min: u64) -> String {
 
 /// The page for one film. `i` and `n` are its place in the list; `prev` and `next` the neighbours' titles.
 pub fn card_for(m: &Movie, i: usize, n: usize, prev: &str, next: &str) -> Card {
-    let kicker = if m.continuing { format!("CONTINUE WATCHING  \u{b7}  {} OF {n}", i + 1) } else { format!("MOVIE  \u{b7}  {} OF {n}", i + 1) };
+    let from = if m.source.is_empty() { String::new() } else { format!("  \u{b7}  ON {}", m.source.to_uppercase()) };
+    let kicker = if m.continuing { format!("CONTINUE WATCHING  \u{b7}  {} OF {n}", i + 1) } else { format!("MOVIE  \u{b7}  {} OF {n}{from}", i + 1) };
     let subtitle = [m.year.map(|y| y.to_string()), m.runtime_min.map(runtime_text), m.rating.clone()].into_iter().flatten().collect::<Vec<_>>().join("  \u{b7}  ");
     let mut facts: Vec<String> = Vec::new();
     if !m.genres.is_empty() {
@@ -94,7 +95,8 @@ pub fn card_for(m: &Movie, i: usize, n: usize, prev: &str, next: &str) -> Card {
         status,
         body: if m.overview.trim().is_empty() { "No description on the server.".into() } else { m.overview.clone() },
         sections,
-        keys: vec!["OK  Play".into(), "\u{25C0} \u{25B6}  Previous / next film".into(), "\u{25B2} \u{25BC}  Ten films".into(), "Back  Home".into()],
+        badges: m.also.iter().map(|(s, _)| format!("Also on {s}")).collect(),
+        keys: [Some("OK  Play".to_string()), (!m.also.is_empty()).then(|| format!("Blue  Watch on {}", m.also[0].0))].into_iter().flatten().chain(vec![ "\u{25C0} \u{25B6}  Previous / next film".into(), "\u{25B2} \u{25BC}  Ten films".into(), "Back  Home".into()]).collect(),
         prev: prev.to_string(),
         next: next.to_string(),
         portrait: true,
@@ -126,10 +128,24 @@ impl Screen for MovieScreen {
                 self.step(JUMP as i64);
                 vec![]
             }
+            // Blue: the streamed copy of a film you also own.
+            Action::Blue => {
+                let film = self.list.lock().ok().and_then(|g| g.movies.get(self.index.get()).cloned());
+                match film.and_then(|m| m.also.first().cloned().map(|a| (m.title, a))) {
+                    Some((title, (source, id))) => vec![Effect::Toast(format!("Loading {title} from {source}\u{2026}")), Effect::Custom(format!("vodplay\u{1e}{source}\u{1e}{id}\u{1e}{title}"))],
+                    None => vec![],
+                }
+            }
             Action::Ok | Action::Play | Action::PlayPause => {
-                let film = self.list.lock().ok().and_then(|g| g.movies.get(self.index.get()).map(|m| (m.id.clone(), m.title.clone())));
+                let film = self.list.lock().ok().and_then(|g| g.movies.get(self.index.get()).cloned());
                 match film {
-                    Some((id, title)) => vec![Effect::Toast(format!("Loading {title}\u{2026}")), Effect::Custom(format!("jfplay\u{1e}{id}\u{1e}{title}"))],
+                    Some(m) => {
+                        let effect = match &m.play {
+                            PlaySpec::Local => format!("jfplay\u{1e}{}\u{1e}{}", m.id, m.title),
+                            PlaySpec::Service(source, id) => format!("vodplay\u{1e}{source}\u{1e}{id}\u{1e}{}", m.title),
+                        };
+                        vec![Effect::Toast(format!("Loading {}\u{2026}", m.title)), Effect::Custom(effect)]
+                    }
                     None => vec![Effect::Toast("Loading\u{2026}".into())],
                 }
             }

@@ -28,6 +28,7 @@ pub mod ytguide;
 pub mod fastchannels;
 pub mod samsungtv;
 pub mod tubitv;
+pub mod vod;
 pub mod player;
 pub mod profile;
 pub mod selftest;

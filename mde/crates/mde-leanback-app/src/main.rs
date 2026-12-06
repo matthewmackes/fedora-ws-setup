@@ -2043,7 +2043,26 @@ impl Ui {
                                 Ok(r) => format!(
                                     "JFPLAY:{}",
                                     serde_json::json!({"item_id": r.item_id, "url": r.url, "title": r.title, "subtitle": r.subtitle, "overview": r.overview, "art": r.art,
-                                        "resume": r.resume_secs, "runtime": r.runtime_secs, "session": r.play_session_id, "source": r.media_source_id})
+                                        "resume": r.resume_secs, "runtime": r.runtime_secs, "session": r.play_session_id, "source": r.media_source_id, "source_name": r.source_name, "reports": r.reports})
+                                ),
+                                Err(e) => format!("Video: {e}"),
+                            };
+                            if let Ok(mut q) = done.lock() {
+                                q.push(msg);
+                            }
+                        });
+                        continue;
+                    }
+                    if let Some(rest) = key.strip_prefix("vodplay\u{1e}") {
+                        let mut it = rest.split('\u{1e}');
+                        let (source, id) = (it.next().unwrap_or("").to_string(), it.next().unwrap_or("").to_string());
+                        let done = self.finished.clone();
+                        std::thread::spawn(move || {
+                            let msg = match jf::vod_ready(&source, &id) {
+                                Ok(r) => format!(
+                                    "JFPLAY:{}",
+                                    serde_json::json!({"item_id": r.item_id, "url": r.url, "title": r.title, "subtitle": r.subtitle, "overview": r.overview, "art": r.art,
+                                        "resume": r.resume_secs, "runtime": r.runtime_secs, "session": r.play_session_id, "source": r.media_source_id, "source_name": r.source_name, "reports": r.reports})
                                 ),
                                 Err(e) => format!("Video: {e}"),
                             };
@@ -2765,7 +2784,7 @@ impl Ui {
             i.local_note = Some(format!("Also on your server \u{b7} {} \u{b7} Blue plays it", local.label()));
         }
         if let (Some(r), false) = (self.jf_now.borrow().as_ref(), self.classic.get() || yt.is_some()) {
-            i.source = "Jellyfin".into();
+            i.source = r.source_name.clone();
             i.title = r.title.clone();
             i.subtitle = r.subtitle.clone();
             i.description = r.overview.clone();
@@ -3156,6 +3175,7 @@ fn main() -> gtk::glib::ExitCode {
     sync::start();
     // The films on the household's server, so the Streaming guide can say which programmes you already have.
     jf::start_local_index();
+    jf::start_vod_catalogs();
     nv::lb::guide_src::set_local_matcher(Box::new(|title, _minutes| jf::local_copy(title, None).is_some()));
     // `mde-leanback --fetch-wallpaper`: fetch today's Bing picture now (support / first boot), print what it got.
     if std::env::args().any(|a| a == "--fetch-wallpaper") {
@@ -3505,6 +3525,8 @@ fn main() -> gtk::glib::ExitCode {
                             runtime_secs: v["runtime"].as_u64().unwrap_or(0),
                             play_session_id: text("session"),
                             media_source_id: text("source"),
+                            source_name: if text("source_name").is_empty() { "Jellyfin".into() } else { text("source_name") },
+                            reports: v["reports"].as_bool().unwrap_or(true),
                         };
                         ui3.start_jf(r);
                     }

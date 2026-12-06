@@ -111,6 +111,20 @@ pub struct Movie {
     pub played: bool,
     pub continuing: bool,
     pub added: i64,
+    /// "" for a film on your server, else the service it streams from ("Pluto", "Internet Archive").
+    pub source: String,
+    /// What OK plays: Jellyfin id, or (service, id) for a streamed title.
+    pub play: PlaySpec,
+    /// The same film on a service, when it is also on your server: (service, id).
+    pub also: Vec<(String, String)>,
+}
+
+/// Where a film plays from.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub enum PlaySpec {
+    #[default]
+    Local,
+    Service(String, String),
 }
 
 pub fn movie_from(be: &JellyfinVideo, item: &Item, continuing: bool) -> Movie {
@@ -133,7 +147,62 @@ pub fn movie_from(be: &JellyfinVideo, item: &Item, continuing: bool) -> Movie {
         played: item.played,
         continuing,
         added: item.added,
+        source: String::new(),
+        play: PlaySpec::Local,
+        also: Vec::new(),
     }
+}
+
+/// A streamed film as a page of the single-movie pager.
+pub fn movie_from_vod(t: &nv::vod::VodTitle) -> Movie {
+    Movie {
+        id: t.id.clone(),
+        title: t.title.clone(),
+        year: t.year,
+        runtime_min: (t.runtime_min > 0).then_some(t.runtime_min),
+        rating: t.rating.clone(),
+        genres: t.genre.clone().into_iter().collect(),
+        overview: t.overview.clone(),
+        art: t.art.clone(),
+        source: t.source.clone(),
+        play: PlaySpec::Service(t.source.clone(), t.id.clone()),
+        ..Default::default()
+    }
+}
+
+/// Add the streaming films to the list. A film that is also on your server stays one entry (yours) with "Also on Pluto"; the rest are added after it.
+pub fn merge_vod(movies: &mut Vec<Movie>, vod: &[nv::vod::VodTitle]) -> usize {
+    let mut by_title: std::collections::HashMap<String, Vec<usize>> = std::collections::HashMap::new();
+    for (i, m) in movies.iter().enumerate() {
+        by_title.entry(normalize(&m.title).0).or_default().push(i);
+    }
+    let mut added = 0;
+    for t in vod.iter().filter(|t| t.kind == nv::vod::Kind::Movie) {
+        let (key, in_title) = normalize(&t.title);
+        let year = t.year.or(in_title);
+        let own = by_title.get(&key).and_then(|idx| {
+            idx.iter().copied().find(|i| match (year, movies[*i].year) {
+                (Some(y), Some(my)) => (y - my).abs() <= 1,
+                (None, _) => idx.len() == 1,
+                _ => false,
+            })
+        });
+        match own {
+            Some(i) if movies[i].source.is_empty() => {
+                if !movies[i].also.iter().any(|(s, _)| *s == t.source) {
+                    movies[i].also.push((t.source.clone(), t.id.clone()));
+                }
+            }
+            // Already added from another service: one entry per film.
+            Some(_) => {}
+            None => {
+                movies.push(movie_from_vod(t));
+                by_title.entry(key).or_default().push(movies.len() - 1);
+                added += 1;
+            }
+        }
+    }
+    added
 }
 
 /// The films for the single-movie page, filled in page by page: the ones in progress first, then the rest A to Z.
@@ -200,6 +269,10 @@ pub fn load_movies(list: &Mutex<MovieList>) {
         }
     }
     if let Ok(mut g) = list.lock() {
+        let vod = vod_titles();
+        if !vod.is_empty() {
+            merge_vod(&mut g.movies, &vod);
+        }
         g.done = true;
         if g.movies.is_empty() {
             g.error = Some("No movies on the server yet.".into());
@@ -258,6 +331,10 @@ pub struct Ready {
     pub runtime_secs: u64,
     pub play_session_id: String,
     pub media_source_id: String,
+    /// "Jellyfin", "Pluto", "Internet Archive"...
+    pub source_name: String,
+    /// Only Jellyfin is told how far along it is.
+    pub reports: bool,
 }
 
 /// A show plays its next unwatched episode (or the one in progress); anything else plays itself.
@@ -286,6 +363,8 @@ pub fn ready(id: &str) -> Result<Ready, String> {
         runtime_secs: item.runtime_secs.unwrap_or(0),
         play_session_id: plan.play_session_id,
         media_source_id: plan.media_source_id,
+        source_name: "Jellyfin".into(),
+        reports: true,
     })
 }
 
@@ -299,6 +378,9 @@ pub enum Report {
 
 /// Tell the server how far along playback is (it keeps the resume point and the watched mark). Blocks on the network.
 pub fn report(r: &Ready, position_secs: u64, what: Report) {
+    if !r.reports {
+        return;
+    }
     let Ok(be) = backend() else { return };
     let s = nv::backend::PlaySession { item_id: r.item_id.clone(), media_source_id: r.media_source_id.clone(), play_session_id: r.play_session_id.clone(), method: nv::model::PlayMethod::DirectPlay };
     let res = match what {
@@ -531,5 +613,136 @@ mod local_tests {
         assert_eq!(film("1", "X", None, Some(2160)).quality(), "4K");
         assert_eq!(film("1", "X", None, Some(480)).quality(), "SD");
         assert_eq!(LocalFilm { runtime_min: 0, ..film("1", "X", None, None) }.label(), "Your copy: no ads");
+    }
+}
+
+// -------------------------------------------------------------------------------------- on-demand catalogues ---
+
+static VOD: std::sync::RwLock<Vec<nv::vod::VodTitle>> = std::sync::RwLock::new(Vec::new());
+static PLUTO_SESSION: Mutex<Option<nv::pluto::Session>> = Mutex::new(None);
+
+fn vod_path() -> std::path::PathBuf {
+    dirs::cache_dir().unwrap_or_else(|| std::path::PathBuf::from(".")).join("neighbourhood-video").join("vod-titles.json")
+}
+
+/// The on-demand titles loaded so far.
+pub fn vod_titles() -> Vec<nv::vod::VodTitle> {
+    VOD.read().map(|g| g.clone()).unwrap_or_default()
+}
+
+fn pluto_session() -> Result<nv::pluto::Session, String> {
+    let now = now();
+    if let Some(s) = PLUTO_SESSION.lock().ok().and_then(|g| g.clone()).filter(|s| s.is_fresh(now)) {
+        return Ok(s);
+    }
+    let s = nv::pluto::start_session_retry(now).map_err(|e| format!("{e:#}"))?;
+    if let Ok(mut g) = PLUTO_SESSION.lock() {
+        *g = Some(s.clone());
+    }
+    Ok(s)
+}
+
+/// Load the saved catalogues, then (when they are more than a day old, or missing) rebuild them from the services in the background.
+pub fn start_vod_catalogs() {
+    let path = vod_path();
+    if let Some(list) = std::fs::read_to_string(&path).ok().and_then(|t| serde_json::from_str::<Vec<nv::vod::VodTitle>>(&t).ok()) {
+        if let Ok(mut g) = VOD.write() {
+            *g = list;
+        }
+    }
+    let fresh = std::fs::metadata(&path).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|e| e.as_secs() < 24 * 3600);
+    if fresh {
+        return;
+    }
+    std::thread::Builder::new()
+        .name("vod-catalogs".into())
+        .spawn(move || {
+            let mut all: Vec<nv::vod::VodTitle> = Vec::new();
+            match pluto_session().and_then(|s| nv::vod::pluto_titles(&s).map_err(|e| format!("{e:#}"))) {
+                Ok(list) => all.extend(list),
+                Err(e) => tracing::warn!("Pluto on demand: {e}"),
+            }
+            match nv::vod::archive_titles(600) {
+                Ok(list) => all.extend(list),
+                Err(e) => tracing::warn!("Internet Archive: {e:#}"),
+            }
+            if all.is_empty() {
+                return;
+            }
+            if let Ok(text) = serde_json::to_string(&all) {
+                if let Some(dir) = path.parent() {
+                    let _ = std::fs::create_dir_all(dir);
+                }
+                let tmp = path.with_extension("json.tmp");
+                if std::fs::write(&tmp, text).is_ok() {
+                    let _ = std::fs::rename(&tmp, &path);
+                }
+            }
+            if let Ok(mut g) = VOD.write() {
+                *g = all;
+            }
+        })
+        .ok();
+}
+
+/// What to play for a streamed title: the stream address and a page's worth of detail.
+pub fn vod_ready(source: &str, id: &str) -> Result<Ready, String> {
+    let t = vod_titles().into_iter().find(|t| t.source == source && t.id == id).ok_or_else(|| "That title is no longer listed".to_string())?;
+    let url = match source {
+        nv::vod::PLUTO => pluto_session()?.vod_stream_url(&t.stream),
+        nv::vod::ARCHIVE => nv::vod::archive_stream_url(&t.id).map_err(|e| format!("{e:#}"))?,
+        other => return Err(format!("Cannot play from {other}")),
+    };
+    let subtitle = [t.year.map(|y| y.to_string()), (t.runtime_min > 0).then(|| format!("{} min", t.runtime_min)), t.rating.clone(), Some(t.source.clone())].into_iter().flatten().collect::<Vec<_>>().join(" \u{b7} ");
+    Ok(Ready {
+        item_id: t.id.clone(),
+        url,
+        title: t.title.clone(),
+        subtitle,
+        overview: t.overview.clone(),
+        art: t.art.clone(),
+        resume_secs: 0,
+        runtime_secs: t.runtime_min * 60,
+        play_session_id: String::new(),
+        media_source_id: String::new(),
+        source_name: t.source.clone(),
+        reports: false,
+    })
+}
+
+#[cfg(test)]
+mod vod_tests {
+    use super::*;
+    use nv::vod::{Kind, VodTitle};
+
+    fn vt(source: &str, id: &str, title: &str, year: Option<i32>) -> VodTitle {
+        VodTitle { source: source.into(), id: id.into(), kind: Kind::Movie, title: title.into(), year, overview: String::new(), runtime_min: 100, rating: None, genre: None, art: None, stream: "/p".into() }
+    }
+
+    fn own(id: &str, title: &str, year: i32) -> Movie {
+        Movie { id: id.into(), title: title.into(), year: Some(year), ..Default::default() }
+    }
+
+    #[test]
+    fn a_streamed_film_you_own_is_one_entry_with_also_on_and_the_rest_are_added_after() {
+        let mut movies = vec![own("j1", "The Matrix", 1999), own("j2", "Total Recall", 1990), own("j3", "Total Recall", 2012)];
+        let vod = vec![vt("Pluto", "p1", "The Matrix", Some(1999)), vt("Internet Archive", "a1", "The Matrix", Some(1999)), vt("Pluto", "p2", "Night of the Living Dead", Some(1968)), vt("Pluto", "p3", "Total Recall", Some(2012)), vt("Pluto", "p4", "Total Recall", None)];
+        let added = merge_vod(&mut movies, &vod);
+        assert_eq!(added, 2, "the film you do not own, and a 'Total Recall' with no year (two of yours share the name: not guessed)");
+        assert_eq!(movies.len(), 5);
+        assert_eq!(movies[0].also, [("Pluto".to_string(), "p1".to_string()), ("Internet Archive".to_string(), "a1".to_string())]);
+        assert_eq!(movies[2].also, [("Pluto".to_string(), "p3".to_string())], "the 2012 remake, not the 1990 film");
+        assert!(movies[1].also.is_empty(), "no year and two films by that name: not guessed");
+        assert_eq!((movies[3].title.as_str(), movies[3].source.as_str()), ("Night of the Living Dead", "Pluto"));
+        assert_eq!(movies[3].play, PlaySpec::Service("Pluto".into(), "p2".into()));
+    }
+
+    #[test]
+    fn the_same_film_on_two_services_is_listed_once() {
+        let mut movies = Vec::new();
+        let vod = vec![vt("Pluto", "p1", "Nosferatu", Some(1922)), vt("Internet Archive", "a1", "Nosferatu (1922)", None)];
+        merge_vod(&mut movies, &vod);
+        assert_eq!(movies.len(), 1);
+        assert_eq!(movies[0].source, "Pluto");
     }
 }

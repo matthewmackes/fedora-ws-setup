@@ -138,6 +138,34 @@ impl Session {
         now < self.started_at + self.refresh_in_secs - 300
     }
 
+    /// The HLS master playlist for an on-demand title, from the path its catalogue entry gives (`/stitch/hls/episode/<id>/master.m3u8`).
+    pub fn vod_stream_url(&self, path: &str) -> String {
+        format!("{}{path}?{}&jwt={}&masterJWTPassthrough=true", self.stitcher, self.params, self.token)
+    }
+
+    /// The on-demand catalogue as JSON (every category with its titles): `service-vod` wants the session token as a Bearer header.
+    pub fn vod_catalog_json(&self) -> Result<String> {
+        let id = uuid::Uuid::new_v4().to_string();
+        let sid = uuid::Uuid::new_v4().to_string();
+        let url = format!(
+            "https://service-vod.clusters.pluto.tv/v4/vod/categories?includeItems=true&offset=1000&page=1&sort=number%3Aasc&appName=web&appVersion=9.0.0&deviceId={id}&deviceMake=chrome&deviceModel=web&deviceType=web&deviceVersion=100.0.0&sid={sid}&clientModelNumber=1.0.0"
+        );
+        // The catalogue is tens of megabytes (the default reader stops at 10): read it with room to spare.
+        use std::io::Read;
+        let resp = ureq::get(&url)
+            .set("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) NeighbourhoodVideo/2026")
+            .set("Authorization", &format!("Bearer {}", self.token))
+            .timeout(Duration::from_secs(120))
+            .call()
+            .map_err(|e| match e {
+                ureq::Error::Status(code, _) => anyhow::anyhow!("Pluto answered HTTP {code}"),
+                other => anyhow::anyhow!("could not reach Pluto TV ({})", other.kind()),
+            })?;
+        let mut body = String::new();
+        resp.into_reader().take(120_000_000).read_to_string(&mut body).context("reading Pluto's on-demand list")?;
+        Ok(body)
+    }
+
     /// The HLS master playlist for a channel (ads in-stream).
     pub fn stream_url(&self, channel_id: &str) -> String {
         format!("{}/v2/stitch/hls/channel/{channel_id}/master.m3u8?{}&jwt={}&masterJWTPassthrough=true", self.stitcher, self.params, self.token)

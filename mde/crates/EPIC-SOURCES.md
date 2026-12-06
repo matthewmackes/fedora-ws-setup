@@ -57,3 +57,11 @@ What the research found:
 
 Built so far: the "already on your server" check (`jf::LocalIndex`: title + year, a remake is never mistaken for the original), the ON SERVER badge on Streaming
 guide programmes, the "Play your copy / Watch the stream" question before a streamed film, and a bar line with Blue to switch. Not yet: the on-demand catalogues themselves.
+
+### Progress on the on-demand catalogues (2026-12-05)
+
+- Done: Pluto (8,186 films, 3,728 series listed) and the Internet Archive (600 most-watched feature films) are cached on the TV (`vod-titles.json`, refreshed daily) and
+  merged into the Movies pager after your own films (10,376 in all). A film you own that is also streaming stays one page, with "Also on Pluto" and a Blue key to
+  watch the streamed copy. Verified on the box: the pager lists them; an Internet Archive film plays with the playback bar. Pluto's stream address was verified separately
+  (playlist and segments served); a Pluto film was not played on the TV itself.
+- Not yet: the TV page (streaming shows as extra shelves; Pluto series need their seasons and episodes fetched), Tubi (no listing endpoint found), and Samsung (live only).
