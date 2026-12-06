@@ -3,6 +3,7 @@
 //! or a daterange with `SCTE35-OUT` / `SCTE35-IN`) the break's segments are left out. DRM streams (`#EXT-X-KEY` other than NONE)
 //! are refused: nothing here gets around copy protection.
 
+use aes::cipher::{block_padding::Pkcs7, BlockDecryptMut, KeyIvInit};
 use anyhow::{bail, Context, Result};
 use std::io::{Read, Write};
 use std::path::Path;
@@ -113,6 +114,36 @@ pub fn parse_media(text: &str) -> Media {
     m
 }
 
+/// The key address and the explicit IV (if any) of an `#EXT-X-KEY:METHOD=AES-128` line.
+pub fn key_info(line: &str) -> Option<(String, Option<[u8; 16]>)> {
+    let body = line.strip_prefix("#EXT-X-KEY:")?;
+    let uri = attr(body, "URI")?.to_string();
+    let iv = attr(body, "IV").and_then(|v| {
+        let hex = v.trim_start_matches("0x").trim_start_matches("0X");
+        if hex.len() != 32 {
+            return None;
+        }
+        let mut out = [0u8; 16];
+        for (i, b) in out.iter_mut().enumerate() {
+            *b = u8::from_str_radix(&hex[i * 2..i * 2 + 2], 16).ok()?;
+        }
+        Some(out)
+    });
+    Some((uri, iv))
+}
+
+/// Decrypt one AES-128 (CBC, PKCS7) segment. Without an explicit IV the segment's sequence number is the IV (RFC 8216).
+pub fn decrypt_segment(data: &[u8], key: &[u8; 16], iv: Option<[u8; 16]>, seq: u64) -> Result<Vec<u8>> {
+    let iv = iv.unwrap_or_else(|| {
+        let mut b = [0u8; 16];
+        b[8..].copy_from_slice(&seq.to_be_bytes());
+        b
+    });
+    let mut buf = data.to_vec();
+    let plain = cbc::Decryptor::<aes::Aes128>::new(key.into(), &iv.into()).decrypt_padded_mut::<Pkcs7>(&mut buf).map_err(|_| anyhow::anyhow!("could not decrypt a segment"))?;
+    Ok(plain.to_vec())
+}
+
 pub fn join(base: &str, link: &str) -> Result<String> {
     Ok(url::Url::parse(base).context("playlist address")?.join(link).context("segment address")?.to_string())
 }
@@ -134,14 +165,32 @@ pub fn get_text_at(http: &ureq::Agent, url: &str) -> Result<(String, String)> {
 /// delivering. Adds the bytes written to `bytes` as it goes. Returns the number of ad seconds that were left out.
 pub fn record(master_url: &str, out: &Path, until: Option<i64>, max_height: u32, stop: &AtomicBool, bytes: &AtomicU64) -> Result<f64> {
     let http = ureq::AgentBuilder::new().timeout(Duration::from_secs(20)).user_agent("MDELeanback/2026 (recorder)").build();
-    let top = get_text(&http, master_url)?;
-    let vars = parse_master(&top);
-    let media_url = match pick_variant(&vars, max_height) {
-        Some(v) => join(master_url, &v.uri)?,
-        None => master_url.to_string(),
+    // Resolve the stream (the service may hand out different servers each time, and tokens expire), so this is redone after a failure.
+    let resolve = || -> Result<String> {
+        let (top, at) = get_text_at(&http, master_url)?;
+        let vars = parse_master(&top);
+        Ok(match pick_variant(&vars, max_height) {
+            Some(v) => join(&at, &v.uri)?,
+            None => at,
+        })
     };
+    let mut media_url = {
+        let mut tries = 0;
+        loop {
+            match resolve() {
+                Ok(u) => break u,
+                Err(e) if tries >= 4 => return Err(e),
+                Err(_) => {
+                    tries += 1;
+                    std::thread::sleep(Duration::from_secs(2));
+                }
+            }
+        }
+    };
+    let mut failures = 0;
     let mut file = std::fs::File::create(out).with_context(|| format!("create {}", out.display()))?;
     let mut next_seq: Option<u64> = None;
+    let mut keys: std::collections::HashMap<String, [u8; 16]> = std::collections::HashMap::new();
     let mut skipped_ads = 0.0;
     let mut last_new = Instant::now();
     loop {
@@ -151,9 +200,25 @@ pub fn record(master_url: &str, out: &Path, until: Option<i64>, max_height: u32,
         if until.is_some_and(|u| chrono::Utc::now().timestamp() >= u) {
             break;
         }
-        let text = get_text(&http, &media_url)?;
+        let text = match get_text(&http, &media_url) {
+            Ok(t) => {
+                failures = 0;
+                t
+            }
+            Err(e) => {
+                failures += 1;
+                if failures > 5 {
+                    return Err(e);
+                }
+                std::thread::sleep(Duration::from_secs(2));
+                if let Ok(u) = resolve() {
+                    media_url = u;
+                }
+                continue;
+            }
+        };
         let m = parse_media(&text);
-        if m.encrypted {
+        if m.drm {
             bail!("this stream is copy-protected, so it is not recorded");
         }
         // Segments are told apart by their sequence number (the addresses can change on every fetch of the playlist). A live
@@ -174,6 +239,17 @@ pub fn record(master_url: &str, out: &Path, until: Option<i64>, max_height: u32,
             }
             let mut data = Vec::new();
             http.get(&url).call().with_context(|| format!("segment {url}"))?.into_reader().take(64 * 1024 * 1024).read_to_end(&mut data)?;
+            // Plain HLS AES-128: the key is the one the stream itself offers, fetched like any player would.
+            if let Some((key_uri, iv)) = seg.key.as_deref().and_then(key_info) {
+                let key_url = join(&media_url, &key_uri)?;
+                if !keys.contains_key(&key_url) {
+                    let mut kb = Vec::new();
+                    http.get(&key_url).call().with_context(|| format!("key {key_url}"))?.into_reader().take(64).read_to_end(&mut kb)?;
+                    let k: [u8; 16] = kb.as_slice().try_into().map_err(|_| anyhow::anyhow!("the stream's key is not 16 bytes"))?;
+                    keys.insert(key_url.clone(), k);
+                }
+                data = decrypt_segment(&data, &keys[&key_url], iv, seq)?;
+            }
             file.write_all(&data)?;
             bytes.fetch_add(data.len() as u64, Ordering::Relaxed);
         }
@@ -231,6 +307,26 @@ mod tests {
         assert_eq!(m.segments[1].key, None);
         assert!(parse_media("#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"x\"\n#EXTINF:4,\na.ts\n").drm);
         assert!(parse_media("#EXT-X-KEY:METHOD=AES-128,URI=\"x\",KEYFORMAT=\"com.apple.streamingkeydelivery\"\n#EXTINF:4,\na.ts\n").drm);
+    }
+
+    #[test]
+    fn an_aes128_segment_decrypts_with_an_explicit_iv_or_its_sequence_number() {
+        use aes::cipher::BlockEncryptMut;
+        let key = [7u8; 16];
+        let plain = b"MPEG-TS bytes of a segment, longer than one block".to_vec();
+        let encrypt = |iv: [u8; 16]| {
+            let mut buf = vec![0u8; plain.len() + 16];
+            buf[..plain.len()].copy_from_slice(&plain);
+            cbc::Encryptor::<aes::Aes128>::new((&key).into(), &iv.into()).encrypt_padded_mut::<Pkcs7>(&mut buf, plain.len()).unwrap().to_vec()
+        };
+        let iv = [3u8; 16];
+        assert_eq!(decrypt_segment(&encrypt(iv), &key, Some(iv), 0).unwrap(), plain);
+        let mut by_seq = [0u8; 16];
+        by_seq[8..].copy_from_slice(&41u64.to_be_bytes());
+        assert_eq!(decrypt_segment(&encrypt(by_seq), &key, None, 41).unwrap(), plain, "no IV: the sequence number");
+        assert!(decrypt_segment(&encrypt(iv), &[9u8; 16], Some(iv), 0).is_err() || decrypt_segment(&encrypt(iv), &[9u8; 16], Some(iv), 0).unwrap() != plain);
+        let (uri, got) = key_info("#EXT-X-KEY:METHOD=AES-128,URI=\"https://k/1\",IV=0x0102030405060708090a0b0c0d0e0f10").unwrap();
+        assert_eq!((uri.as_str(), got.unwrap()[0], got.unwrap()[15]), ("https://k/1", 1, 16));
     }
 
     #[test]
