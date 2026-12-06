@@ -304,7 +304,7 @@ impl HostMedia {
         *self.replay.borrow_mut() = Some(Replay::Video { uri: uri.to_string(), live });
         p.play().map_err(|e| e.to_string())?;
         let host = self.source_host.borrow().clone();
-        self.remember_chip(if live { "Live TV" } else { "Video" }, if host.is_empty() { "On now" } else { &host });
+        self.remember_chip(if live { "Live TV" } else { "Video" }, &chip_source(&host));
         Ok(if live {
             "Live — buffering…".into()
         } else {
@@ -1221,5 +1221,30 @@ mod resume_tests {
         assert_eq!(resume_target(10, 2.0, 3600.0), None, "a few seconds in is not worth it");
         assert_eq!(resume_target(1200, 300.0, 3600.0), None, "already well into it: leave it be");
         assert_eq!(resume_target(3590, 2.0, 3600.0), None, "it was almost finished: start again");
+    }
+}
+
+
+/// What the Now Playing chip says about where the picture comes from: the host, unless there is no host or it is this box's own relay
+/// (a viewer should never read "127.0.0.1").
+fn chip_source(host: &str) -> String {
+    let h = host.trim();
+    if h.is_empty() || h == "localhost" || h.starts_with("127.") || h == "::1" || h == "0.0.0.0" {
+        "On now".into()
+    } else {
+        h.to_string()
+    }
+}
+
+#[cfg(test)]
+mod chip_source_tests {
+    use super::chip_source;
+
+    #[test]
+    fn the_chip_never_shows_this_boxs_own_address() {
+        assert_eq!(chip_source("127.0.0.1"), "On now");
+        assert_eq!(chip_source("localhost"), "On now");
+        assert_eq!(chip_source(""), "On now");
+        assert_eq!(chip_source("example.org"), "example.org");
     }
 }
