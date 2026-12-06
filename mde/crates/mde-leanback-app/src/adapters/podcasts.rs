@@ -61,6 +61,24 @@ fn initials(name: &str) -> String {
     format!("{a}{b}")
 }
 
+/// An episode's chapters from the shared metadata store, fetched once (S108): a chapter list never changes, so it is kept for good;
+/// an episode with none is looked at again after a few hours.
+fn shared_chapters(ep: &Episode) -> Vec<Chapter> {
+    use mde_media_core::metastore::Store;
+    let now = chrono::Utc::now().timestamp();
+    let fetch = || {
+        let list = nm::podcasts::web::chapters(ep);
+        Ok((!list.is_empty()).then(|| serde_json::json!(list.iter().map(|c| serde_json::json!([c.start, c.title])).collect::<Vec<_>>()).to_string()))
+    };
+    let stored = Store::open(&Store::default_path()).and_then(|s| s.get_or_fetch("chapters", &ep.id, now, None, fetch));
+    match stored {
+        Ok(Some(json)) => serde_json::from_str::<Vec<(u64, String)>>(&json).unwrap_or_default().into_iter().map(|(start, title)| Chapter { start, title }).collect(),
+        Ok(None) => Vec::new(),
+        // The store could not be used: ask the feed directly, as before.
+        Err(_) => nm::podcasts::web::chapters(ep),
+    }
+}
+
 impl HostedPodcasts {
     pub fn new(route: Route) -> Self {
         Self { route, data: Arc::new(Mutex::new(Data::default())), mode: Cell::new(Mode::Shows), col: Cell::new(0), idx: Cell::new(0), started: Cell::new(false) }
@@ -150,7 +168,7 @@ impl HostedPodcasts {
         if d.chapters_asked.insert(ep.id.clone()) {
             let (data, ep) = (self.data.clone(), ep.clone());
             std::thread::spawn(move || {
-                let list = nm::podcasts::web::chapters(&ep);
+                let list = shared_chapters(&ep);
                 if let Ok(mut d) = data.lock() {
                     d.chapters.insert(ep.id.clone(), list);
                 }
