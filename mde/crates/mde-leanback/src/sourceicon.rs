@@ -8,8 +8,33 @@ pub fn slug(source: &str) -> Option<&'static str> {
     [("pluto", "pluto"), ("youtube", "youtube"), ("samsung", "samsung"), ("tubi", "tubi"), ("archive", "archive"), ("jellyfin", "jellyfin"), ("mbo", "mbo")].iter().find(|(k, _)| s.contains(k)).map(|(_, v)| *v)
 }
 
-/// The icon as an SVG in `color`.
+/// Where the owner's own icon files go: `<slug>.svg` (pluto, youtube, samsung, tubi, archive, jellyfin, mbo) in this folder
+/// replaces the built-in symbol. Any single-colour SVG works; it is drawn in the accent colour.
+pub fn custom_dir() -> std::path::PathBuf {
+    dirs::data_dir().unwrap_or_else(|| std::path::PathBuf::from(".")).join("mde").join("source-icons")
+}
+
+/// An owner-supplied icon, recoloured: the colour goes on the root element and any `fill`/`stroke` of black or `currentColor` is replaced.
+pub fn custom_svg(slug: &str, color: &str) -> Option<String> {
+    let raw = std::fs::read_to_string(custom_dir().join(format!("{slug}.svg"))).ok()?;
+    recolour(&raw, color)
+}
+
+fn recolour(raw: &str, color: &str) -> Option<String> {
+    if !raw.contains("<svg") {
+        return None;
+    }
+    let mut out = raw.replace("fill=\"#000000\"", &format!("fill=\"{color}\"")).replace("fill=\"#000\"", &format!("fill=\"{color}\"")).replace("fill=\"black\"", &format!("fill=\"{color}\"")).replace("fill=\"currentColor\"", &format!("fill=\"{color}\"")).replace("stroke=\"#000000\"", &format!("stroke=\"{color}\"")).replace("stroke=\"currentColor\"", &format!("stroke=\"{color}\""));
+    // Paths with no fill of their own take the root's.
+    out = out.replacen("<svg ", &format!("<svg fill=\"{color}\" "), 1);
+    Some(out)
+}
+
+/// The icon as an SVG in `color`: the owner's file when there is one, else the built-in symbol.
 pub fn svg(slug: &str, color: &str) -> Option<String> {
+    if let Some(s) = custom_svg(slug, color) {
+        return Some(s);
+    }
     let body = match slug {
         "pluto" => r#"<circle cx="16" cy="16" r="7" fill="C"/><ellipse cx="16" cy="16" rx="14" ry="4.5" transform="rotate(-20 16 16)" fill="none" stroke="C" stroke-width="2"/>"#.to_string(),
         "samsung" => r#"<rect x="3" y="6" width="26" height="17" rx="2" fill="none" stroke="C" stroke-width="2.4"/><path d="M11 28h10" stroke="C" stroke-width="2.4" stroke-linecap="round"/><path d="M13 11.5l7 3.5-7 3.5z" fill="C"/>"#.to_string(),
@@ -79,6 +104,13 @@ mod tests {
         }
         assert_eq!(slug(""), None);
         assert_eq!(slug("Somewhere else"), None);
+    }
+
+    #[test]
+    fn an_owner_supplied_svg_is_recoloured_and_a_non_svg_is_ignored() {
+        let got = recolour("<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 100 100\"><path fill=\"#000000\" d=\"M0 0h10v10z\"/><path d=\"M20 20h5v5z\"/></svg>", "#ff9a1f").unwrap();
+        assert!(got.starts_with("<svg fill=\"#ff9a1f\" ") && got.contains("fill=\"#ff9a1f\" d=") && !got.contains("#000000"), "{got}");
+        assert!(recolour("not an svg", "#fff").is_none());
     }
 
     #[test]

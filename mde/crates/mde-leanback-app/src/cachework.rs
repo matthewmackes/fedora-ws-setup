@@ -37,7 +37,7 @@ fn inbox_dir() -> PathBuf {
 
 /// How much of the disk the cache may fill, in percent (file `cache-fill-pct` beside the queue; default 20).
 fn fill_pct() -> u64 {
-    std::fs::read_to_string(Queue::default_path().with_file_name("cache-fill-pct")).ok().and_then(|t| t.trim().parse().ok()).filter(|p| (1..=95).contains(p)).unwrap_or(20)
+    leanback::host::settings_view::cache_fill_pct() as u64
 }
 
 /// The main window says whether something is playing: while it is, only one job runs and downloads are rate-limited.

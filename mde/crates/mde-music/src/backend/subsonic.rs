@@ -1178,6 +1178,18 @@ impl SubsonicBackend {
         Ok(())
     }
 
+    /// Remove a playlist (used to clean up after tests).
+    pub fn delete_playlist(&self, id: &str) -> Result<()> {
+        self.get("deletePlaylist.view", &format!("id={}", urlencoding::encode(id)))?;
+        Ok(())
+    }
+
+    /// Remove an internet radio station (used to clean up after tests).
+    pub fn delete_radio_station(&self, id: &str) -> Result<()> {
+        self.get("deleteInternetRadioStation.view", &format!("id={}", urlencoding::encode(id)))?;
+        Ok(())
+    }
+
     /// An internet radio station on the server.
     pub fn create_radio_station(&self, stream_url: &str, name: &str, homepage: &str) -> Result<()> {
         let mut q = format!("streamUrl={}&name={}", urlencoding::encode(stream_url), urlencoding::encode(name));

@@ -36,6 +36,16 @@ pub fn read_facts() -> Facts {
     Facts { hostname, version: env!("CARGO_PKG_VERSION").to_string(), timezone, update_available: upd.0, update_note: upd.1, net: crate::host::netfacts::read(), storage: crate::host::storagefacts::read_media_or_root(), output: crate::host::soundfacts::read() }
 }
 
+/// The file that holds how much of the disk the cache may fill, in percent.
+pub fn cache_fill_path() -> std::path::PathBuf {
+    cache_queue_path().with_file_name("cache-fill-pct")
+}
+
+/// The share of the disk the cache may fill: the owner's setting, else 20 %.
+pub fn cache_fill_pct() -> i32 {
+    std::fs::read_to_string(cache_fill_path()).ok().and_then(|t| t.trim().parse().ok()).filter(|p| (1..=95).contains(p)).unwrap_or(20)
+}
+
 pub fn cache_queue_path() -> std::path::PathBuf {
     dirs::data_dir().unwrap_or_else(|| std::path::PathBuf::from(".")).join("mde").join("cache-queue.json")
 }
@@ -147,6 +157,7 @@ pub fn state_from(f: &Facts) -> State {
         update_note: f.update_note.clone(),
         storage_summary: f.storage.clone(),
         sync_summary: sync_summary(),
+        cache_fill_pct: cache_fill_pct(),
         cache_summary: cache.0,
         cache_jobs: cache.1,
         cache_paused: cache.2,
@@ -169,12 +180,12 @@ pub fn state_from(f: &Facts) -> State {
 /// connected, remove its id from this list.
 pub const NOT_CONNECTED_YET: &[&str] = &[
     // switches and sliders
-    "display.hdr", "display.afr", "display.overscan", "sound.bitperfect", "sound.rate", "storage.fill",
+    "display.hdr", "display.afr", "display.overscan", "sound.bitperfect", "sound.rate",
     // actions and counts that open nothing yet
     "display.mode", "sound.eq", "sound.bluetooth", "accounts.add", "remotes.remap", "remotes.bluetooth",
     "remotes.phones", "remotes.phone_pair", "storage.smart", "storage.usb", "storage.shares", "storage.format",
     "apps.mqtt", "system.channel",
-    // wired: system.reset, privacy.ports, accounts.find/pick_default/remove, apps.default_server,
+    // wired: storage.fill (the share of the disk the cache may use), system.reset, privacy.ports, accounts.find/pick_default/remove, apps.default_server,
     // apps.yt_add_channel/import_takeout, sound.night, privacy.webremote, storage.clear_auto
 ];
 

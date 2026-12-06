@@ -2045,6 +2045,18 @@ impl Ui {
                     if let Some(id) = key.strip_prefix("settings:changed:") {
                         // A switch reports 1 / 0, a slider its value.
                         let slider = self.tv.borrow().settings_slider(id).or_else(|| self.tv.borrow().settings_toggle(id).map(|b| b as i32));
+                        if id == "storage.fill" {
+                            // The share of the disk the caching may use: the worker reads it before it deletes anything.
+                            if let Some(p) = slider {
+                                let path = settings_view::cache_fill_path();
+                                if let Some(dir) = path.parent() {
+                                    let _ = std::fs::create_dir_all(dir);
+                                }
+                                let _ = std::fs::write(&path, p.clamp(5, 95).to_string());
+                                self.say(&format!("Caching may use up to {p} % of the disk"));
+                            }
+                            continue;
+                        }
                         if id == "display.wallpaper" {
                             self.wp_enabled.set(slider.unwrap_or(1) != 0);
                         }
