@@ -1237,8 +1237,13 @@ mod resume_tests {
 /// (a viewer should never read "127.0.0.1").
 fn chip_source(host: &str) -> String {
     let h = host.trim();
-    if h.is_empty() || h == "localhost" || h.starts_with("127.") || h == "::1" || h == "0.0.0.0" {
-        "On now".into()
+    if h.is_empty() || h == "localhost" || h.starts_with("127.") || h == "::1" || h == "0.0.0.0" || h.chars().all(|c| c.is_ascii_digit() || c == '.') {
+        return "On now".into();
+    }
+    // "cfd-v4-service-channel-stitcher-use1-1.prd.pluto.tv" is a server's name, not something to read: show the site (pluto.tv).
+    let labels: Vec<&str> = h.split('.').collect();
+    if labels.len() > 2 {
+        labels[labels.len() - 2..].join(".")
     } else {
         h.to_string()
     }
@@ -1254,5 +1259,7 @@ mod chip_source_tests {
         assert_eq!(chip_source("localhost"), "On now");
         assert_eq!(chip_source(""), "On now");
         assert_eq!(chip_source("example.org"), "example.org");
+        assert_eq!(chip_source("cfd-v4-service-channel-stitcher-use1-1.prd.pluto.tv"), "pluto.tv");
+        assert_eq!(chip_source("192.168.1.5"), "On now");
     }
 }

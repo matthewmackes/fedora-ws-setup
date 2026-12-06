@@ -167,10 +167,13 @@ impl MiniPlayer {
         title.add_css_class("lb-mini-title");
         title.set_xalign(0.0);
         title.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        // Long titles and host names are cut short: the box stays exactly as wide as the screens (and the clock) expect.
+        title.set_max_width_chars(30);
         let sub = gtk::Label::new(None);
         sub.add_css_class("lb-mini-sub");
         sub.set_xalign(0.0);
         sub.set_ellipsize(gtk::pango::EllipsizeMode::End);
+        sub.set_max_width_chars(30);
         root.append(&title);
         root.append(&sub);
         let bar = gtk::Box::new(gtk::Orientation::Horizontal, 0);

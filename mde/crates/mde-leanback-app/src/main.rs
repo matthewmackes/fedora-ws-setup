@@ -25,6 +25,7 @@ mod stall;
 mod autorecord;
 mod warmring;
 mod cache_widget;
+mod clock_view;
 mod cachework;
 mod sync;
 mod yt_guide;
@@ -190,6 +191,8 @@ struct Ui {
     /// Now Playing pill in the status strip (W1143).
     chip: gtk::Label,
     clock: gtk::Label,
+    /// The big Home clock (lower right, left of the PIP when it is open).
+    big_clock: clock_view::ClockView,
     /// Unread-notification count beside the clock (W1147).
     badge: gtk::Label,
     started: Instant,
@@ -202,6 +205,7 @@ struct Ui {
     held: RefCell<HashSet<leanback::Action>>,
     /// When Play/Pause went down (ms), until it is released or a long press has returned to the player.
     play_down: Cell<Option<u64>>,
+    clock_tick: Cell<u64>,
     /// Where the Settings list started on the last frame (so it scrolls by the least it can).
     scroll_start: Cell<usize>,
     /// Window into a long hosted list (YouTube rows). Reset when the route changes.
@@ -1173,6 +1177,7 @@ impl Ui {
             let (dx, dy) = leanback::host::saver::drift(minute);
             self.rail.set_visible(false);
             self.clock.set_visible(false);
+            self.big_clock.hide();
             self.badge.set_visible(false);
             self.status.set_visible(false);
             self.chip.set_visible(false);
@@ -1467,11 +1472,7 @@ impl Ui {
                 m.add_css_class("lb-dim");
                 self.panel.append(&m);
             }
-            if let Ok(now) = gtk::glib::DateTime::now_local() {
-                if let Ok(t) = now.format("%H:%M") {
-                    self.clock.set_text(&t);
-                }
-            }
+            self.update_clock();
             return;
         }
         // Full-screen live / VOD after Tune (Playback sits above LiveGuide on the stack).
@@ -1482,11 +1483,7 @@ impl Ui {
             self.live_preview.box_.set_visible(false);
             self.video_pic.set_visible(true);
             // The playback bar carries the title and keys now; nothing else is drawn over the picture.
-            if let Ok(now) = gtk::glib::DateTime::now_local() {
-                if let Ok(t) = now.format("%H:%M") {
-                    self.clock.set_text(&t);
-                }
-            }
+            self.update_clock();
             return;
         }
         self.video_pic.set_visible(false);
@@ -1539,11 +1536,7 @@ impl Ui {
                 self.panel.append(&s);
                 self.live_preview.follow_focus(None, true, self.now_ms());
             }
-            if let Ok(now) = gtk::glib::DateTime::now_local() {
-                if let Ok(t) = now.format("%H:%M") {
-                    self.clock.set_text(&t);
-                }
-            }
+            self.update_clock();
             return;
         }
         live::LiveSlot::clear_if_closed(&tv.routes());
@@ -1588,11 +1581,7 @@ impl Ui {
                 if let Some(page) = self.wny_page.borrow().as_ref() {
                     self.panel.append(&page.widget);
                 }
-                if let Ok(now) = gtk::glib::DateTime::now_local() {
-                    if let Ok(t) = now.format("%H:%M") {
-                        self.clock.set_text(&t);
-                    }
-                }
+                self.update_clock();
                 return;
             }
             let app = panel_heading(&tv);
@@ -1677,11 +1666,7 @@ impl Ui {
                 line.set_margin_bottom(64);
                 self.panel.append(&line);
             }
-            if let Ok(now) = gtk::glib::DateTime::now_local() {
-                if let Ok(t) = now.format("%H:%M") {
-                    self.clock.set_text(&t);
-                }
-            }
+            self.update_clock();
             return;
         }
         let on_prompt = tv.top().route() == Route::Other(leanback::leave::ROUTE_KEY.into());
@@ -1793,11 +1778,7 @@ impl Ui {
         }
         self.refresh_now_playing_chip();
         self.refresh_badge();
-        if let Ok(now) = gtk::glib::DateTime::now_local() {
-            if let Ok(t) = now.format("%H:%M") {
-                self.clock.set_text(&t);
-            }
-        }
+        self.update_clock();
     }
 
     fn refresh_badge(&self) {
@@ -1891,10 +1872,22 @@ impl Ui {
     }
 
     fn update_clock(&self) {
-        if let Ok(now) = gtk::glib::DateTime::now_local() {
-            if let Ok(t) = now.format("%H:%M") {
-                self.clock.set_text(&t);
-            }
+        let Ok(now) = gtk::glib::DateTime::now_local() else { return };
+        let f = clock_view::fmt_from_prefs(&leanback::host::rowprefs::load());
+        let (home, saver) = {
+            let tv = self.tv.borrow();
+            (tv.depth() == 1 && tv.top().route() == Route::Home, self.idle.borrow().state(self.now_ms()) == leanback::idle::IdleState::Screensaver)
+        };
+        // One clock everywhere: huge on Home, a small one in the corner on every other screen.
+        self.big_clock.update(home && !saver, self.mini.widget().is_visible(), self.mini.widget().width(), f, &now);
+        let weekday = now.format("%a").map(|s| s.to_string()).unwrap_or_default();
+        let month = now.format("%b").map(|s| s.to_string()).unwrap_or_default();
+        let small = format!("{}   {}", clock_view::date_text(&weekday, now.day_of_month() as u32, &month), clock_view::time_text(f, now.hour() as u32, now.minute() as u32, now.second() as u32));
+        if self.clock.text() != small {
+            self.clock.set_text(&small);
+        }
+        if !saver {
+            self.clock.set_visible(!home);
         }
     }
 
@@ -2518,6 +2511,10 @@ impl Ui {
             if self.media.has_playback() {
                 self.return_to_player();
             }
+        }
+        if now / 250 != self.clock_tick.get() {
+            self.clock_tick.set(now / 250);
+            self.update_clock();
         }
         self.media.poll_stream_title();
         let mut face = self.media.buffer_face(now);
@@ -3661,8 +3658,7 @@ fn main() -> gtk::glib::ExitCode {
         chip.add_css_class("lb-guide-chip-active");
         chip.set_visible(false);
         let clock = gtk::Label::builder().xalign(1.0).build();
-        clock.add_css_class("lb-heading");
-        clock.add_css_class("lb-mono");
+        clock.add_css_class("lb-smallclock");
         let badge = gtk::Label::builder().xalign(1.0).build();
         badge.add_css_class("lb-guide-chip");
         badge.set_visible(false);
@@ -3729,6 +3725,8 @@ fn main() -> gtk::glib::ExitCode {
         overlay.add_overlay(choice_view.widget());
         let cache_widget = cache_widget::CacheWidget::new();
         overlay.add_overlay(cache_widget.widget());
+        let big_clock = clock_view::ClockView::new();
+        overlay.add_overlay(big_clock.widget());
         let navbar = nav_view::NavBar::new();
         overlay.add_overlay(navbar.widget());
         let mini = nav_view::MiniPlayer::new();
@@ -3753,6 +3751,7 @@ fn main() -> gtk::glib::ExitCode {
             status,
             chip,
             clock,
+            big_clock,
             badge,
             started: Instant::now(),
             profile,
@@ -3761,6 +3760,7 @@ fn main() -> gtk::glib::ExitCode {
             raw,
             held: RefCell::new(HashSet::new()),
             play_down: Cell::new(None),
+            clock_tick: Cell::new(0),
             scroll_start: Cell::new(0),
             panel_scroll: Cell::new(0),
             panel_route: RefCell::new(String::new()),
