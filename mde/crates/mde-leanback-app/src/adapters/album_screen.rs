@@ -156,6 +156,8 @@ impl Screen for AlbumScreen {
             Action::Ok if n > 0 => return self.effect(self.cursor.get(), false),
             Action::Green | Action::Play | Action::PlayPause if n > 0 => return self.effect(0, false),
             Action::Blue if n > 0 => return self.effect(0, true),
+            // Red: keep this list as a playlist on your Airsonic server (an existing playlist is already one).
+            Action::Red if n > 0 && !self.spec.starts_with("playlist:") => return vec![Effect::Toast(format!("Saving {} as a playlist\u{2026}", self.title)), Effect::Custom(format!("saveplaylist\u{1e}{}\u{1e}{}", self.spec, self.title))],
             _ => {}
         }
         vec![]
@@ -166,7 +168,7 @@ impl Screen for AlbumScreen {
     }
 
     fn legend(&self) -> Legend {
-        Legend { green: Some("Play".into()), blue: Some("Shuffle".into()), ..Default::default() }
+        Legend { green: Some("Play".into()), blue: Some("Shuffle".into()), red: (!self.spec.starts_with("playlist:")).then(|| "Save as playlist".into()), ..Default::default() }
     }
 
     fn card(&self) -> Option<Card> {

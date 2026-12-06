@@ -2190,6 +2190,26 @@ impl Ui {
                         });
                         continue;
                     }
+                    if let Some(rest) = key.strip_prefix("saveplaylist\u{1e}") {
+                        let mut it = rest.split('\u{1e}');
+                        let (spec, title) = (it.next().unwrap_or("").to_string(), it.next().unwrap_or("").to_string());
+                        let done = self.finished.clone();
+                        std::thread::spawn(move || {
+                            let msg = match nm::leanback::songs_for(&spec) {
+                                Ok(songs) if songs.is_empty() => "Music: Nothing to save".to_string(),
+                                Ok(songs) => {
+                                    let ids: Vec<String> = songs.iter().map(|s| s.id.clone()).collect();
+                                    sync::playlist(&format!("{title} (MDE)"), &ids);
+                                    format!("Music: Saving {} songs as the playlist \"{title} (MDE)\" on your server", ids.len())
+                                }
+                                Err(e) => format!("Music: {e}"),
+                            };
+                            if let Ok(mut q) = done.lock() {
+                                q.push(msg);
+                            }
+                        });
+                        continue;
+                    }
                     if let Some(rest) = key.strip_prefix("musiclist\u{1e}") {
                         let mut it = rest.split('\u{1e}');
                         let spec = it.next().unwrap_or("").to_string();
