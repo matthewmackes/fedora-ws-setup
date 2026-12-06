@@ -28,6 +28,7 @@ pub mod safemode;
 pub mod saver;
 pub mod selfupdate;
 pub mod serversel;
+pub mod settings_info;
 pub mod settings_view;
 pub mod share;
 pub mod soundfacts;

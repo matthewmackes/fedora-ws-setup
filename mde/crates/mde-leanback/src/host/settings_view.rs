@@ -191,10 +191,23 @@ pub const NOT_CONNECTED_YET: &[&str] = &[
 
 /// Replace the rows in [`NOT_CONNECTED_YET`] by information rows with the same label.
 pub fn mark_unconnected(sections: &mut [crate::settings::Section]) {
+    // The readers run only on the box (tests get empty texts, so they are deterministic).
+    let read = |p: &str| if cfg!(test) { String::new() } else { std::fs::read_to_string(p).unwrap_or_default() };
+    let run = |cmd: &str, args: &[&str]| {
+        if cfg!(test) {
+            return String::new();
+        }
+        std::process::Command::new(cmd).args(args).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output().ok().map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default()
+    };
+    let mounts = read("/proc/mounts");
+    let (mut kde, mut pw) = (None, None);
     for sec in sections {
         for row in &mut sec.rows {
             if NOT_CONNECTED_YET.contains(&row.id.as_str()) {
-                *row = crate::settings::Row::new(&row.id, &row.label, crate::settings::RowKind::Info("Not available yet".into()));
+                let kde = kde.get_or_insert_with(|| run("kdeconnect-cli", &["-l"]));
+                let pw = pw.get_or_insert_with(|| run("pw-metadata", &["-n", "settings", "0"]));
+                let line = crate::host::settings_info::line_for(&row.id, &mounts, kde, pw);
+                *row = crate::settings::Row::new(&row.id, &row.label, crate::settings::RowKind::Info(line));
             }
         }
     }
@@ -438,7 +451,7 @@ mod tests {
         mark_unconnected(&mut secs);
         let find = |id: &str| secs.iter().flat_map(|s| s.rows.iter()).find(|r| r.id == id).unwrap_or_else(|| panic!("{id}")).clone();
         for id in NOT_CONNECTED_YET.iter().copied() {
-            assert!(matches!(find(id).kind, RowKind::Info(ref v) if v == "Not available yet"), "{id}");
+            assert!(matches!(find(id).kind, RowKind::Info(ref v) if !v.is_empty() && !v.contains("yet")), "{id}: shows a real line, never a placeholder");
         }
         assert_eq!(find("display.hdr").label, "HDR", "the label stays");
         // The ones that really act are untouched.
