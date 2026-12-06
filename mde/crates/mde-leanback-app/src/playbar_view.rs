@@ -14,9 +14,9 @@ const CSS: &str = "\
 .lb-playbar-sub { font-size: 24px; color: #ffb347; } \
 .lb-playbar-desc { font-size: 24px; color: #c6c6c6; } \
 .lb-playbar-time { font-size: 24px; color: #e8e8e8; } \
-.lb-playbar-btn { padding: 8px 18px; border-radius: 10px; background: rgba(255,255,255,0.08); } \
-.lb-playbar-btn-focus { background: #ff9a1f; } \
-.lb-playbar-next { padding: 6px 14px; border-radius: 10px; background: rgba(255,255,255,0.08); } \
+.lb-playbar-btn { padding: 6px 16px; border-radius: 12px; border: 2px solid rgba(255,255,255,0.16); background: rgba(8,10,13,0.96); } \
+.lb-playbar-btn-focus { background: rgba(255,154,31,0.24); border-color: #ff9a1f; } \
+.lb-playbar-next { padding: 6px 14px; border-radius: 12px; border: 2px solid rgba(255,255,255,0.16); background: rgba(8,10,13,0.96); } \
 .lb-skip { background: #ff9a1f; color: #0b0d10; font-size: 28px; font-weight: 700; padding: 10px 28px; border-radius: 40px; margin: 48px 72px 0 0; } \
 .lb-playbar-chip { padding: 2px 12px; border-radius: 8px; font-size: 24px; font-weight: 700; color: #0b0d10; }";
 
@@ -192,7 +192,7 @@ impl PlayBarView {
             b.add_css_class("lb-playbar-btn");
             b.set_valign(gtk::Align::Center);
             b.set_vexpand(false);
-            b.append(&icons::picture(*ic, 28, "#ffffff"));
+            b.append(&icons::picture(*ic, 28, "#ff9a1f"));
             if i == 2 {
                 play_slot = Some(b.clone());
             }
@@ -364,7 +364,7 @@ impl PlayBarView {
             while let Some(c) = self.play_slot.first_child() {
                 self.play_slot.remove(&c);
             }
-            self.play_slot.append(&icons::picture(if i.paused { Icon::Play } else { Icon::Pause }, 28, "#ffffff"));
+            self.play_slot.append(&icons::picture(if i.paused { Icon::Play } else { Icon::Pause }, 28, "#ff9a1f"));
         }
         for (n, b) in self.buttons.iter().enumerate() {
             if bar.in_controls && bar.focus == n {

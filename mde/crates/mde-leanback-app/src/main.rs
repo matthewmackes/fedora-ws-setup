@@ -200,6 +200,8 @@ struct Ui {
     keymap: leanback::action::KeyMap,
     raw: Receiver<Raw>,
     held: RefCell<HashSet<leanback::Action>>,
+    /// When Play/Pause went down (ms), until it is released or a long press has returned to the player.
+    play_down: Cell<Option<u64>>,
     /// Where the Settings list started on the last frame (so it scrolls by the least it can).
     scroll_start: Cell<usize>,
     /// Window into a long hosted list (YouTube rows). Reset when the route changes.
@@ -2477,6 +2479,9 @@ impl Ui {
             self.held.borrow_mut().remove(&action);
             false
         };
+        if action == leanback::Action::PlayPause {
+            self.play_down.set(if down && !repeat { Some(now) } else if down { self.play_down.get() } else { None });
+        }
         let acts = self.hub.borrow_mut().gtk(action, down, repeat, now);
         self.actions(acts);
     }
@@ -2495,11 +2500,23 @@ impl Ui {
                     self.render();
                 }
             }
+            if r.ev.ty == 1 && self.keymap.map(r.ev.code) == Some(leanback::Action::PlayPause) {
+                match r.ev.value {
+                    1 => self.play_down.set(Some(now)),
+                    0 => self.play_down.set(None),
+                    _ => {}
+                }
+            }
             let acts = self.hub.borrow_mut().raw(r, now);
             self.actions(acts);
         }
         let acts = self.hub.borrow_mut().tick(now);
         self.actions(acts);
+        // Holding Play/Pause for half a second also returns to the full player (the press itself already acted).
+        if self.play_down.get().is_some_and(|t| now.saturating_sub(t) >= 500) {
+            self.play_down.set(None);
+            self.mini_key(leanback::Action::Info);
+        }
         self.media.poll_stream_title();
         let mut face = self.media.buffer_face(now);
         // Channel changes stay on the dial. The full-screen cover is for video, where there is no tuner.
@@ -3736,6 +3753,7 @@ fn main() -> gtk::glib::ExitCode {
             keymap: leanback::evdev::load_keymap(),
             raw,
             held: RefCell::new(HashSet::new()),
+            play_down: Cell::new(None),
             scroll_start: Cell::new(0),
             panel_scroll: Cell::new(0),
             panel_route: RefCell::new(String::new()),

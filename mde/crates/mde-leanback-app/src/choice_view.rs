@@ -12,7 +12,7 @@ const CSS: &str = "\
 .lb-choice-label { font-size: 28px; font-weight: 700; color: #ffffff; } \
 .lb-choice-detail { font-size: 24px; color: #d0d0d0; } \
 .lb-choice-row-focus .lb-choice-label, .lb-choice-row-focus .lb-choice-detail { color: #0b0d10; } \
-.lb-choice-keys { font-size: 24px; color: #9a9a9a; }";
+.lb-choice-keys { font-size: 24px; color: #b8bec6; }";
 
 pub struct ChoiceView {
     root: gtk::Box,

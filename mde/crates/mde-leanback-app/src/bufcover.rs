@@ -36,9 +36,9 @@ impl BufCover {
             ".lb-buf { background: #000; } \
              .lb-buf-step { color: #fff; font-size: 42px; font-weight: 700; } \
              .lb-buf-detail { color: alpha(white, 0.72); font-size: 22px; } \
-             .lb-buf-count { color: #ffd479; font-size: 26px; font-weight: 600; } \
-             .lb-buf-hint { color: alpha(white, 0.45); font-size: 18px; } \
-             .lb-buf-info { color: alpha(white, 0.7); font-size: 16px; }",
+             .lb-buf-count { color: #ffb347; font-size: 26px; font-weight: 600; } \
+             .lb-buf-hint { color: alpha(white, 0.7); font-size: 24px; } \
+             .lb-buf-info { color: alpha(white, 0.7); font-size: 22px; }",
         );
         if let Some(display) = gtk::gdk::Display::default() {
             gtk::style_context_add_provider_for_display(&display, &css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 30);
