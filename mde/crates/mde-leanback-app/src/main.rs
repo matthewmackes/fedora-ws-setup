@@ -3681,7 +3681,16 @@ fn main() -> gtk::glib::ExitCode {
         strip.append(&badge);
         strip.append(&clock);
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        root.append(&top);
+        // A tall page (the Music shelves) must not push the bottom strip off the screen. External scrolling hides the bars and, unlike
+        // Never, does not hand the page's minimum height up to the window, so the page is cut short instead of growing past the screen.
+        let top_clip = gtk::ScrolledWindow::new();
+        top_clip.set_policy(gtk::PolicyType::External, gtk::PolicyType::External);
+        top_clip.set_propagate_natural_height(false);
+        top_clip.set_min_content_height(0);
+        top_clip.set_vexpand(true);
+        top_clip.set_can_target(false);
+        top_clip.set_child(Some(&top));
+        root.append(&top_clip);
         root.append(&strip);
         // The Home wallpaper (Bing's image of the day) sits behind everything, with a dark gradient over it for legibility.
         let wallpaper = gtk::Picture::new();
