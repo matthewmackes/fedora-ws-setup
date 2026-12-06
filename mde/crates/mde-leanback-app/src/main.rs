@@ -3062,6 +3062,10 @@ impl Ui {
         if let Some(m) = msg {
             self.say(&m);
         }
+        // A song from the library: any transport key shows the bar for a moment (where we are, what is next).
+        if self.music_now.borrow().is_some() && self.media.sync_song_id().is_some() {
+            self.bar.borrow_mut().raise(self.now_ms(), leanback::playbar::Raise::Event);
+        }
     }
 
     fn show_osd(&self, model: leanback::osd::OsdModel) {

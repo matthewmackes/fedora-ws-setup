@@ -65,6 +65,8 @@ pub struct HostMedia {
     pod: RefCell<crate::podcasts::Session>,
     /// The video reached its end (set by the player's event, taken by the window).
     video_eos: std::cell::Cell<bool>,
+    /// The music pipeline reached the end of a stream (seen while the message queue was being read for tags and buffering).
+    music_eos: std::cell::Cell<bool>,
     /// A new play has begun: the stall watchdog takes its starting time at the next check.
     stall_fresh: std::cell::Cell<bool>,
     /// The Airsonic song being played, for sync: id, when it started (unix ms), whether the play was counted, and the last resume point sent.
@@ -110,6 +112,7 @@ impl HostMedia {
             mpris: HostMprisHandle::new(),
             pod: RefCell::new(crate::podcasts::Session::default()),
             video_eos: std::cell::Cell::new(false),
+            music_eos: std::cell::Cell::new(false),
             stall_fresh: std::cell::Cell::new(false),
             sync_track: RefCell::new(None),
             fade_started_ms: std::cell::Cell::new(0),
@@ -434,6 +437,9 @@ impl HostMedia {
         let bus = p.bus();
         let mut found = None;
         while let Some(msg) = bus.pop() {
+            if matches!(msg.view(), gstreamer::MessageView::Eos(_)) {
+                self.music_eos.set(true);
+            }
             if let gstreamer::MessageView::Buffering(b) = msg.view() {
                 let pct = b.percent();
                 // A file or podcast pauses until the buffer is full. A live station does not: those
@@ -467,6 +473,7 @@ impl HostMedia {
     /// Start music / radio / podcast URI.
     pub fn play_music(&self, uri: &str) -> Result<String, String> {
         self.pod.borrow_mut().stop();
+        self.music_eos.set(false);
         // A song from the Airsonic server is reported back: "now playing" at once, the play when it has been heard.
         *self.sync_track.borrow_mut() = crate::sync::stream_id(uri).map(|id| {
             let started_ms = chrono::Utc::now().timestamp_millis();
@@ -527,9 +534,13 @@ impl HostMedia {
         if !matches!(*self.active.borrow(), Some(ArbPlayer::Music)) || self.live_audio.get() || self.pod.borrow().active() {
             return false;
         }
+        // The queue is read by `poll_stream_title` every tick; it notes the end there. Read it here too in case it has not run yet.
         let m = self.music.borrow();
         let Some(p) = m.as_ref() else { return false };
-        p.bus().timed_pop_filtered(gstreamer::ClockTime::ZERO, &[gstreamer::MessageType::Eos]).is_some()
+        if p.bus().timed_pop_filtered(gstreamer::ClockTime::ZERO, &[gstreamer::MessageType::Eos]).is_some() {
+            self.music_eos.set(true);
+        }
+        self.music_eos.replace(false)
     }
 
     /// The Airsonic song that is playing (for Like and rating), if one is.
