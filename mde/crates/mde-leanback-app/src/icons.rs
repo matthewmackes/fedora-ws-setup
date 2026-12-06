@@ -22,41 +22,41 @@ macro_rules! icons {
 }
 
 icons! {
-    Search => "search",
+    Search => "vs-search",
     Video => "video",
-    Playlist => "playlist",
+    Playlist => "vs-playlist",
     Broadcast => "rss",
     Youtube => "logo--youtube",
-    Music => "music",
+    Music => "vs-music",
     Radio => "radio",
     Microphone => "microphone",
     Weather => "partly-cloudy",
-    Settings => "settings",
+    Settings => "vs-settings",
     Power => "power",
     Home => "home",
-    Info => "information",
+    Info => "vs-info",
     New => "notification--new",
     InProgress => "time--filled",
     Watched => "checkmark--filled",
-    Play => "play--filled",
-    Pause => "pause--filled",
-    Stop => "stop--filled",
+    Play => "vs-play",
+    Pause => "vs-pause",
+    Stop => "vs-stop",
     Star => "star--filled",
     Earth => "earth",
     Calendar => "calendar",
-    Download => "download",
+    Download => "vs-download",
     Network => "network--3",
     List => "list",
     Recent => "recently-viewed",
     Education => "education",
-    Bookmark => "bookmark",
-    Queued => "queued",
-    SkipBack => "skip--back--filled",
-    SkipForward => "skip--forward--filled",
-    Rewind => "rewind--filled",
-    Forward => "forward--filled",
-    Back => "arrow--left",
-    Maximize => "maximize",
+    Bookmark => "vs-bookmark",
+    Queued => "vs-queue-list",
+    SkipBack => "vs-previous",
+    SkipForward => "vs-next",
+    Rewind => "vs-fast-backward",
+    Forward => "vs-fast-forward",
+    Back => "vs-arrow-left",
+    Maximize => "vs-fullscreen",
 }
 
 /// The icon for a rail or menu entry, by its label.
@@ -94,10 +94,13 @@ pub fn for_status(status: leanback::status::CardStatus) -> Option<Icon> {
 
 /// The SVG with its colour set (`color` like "#ff9a1f").
 pub fn coloured_svg(icon: Icon, color: &str) -> String {
-    let svg = icon.svg();
+    // Some sets draw with `currentColor`: that becomes the colour. A root element that sets its own `fill` (a set whose paths carry
+    // their own colour) must not get a second one.
+    let svg = icon.svg().replace("currentColor", color);
+    let root_has_fill = svg.find("<svg").and_then(|i| svg[i..].find('>').map(|e| svg[i..i + e].contains(" fill="))).unwrap_or(false);
     match svg.find("<svg") {
-        Some(i) => format!("{}<svg fill=\"{color}\"{}", &svg[..i], &svg[i + 4..]),
-        None => svg.to_string(),
+        Some(i) if !root_has_fill => format!("{}<svg fill=\"{color}\"{}", &svg[..i], &svg[i + 4..]),
+        _ => svg,
     }
 }
 
@@ -141,7 +144,11 @@ mod tests {
     fn every_icon_is_a_real_svg_that_can_be_recoloured() {
         for icon in Icon::ALL {
             let s = coloured_svg(*icon, "#ff9a1f");
-            assert!(s.contains("<svg fill=\"#ff9a1f\"") && s.contains("viewBox=\"0 0 32 32\"") && (s.contains("<path") || s.contains("<rect") || s.contains("<polygon")), "{icon:?}");
+            assert!(s.contains("#ff9a1f") && !s.contains("currentColor") && s.contains("viewBox=\"0 0 32 32\"") && (s.contains("<path") || s.contains("<rect") || s.contains("<polygon")), "{icon:?}");
+            assert_eq!(s.matches(" fill=").count() >= 1, true);
+            let root = &s[s.find("<svg").unwrap()..];
+            let root = &root[..root.find('>').unwrap()];
+            assert_eq!(root.matches(" fill=").count(), 1, "one fill on the root: {icon:?}");
         }
     }
 
