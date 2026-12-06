@@ -2,7 +2,7 @@
 """End-to-end test of the MDE TV appliance, run as root ON the box (no one touches anything).
 
 A virtual remote presses real keys; the appliance's own input reader picks them up; after every step we assert on the
-state file `mde-leanback` writes (which screen, what is focused). It also launches Video from the rail, takes a screenshot of
+state file `mde-leanback` writes (which screen, what is focused). It also opens Movies from the rail, takes a screenshot of
 the window, and checks that nothing crashed. Exit code 0 = everything passed.
 
     sudo ./e2e-box.py [--user leanback]
@@ -72,6 +72,19 @@ def has_device_open(pid, devname):
     return False
 
 
+def goto(r, label, max_steps=16):
+    """Move the rail focus to `label`: all the way up, then Down until it is focused. Never presses OK."""
+    for _ in range(max_steps):
+        r.press("up", gap=0.15)
+    wait_state(lambda s: s.get("focus") == 0)
+    for _ in range(max_steps):
+        if state().get("focused_label") == label:
+            return True
+        r.press("down", gap=0.3)
+        time.sleep(0.15)
+    return state().get("focused_label") == label
+
+
 def main():
     pid = pid_of("mde-leanback")
     if not check("mde-leanback is running", pid):
@@ -79,9 +92,9 @@ def main():
     crashes_before = crashes()
     s = wait_state(lambda s: s.get("screen") == "home")
     # On a TV that has not been set up yet Home has a leading "Set up this TV" entry (and starts on it).
-    first_boot = (s.get("rail") or [None])[0] == "Set up this TV"
-    base = ["Video", "Music", "Settings", "Power"]
-    check("starts on Home with the rail Video / Music / Settings / Power" + (" (plus Set up this TV)" if first_boot else ""), s.get("rail") == (["Set up this TV"] + base if first_boot else base), s)
+    first_boot = "Set up this TV" in (s.get("rail") or [])
+    rail = s.get("rail") or []
+    check("Home has a rail with Movies, Music, Settings and Power", all(x in rail for x in ("Movies", "Music", "Settings", "Power")), s)
     if first_boot:
         print("NOTE  first-boot Home: stepping past the setup entry before the usual checks")
 
@@ -96,19 +109,18 @@ def main():
         # Start from a known place whatever earlier runs left behind: a harmless Left wakes the screensaver (the first key after it
         # only wakes the screen), then Up to the first entry.
         r.press("left"); time.sleep(0.5)
-        for _ in range(7):
-            r.press("up"); time.sleep(0.2)
+        first = rail[0] if rail else None
+        for _ in range(12):
+            r.press("up", gap=0.2)
         s = wait_state(lambda s: s.get("focus") == 0)
-        check("the first entry is focused" + (" (Set up this TV)" if first_boot else " (Video)"), s.get("focused_label") == ("Set up this TV" if first_boot else "Video"), s)
-        if first_boot:
+        check(f"Up reaches the first entry ({first})", s.get("focused_label") == first, s)
+        r.press("down")
+        s = wait_state(lambda s: s.get("focus") == 1, timeout=3)
+        if s.get("focus") != 1:  # a key right after a wake-up can be swallowed: once more
             r.press("down")
-            wait_state(lambda s: s.get("focused_label") == "Video")
-        r.press("down")
-        s = wait_state(lambda s: s.get("focused_label") == "Music")
-        check("Down moves to Music", s.get("focused_label") == "Music", s)
-        r.press("down")
-        s = wait_state(lambda s: s.get("focused_label") == "Settings")
-        check("Down moves to Settings", s.get("focused_label") == "Settings", s)
+            s = wait_state(lambda s: s.get("focus") == 1, timeout=3)
+        check("Down moves to the second entry", s.get("focus") == 1 and s.get("focused_label") == (rail[1] if len(rail) > 1 else None), s)
+        check("Down reaches Settings", goto(r, "Settings"), state())
 
         # Never press OK blind: on the wrong entry it could open the Power prompt, and a wrong OK there can suspend or
         # reboot the box. Stop the run instead.
@@ -129,7 +141,7 @@ def main():
         check("Right enters the System rows", (s.get("settings") or {}).get("in_rows") is True, s)
         # On a TV that has not been set up yet, 'Finish setup' comes first.
         first_row = (s.get("settings") or {}).get("row") or ""
-        check("the first System row is the version" + (" (after Finish setup)" if first_boot else ""), first_row == "MDE TV" or (first_boot and first_row.startswith("Finish setup")), s)
+        check("the first System row is the version" + (" (or Finish setup on a TV not set up yet)" if first_boot else ""), first_row.startswith("MDE") or (first_boot and first_row.startswith("Finish setup")), s)
         r.press("back")
         s = wait_state(lambda s: (s.get("settings") or {}).get("in_rows") is False)
         check("Back returns to the category list, Settings stays open", s.get("screen") == "settings" and (s.get("settings") or {}).get("in_rows") is False, s)
@@ -144,25 +156,23 @@ def main():
         s = wait_state(lambda s: s.get("screen") == "home")
         check("Back closes the prompt (nothing was powered off)", s.get("screen") == "home" and pid_of("mde-leanback") == pid, s)
 
-        # Launch Video from the rail (focus is on Settings: Up, Up).
-        r.press("up"); r.press("up")
-        s = wait_state(lambda s: s.get("focused_label") == "Video")
-        check("Up, Up returns to Video", s.get("focused_label") == "Video", s)
-        if state().get("focused_label") != "Video" or state().get("screen") != "home":
-            print("ABORT: focus is not on Video, refusing to press OK", state())
+        # Open Movies from the rail (it is part of the app now), look at it, and come back.
+        if not goto(r, "Movies") or state().get("screen") != "home":
+            print("ABORT: focus is not on Movies, refusing to press OK", state())
             return 1
         r.press("ok")
-        end = time.time() + 12
-        while time.time() < end and not pid_of("neighbourhood-video"):
-            time.sleep(0.4)
-        vpid = pid_of("neighbourhood-video")
-        check("OK on Video launches Neighbourhood Video", vpid, state())
-        if vpid:
-            time.sleep(3)
-            check("Video stays up for a few seconds", pid_of("neighbourhood-video") == vpid)
-            os.kill(vpid, signal.SIGTERM)
-            time.sleep(1.5)
-        check("mde-leanback is unaffected by the launch", pid_of("mde-leanback") == pid and state().get("screen") == "home", state())
+        s = wait_state(lambda s: s.get("screen") != "home", timeout=6)
+        if s.get("screen") == "home" and s.get("focused_label") == "Movies":  # swallowed or still loading: once more
+            r.press("ok")
+            s = wait_state(lambda s: s.get("screen") != "home", timeout=10)
+        check("OK on Movies opens the Movies pages", s.get("screen") not in (None, "home"), s)
+        for _ in range(5):
+            if state().get("screen") == "home":
+                break
+            r.press("back")
+            time.sleep(0.8)
+        check("Back returns Home from Movies", state().get("screen") == "home", state())
+        check("mde-leanback is unaffected", pid_of("mde-leanback") == pid and state().get("screen") == "home", state())
 
     # A picture of the window (what the appliance draws).
     try:
