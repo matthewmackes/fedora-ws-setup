@@ -38,6 +38,21 @@ fn set_a11y(w: &impl IsA<gtk::Accessible>, text: &str) {
     w.update_property(&[gtk::accessible::Property::Label(text)]);
 }
 
+/// One badge as a widget. "ON SERVER" is the server icon (it says "On your server" when hovered or read out); the rest are words.
+fn badge_widget(text: &str, classes: &[&str]) -> gtk::Widget {
+    use gtk::prelude::*;
+    if text == "ON SERVER" {
+        let img = gtk::Image::new();
+        if crate::sourceicon::set(&img, "Jellyfin", 22, crate::theme::ACCENT) {
+            img.set_tooltip_text(Some("On your server"));
+            img.update_property(&[gtk::accessible::Property::Label("On your server")]);
+            img.set_valign(gtk::Align::Center);
+            return img.upcast();
+        }
+    }
+    label(text, classes).upcast()
+}
+
 fn badge_text(b: &crate::guide::Badges) -> Vec<&'static str> {
     let mut v = Vec::new();
     if b.live {
@@ -541,7 +556,7 @@ impl TimelineView {
             if *cw.badge_key.borrow() != badges {
                 clear_box(&cw.badges);
                 for b in &badges {
-                    cw.badges.append(&label(b, &if *b == "LIVE" { vec!["lb-badge", "lb-badge-live"] } else { vec!["lb-badge"] }));
+                    cw.badges.append(&badge_widget(b, &if *b == "LIVE" { vec!["lb-badge", "lb-badge-live"] } else { vec!["lb-badge"] }));
                 }
                 *cw.badge_key.borrow_mut() = badges;
             }
@@ -772,7 +787,7 @@ impl FocusPanelView {
         self.extra.set_visible(!extra.is_empty());
         clear_box(&self.badges);
         for b in badge_text(&p.badges) {
-            self.badges.append(&label(b, &["lb-badge"]));
+            self.badges.append(&badge_widget(b, &["lb-badge"]));
         }
         match p.progress {
             Some(f) if !od => {

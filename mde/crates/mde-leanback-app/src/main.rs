@@ -2171,6 +2171,24 @@ impl Ui {
                         });
                         continue;
                     }
+                    if let Some(rest) = key.strip_prefix("recordvod\u{1e}") {
+                        let mut it = rest.split('\u{1e}');
+                        let (source, id) = (it.next().unwrap_or("").to_string(), it.next().unwrap_or("").to_string());
+                        let done = self.finished.clone();
+                        std::thread::spawn(move || {
+                            let msg = match jf::vod_ready(&source, &id) {
+                                Ok(r) => {
+                                    cachework::enqueue(mde_media_core::cachejobs::Kind::OnDemand, &r.title, &r.url, None, None);
+                                    format!("Video: Recording {} from {}", r.title, r.source_name)
+                                }
+                                Err(e) => format!("Video: {e}"),
+                            };
+                            if let Ok(mut q) = done.lock() {
+                                q.push(msg);
+                            }
+                        });
+                        continue;
+                    }
                     if let Some(rest) = key.strip_prefix("musiclist\u{1e}") {
                         let mut it = rest.split('\u{1e}');
                         let spec = it.next().unwrap_or("").to_string();
@@ -2865,7 +2883,9 @@ impl Ui {
         }
         // The mini player: something plays and its own screen is not showing (and nothing is covering the picture).
         let covered = self.ad_cover.get().is_some() || self.choice.borrow().is_some();
-        if !has || on_player || covered {
+        // The guides show their own live picture: a second one in the corner would only cover them.
+        let in_guide = matches!(route, Route::LiveGuide | Route::YouTubeGuide);
+        if !has || on_player || covered || in_guide {
             self.mini.hide();
             return;
         }
@@ -3227,6 +3247,11 @@ impl Ui {
                 A::VolumeUp | A::VolumeDown | A::Mute => {}
                 _ => return,
             }
+        }
+        // Moving about a guide (Live TV or YouTube) sounds the same "woo" as changing channel.
+        if matches!(action, leanback::Action::Up | leanback::Action::Down | leanback::Action::Left | leanback::Action::Right | leanback::Action::ChannelUp | leanback::Action::ChannelDown | leanback::Action::PageUp | leanback::Action::PageDown) && matches!(self.tv.borrow().top().route(), Route::LiveGuide | Route::YouTubeGuide) {
+            self.media.duck_for_cue(cue::MS as u64 + 250);
+            cue::boop();
         }
         if self.choice_key(action) || self.mini_key(action) || self.cache_key(action) {
             self.render();

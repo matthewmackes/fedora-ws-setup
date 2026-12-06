@@ -96,7 +96,7 @@ pub fn card_for(m: &Movie, i: usize, n: usize, prev: &str, next: &str) -> Card {
         body: if m.overview.trim().is_empty() { "No description on the server.".into() } else { m.overview.clone() },
         sections,
         badges: m.also.iter().map(|(s, _)| format!("Also on {s}")).collect(),
-        keys: [Some("OK  Play".to_string()), (!m.also.is_empty()).then(|| format!("Blue  Watch on {}", m.also[0].0))].into_iter().flatten().chain(vec![ "\u{25C0} \u{25B6}  Previous / next film".into(), "\u{25B2} \u{25BC}  Ten films".into(), "Back  Home".into()]).collect(),
+        keys: [Some("OK  Play".to_string()), matches!(m.play, PlaySpec::Service(..)).then(|| "Red  Record".to_string()), (!m.also.is_empty()).then(|| format!("Blue  Watch on {}", m.also[0].0))].into_iter().flatten().chain(vec![ "\u{25C0} \u{25B6}  Previous / next film".into(), "\u{25B2} \u{25BC}  Ten films".into(), "Back  Home".into()]).collect(),
         prev: prev.to_string(),
         next: next.to_string(),
         portrait: true,
@@ -128,6 +128,17 @@ impl Screen for MovieScreen {
                 self.step(JUMP as i64);
                 vec![]
             }
+            // Red: record a film that streams from a service and is not on your server.
+            Action::Red => {
+                let film = self.list.lock().ok().and_then(|g| g.movies.get(self.index.get()).cloned());
+                match film {
+                    Some(m) => match (&m.play, m.also.is_empty()) {
+                        (PlaySpec::Service(source, id), _) => vec![Effect::Toast(format!("Recording {}\u{2026}", m.title)), Effect::Custom(format!("recordvod\u{1e}{source}\u{1e}{id}\u{1e}{}", m.title))],
+                        _ => vec![Effect::Toast("Already on your server".into())],
+                    },
+                    None => vec![],
+                }
+            }
             // Blue: the streamed copy of a film you also own.
             Action::Blue => {
                 let film = self.list.lock().ok().and_then(|g| g.movies.get(self.index.get()).cloned());
@@ -158,7 +169,8 @@ impl Screen for MovieScreen {
     }
 
     fn legend(&self) -> Legend {
-        Legend { green: Some("Play".into()), ..Default::default() }
+        let streamed = self.list.lock().ok().and_then(|g| g.movies.get(self.index.get()).map(|m| matches!(m.play, PlaySpec::Service(..)))).unwrap_or(false);
+        Legend { green: Some("Play".into()), red: streamed.then(|| "Record".into()), ..Default::default() }
     }
 
     fn card(&self) -> Option<Card> {

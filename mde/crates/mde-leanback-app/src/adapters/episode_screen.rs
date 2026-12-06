@@ -150,6 +150,16 @@ impl Screen for EpisodeScreen {
                     None => vec![Effect::Toast("Loading\u{2026}".into())],
                 };
             }
+            Action::Red => {
+                let ep = self.data.lock().ok().and_then(|g| g.episodes.get(self.index.get()).cloned());
+                return match ep {
+                    Some(e) => match &e.play {
+                        PlaySpec::Service(source, id) => vec![Effect::Toast(format!("Recording {}\u{2026}", e.title)), Effect::Custom(format!("recordvod\u{1e}{source}\u{1e}{id}\u{1e}{}", e.title))],
+                        PlaySpec::Local => vec![Effect::Toast("Already on your server".into())],
+                    },
+                    None => vec![],
+                };
+            }
             _ => {}
         }
         vec![]
