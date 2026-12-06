@@ -859,8 +859,11 @@ impl HostMedia {
     pub fn video_focused(&self) -> Option<String> {
         let cmds = self.arbiter.borrow_mut().started(ArbPlayer::Video);
         if cmds.is_empty() {
-            // Still mark Video as the last focus so pause/play targets the right side.
-            *self.active.borrow_mut() = Some(ArbPlayer::Video);
+            // Still mark Video as the last focus so pause/play targets the right side, but only when there is something to play:
+            // opening a video page with nothing started must not raise a mini player and a pill that just say "Video".
+            if self.replay.borrow().is_some() {
+                *self.active.borrow_mut() = Some(ArbPlayer::Video);
+            }
             return None;
         }
         self.apply_cmds(&cmds);

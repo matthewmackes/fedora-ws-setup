@@ -25,6 +25,7 @@ mod stall;
 mod autorecord;
 mod warmring;
 mod cache_widget;
+mod hints;
 mod clock_view;
 mod cachework;
 mod sync;
@@ -1235,8 +1236,7 @@ impl Ui {
             let h = gtk::Label::builder().label("Test your remote").xalign(0.0).build();
             h.add_css_class("lb-heading");
             self.panel.append(&h);
-            let hint = gtk::Label::builder().label("Press any button. Press Back twice to leave.").xalign(0.0).build();
-            hint.add_css_class("lb-dim");
+            let hint = hints::label("Press any button. Press Back twice to leave.");
             self.panel.append(&hint);
             if lines.is_empty() {
                 let w = gtk::Label::builder().label("Waiting for a button\u{2026}").xalign(0.0).build();
@@ -1450,8 +1450,7 @@ impl Ui {
             let dots: String = (0..v.slots).map(|i| if i < v.dots { "\u{25CF}" } else { "\u{25CB}" }).collect::<Vec<_>>().join(" ");
             self.panel.append(&row(&dots, true));
             let hint = if v.can_submit { "OK to confirm   Back to delete" } else { "Type your PIN, or Up/Down to pick a digit and Right to add it" };
-            let pick = gtk::Label::builder().label(format!("Digit: {}   ({hint})", v.picker)).xalign(0.0).build();
-            pick.add_css_class("lb-dim");
+            let pick = hints::label(&format!("Digit: {}   ({hint})", v.picker));
             self.panel.append(&pick);
             if !v.message.is_empty() {
                 let msg = gtk::Label::builder().label(v.message.as_str()).xalign(0.0).build();
@@ -1678,8 +1677,8 @@ impl Ui {
                 let spacer = gtk::Box::new(gtk::Orientation::Vertical, 0);
                 spacer.set_vexpand(true);
                 self.panel.append(&spacer);
-                let line = gtk::Label::builder().label(bits.join("   \u{00B7}   ")).xalign(0.0).wrap(true).build();
-                line.add_css_class("lb-dim");
+                let line = hints::label(&bits.join("   \u{00B7}   "));
+                line.set_wrap(true);
                 line.set_margin_bottom(64);
                 self.panel.append(&line);
             }
@@ -1723,8 +1722,7 @@ impl Ui {
             for (n, label) in ["Pause", "Stop", "Stay here"].iter().enumerate() {
                 self.panel.append(&row(label, n == i));
             }
-            let hint = gtk::Label::builder().label("OK chooses. Back closes.").xalign(0.0).build();
-            hint.add_css_class("lb-dim");
+            let hint = hints::label("OK chooses. Back closes.");
             self.panel.append(&hint);
         } else if let Some(i) = self.notes_open.get() {
             let h = gtk::Label::builder().label("Notifications").xalign(0.0).build();
@@ -1741,8 +1739,7 @@ impl Ui {
                 self.panel.append(&row(&format!("{mark}{}", note.text), n == i));
             }
             drop(notes);
-            let hint = gtk::Label::builder().label("OK dismisses. Back marks them read.").xalign(0.0).build();
-            hint.add_css_class("lb-dim");
+            let hint = hints::label("OK dismisses. Back marks them read.");
             self.panel.append(&hint);
         } else if on_prompt {
             let h = gtk::Label::builder().label("What would you like to do?").xalign(0.0).build();

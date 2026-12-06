@@ -10,7 +10,7 @@ use gtk::prelude::*;
 use gtk4 as gtk;
 
 const CSS: &str = "\
-.lb-nav { padding: 6px 4px; } \
+.lb-nav { padding: 6px 10px; background: rgba(8,10,13,0.9); border-radius: 14px; border: 2px solid rgba(255,255,255,0.12); } \
 .lb-nav-item { padding: 4px 12px; } \
 .lb-nav-label { font-size: 24px; color: #ffffff; } \
 .lb-mini { background: rgba(8,10,13,0.96); border-radius: 16px; border: 2px solid rgba(255,255,255,0.16); padding: 12px; } \
