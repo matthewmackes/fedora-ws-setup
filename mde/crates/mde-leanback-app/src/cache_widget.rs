@@ -197,7 +197,7 @@ impl CacheWidget {
         head.append(&title);
         panel.append(&head);
 
-        panel.append(&kicker("READY TO PLAY"));
+        panel.append(&kicker("CACHED"));
         let ready = gtk::Box::new(gtk::Orientation::Vertical, 2);
         panel.append(&ready);
 
