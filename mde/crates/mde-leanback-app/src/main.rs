@@ -983,6 +983,7 @@ impl Ui {
                 return Ok(String::new());
             }
         }
+        self.media.duck_for_cue(cue::MS as u64 + 250);
         cue::boop();
         let _ = self.media.video_focused();
         self.live_preview.on_full_tune(self.now_ms());
@@ -1033,6 +1034,28 @@ impl Ui {
         }
         self.warm_neighbours(channel_id);
         Ok(msg)
+    }
+
+    /// Queue a recording of a guide programme: `channel id, channel name, title, start, end` (record separators). Anything you already
+    /// have on Jellyfin is not recorded again.
+    fn record_programme(&self, rest: &str) -> String {
+        let f: Vec<&str> = rest.split('\u{1e}').collect();
+        let [id, name, title, start, end] = f[..] else { return "Could not record that".into() };
+        let (start, end): (i64, i64) = (start.parse().unwrap_or(0), end.parse().unwrap_or(0));
+        if end <= start {
+            return "Could not record that".into();
+        }
+        let is_film = (end - start) / 60 >= nv::lb::guide_src::FILM_SLOT_MIN as i64;
+        if is_film && jf::local_copy(title, None).is_some() {
+            return format!("{title} is on your server: not recorded");
+        }
+        if nv::mbo::is_mbo(id) {
+            return "House channel: nothing to record".into();
+        }
+        let Some(uri) = live::LiveSlot::with(|s| s.peek_uri(id)).flatten() else { return "Open the Live guide once so the channel can be found".into() };
+        cachework::enqueue_recording(id, title, &uri, start, end);
+        let at = chrono::DateTime::from_timestamp(start, 0).map(|d| d.with_timezone(&chrono::Local).format("%H:%M").to_string()).unwrap_or_default();
+        if start <= chrono::Utc::now().timestamp() { format!("Recording {title} from {name}") } else { format!("Recording {title} at {at}") }
     }
 
     /// Get the channels next to this one ready in the background so stepping to them is quick (EPIC-CACHE C1).
@@ -1861,6 +1884,12 @@ impl Ui {
             match e {
                 Effect::Toast(m) => self.say(&m),
                 Effect::Custom(key) => {
+                    // Record a programme from the Live guide's options (Q18).
+                    if let Some(rest) = key.strip_prefix("record\u{1e}") {
+                        let msg = self.record_programme(rest);
+                        self.say(&msg);
+                        continue;
+                    }
                     // A channel was starred or un-starred in the Live guide: keep it (it used to be forgotten at every restart).
                     if let Some(rest) = key.strip_prefix("favourite:") {
                         if let Some((id, flag)) = rest.rsplit_once(':') {
@@ -3362,6 +3391,7 @@ impl Ui {
     /// Start a radio station. A Live TV music channel (`live-audio://<channel id>`) is resolved to its real address first and
     /// plays as sound only; a Pluto one needs a session, which starts on a worker thread.
     fn play_station(&self, title: &str, subtitle: &str, uri: &str) {
+        self.media.duck_for_cue(cue::MS as u64 + 250);
         cue::boop();
         self.start_station(title, subtitle, uri);
     }

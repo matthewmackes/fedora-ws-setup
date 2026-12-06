@@ -631,6 +631,7 @@ impl TimelineGuide {
         let o = |id, label: &str| GuideOption { id, label: label.to_string() };
         vec![
             o("remind", if self.focused_programme().map(|p| self.has_reminder(p)).unwrap_or(false) { "Cancel reminder" } else { "Remind me" }),
+            o("record", "Record this programme"),
             o("favourite-channel", "Favourite this channel"),
             o("favourites-only", if self.fav_only { "Show all channels" } else { "Favourites only" }),
             o("next-category", "Next category"),
@@ -644,6 +645,7 @@ impl TimelineGuide {
     pub fn apply_option(&mut self, id: &str) -> Vec<Effect> {
         match id {
             "remind" => self.toggle_reminder(),
+            "record" => self.record_effect(),
             "favourite-channel" => self.toggle_favourite(),
             "favourites-only" => {
                 self.set_favourites_only(!self.fav_only);
@@ -833,6 +835,15 @@ impl TimelineGuide {
         self.cursor = self.now;
         self.load_visible();
         self.refocus();
+    }
+
+    /// Ask the host to record the focused programme (it checks the servers, finds the stream and queues it).
+    fn record_effect(&mut self) -> Vec<Effect> {
+        let (Some(ch), Some(p)) = (self.focused_channel(), self.focused_programme()) else { return vec![] };
+        if p.end <= self.now {
+            return vec![Effect::Toast("Already aired".into())];
+        }
+        vec![Effect::Custom(format!("record\u{1e}{}\u{1e}{}\u{1e}{}\u{1e}{}\u{1e}{}", ch.id, ch.name, p.title, p.start, p.end))]
     }
 
     fn toggle_reminder(&mut self) -> Vec<Effect> {

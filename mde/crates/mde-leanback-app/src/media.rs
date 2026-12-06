@@ -75,6 +75,8 @@ pub struct HostMedia {
     sync_track: RefCell<Option<SyncTrack>>,
     /// When the last station fade started (wall clock ms).
     fade_started_ms: std::cell::Cell<u64>,
+    /// The playing media is dipped under the transition tone until this time (0 = not dipped).
+    duck_until_ms: std::cell::Cell<u64>,
     /// Watches video for a stall (position frozen while it should be playing) and reconnects.
     stall: RefCell<crate::stall::StallWatch>,
 }
@@ -119,6 +121,7 @@ impl HostMedia {
             reconnecting: std::cell::Cell::new(false),
             sync_track: RefCell::new(None),
             fade_started_ms: std::cell::Cell::new(0),
+            duck_until_ms: std::cell::Cell::new(0),
             stall: RefCell::new(crate::stall::StallWatch::default()),
         }
     }
@@ -686,10 +689,38 @@ impl HostMedia {
         }
     }
 
+    /// Dip whatever is playing while the transition tone sounds, so the tone is heard over it. The volume comes back in
+    /// [`Self::guard_music_volume`].
+    pub fn duck_for_cue(&self, ms: u64) {
+        if !self.has_playback() {
+            return;
+        }
+        if let Some(p) = self.video.borrow().as_ref() {
+            p.set_volume(0.25);
+        }
+        if let Some(p) = self.music.borrow().as_ref() {
+            p.set_volume(0.25);
+        }
+        // The guard must not put music back early, nor a fade started just now be cut off: hold both until the dip ends.
+        self.fade_started_ms.set(now_ms());
+        self.duck_until_ms.set(now_ms() + ms);
+    }
+
     /// A fade-in that was abandoned part-way (a newer station took over, or a thread died) must never leave the stream silent.
     /// The app's own stream volume is always full (the loudness is the system volume), so if music is playing, no fade has
     /// started in the last few seconds and the volume is below full, put it back.
     pub fn guard_music_volume(&self) {
+        // The dip under the transition tone ends here: bring the media back to full.
+        let until = self.duck_until_ms.get();
+        if until != 0 && now_ms() >= until {
+            self.duck_until_ms.set(0);
+            if let Some(p) = self.video.borrow().as_ref() {
+                p.set_volume(1.0);
+            }
+            if let Some(p) = self.music.borrow().as_ref() {
+                p.set_volume(1.0);
+            }
+        }
         // Whatever is playing, its sink stays at full volume (the sound server must never remember a silent stream).
         if let Some(p) = self.video.borrow().as_ref() {
             p.ensure_sink_volume();

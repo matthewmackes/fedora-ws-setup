@@ -55,6 +55,14 @@ pub fn enqueue(kind: Kind, title: &str, source: &str, channel: Option<&str>, sec
     id
 }
 
+/// Schedule a programme from the Live guide.
+pub fn enqueue_recording(channel_id: &str, title: &str, uri: &str, start: i64, end: i64) -> u64 {
+    let Ok(mut q) = queue().lock() else { return 0 };
+    let id = q.add_scheduled(title, uri, channel_id, start, end, now());
+    q.save(&Queue::default_path());
+    id
+}
+
 /// A copy of the queue for the widget and the Caching page.
 pub fn snapshot() -> Vec<Job> {
     queue().lock().map(|q| q.jobs().to_vec()).unwrap_or_default()
@@ -203,9 +211,14 @@ pub fn start() {
                     }
                 }
                 // Start what may start.
-                let todo = queue().lock().map(|q| q.runnable(parallel)).unwrap_or_default();
+                edit(|q| q.expire_missed(now()));
+                let todo = queue().lock().map(|q| q.runnable(parallel, now())).unwrap_or_default();
                 for id in todo {
-                    let Some(job) = queue().lock().ok().and_then(|q| q.get(id).cloned()) else { continue };
+                    let Some(mut job) = queue().lock().ok().and_then(|q| q.get(id).cloned()) else { continue };
+                    // A scheduled recording lasts until its programme ends.
+                    if let Some(end) = job.end_at {
+                        job.duration_secs = Some((end - now()).max(1) as u64);
+                    }
                     let _ = std::fs::create_dir_all(cache_dir());
                     let stem = cache_dir().join(format!("{id}-{}", safe_name(&job.title)));
                     let (mut cmd, _path) = command_for(&job, &stem, playing);

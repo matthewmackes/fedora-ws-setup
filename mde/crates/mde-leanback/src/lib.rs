@@ -93,6 +93,7 @@ pub mod backdrop;
 
 #[cfg(feature = "gtk")]
 pub mod art_view;
+pub mod sourceicon;
 #[cfg(feature = "gtk")]
 pub mod guide_view;
 

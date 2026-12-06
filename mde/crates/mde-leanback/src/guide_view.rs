@@ -68,6 +68,7 @@ struct RowWidgets {
     chan: gtk::Label,
     /// Which service the channel is from (Pluto, Samsung, Tubi).
     tag: gtk::Label,
+    tag_icon: gtk::Image,
     cells: gtk::Fixed,
     /// Cell widgets are pooled and re-used: creating and styling fresh widgets on every scroll step
     /// cost whole frames on the T480 (W886).
@@ -333,6 +334,10 @@ impl TimelineView {
             chan_box.append(&logo);
             chan_box.append(&chan);
             chan_box.append(&tag);
+            let tag_icon = gtk::Image::new();
+            tag_icon.set_valign(gtk::Align::Center);
+            tag_icon.set_visible(false);
+            chan_box.append(&tag_icon);
             let cells = gtk::Fixed::new();
             cells.set_size_request(self.col_px * cols as i32, self.row_px);
             cells.set_hexpand(true);
@@ -344,7 +349,7 @@ impl TimelineView {
             nowline.set_size_request(3, self.row_px);
             cells.put(&nowline, 0.0, 0.0);
             nowline.set_visible(false);
-            self.rows.push(RowWidgets { root, logo, logo_url: Default::default(), chan, tag, cells, pool: Default::default(), nowline });
+            self.rows.push(RowWidgets { root, logo, logo_url: Default::default(), chan, tag, tag_icon, cells, pool: Default::default(), nowline });
         }
         for r in &self.rows {
             r.cells.set_size_request(self.col_px * cols as i32, self.row_px);
@@ -444,7 +449,9 @@ impl TimelineView {
             rw.tag.remove_css_class(k);
         }
         rw.tag.add_css_class(&format!("lb-tag-{}", v.channel.source.to_lowercase()));
-        rw.tag.set_visible(!v.channel.source.is_empty());
+        // An icon stands in for the word when the source has one.
+        let icon = crate::sourceicon::set(&rw.tag_icon, &v.channel.source, 26, crate::theme::ACCENT);
+        rw.tag.set_visible(!v.channel.source.is_empty() && !icon);
         if *rw.logo_url.borrow() != v.channel.logo_url {
             *rw.logo_url.borrow_mut() = v.channel.logo_url.clone();
             rw.logo.set_paintable(None::<&gtk::gdk::Paintable>);

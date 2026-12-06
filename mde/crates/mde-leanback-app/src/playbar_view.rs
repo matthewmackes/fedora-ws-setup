@@ -25,6 +25,7 @@ pub struct PlayBarView {
     poster: gtk::Picture,
     poster_url: RefCell<Option<String>>,
     source: gtk::Label,
+    source_icon: gtk::Image,
     channel: gtk::Label,
     status: gtk::Label,
     chip_css: gtk::CssProvider,
@@ -107,6 +108,10 @@ impl PlayBarView {
         let source = text("lb-badge");
         let status = text("lb-playbar-chip");
         tags.append(&source);
+        let source_icon = gtk::Image::new();
+        source_icon.set_valign(gtk::Align::Center);
+        source_icon.set_visible(false);
+        tags.append(&source_icon);
         tags.append(&status);
         left.append(&tags);
         let chip_css = gtk::CssProvider::new();
@@ -230,6 +235,7 @@ impl PlayBarView {
             poster,
             poster_url: RefCell::new(None),
             source,
+            source_icon,
             channel,
             status,
             chip_css,
@@ -280,7 +286,8 @@ impl PlayBarView {
         }
         self.poster.set_visible(i.art_url.is_some());
         self.source.set_text(&i.source);
-        self.source.set_visible(!i.source.is_empty());
+        let icon = leanback::sourceicon::set(&self.source_icon, &i.source, 34, icons::ACCENT);
+        self.source.set_visible(!i.source.is_empty() && !icon);
         let colour = i.status.colour();
         self.status.set_visible(colour.is_some());
         if let Some(c) = colour {

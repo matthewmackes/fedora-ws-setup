@@ -1,15 +1,16 @@
 //! The "boop": a short, soft tone when a channel is selected or changed (a station, a Live TV channel, Channel Up/Down).
 //! The sound is synthesised here (nothing to ship): a quick rise from 330 to 440 Hz with a gentle decay and a touch of second
-//! harmonic, 140 ms long, faded at both ends so it never clicks, and kept quiet so it sits under whatever is playing.
+//! harmonic, faded at both ends so it never clicks. It is a clear "woo" (a rise then a gentle fall, about a quarter of a second)
+//! and loud enough to be heard over the media, which dips while it sounds (`HostMedia::duck_for_cue`).
 
 use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 pub const RATE: u32 = 44_100;
-/// Peak level of the tone, out of 1.0: subtle.
-pub const LEVEL: f32 = 0.20;
-const MS: u32 = 140;
+/// Peak level of the tone, out of 1.0: clearly audible over music and video (the media dips under it).
+pub const LEVEL: f32 = 0.60;
+pub const MS: u32 = 260;
 
 /// The tone as 16-bit mono samples.
 pub fn samples() -> Vec<i16> {
@@ -19,13 +20,13 @@ pub fn samples() -> Vec<i16> {
         .map(|i| {
             let t = i as f64 / RATE as f64;
             let p = i as f64 / n as f64;
-            // Pitch glides up over the first 25 ms, then holds.
-            let freq = 330.0 + 110.0 * (t / 0.025).min(1.0);
+            // "Woo": the pitch rises from 300 to 520 Hz over the first 110 ms, then settles back to 430 Hz.
+            let freq = if t < 0.110 { 300.0 + 220.0 * (t / 0.110) } else { 520.0 - 90.0 * ((t - 0.110) / 0.150).min(1.0) };
             phase += 2.0 * std::f64::consts::PI * freq / RATE as f64;
             let tone = phase.sin() + 0.18 * (2.0 * phase).sin();
             // Fade in over 6 ms, exponential decay, and a short fade to zero at the very end.
             let attack = (t / 0.006).min(1.0);
-            let decay = (-p * 4.5).exp();
+            let decay = (-p * 2.6).exp();
             let tail = ((1.0 - p) / 0.08).min(1.0);
             (tone * attack * decay * tail * LEVEL as f64 / 1.18 * 32767.0) as i16
         })
@@ -106,16 +107,16 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_boop_is_short_quiet_and_starts_and_ends_at_silence() {
+    fn the_boop_is_short_clear_and_starts_and_ends_at_silence() {
         let s = samples();
         assert_eq!(s.len(), (RATE * MS / 1000) as usize);
         let peak = s.iter().map(|v| v.unsigned_abs()).max().unwrap() as f32 / 32767.0;
-        assert!(peak > 0.05 && peak <= LEVEL + 0.01, "peak {peak}: audible but subtle");
+        assert!(peak > 0.4 && peak <= LEVEL + 0.01, "peak {peak}: clearly audible");
         assert!(s[0].abs() < 200 && s[s.len() - 1].abs() < 200, "no click at either end: {} {}", s[0], s[s.len() - 1]);
         // It decays: the last third is much quieter than the first third.
         let third = s.len() / 3;
         let energy = |a: &[i16]| a.iter().map(|v| (*v as f64).powi(2)).sum::<f64>();
-        assert!(energy(&s[2 * third..]) < energy(&s[..third]) * 0.1);
+        assert!(energy(&s[2 * third..]) < energy(&s[..third]) * 0.25);
     }
 
     #[test]

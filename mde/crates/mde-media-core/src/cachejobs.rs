@@ -50,6 +50,11 @@ pub struct Job {
     pub bytes_total: Option<u64>,
     #[serde(default)]
     pub speed_bps: u64,
+    /// A recording that begins at this time (unix seconds) and ends at `end_at`; the length is worked out when it starts.
+    #[serde(default)]
+    pub start_at: Option<i64>,
+    #[serde(default)]
+    pub end_at: Option<i64>,
     /// A recording's length in seconds (a live stream has no end of its own).
     #[serde(default)]
     pub duration_secs: Option<u64>,
@@ -131,8 +136,26 @@ impl Queue {
         }
         self.next_id += 1;
         let id = self.next_id;
-        self.jobs.push(Job { id, kind, title: title.into(), source: source.into(), channel: channel.map(str::to_string), state: State::Queued, bytes_done: 0, bytes_total: None, speed_bps: 0, priority: false, duration_secs: None, added: now, finished_at: None, path: None, watched: false, archived: false, keep: false });
+        self.jobs.push(Job { id, kind, title: title.into(), source: source.into(), channel: channel.map(str::to_string), state: State::Queued, bytes_done: 0, bytes_total: None, speed_bps: 0, priority: false, start_at: None, end_at: None, duration_secs: None, added: now, finished_at: None, path: None, watched: false, archived: false, keep: false });
         id
+    }
+
+    /// Schedule a programme recording between two times; it starts when its time comes.
+    pub fn add_scheduled(&mut self, title: &str, source: &str, channel: &str, start: i64, end: i64, now: i64) -> u64 {
+        let id = self.add(Kind::Live, title, source, Some(channel), now);
+        if let Some(j) = self.get_mut(id) {
+            j.start_at = Some(start);
+            j.end_at = Some(end);
+        }
+        id
+    }
+
+    /// A scheduled recording whose end has passed without ever starting did not happen: say so.
+    pub fn expire_missed(&mut self, now: i64) {
+        let ids: Vec<u64> = self.jobs.iter().filter(|j| j.state == State::Queued && j.end_at.is_some_and(|e| e <= now)).map(|j| j.id).collect();
+        for id in ids {
+            self.fail(id, "the programme ended before it could be recorded", now);
+        }
     }
 
     /// Queue a recording of `secs` seconds.
@@ -145,10 +168,10 @@ impl Queue {
     }
 
     /// The jobs to start now: priority first, then in the order added, only as many as there are free places.
-    pub fn runnable(&self, parallel: usize) -> Vec<u64> {
+    pub fn runnable(&self, parallel: usize, now: i64) -> Vec<u64> {
         let running = self.jobs.iter().filter(|j| j.state == State::Running).count();
         let free = parallel.min(MAX_PARALLEL).saturating_sub(running);
-        let mut waiting: Vec<&Job> = self.jobs.iter().filter(|j| j.state == State::Queued).collect();
+        let mut waiting: Vec<&Job> = self.jobs.iter().filter(|j| j.state == State::Queued && j.start_at.map_or(true, |s| s <= now) && j.end_at.map_or(true, |e| e > now)).collect();
         waiting.sort_by_key(|j| (!j.priority, j.added, j.id));
         waiting.into_iter().take(free).map(|j| j.id).collect()
     }
@@ -347,37 +370,48 @@ mod tests {
     #[test]
     fn runnable_obeys_priority_order_and_the_number_of_free_places() {
         let (mut q, [a, b, c]) = q3();
-        assert_eq!(q.runnable(2), [a, b]);
+        assert_eq!(q.runnable(2, 0), [a, b]);
         q.set_priority(c, true);
-        assert_eq!(q.runnable(2), [c, a]);
+        assert_eq!(q.runnable(2, 0), [c, a]);
         q.start(c);
-        assert_eq!(q.runnable(2), [a], "one place is taken");
-        assert_eq!(q.runnable(9).len(), 2, "never more than MAX_PARALLEL in total, here 3 waiting minus nothing");
+        assert_eq!(q.runnable(2, 0), [a], "one place is taken");
+        assert_eq!(q.runnable(9, 0).len(), 2, "never more than MAX_PARALLEL in total, here 3 waiting minus nothing");
         q.start(a);
         q.start(b);
-        assert!(q.runnable(3).is_empty());
+        assert!(q.runnable(3, 0).is_empty());
     }
 
     #[test]
     fn pause_resume_cancel_retry_and_reorder() {
         let (mut q, [a, b, c]) = q3();
         q.pause(a);
-        assert_eq!(q.runnable(4), [b, c]);
+        assert_eq!(q.runnable(4, 0), [b, c]);
         q.resume(a);
-        assert_eq!(q.runnable(4), [a, b, c]);
+        assert_eq!(q.runnable(4, 0), [a, b, c]);
         q.reorder(c, -1);
-        assert_eq!(q.runnable(4), [a, c, b]);
+        assert_eq!(q.runnable(4, 0), [a, c, b]);
         q.reorder(a, -1);
-        assert_eq!(q.runnable(4), [a, c, b], "the top stays the top");
+        assert_eq!(q.runnable(4, 0), [a, c, b], "the top stays the top");
         q.cancel(b, 40);
         assert!(q.get(b).unwrap().state.finished());
         q.fail(c, "gone", 41);
         q.retry(c);
         assert_eq!(q.get(c).unwrap().state, State::Queued);
         q.pause_all(true);
-        assert!(q.runnable(4).is_empty());
+        assert!(q.runnable(4, 0).is_empty());
         q.pause_all(false);
-        assert_eq!(q.runnable(4).len(), 2);
+        assert_eq!(q.runnable(4, 0).len(), 2);
+    }
+
+    #[test]
+    fn a_scheduled_recording_waits_for_its_time_and_a_missed_one_fails() {
+        let mut q = Queue::default();
+        let a = q.add_scheduled("Film", "u://f", "ch", 1000, 2000, 0);
+        assert!(q.runnable(4, 999).is_empty());
+        assert_eq!(q.runnable(4, 1000), [a]);
+        assert!(q.runnable(4, 2000).is_empty(), "already over");
+        q.expire_missed(2000);
+        assert!(matches!(q.get(a).unwrap().state, State::Failed(_)));
     }
 
     #[test]
