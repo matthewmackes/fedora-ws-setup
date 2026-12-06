@@ -672,12 +672,16 @@ impl HostMedia {
                     p.set_live_target_secs(target_secs);
                 }
                 *self.buffer_note.borrow_mut() = Some("Connection hiccup: reconnecting\u{2026}".into());
+                log_stall(&format!("reconnect at {pos:.1}s (started={started}, buffer {}%, target {target_secs:?}) title={:?}", self.video_pct.get(), self.chip_title.borrow()));
                 let _ = self.retry_current();
                 // It was playing: the cover that follows is a reconnect, so it is patient.
                 self.reconnecting.set(true);
                 false
             }
-            crate::stall::Action::GiveUp => true,
+            crate::stall::Action::GiveUp => {
+                log_stall(&format!("gave up at {pos:.1}s (started={started}) title={:?}", self.chip_title.borrow()));
+                true
+            }
             crate::stall::Action::None => false,
         }
     }
@@ -1124,5 +1128,16 @@ mod tests {
         assert_eq!(youtube_id_of("launch:video:youtube:watch:dQw4w9WgXcQ"), Some("dQw4w9WgXcQ"));
         assert_eq!(youtube_id_of("open:youtube|short"), None);
         assert_eq!(youtube_id_of("play:video:http://x"), None);
+    }
+}
+
+/// One line in `~/.local/state/mde/stall.log` each time the watchdog steps in, so a stall that happens when nobody is watching can still be explained.
+fn log_stall(what: &str) {
+    use std::io::Write;
+    let home = std::env::var("HOME").unwrap_or_default();
+    let dir = format!("{home}/.local/state/mde");
+    let _ = std::fs::create_dir_all(&dir);
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(format!("{dir}/stall.log")) {
+        let _ = writeln!(f, "{} {what}", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"));
     }
 }
