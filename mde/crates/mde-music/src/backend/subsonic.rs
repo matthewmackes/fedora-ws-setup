@@ -1088,6 +1088,11 @@ pub fn parse_play_queue(v: &Value) -> Option<PlayQueue> {
 }
 
 impl SubsonicBackend {
+    /// The songs that are starred (liked).
+    pub fn starred_song_ids(&self) -> Result<Vec<String>> {
+        Ok(starred_songs(&self.get("getStarred2.view", "")?))
+    }
+
     /// A play that happened at `time_ms` (unix milliseconds): counts it and puts it in "recently played".
     pub fn scrobble_at(&self, track_id: &str, time_ms: i64, submission: bool) -> Result<()> {
         self.get("scrobble.view", &scrobble_query(track_id, time_ms, submission))?;
@@ -1157,4 +1162,9 @@ mod writeback_tests {
         assert_eq!(parse_play_queue(&q), Some(PlayQueue { ids: vec!["1".into(), "2".into()], current: Some("2".into()), position_ms: 4000, changed_by: "tv".into() }));
         assert_eq!(parse_play_queue(&serde_json::json!({"subsonic-response": {"status": "ok"}})), None, "nothing saved");
     }
+}
+
+/// The ids of the songs in a `getStarred2` reply.
+pub fn starred_songs(v: &Value) -> Vec<String> {
+    json_vec(v.pointer("/subsonic-response/starred2/song")).iter().filter_map(|s| json_id_value(s.get("id"))).collect()
 }
