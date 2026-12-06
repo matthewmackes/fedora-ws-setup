@@ -3551,6 +3551,13 @@ fn main() -> gtk::glib::ExitCode {
     install_panic_log();
     sync::start();
         cachework::start();
+        // The shared artwork folder is kept within 600 MB (oldest pictures first), once at start-up.
+        std::thread::spawn(|| {
+            let n = mde_media_core::imaging::ImageCache::shared("mde-leanback", "MDELeanback/2026").trim(600 * 1024 * 1024);
+            if n > 0 {
+                eprintln!("mde-leanback: removed {n} old pictures from the artwork cache");
+            }
+        });
         autorecord::start();
     // The films on the household's server, so the Streaming guide can say which programmes you already have.
     jf::start_local_index();

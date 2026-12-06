@@ -173,6 +173,36 @@ impl ImageCache {
         self.legacy.as_ref().map(|d| d.join(Self::key_file(url))).filter(|p| p.exists())
     }
 
+    /// Keep the shared folder (and this app's older private one) within `max_bytes` by deleting the oldest pictures first.
+    /// Returns how many files were removed.
+    pub fn trim(&self, max_bytes: u64) -> usize {
+        let mut files: Vec<(std::time::SystemTime, u64, PathBuf)> = Vec::new();
+        for dir in std::iter::once(&self.dir).chain(self.legacy.iter()) {
+            if let Ok(rd) = fs::read_dir(dir) {
+                for e in rd.flatten() {
+                    if let Ok(m) = e.metadata() {
+                        if m.is_file() && e.path().extension().is_some_and(|x| x == "img") {
+                            files.push((m.modified().unwrap_or(std::time::UNIX_EPOCH), m.len(), e.path()));
+                        }
+                    }
+                }
+            }
+        }
+        let mut total: u64 = files.iter().map(|f| f.1).sum();
+        files.sort();
+        let mut removed = 0;
+        for (_, size, path) in files {
+            if total <= max_bytes {
+                break;
+            }
+            if fs::remove_file(&path).is_ok() {
+                total = total.saturating_sub(size);
+                removed += 1;
+            }
+        }
+        removed
+    }
+
     /// Download remote artwork bytes into the cache as a local file.
     pub fn fetch(&self, url: &str) -> Result<PathBuf> {
         let path = self.cache_path(url);
@@ -212,6 +242,24 @@ mod tests {
         std::fs::write(old.join(ImageCache::key_file(url)), b"old").unwrap();
         assert_eq!(c.cached(url), Some(old.join(ImageCache::key_file(url))), "an older private copy is found, not fetched again");
         assert_eq!(c.cache_path(url).parent(), Some(shared.as_path()), "new pictures go to the shared folder");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn trimming_deletes_the_oldest_pictures_first_until_the_folder_fits() {
+        let root = std::env::temp_dir().join(format!("mde-trim-{}", std::process::id()));
+        let c = ImageCache::at(root.clone(), "t");
+        std::fs::create_dir_all(&root).unwrap();
+        for (i, name) in ["a", "b", "c"].iter().enumerate() {
+            let p = root.join(format!("{name}.img"));
+            std::fs::write(&p, vec![0u8; 100]).unwrap();
+            let t = std::time::SystemTime::now() - std::time::Duration::from_secs(1000 - i as u64 * 100);
+            std::fs::File::options().write(true).open(&p).unwrap().set_modified(t).unwrap();
+        }
+        std::fs::write(root.join("notes.txt"), vec![0u8; 500]).unwrap();
+        assert_eq!(c.trim(1000), 0, "already fits");
+        assert_eq!(c.trim(150), 2, "the two oldest go");
+        assert!(!root.join("a.img").exists() && !root.join("b.img").exists() && root.join("c.img").exists() && root.join("notes.txt").exists());
         let _ = std::fs::remove_dir_all(&root);
     }
 
