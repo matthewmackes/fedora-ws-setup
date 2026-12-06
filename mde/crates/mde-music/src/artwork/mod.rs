@@ -16,7 +16,7 @@ static MEM: Mutex<Option<HashMap<String, (Instant, Option<String>)>>> = Mutex::n
 const TTL: Duration = Duration::from_secs(86_400);
 
 fn image_cache() -> ImageCache {
-    ImageCache::new("neighbourhood-music", "NeighbourhoodMusic/2026")
+    ImageCache::shared("neighbourhood-music", "NeighbourhoodMusic/2026")
 }
 
 fn cache_dir() -> PathBuf {

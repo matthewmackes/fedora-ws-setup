@@ -338,7 +338,7 @@ fn load_art(url: Option<&str>, pic: &gtk::Picture) {
         pic.set_filename(Some(path));
         return;
     }
-    let cache = mde_media_core::imaging::ImageCache::new("mde-leanback", "MDELeanback/2026");
+    let cache = mde_media_core::imaging::ImageCache::shared("mde-leanback", "MDELeanback/2026");
     if let Some(path) = cache.cached(url) {
         pic.set_filename(Some(path));
         return;
@@ -346,7 +346,7 @@ fn load_art(url: Option<&str>, pic: &gtk::Picture) {
     let url = url.to_string();
     let weak = pic.downgrade();
     nv::ui::bg(
-        move || mde_media_core::imaging::ImageCache::new("mde-leanback", "MDELeanback/2026").fetch(&url).ok(),
+        move || mde_media_core::imaging::ImageCache::shared("mde-leanback", "MDELeanback/2026").fetch(&url).ok(),
         move |path| {
             if let (Some(pic), Some(path)) = (weak.upgrade(), path) {
                 pic.set_filename(Some(path));

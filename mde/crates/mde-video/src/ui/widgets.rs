@@ -10,7 +10,7 @@ use nv::model::{Item, ItemKind};
 use std::rc::Rc;
 
 fn art_cache() -> ImageCache {
-    ImageCache::new("neighbourhood-video", "NeighbourhoodVideo/2026")
+    ImageCache::shared("neighbourhood-video", "NeighbourhoodVideo/2026")
 }
 
 /// Fill `picture` with the image at `url`, fetched and cached off the UI thread.

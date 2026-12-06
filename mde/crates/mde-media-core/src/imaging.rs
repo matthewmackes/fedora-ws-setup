@@ -124,6 +124,8 @@ pub fn accent_from_file(path: &std::path::Path) -> Option<(u8, u8, u8)> {
 pub struct ImageCache {
     dir: PathBuf,
     user_agent: String,
+    /// An app's own older cache folder, still read so nothing already downloaded is fetched again.
+    legacy: Option<PathBuf>,
 }
 
 impl ImageCache {
@@ -135,8 +137,21 @@ impl ImageCache {
         )
     }
 
+    /// The cache every MDE app shares (`~/.cache/mde/web-art`, one file per picture, one key scheme): a picture fetched by the TV, the
+    /// desktop Music or the desktop Video is fetched once. `legacy_app_dir` is the app's earlier private folder, read as a fallback.
+    pub fn shared(legacy_app_dir: &str, user_agent: &str) -> Self {
+        let base = dirs::cache_dir().unwrap_or_else(|| PathBuf::from("."));
+        let mut c = Self::at(base.join("mde").join("web-art"), user_agent);
+        c.legacy = Some(base.join(legacy_app_dir).join("web-art"));
+        c
+    }
+
     pub fn at(dir: PathBuf, user_agent: &str) -> Self {
-        Self { dir, user_agent: user_agent.to_string() }
+        Self { dir, user_agent: user_agent.to_string(), legacy: None }
+    }
+
+    fn key_file(url: &str) -> String {
+        format!("{}.img", hex::encode(md5::Md5::digest(stable_art_key(url).as_bytes())))
     }
 
     pub fn dir(&self) -> &std::path::Path {
@@ -152,14 +167,17 @@ impl ImageCache {
     /// Return a local path only if the image was already downloaded.
     pub fn cached(&self, url: &str) -> Option<PathBuf> {
         let path = self.cache_path(url);
-        path.exists().then_some(path)
+        if path.exists() {
+            return Some(path);
+        }
+        self.legacy.as_ref().map(|d| d.join(Self::key_file(url))).filter(|p| p.exists())
     }
 
     /// Download remote artwork bytes into the cache as a local file.
     pub fn fetch(&self, url: &str) -> Result<PathBuf> {
         let path = self.cache_path(url);
-        if path.exists() {
-            return Ok(path);
+        if let Some(have) = self.cached(url) {
+            return Ok(have);
         }
         fs::create_dir_all(&self.dir)?;
         let resp = ureq::get(url)
@@ -181,6 +199,21 @@ impl ImageCache {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_shared_cache_is_one_folder_for_all_apps_and_still_finds_an_apps_older_pictures() {
+        let root = std::env::temp_dir().join(format!("mde-art-{}", std::process::id()));
+        let (shared, old) = (root.join("mde").join("web-art"), root.join("old-app").join("web-art"));
+        std::fs::create_dir_all(&old).unwrap();
+        let mut c = ImageCache::at(shared.clone(), "t");
+        c.legacy = Some(old.clone());
+        let url = "http://x/cover.jpg";
+        assert_eq!(c.cached(url), None);
+        std::fs::write(old.join(ImageCache::key_file(url)), b"old").unwrap();
+        assert_eq!(c.cached(url), Some(old.join(ImageCache::key_file(url))), "an older private copy is found, not fetched again");
+        assert_eq!(c.cache_path(url).parent(), Some(shared.as_path()), "new pictures go to the shared folder");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn cover_cache_key_keeps_id_and_ignores_auth() {
