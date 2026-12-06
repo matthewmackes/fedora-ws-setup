@@ -12,6 +12,7 @@ pub mod control;
 pub mod eq;
 pub mod history;
 pub mod imaging;
+pub mod libmatch;
 pub mod stationart;
 pub mod jellyfin;
 pub mod jellyfin_replay;
