@@ -206,6 +206,8 @@ struct Ui {
     /// When Play/Pause went down (ms), until it is released or a long press has returned to the player.
     play_down: Cell<Option<u64>>,
     clock_tick: Cell<u64>,
+    /// The Back arrow in the lower left of Home (the navigation icons are not shown there).
+    home_back: gtk::Box,
     /// Where the Settings list started on the last frame (so it scrolls by the least it can).
     scroll_start: Cell<usize>,
     /// Window into a long hosted list (YouTube rows). Reset when the route changes.
@@ -719,8 +721,13 @@ impl Ui {
 
     /// Play one clip of a break; false when it could not be played.
     fn play_break_item(&self, item: &commercials::Item) -> bool {
+        // What the viewer asked for keeps its name on the Now Playing chip through the stinger, the ident and the commercials.
+        let (title, subtitle) = self.media.chip_lines();
         if self.media.play_video(&format!("file://{}", item.path.display()), false).is_err() {
             return false;
+        }
+        if !title.is_empty() && title != "Video" && title != "Live TV" {
+            self.media.announce(&title, &subtitle);
         }
         self.ad_cover.set(Some(self.now_ms()));
         let line = match item.kind {
@@ -2977,7 +2984,10 @@ impl Ui {
         };
         self.navbar.update(state);
         // The player's own bar carries these controls: the row steps aside while it is open.
-        self.navbar.set_visible(!(on_player && self.bar_view.widget().is_visible()));
+        let on_home = route == Route::Home && depth == 1;
+        self.navbar.set_visible(!on_home && !(on_player && self.bar_view.widget().is_visible()));
+        // Home carries only a Back arrow (lower left); the playing-media pill sits lower right.
+        self.home_back.set_visible(on_home);
         // A commercial break (or the stinger and ident before a title) only makes sense on the player's own screen: leaving it ends it.
         if self.ad_cover.get().is_some() && !on_player {
             self.ad_cover.set(None);
@@ -3675,22 +3685,21 @@ fn main() -> gtk::glib::ExitCode {
         let credit = gtk::Label::builder().xalign(1.0).ellipsize(gtk::pango::EllipsizeMode::End).max_width_chars(90).build();
         credit.add_css_class("lb-dim");
         credit.set_visible(false);
+        let home_back = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        home_back.add_css_class("lb-nav-item");
+        home_back.append(&icons::picture(icons::Icon::Back, 30, icons::ACCENT));
+        let back_label = gtk::Label::new(Some("Back"));
+        back_label.add_css_class("lb-nav-label");
+        home_back.append(&back_label);
+        home_back.set_visible(false);
+        strip.append(&home_back);
         strip.append(&status);
         strip.append(&chip);
         strip.append(&credit);
         strip.append(&badge);
         strip.append(&clock);
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        // A tall page (the Music shelves) must not push the bottom strip off the screen. External scrolling hides the bars and, unlike
-        // Never, does not hand the page's minimum height up to the window, so the page is cut short instead of growing past the screen.
-        let top_clip = gtk::ScrolledWindow::new();
-        top_clip.set_policy(gtk::PolicyType::External, gtk::PolicyType::External);
-        top_clip.set_propagate_natural_height(false);
-        top_clip.set_min_content_height(0);
-        top_clip.set_vexpand(true);
-        top_clip.set_can_target(false);
-        top_clip.set_child(Some(&top));
-        root.append(&top_clip);
+        root.append(&top);
         root.append(&strip);
         // The Home wallpaper (Bing's image of the day) sits behind everything, with a dark gradient over it for legibility.
         let wallpaper = gtk::Picture::new();
@@ -3771,6 +3780,7 @@ fn main() -> gtk::glib::ExitCode {
             held: RefCell::new(HashSet::new()),
             play_down: Cell::new(None),
             clock_tick: Cell::new(0),
+            home_back,
             scroll_start: Cell::new(0),
             panel_scroll: Cell::new(0),
             panel_route: RefCell::new(String::new()),
