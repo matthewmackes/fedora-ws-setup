@@ -59,6 +59,8 @@ pub struct State {
     pub music_version: String,
     // Storage
     pub storage_summary: String,
+    /// The last thing the write-back to Airsonic did (empty when it has not run).
+    pub sync_summary: String,
     pub cache_fill_pct: i32,
     // Privacy & Security
     pub pin_set: bool,
@@ -106,6 +108,7 @@ impl Default for State {
             video_version: String::new(),
             music_version: String::new(),
             storage_summary: String::new(),
+            sync_summary: String::new(),
             cache_fill_pct: 90,
             pin_set: false,
             ssh: false,
@@ -268,6 +271,7 @@ pub fn apps(s: &State) -> Vec<Row> {
 pub fn storage(s: &State) -> Vec<Row> {
     vec![
         info("storage.usage", "Storage", &s.storage_summary),
+        info("storage.sync", "Sync with Airsonic", if s.sync_summary.is_empty() { "Nothing sent yet" } else { &s.sync_summary }),
         Row::new("storage.fill", "Keep up to", RowKind::Slider { min: 10, max: 95, step: 5, value: s.cache_fill_pct, unit: " % of the disk" }),
         action("storage.smart", "Smart downloads\u{2026}"),
         action("storage.clear_auto", "Clear automatic downloads"),
@@ -448,5 +452,13 @@ mod tests {
         let rows = all_rows(&s);
         assert_eq!(rows.iter().find(|r| r.id == "sound.rate").unwrap().value_text(), "192 kHz");
         assert_eq!(rows.iter().find(|r| r.id == "system.channel").unwrap().value_text(), "Beta");
+    }
+
+    #[test]
+    fn storage_shows_what_the_airsonic_write_back_last_did() {
+        let none = storage(&State::default());
+        assert_eq!(none.iter().find(|r| r.id == "storage.sync").map(|r| r.kind.clone()), Some(RowKind::Info("Nothing sent yet".into())));
+        let some = storage(&State { sync_summary: "2026-12-05 20:25:25 sent 1, refused 0, waiting 0".into(), ..State::default() });
+        assert!(matches!(&some.iter().find(|r| r.id == "storage.sync").unwrap().kind, RowKind::Info(t) if t.contains("sent 1")));
     }
 }

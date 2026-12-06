@@ -36,6 +36,12 @@ pub fn read_facts() -> Facts {
     Facts { hostname, version: env!("CARGO_PKG_VERSION").to_string(), timezone, update_available: upd.0, update_note: upd.1, net: crate::host::netfacts::read(), storage: crate::host::storagefacts::read_media_or_root(), output: crate::host::soundfacts::read() }
 }
 
+/// The last line of the write-back's status file (time, then what it did), as one short sentence.
+fn sync_summary() -> String {
+    let home = std::env::var("HOME").unwrap_or_default();
+    std::fs::read_to_string(format!("{home}/.local/share/mde/sync-status.txt")).map(|t| t.trim().to_string()).unwrap_or_default()
+}
+
 pub fn state_from(f: &Facts) -> State {
     State {
         hostname: if f.hostname.is_empty() { "mde-leanback".into() } else { f.hostname.clone() },
@@ -44,6 +50,7 @@ pub fn state_from(f: &Facts) -> State {
         update_available: f.update_available.clone(),
         update_note: f.update_note.clone(),
         storage_summary: f.storage.clone(),
+        sync_summary: sync_summary(),
         output_label: if f.output.is_empty() { "Default output".into() } else { f.output.clone() },
         video_version: crate::host::appfacts::version_if_installed("neighbourhood-video", &std::env::var("PATH").unwrap_or_default(), &f.version),
         music_version: crate::host::appfacts::version_if_installed("neighbourhood-music", &std::env::var("PATH").unwrap_or_default(), &f.version),

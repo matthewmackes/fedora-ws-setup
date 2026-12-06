@@ -50,7 +50,7 @@ for what Airsonic cannot hold), and everything fetched from the web is fetched *
 | S112 | Generated playlists from listening habits and watch lists (cross-referenced across audio and video activity) | Playlists appear on Home and in Airsonic with a plain "why" line | todo |
 | S113 | Instance-to-instance sync: every MDE-Leanback on the network converges through the server (S100-S108) | Two boxes show the same state within seconds | todo |
 | S114 | Storage tasks finished with this epic: W786 cap and auto-cleanup, W1027 offline albums (badge, progress, limit), W812 downloads onto the cap, W1119 real Btrfs path | The cap evicts the shared cache oldest-first | todo |
-| S115 | Settings: write-back status (last sync, outbox size), retention period, "Guest, do not record" off by default | Visible and correct | todo |
+| S115 | Settings: write-back status (last sync, outbox size), retention period, "Guest, do not record" off by default | Visible and correct | **partly done 2026-12-05**: Settings > Storage shows "Sync with Airsonic" (the last thing it did; unit-tested, not seen on screen). Not yet: retention setting, guest switch |
 
 ## 4. Open points to confirm with the owner
 

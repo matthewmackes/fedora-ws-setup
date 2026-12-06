@@ -2773,7 +2773,10 @@ impl Ui {
         }
         let video = self.media.active_is_video();
         let (position, duration, ..) = if video { self.media.bar_numbers() } else { self.media.music_numbers() };
-        let (title, subtitle) = self.media.chip_lines();
+        let (mut title, subtitle) = self.media.chip_lines();
+        if title.trim().is_empty() {
+            title = self.tv.borrow().now_playing().map(|(_, n)| n.title).filter(|t| !t.trim().is_empty()).unwrap_or_else(|| if video { "Video".into() } else { "Now playing".into() });
+        }
         let mut info = nav_view::MiniInfo { title, subtitle, video, playing: !self.media.is_user_paused(), can_previous: state.previous, can_next: state.next, ..Default::default() };
         if let Some(d) = duration.filter(|d| *d > 0.0) {
             info.fraction = (position / d) as f32;
