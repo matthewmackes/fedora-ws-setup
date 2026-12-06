@@ -881,6 +881,22 @@ impl Tv {
         self.nav.push(Box::new(SharedScreen(screen)));
     }
 
+    /// Ask for a new name for the device the Bluetooth screen is showing.
+    fn open_bt_rename(&mut self) -> Vec<Effect> {
+        let Some((mac, current)) = self.bt.as_ref().and_then(|b| b.borrow_mut().take_rename_request()) else { return vec![] };
+        if self.keyboard().is_some() {
+            return vec![];
+        }
+        let mut k = crate::keyboard::KeyboardScreen::new(Box::new(|_| Vec::new()));
+        k.set_text(&current);
+        k.set_submit_label("Save");
+        let k = Rc::new(RefCell::new(k));
+        self.keyboard = Some(k.clone());
+        self.editing = Some(format!("bt-rename:{mac}"));
+        self.nav.push(Box::new(SharedScreen(k)));
+        vec![Effect::Toast("Type a new name".into())]
+    }
+
     /// True while the Bluetooth screen is the one showing (the session lives exactly that long).
     pub fn bluetooth_on_top(&self) -> bool {
         self.bt.is_some() && self.nav.top().route() == Route::Other(crate::host::btscreen::ROUTE.into())
@@ -1035,6 +1051,17 @@ impl Tv {
         let Some(row) = self.editing.clone() else { return vec![] };
         if let Some(step) = row.strip_prefix("static:").and_then(|s| s.parse::<usize>().ok()) {
             return self.static_step_done(step, text);
+        }
+        if let Some(mac) = row.strip_prefix("bt-rename:") {
+            let result = self.bt.as_ref().map(|b| b.borrow_mut().rename_to(mac, text)).unwrap_or(Err("Bluetooth is not open"));
+            return match result {
+                Ok(()) => {
+                    self.editing = None;
+                    self.nav.pop();
+                    vec![Effect::Custom("bt:cmds".into())]
+                }
+                Err(why) => vec![Effect::Toast(why.into())],
+            };
         }
         if row == "yt-add-channel" {
             let t = text.trim();
@@ -1367,6 +1394,10 @@ impl Tv {
                 if key == "settings:run:remotes.bluetooth" || key == "settings:run:sound.bluetooth" {
                     self.open_bluetooth();
                     out.push(Effect::Custom("bt:open".into()));
+                    continue;
+                }
+                if key == "bt:rename" {
+                    out.extend(self.open_bt_rename());
                     continue;
                 }
                 if key == "settings:run:privacy.change_pin" {

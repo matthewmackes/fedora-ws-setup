@@ -456,6 +456,14 @@ pub enum Cmd {
     Pin(String),
     /// Make this device's sound the TV's sound (a worker finds the sink).
     UseForSound(String),
+    /// Give the device a name of the viewer's own (set over D-Bus by the session, not through bluetoothctl).
+    Rename(String, String),
+}
+
+/// A name the viewer may give a device: 1-48 characters, nothing that is a control character.
+pub fn valid_alias(s: &str) -> bool {
+    let t = s.trim();
+    !t.is_empty() && t.chars().count() <= 48 && !t.chars().any(char::is_control)
 }
 
 impl Cmd {
@@ -473,7 +481,7 @@ impl Cmd {
             Cmd::Remove(m) => mac(m, "remove"),
             Cmd::Confirm(y) => Some(if *y { "yes" } else { "no" }.into()),
             Cmd::Pin(p) => (!p.is_empty() && p.len() <= 16 && p.chars().all(|c| c.is_ascii_digit())).then(|| p.clone()),
-            Cmd::UseForSound(_) => None,
+            Cmd::UseForSound(_) | Cmd::Rename(..) => None,
         }
     }
 }
@@ -637,6 +645,13 @@ mod tests {
         assert_eq!(find_sink(sinks, "C2:2C:10:04:30:99").as_deref(), Some("bluez_output.C2_2C_10_04_30_99.1"));
         assert_eq!(find_sink(sinks, "AA:2C:10:04:30:99"), None);
         assert_eq!(find_sink(sinks, "bad"), None);
+    }
+
+    #[test]
+    fn a_device_name_is_one_to_forty_eight_printable_characters() {
+        assert!(valid_alias("Kitchen speaker") && valid_alias("Caf\u{e9}"));
+        assert!(!valid_alias("") && !valid_alias("   ") && !valid_alias("a\nb") && !valid_alias(&"x".repeat(49)));
+        assert_eq!(Cmd::Rename("C2:2C:10:04:30:99".into(), "x".into()).line(), None);
     }
 
     #[test]

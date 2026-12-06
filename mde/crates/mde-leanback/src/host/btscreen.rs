@@ -120,6 +120,7 @@ enum Item {
     TryAgain,
     ToggleConnect,
     UseForSound,
+    Rename,
     ForgetAsk,
     ForgetYes,
     Keep,
@@ -142,6 +143,8 @@ pub struct BtScreen {
     seen: bool,
     out: Vec<Cmd>,
     toast: Option<String>,
+    /// The viewer asked to rename the device (mac, current name); the host opens the keyboard.
+    rename: Option<(String, String)>,
 }
 
 impl Default for BtScreen {
@@ -152,12 +155,30 @@ impl Default for BtScreen {
 
 impl BtScreen {
     pub fn new() -> Self {
-        Self { adapter: Adapter::default(), devices: Vec::new(), mode: Mode::Home, sel: 0, target: None, show_all: false, scanning: false, scan_started: 0, step_started: 0, now: 0, seen: false, out: Vec::new(), toast: None }
+        Self { adapter: Adapter::default(), devices: Vec::new(), mode: Mode::Home, sel: 0, target: None, show_all: false, scanning: false, scan_started: 0, step_started: 0, now: 0, seen: false, out: Vec::new(), toast: None, rename: None }
     }
 
     /// Commands waiting for the session, once.
     pub fn take_cmds(&mut self) -> Vec<Cmd> {
         std::mem::take(&mut self.out)
+    }
+
+    /// A rename the viewer asked for, once: (address, current name).
+    pub fn take_rename_request(&mut self) -> Option<(String, String)> {
+        self.rename.take()
+    }
+
+    /// The viewer typed a new name. Refused (with the reason) when it is not a usable name.
+    pub fn rename_to(&mut self, mac: &str, name: &str) -> Result<(), &'static str> {
+        if !bt::valid_alias(name) {
+            return Err("A name has 1 to 48 characters");
+        }
+        let name = name.trim().to_string();
+        if let Some(d) = self.devices.iter_mut().find(|d| d.mac == mac) {
+            d.name = name.clone();
+        }
+        self.out.push(Cmd::Rename(mac.to_string(), name));
+        Ok(())
     }
 
     /// Whether the radio is hunting for devices right now (the window keeps the scan going only while this is true).
@@ -215,6 +236,7 @@ impl BtScreen {
                 if self.target_kind().role() == Role::Audio && self.target_dev().map(|d| d.connected).unwrap_or(false) {
                     v.push(Item::UseForSound);
                 }
+                v.push(Item::Rename);
                 v.push(Item::ForgetAsk);
                 v.push(Item::Close);
                 v
@@ -361,6 +383,11 @@ impl BtScreen {
                 if let Some(m) = self.target.clone() {
                     self.out.push(Cmd::UseForSound(m));
                     self.go(Mode::Working { step: Step::Sound, pair: false }, 0);
+                }
+            }
+            Item::Rename => {
+                if let Some(d) = self.target_dev() {
+                    self.rename = Some((d.mac, d.name));
                 }
             }
             Item::ForgetAsk => self.go(Mode::Forget, 0),
@@ -648,6 +675,7 @@ impl BtScreen {
                     r(BtIcon::Bluetooth, "Connect", "Use it now")
                 }
             }
+            Item::Rename => r(BtIcon::Other, "Rename", "Give it a name you will recognise"),
             Item::UseForSound => r(BtIcon::Speaker, "Use for TV sound", "Play the TV's sound through it"),
             Item::ForgetAsk => r(BtIcon::Trash, "Forget this device", "Remove its pairing"),
             Item::ForgetYes => r(BtIcon::Trash, "Forget it", ""),
@@ -724,6 +752,9 @@ impl BtScreen {
         if let Some(t) = self.toast.take() {
             fx.push(Effect::Toast(t));
         }
+        if self.rename.is_some() {
+            fx.push(Effect::Custom("bt:rename".into()));
+        }
         if !self.out.is_empty() {
             fx.push(Effect::Custom("bt:cmds".into()));
         }
@@ -793,7 +824,7 @@ mod tests {
         press(&mut s, Action::Ok);
         let m = s.view();
         assert_eq!(m.title, "Buds");
-        assert_eq!(m.rows.iter().map(|r| r.title.as_str()).collect::<Vec<_>>(), ["Disconnect", "Use for TV sound", "Forget this device", "Back"]);
+        assert_eq!(m.rows.iter().map(|r| r.title.as_str()).collect::<Vec<_>>(), ["Disconnect", "Use for TV sound", "Rename", "Forget this device", "Back"]);
         press(&mut s, Action::Back);
         assert_eq!(s.view().title, "Bluetooth");
     }
@@ -979,10 +1010,30 @@ mod tests {
     }
 
     #[test]
+    fn rename_asks_the_host_for_the_keyboard_then_applies_the_name_at_once() {
+        let mut s = screen(vec![dev(PAD, "Pad", Kind::Controller, true, false, None)]);
+        press(&mut s, Action::Down);
+        press(&mut s, Action::Ok);
+        let v = s.view();
+        let i = v.rows.iter().position(|r| r.title == "Rename").unwrap();
+        for _ in 0..i {
+            press(&mut s, Action::Down);
+        }
+        let fx = s.handle(Action::Ok, 10);
+        assert!(fx.contains(&Effect::Custom("bt:rename".into())));
+        assert_eq!(s.take_rename_request(), Some((PAD.to_string(), "Pad".to_string())));
+        assert!(s.rename_to(PAD, "  ").is_err());
+        s.rename_to(PAD, "Player one").unwrap();
+        assert_eq!(s.take_cmds(), vec![Cmd::Rename(PAD.into(), "Player one".into())]);
+        assert_eq!(s.view().title, "Player one");
+    }
+
+    #[test]
     fn forgetting_asks_first_and_keeping_is_the_default() {
         let mut s = screen(vec![dev(PAD, "Pad", Kind::Controller, true, false, None)]);
         press(&mut s, Action::Down);
         press(&mut s, Action::Ok);
+        press(&mut s, Action::Down);
         press(&mut s, Action::Down);
         press(&mut s, Action::Ok);
         let v = s.view();
@@ -990,6 +1041,7 @@ mod tests {
         assert_eq!(v.rows[v.focus].title, "Keep it");
         press(&mut s, Action::Back);
         assert_eq!(s.view().title, "Pad");
+        press(&mut s, Action::Down);
         press(&mut s, Action::Down);
         press(&mut s, Action::Ok);
         press(&mut s, Action::Down);

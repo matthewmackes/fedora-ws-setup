@@ -140,6 +140,17 @@ impl BtSession {
                     self.send_line("power on");
                 }
                 Cmd::UseForSound(mac) => self.use_for_sound(mac.clone()),
+                Cmd::Rename(mac, name) => {
+                    // The device's alias lives on D-Bus (bluetoothctl only renames the adapter). The address was checked and
+                    // the name is passed as one argument, never through a shell.
+                    if bt::valid_mac(mac) && bt::valid_alias(name) {
+                        let path = format!("/org/bluez/hci0/dev_{}", mac.replace(':', "_").to_uppercase());
+                        let name = name.trim().to_string();
+                        std::thread::spawn(move || {
+                            let _ = capture("busctl", &["--system", "set-property", "org.bluez", &path, "org.bluez.Device1", "Alias", "s", &name], Duration::from_secs(4));
+                        });
+                    }
+                }
                 other => {
                     if let Some(l) = other.line() {
                         self.send_line(&l);
