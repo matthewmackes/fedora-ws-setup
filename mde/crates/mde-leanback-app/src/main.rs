@@ -23,6 +23,7 @@ mod nav_view;
 mod playbar_view;
 mod stall;
 mod autorecord;
+mod warmring;
 mod cache_widget;
 mod cachework;
 mod sync;
@@ -992,6 +993,8 @@ impl Ui {
             .unwrap_or_else(|| Err("Live guide is not open".into()))?;
         self.classic.set(false);
         *self.jf_now.borrow_mut() = None;
+        // A channel whose buffer is already holding its first segments starts from this machine: the picture is up at once.
+        let uri = if uri == nv::mbo::STREAM { uri } else { warmring::local_url(channel_id).unwrap_or(uri) };
         if uri == nv::mbo::STREAM {
             self.classic.set(true);
             self.classic_queue.borrow_mut().clear();
@@ -1063,6 +1066,19 @@ impl Ui {
     fn warm_neighbours(&self, channel_id: &str) {
         let favourites = live::load_favourites();
         let urls: Vec<String> = live::LiveSlot::with(|s| s.warm_targets(channel_id, &favourites).iter().filter_map(|id| s.peek_uri(id)).collect()).unwrap_or_default();
+        // The buffers: this channel first (so it keeps feeding what is playing), then the channels around it.
+        let mut wanted: Vec<(String, String)> = Vec::new();
+        let current = live::LiveSlot::with(|s| s.peek_uri(channel_id)).flatten();
+        if let Some(u) = current {
+            wanted.push((channel_id.to_string(), u));
+        }
+        let ids: Vec<String> = live::LiveSlot::with(|s| s.warm_targets(channel_id, &favourites)).unwrap_or_default();
+        for id in ids {
+            if let Some(u) = live::LiveSlot::with(|s| s.peek_uri(&id)).flatten() {
+                wanted.push((id, u));
+            }
+        }
+        warmring::ensure(&wanted);
         let urls: Vec<String> = urls.into_iter().filter(|u| u.contains("m3u8") && nv::warm::due(u)).collect();
         if urls.is_empty() {
             return;
@@ -3994,6 +4010,7 @@ fn main() -> gtk::glib::ExitCode {
             ui3.refresh_now_playing_chip();
             ui3.update_nav();
             ui3.update_cache_widget();
+            warmring::idle_check();
             if ui3.tv.borrow().top().route() == Route::Settings && ui3.tv.borrow_mut().refresh_caching() {
                 ui3.render();
             }
