@@ -57,7 +57,10 @@ impl ChoiceView {
             root.append(&row);
             rows.push((row, label, detail));
         }
-        let keys = gtk::Label::new(Some("Up / Down  choose      OK  play      Back  cancel"));
+        let keys = gtk::Label::new(None);
+        keys.set_markup(
+            "<span foreground=\"#ff9a1f\" weight=\"bold\">Up / Down</span>  choose      <span foreground=\"#ff9a1f\" weight=\"bold\">OK</span>  play      <span foreground=\"#ff9a1f\" weight=\"bold\">Back</span>  cancel",
+        );
         keys.add_css_class("lb-choice-keys");
         keys.set_xalign(0.0);
         root.append(&keys);

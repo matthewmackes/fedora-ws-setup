@@ -85,7 +85,9 @@ impl BufCover {
         let bottom = gtk::Box::new(gtk::Orientation::Vertical, 0);
         bottom.set_vexpand(true);
         root.append(&bottom);
-        let hint = gtk::Label::new(Some("Back: cancel     OK: retry     Channel up / down: switch     Info: details"));
+        let hint = gtk::Label::new(None);
+        let k = |t: &str| format!("<span foreground=\"#ff9a1f\" weight=\"bold\">{t}</span>");
+        hint.set_markup(&format!("{}  cancel      {}  retry      {}  switch      {}  details", k("Back"), k("OK"), k("Channel up / down"), k("Info")));
         hint.add_css_class("lb-buf-hint");
         hint.set_margin_bottom(36);
         root.append(&hint);
