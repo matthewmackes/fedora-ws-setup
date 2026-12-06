@@ -2752,6 +2752,8 @@ impl Ui {
             playing: has && !self.media.is_user_paused(),
         };
         self.navbar.update(state);
+        // The player's own bar carries these controls: the row steps aside while it is open.
+        self.navbar.set_visible(!(on_player && self.bar_view.widget().is_visible()));
         // A commercial break (or the stinger and ident before a title) only makes sense on the player's own screen: leaving it ends it.
         if self.ad_cover.get().is_some() && !on_player {
             self.ad_cover.set(None);
