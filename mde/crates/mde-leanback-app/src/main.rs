@@ -2798,6 +2798,29 @@ impl Ui {
         jf::local_copy(&p.title, None).map(|f| (p.title.clone(), f))
     }
 
+    /// Red on the full-screen player of a Live channel records what is on now (to its end), under the same rules as the guide's
+    /// "Record this programme": not a film you already have, nothing copy-protected.
+    fn record_key(&self, action: leanback::Action) -> bool {
+        if action != leanback::Action::Red || self.tv.borrow().top().route() != Route::Playback || !self.media.is_live() || self.ad_cover.get().is_some() || self.classic.get() {
+            return false;
+        }
+        let now = chrono::Utc::now().timestamp();
+        let rest = live::LiveSlot::with(|s| {
+            let g = s.guide.borrow();
+            let (ch, p) = (g.focused_channel()?, g.focused_programme()?);
+            (p.start <= now && now < p.end).then(|| format!("{}\u{1e}{}\u{1e}{}\u{1e}{}\u{1e}{}", ch.id, ch.name, p.title, p.start, p.end))
+        })
+        .flatten();
+        match rest {
+            Some(r) => {
+                let msg = self.record_programme(&r);
+                self.say(&msg);
+            }
+            None => self.say("Nothing to record here"),
+        }
+        true
+    }
+
     /// Stop, when nothing is playing, calls the caching widget in; a second press while it shows opens Settings > Caching.
     fn cache_key(&self, action: leanback::Action) -> bool {
         if action != leanback::Action::Stop || self.media.has_playback() {
@@ -3253,6 +3276,10 @@ impl Ui {
         if matches!(action, leanback::Action::Up | leanback::Action::Down | leanback::Action::Left | leanback::Action::Right | leanback::Action::ChannelUp | leanback::Action::ChannelDown | leanback::Action::PageUp | leanback::Action::PageDown) && matches!(self.tv.borrow().top().route(), Route::LiveGuide | Route::YouTubeGuide) {
             self.media.duck_for_cue(cue::MS as u64 + 250);
             cue::boop();
+        }
+        if self.record_key(action) {
+            self.render();
+            return;
         }
         if self.choice_key(action) || self.mini_key(action) || self.cache_key(action) {
             self.render();
