@@ -40,6 +40,13 @@ impl StallWatch {
         *self = StallWatch { last_move_ms: now_ms, smooth_since_ms: now_ms, last_retry_ms: now_ms, ..Default::default() };
     }
 
+    /// Restart the clocks after a reconnect but keep the count of stalls: the reconnect restarts the stream, and a stream that stalls
+    /// again must be waited on longer and eventually given up on, not treated as a fresh title.
+    pub fn reset_keeping(&mut self, now_ms: u64, stalls: u32) {
+        self.reset(now_ms);
+        self.stalls = stalls;
+    }
+
     /// `expected` is whether playback should be moving right now (playing, not paused by the viewer, not already waiting on the
     /// buffer, not at the end). `pos` is the position in seconds.
     pub fn tick(&mut self, now_ms: u64, pos: f64, expected: bool, started: bool) -> Action {
@@ -92,6 +99,29 @@ mod tests {
         assert_eq!(w.tick(9_000, 10.0, true, true), Action::None, "the back-off holds it");
         assert_eq!(w.tick(7_000 + 12_000, 10.0, true, true), Action::Reconnect { target_secs: 60 }, "second stall, deeper buffer");
         assert_eq!(w.stalls, 2);
+    }
+
+    #[test]
+    fn a_reconnect_that_restarts_the_stream_keeps_the_count_so_the_back_off_grows_and_it_is_given_up() {
+        let mut w = StallWatch::default();
+        w.reset(0);
+        w.tick(1_000, 0.0, true, false);
+        let mut t = 14_000;
+        let mut reconnects = 0;
+        // Each reconnect restarts the stream (the media layer re-bases the watchdog), the stream never starts.
+        for _ in 0..400 {
+            match w.tick(t, 0.0, true, false) {
+                Action::Reconnect { .. } => {
+                    reconnects += 1;
+                    let kept = w.stalls;
+                    w.reset_keeping(t, kept);
+                }
+                Action::GiveUp => break,
+                Action::None => {}
+            }
+            t += 1_000;
+        }
+        assert_eq!(reconnects, GIVE_UP_AFTER, "four tries, then it gives up instead of reconnecting for ever");
     }
 
     #[test]

@@ -77,6 +77,8 @@ pub struct HostMedia {
     fade_started_ms: std::cell::Cell<u64>,
     /// The playing media is dipped under the transition tone until this time (0 = not dipped).
     duck_until_ms: std::cell::Cell<u64>,
+    /// The stall count to carry over the re-base that follows a reconnect.
+    stall_keep: std::cell::Cell<Option<u32>>,
     /// Watches video for a stall (position frozen while it should be playing) and reconnects.
     stall: RefCell<crate::stall::StallWatch>,
 }
@@ -122,6 +124,7 @@ impl HostMedia {
             sync_track: RefCell::new(None),
             fade_started_ms: std::cell::Cell::new(0),
             duck_until_ms: std::cell::Cell::new(0),
+            stall_keep: std::cell::Cell::new(None),
             stall: RefCell::new(crate::stall::StallWatch::default()),
         }
     }
@@ -642,7 +645,11 @@ impl HostMedia {
     /// Called about twice a second: if video that should be moving has frozen, reconnect it and give the next buffer more cushion.
     pub fn watch_stall(&self, now_ms: u64, on_playback_screen: bool) -> bool {
         if self.stall_fresh.replace(false) {
-            self.stall.borrow_mut().reset(now_ms);
+            // A reconnect restarted the stream: re-base the clocks but keep the stall count (a new title starts from none).
+            match self.stall_keep.take() {
+                Some(kept) => self.stall.borrow_mut().reset_keeping(now_ms, kept),
+                None => self.stall.borrow_mut().reset(now_ms),
+            }
             return false;
         }
         // Only a video the viewer is actually watching can stall: with the guide or a menu on screen nothing is expected to move.
@@ -676,7 +683,9 @@ impl HostMedia {
                 }
                 *self.buffer_note.borrow_mut() = Some("Connection hiccup: reconnecting\u{2026}".into());
                 log_stall(&format!("reconnect at {pos:.1}s (started={started}, buffer {}%, target {target_secs:?}) title={:?}", self.video_pct.get(), self.chip_title.borrow()));
+                let kept = self.stall.borrow().stalls;
                 let _ = self.retry_current();
+                self.stall_keep.set(Some(kept));
                 // It was playing: the cover that follows is a reconnect, so it is patient.
                 self.reconnecting.set(true);
                 false
