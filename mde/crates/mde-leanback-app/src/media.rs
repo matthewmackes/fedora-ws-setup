@@ -69,6 +69,8 @@ pub struct HostMedia {
     music_eos: std::cell::Cell<bool>,
     /// A new play has begun: the stall watchdog takes its starting time at the next check.
     stall_fresh: std::cell::Cell<bool>,
+    /// The stream was playing and the watchdog is reconnecting it: the cover waits longer before giving up.
+    reconnecting: std::cell::Cell<bool>,
     /// The Airsonic song being played, for sync: id, when it started (unix ms), whether the play was counted, and the last resume point sent.
     sync_track: RefCell<Option<SyncTrack>>,
     /// When the last station fade started (wall clock ms).
@@ -114,6 +116,7 @@ impl HostMedia {
             video_eos: std::cell::Cell::new(false),
             music_eos: std::cell::Cell::new(false),
             stall_fresh: std::cell::Cell::new(false),
+            reconnecting: std::cell::Cell::new(false),
             sync_track: RefCell::new(None),
             fade_started_ms: std::cell::Cell::new(0),
             stall: RefCell::new(crate::stall::StallWatch::default()),
@@ -662,6 +665,8 @@ impl HostMedia {
                 }
                 *self.buffer_note.borrow_mut() = Some("Connection hiccup: reconnecting\u{2026}".into());
                 let _ = self.retry_current();
+                // It was playing: the cover that follows is a reconnect, so it is patient.
+                self.reconnecting.set(true);
                 false
             }
             crate::stall::Action::GiveUp => true,
@@ -942,6 +947,7 @@ impl HostMedia {
         self.play_at.set(0);
         self.buffer_ready.set(false);
         self.live_audio.set(false);
+        self.reconnecting.set(false);
     }
 
     /// What the buffering cover should show. A viewer pause is not a wait.
@@ -953,7 +959,7 @@ impl HostMedia {
         }
         let age = now_ms.saturating_sub(self.play_at.get());
         let host = self.source_host.borrow().clone();
-        let idle = crate::bufcover::Face { waiting: false, signals: nv::bufscreen::Signals::default(), host: host.clone(), percent: None };
+        let idle = crate::bufcover::Face { waiting: false, signals: nv::bufscreen::Signals::default(), host: host.clone(), percent: None, patient: false };
         match { let a = *self.active.borrow(); a } {
             Some(ArbPlayer::Video) => {
                 let v = self.video.borrow();
@@ -971,6 +977,7 @@ impl HostMedia {
                 let buffering = p.is_buffering() || (0..100).contains(&pct);
                 if pct == 100 || advancing || (playing && !buffering && age > 1_200) {
                     self.buffer_ready.set(true);
+                    self.reconnecting.set(false);
                 }
                 let waiting = !user && !self.buffer_ready.get();
                 crate::bufcover::Face {
@@ -984,6 +991,7 @@ impl HostMedia {
                     },
                     host,
                     percent: (0..100).contains(&pct).then_some(pct),
+                    patient: self.reconnecting.get(),
                 }
             }
             Some(ArbPlayer::Music) => {
@@ -1008,6 +1016,7 @@ impl HostMedia {
                     },
                     host,
                     percent: (0..100).contains(&pct).then_some(pct),
+                    patient: self.reconnecting.get(),
                 }
             }
             None => idle,

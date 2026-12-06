@@ -11,6 +11,8 @@ pub struct Face {
     pub signals: Signals,
     pub host: String,
     pub percent: Option<i32>,
+    /// The stream was playing and is being reconnected: wait longer before giving up.
+    pub patient: bool,
 }
 
 pub struct BufCover {
@@ -157,6 +159,7 @@ impl BufCover {
         let step = bufscreen::pick_step(&face.signals);
         let (opacity, active, timeout, countdown, gain) = {
             let mut m = self.model.borrow_mut();
+            m.set_patient(face.patient);
             m.update(now, face.waiting, step);
             if let Some(p) = face.percent {
                 m.note_progress(p, now);

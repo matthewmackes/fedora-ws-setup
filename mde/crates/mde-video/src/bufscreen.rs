@@ -13,6 +13,9 @@ pub const FADE_IN_MS: f64 = 250.0;
 pub const HOLD_MIN_MS: f64 = 600.0;
 pub const FADE_OUT_MS: f64 = 400.0;
 pub const TIMEOUT_MS: u64 = 12_000;
+/// A stream that was already playing and lost its connection is given much longer before the viewer is sent back: a network blip is
+/// not a dead channel, and buffering is better than a drop out.
+pub const PATIENT_TIMEOUT_MS: u64 = 60_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Step {
@@ -101,9 +104,23 @@ pub struct BufferScreen {
     pub step: Option<Step>,
     /// The highest buffer percentage seen in this wait: a wait that is still filling is not given up on.
     best_pct: i32,
+    /// The stream was playing before it stalled (a reconnect): the longer patience applies.
+    patient: bool,
 }
 
 impl BufferScreen {
+    pub fn set_patient(&mut self, patient: bool) {
+        self.patient = patient;
+    }
+
+    fn timeout_ms(&self) -> u64 {
+        if self.patient {
+            PATIENT_TIMEOUT_MS
+        } else {
+            TIMEOUT_MS
+        }
+    }
+
     /// Advance to `now_ms`. `waiting` says whether playback is waiting right now.
     pub fn update(&mut self, now_ms: u64, waiting: bool, step: Step) {
         let dt = self.last_ms.map(|l| now_ms.saturating_sub(l) as f64).unwrap_or(0.0);
@@ -174,13 +191,13 @@ impl BufferScreen {
             return None;
         }
         let since = self.wait_since?;
-        let left = TIMEOUT_MS.saturating_sub(now_ms.saturating_sub(since));
+        let left = self.timeout_ms().saturating_sub(now_ms.saturating_sub(since));
         Some(left.div_ceil(1000))
     }
 
     /// True exactly once per wait, when the 12 s are used up.
     pub fn take_timeout(&mut self, now_ms: u64) -> bool {
-        if self.waiting && !self.timeout_fired && self.wait_since.is_some_and(|s| now_ms.saturating_sub(s) >= TIMEOUT_MS) {
+        if self.waiting && !self.timeout_fired && self.wait_since.is_some_and(|s| now_ms.saturating_sub(s) >= self.timeout_ms()) {
             self.timeout_fired = true;
             return true;
         }
@@ -351,6 +368,21 @@ mod tests {
         b.update(21_100, true, Step::ReachingSource);
         assert!(b.take_timeout(21_100));
     })();
+    }
+
+    #[test]
+    fn a_stream_that_was_already_playing_is_given_a_minute_not_twelve_seconds() {
+        let mut b = BufferScreen::default();
+        b.set_patient(true);
+        b.update(1000, true, Step::CapturingBuffer);
+        assert_eq!(b.countdown_secs(1000), Some(60));
+        b.update(14_000, true, Step::CapturingBuffer);
+        assert!(!b.take_timeout(14_000), "past twelve seconds, still waiting");
+        b.update(61_100, true, Step::CapturingBuffer);
+        assert!(b.take_timeout(61_100), "a minute with nothing");
+        let mut fresh = BufferScreen::default();
+        fresh.update(1000, true, Step::CapturingBuffer);
+        assert_eq!(fresh.countdown_secs(1000), Some(12), "a new load keeps the short patience");
     }
 
     #[test]
