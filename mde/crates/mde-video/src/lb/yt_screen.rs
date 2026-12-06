@@ -3,7 +3,7 @@
 //! Rows, top to bottom: **LIVE** (when any subscription is broadcasting), **New from your subscriptions**, **Continue
 //! watching**, **Watch later**, then one row per channel that has videos, the channel with the newest video first. Shorts
 //! are hidden, watched videos are dimmed with a check mark. Colour keys: Red Watch later, Green Search, Yellow Mark
-//! watched, Blue Channels (jumps to the first channel row). Menu jumps to that card's channel row. Pure: [`plan`] decides
+//! watched, Blue Channels (jumps to the first channel row). Menu jumps to that card's channel row; Info likes the video (W810, only when switched on). Pure: [`plan`] decides
 //! the rows from data, [`YouTubeScreen`] is the focus model; the GTK view only draws what these say.
 
 use super::home::Tile;
@@ -238,7 +238,9 @@ impl Screen for YouTubeScreen {
                 }
                 vec![]
             }
-            Action::Menu | Action::Info => {
+            // Info likes the video on your YouTube account (only when you turned that on in Settings > Apps); Menu jumps to its channel.
+            Action::Info => key.map(|k| vec![Effect::Custom(format!("ytlike:{k}"))]).unwrap_or_default(),
+            Action::Menu => {
                 self.goto_focused_channel();
                 vec![]
             }

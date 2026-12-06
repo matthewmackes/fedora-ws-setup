@@ -459,6 +459,7 @@ impl Lb {
             }
             "ytlater" => self.yt_toggle_later(app, rest),
             "ytwatched" => self.yt_toggle_watched(app, rest),
+            "ytlike" => self.yt_like(rest),
             "bookmark-current" => {
                 if let Some(n) = player_page::lb_now(app) {
                     self.toggle_bookmark(app, &n.item);
@@ -932,6 +933,32 @@ impl Lb {
     }
 
     /// Yellow on a video: mark it watched, or unwatched. A local mark; YouTube is not told.
+    /// W810: like the focused video on the viewer's YouTube account. Off unless Settings > Apps > "YouTube likes and subscriptions" is on;
+    /// the browser's cookies are read only for this one request (`ytwrite`).
+    fn yt_like(self: &Rc<Self>, key: &str) {
+        let Some(vid) = self.items.borrow().get(key).and_then(|it| nv::youtube::video_id(&it.id).map(str::to_string)) else { return };
+        if !nv::ytwrite::enabled() {
+            self.toast("Turn on YouTube likes in Settings > Apps first");
+            return;
+        }
+        self.toast("Liking\u{2026}");
+        let me = self.clone();
+        super::bg(
+            move || -> Result<String, String> {
+                let w = nv::ytwrite::Write::parse("like", &vid).map_err(|e| e.to_string())?;
+                let profiles = nv::ytaccount::firefox_profiles();
+                let p = nv::ytaccount::pick_profile(&profiles).ok_or("Firefox's cookies were not found")?;
+                let cookies = nv::ytwrite::read_cookies(&p.path).map_err(|e| e.to_string())?;
+                let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+                nv::ytwrite::perform(&w, &cookies, &nv::ytwrite::Net, ts).map_err(|e| e.to_string())
+            },
+            move |res| match res {
+                Ok(msg) => me.toast(&msg),
+                Err(e) => me.toast(&e),
+            },
+        );
+    }
+
     fn yt_toggle_watched(self: &Rc<Self>, app: &Rc<App>, key: &str) {
         let Some(vid) = self.items.borrow().get(key).and_then(|it| nv::youtube::video_id(&it.id).map(str::to_string)) else { return };
         let path = nv::ytaccount::path();
