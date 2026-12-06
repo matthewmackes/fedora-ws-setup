@@ -2203,6 +2203,9 @@ impl Ui {
                         }
                     } else if let Some(what) = key.strip_prefix("power:") {
                         self.run_power(what);
+                    } else if let Some(what) = key.strip_prefix("settings:run:caching.") {
+                        let msg = cachework::settings_action(what);
+                        self.say(&msg);
                     } else if let Some(act) = settings_view::action_for(&key) {
                         match act {
                             // A power row in Settings opens the confirming prompt: nothing powers the TV off on one press.

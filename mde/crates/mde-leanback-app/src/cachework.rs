@@ -223,6 +223,60 @@ pub fn start() {
         .ok();
 }
 
+/// What a row on Settings > Caching does when OK is pressed; returns the sentence to show.
+pub fn settings_action(what: &str) -> String {
+    let jobs = snapshot();
+    match what {
+        "pause_all" => {
+            let waiting = jobs.iter().any(|j| matches!(j.state, State::Running | State::Queued));
+            edit(|q| q.pause_all(waiting));
+            if waiting { "Caching paused".into() } else { "Caching resumed".into() }
+        }
+        "retry_failed" => {
+            let ids: Vec<u64> = jobs.iter().filter(|j| matches!(j.state, State::Failed(_))).map(|j| j.id).collect();
+            edit(|q| ids.iter().for_each(|id| q.retry(*id)));
+            format!("Trying {} again", ids.len())
+        }
+        "clear_finished" => {
+            let finished: Vec<&Job> = jobs.iter().filter(|j| j.state.finished()).collect();
+            for j in &finished {
+                if let Some(p) = &j.path {
+                    let _ = std::fs::remove_file(p);
+                }
+            }
+            let ids: Vec<u64> = finished.iter().map(|j| j.id).collect();
+            edit(|q| ids.iter().for_each(|id| q.remove(*id)));
+            format!("Cleared {} items", ids.len())
+        }
+        other => match other.strip_prefix("job.").and_then(|n| n.parse::<u64>().ok()).and_then(|id| jobs.iter().find(|j| j.id == id)) {
+            Some(j) => {
+                let id = j.id;
+                match j.state {
+                    State::Running | State::Queued => {
+                        edit(|q| q.pause(id));
+                        "Paused".into()
+                    }
+                    State::Paused => {
+                        edit(|q| q.resume(id));
+                        "Resumed".into()
+                    }
+                    State::Failed(_) => {
+                        edit(|q| q.retry(id));
+                        "Trying again".into()
+                    }
+                    State::Done => {
+                        let keep = !j.keep;
+                        edit(|q| q.set_keep(id, keep));
+                        if keep { "Kept: it will not be deleted to make room".into() } else { "No longer kept".into() }
+                    }
+                    State::Cancelled => String::new(),
+                }
+            }
+            None => String::new(),
+        },
+    }
+}
+
 /// Delete the oldest things when the cache is over its share of the disk.
 fn evict() {
     let Some((total, _)) = cachejobs::disk_space(&cache_dir().parent().map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"))) else { return };

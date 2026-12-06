@@ -62,6 +62,13 @@ pub struct State {
     /// The last thing the write-back to Airsonic did (empty when it has not run).
     pub sync_summary: String,
     pub cache_fill_pct: i32,
+    // Caching
+    /// One line: what is running, waiting and failed.
+    pub cache_summary: String,
+    /// Every job: (job id, one line of text, what OK does to it).
+    pub cache_jobs: Vec<(u64, String, String)>,
+    /// Everything waiting or running is paused.
+    pub cache_paused: bool,
     // Privacy & Security
     pub pin_set: bool,
     pub ssh: bool,
@@ -110,6 +117,9 @@ impl Default for State {
             storage_summary: String::new(),
             sync_summary: String::new(),
             cache_fill_pct: 90,
+            cache_summary: String::new(),
+            cache_jobs: Vec::new(),
+            cache_paused: false,
             pin_set: false,
             ssh: false,
             kdeconnect: false,
@@ -281,6 +291,25 @@ pub fn storage(s: &State) -> Vec<Row> {
     ]
 }
 
+pub fn caching(s: &State) -> Vec<Row> {
+    let mut rows = vec![
+        info("caching.status", "Status", if s.cache_summary.is_empty() { "Nothing is being cached" } else { &s.cache_summary }),
+        info("caching.disk", "Disk", &s.storage_summary),
+        action("caching.pause_all", if s.cache_paused { "Resume all" } else { "Pause all" }),
+        action("caching.retry_failed", "Try failed jobs again"),
+        destructive("caching.clear_finished", "Delete saved copies and clear the list\u{2026}"),
+    ];
+    for (id, line, what) in &s.cache_jobs {
+        let mut r = action(&format!("caching.job.{id}"), line);
+        r.hint = Some(what.clone());
+        rows.push(r);
+    }
+    if s.cache_jobs.is_empty() {
+        rows.push(info("caching.none", "Jobs", "None yet. Press Red on a film or show that is not on your servers to record it."));
+    }
+    rows
+}
+
 pub fn privacy(s: &State) -> Vec<Row> {
     vec![
         // Turning remote access ON needs the PIN (Q30). A toggle row cannot require it for on only, so both ways do.
@@ -304,6 +333,7 @@ pub fn build(s: &State) -> Vec<Section> {
         Section { page: Page::Remotes, rows: remotes(s) },
         Section { page: Page::Apps, rows: apps(s) },
         Section { page: Page::Storage, rows: storage(s) },
+        Section { page: Page::Caching, rows: caching(s) },
         Section { page: Page::Privacy, rows: privacy(s) },
     ]
 }

@@ -2233,7 +2233,7 @@ mod tests {
         assert!(tv.handle(Action::Ok, 0).is_empty());
         assert_eq!(tv.top().route(), Route::Settings);
         let v = tv.settings_view().expect("the view is available while Settings is open");
-        assert_eq!(v.categories.len(), 9);
+        assert_eq!(v.categories.len(), 10);
         assert!(!v.in_rows);
         // Asking again never stacks a second Settings screen.
         tv.handle(Action::Back, 1);

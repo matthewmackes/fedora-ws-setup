@@ -5,7 +5,7 @@
 use crate::screen::Route;
 
 /// The left rail of Settings, in order (Q13, Q14).
-pub const CATEGORIES: [&str; 9] = ["Network & Internet", "Display", "Sound", "Accounts & Servers", "System", "Remotes & Accessories", "Apps", "Storage", "Privacy & Security"];
+pub const CATEGORIES: [&str; 10] = ["Network & Internet", "Display", "Sound", "Accounts & Servers", "System", "Remotes & Accessories", "Apps", "Storage", "Caching", "Privacy & Security"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Page {
@@ -21,11 +21,12 @@ pub enum Page {
     Phones,
     Apps,
     Storage,
+    Caching,
     Privacy,
 }
 
 impl Page {
-    pub const ALL: [Page; 13] = [Page::Network, Page::Display, Page::Sound, Page::Accounts, Page::System, Page::Update, Page::About, Page::Diagnostics, Page::Remotes, Page::Phones, Page::Apps, Page::Storage, Page::Privacy];
+    pub const ALL: [Page; 14] = [Page::Network, Page::Display, Page::Sound, Page::Accounts, Page::System, Page::Update, Page::About, Page::Diagnostics, Page::Remotes, Page::Phones, Page::Apps, Page::Storage, Page::Caching, Page::Privacy];
 
     pub fn id(self) -> &'static str {
         match self {
@@ -41,6 +42,7 @@ impl Page {
             Page::Phones => "phones",
             Page::Apps => "apps",
             Page::Storage => "storage",
+            Page::Caching => "caching",
             Page::Privacy => "privacy",
         }
     }
@@ -59,6 +61,7 @@ impl Page {
             Page::Phones => "Phones",
             Page::Apps => "Apps",
             Page::Storage => "Storage",
+            Page::Caching => "Caching",
             Page::Privacy => "Privacy & Security",
         }
     }
@@ -74,7 +77,8 @@ impl Page {
             Page::Remotes | Page::Phones => CATEGORIES[5],
             Page::Apps => CATEGORIES[6],
             Page::Storage => CATEGORIES[7],
-            Page::Privacy => CATEGORIES[8],
+            Page::Caching => CATEGORIES[8],
+            Page::Privacy => CATEGORIES[9],
         }
     }
 

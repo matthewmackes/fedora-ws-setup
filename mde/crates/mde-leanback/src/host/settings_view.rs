@@ -36,6 +36,65 @@ pub fn read_facts() -> Facts {
     Facts { hostname, version: env!("CARGO_PKG_VERSION").to_string(), timezone, update_available: upd.0, update_note: upd.1, net: crate::host::netfacts::read(), storage: crate::host::storagefacts::read_media_or_root(), output: crate::host::soundfacts::read() }
 }
 
+fn cache_queue_path() -> std::path::PathBuf {
+    dirs::data_dir().unwrap_or_else(|| std::path::PathBuf::from(".")).join("mde").join("cache-queue.json")
+}
+
+fn human_bytes(b: u64) -> String {
+    if b >= 1 << 30 {
+        format!("{:.1} GB", b as f64 / (1u64 << 30) as f64)
+    } else {
+        format!("{} MB", b >> 20)
+    }
+}
+
+/// The caching queue as Settings shows it: a status line, one line per job with what OK does to it, and whether all is paused.
+/// Read straight from the queue file (the worker keeps it current); a missing file is an empty queue.
+pub fn cache_state(path: &std::path::Path) -> (String, Vec<(u64, String, String)>, bool) {
+    let v: serde_json::Value = std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
+    let jobs = v["jobs"].as_array().cloned().unwrap_or_default();
+    let (mut running, mut waiting, mut paused, mut failed, mut done) = (0, 0, 0, 0, 0);
+    let mut lines = Vec::new();
+    for j in &jobs {
+        let id = j["id"].as_u64().unwrap_or(0);
+        let title = j["title"].as_str().unwrap_or("?");
+        let (done_b, total) = (j["bytes_done"].as_u64().unwrap_or(0), j["bytes_total"].as_u64());
+        let (state, what) = match &j["state"] {
+            serde_json::Value::String(s) if s == "Running" => {
+                running += 1;
+                let pct = total.filter(|t| *t > 0).map(|t| format!("{} %", done_b.min(t) * 100 / t)).unwrap_or_else(|| human_bytes(done_b));
+                (format!("recording {pct}"), "OK pauses it")
+            }
+            serde_json::Value::String(s) if s == "Queued" => {
+                waiting += 1;
+                ("waiting".to_string(), "OK pauses it")
+            }
+            serde_json::Value::String(s) if s == "Paused" => {
+                paused += 1;
+                ("paused".to_string(), "OK resumes it")
+            }
+            serde_json::Value::String(s) if s == "Done" => {
+                done += 1;
+                (format!("saved {}", human_bytes(done_b)), "OK keeps it from being deleted (or lets it go)")
+            }
+            serde_json::Value::Object(o) if o.contains_key("Failed") => {
+                failed += 1;
+                (format!("failed: {}", o["Failed"].as_str().unwrap_or("").chars().take(60).collect::<String>()), "OK tries again")
+            }
+            _ => continue,
+        };
+        lines.push((id, format!("{title} \u{2014} {state}"), what.to_string()));
+    }
+    let mut parts = Vec::new();
+    for (n, w) in [(running, "running"), (waiting, "waiting"), (paused, "paused"), (failed, "failed"), (done, "saved")] {
+        if n > 0 {
+            parts.push(format!("{n} {w}"));
+        }
+    }
+    let all_paused = paused > 0 && running == 0 && waiting == 0;
+    (parts.join(", "), lines, all_paused)
+}
+
 /// The last line of the write-back's status file (time, then what it did), as one short sentence.
 fn sync_summary() -> String {
     let home = std::env::var("HOME").unwrap_or_default();
@@ -43,6 +102,7 @@ fn sync_summary() -> String {
 }
 
 pub fn state_from(f: &Facts) -> State {
+    let cache = cache_state(&cache_queue_path());
     State {
         hostname: if f.hostname.is_empty() { "mde-leanback".into() } else { f.hostname.clone() },
         version: format!("{} {}", crate::identity::NAME, f.version),
@@ -51,6 +111,9 @@ pub fn state_from(f: &Facts) -> State {
         update_note: f.update_note.clone(),
         storage_summary: f.storage.clone(),
         sync_summary: sync_summary(),
+        cache_summary: cache.0,
+        cache_jobs: cache.1,
+        cache_paused: cache.2,
         output_label: if f.output.is_empty() { "Default output".into() } else { f.output.clone() },
         video_version: crate::host::appfacts::version_if_installed("neighbourhood-video", &std::env::var("PATH").unwrap_or_default(), &f.version),
         music_version: crate::host::appfacts::version_if_installed("neighbourhood-music", &std::env::var("PATH").unwrap_or_default(), &f.version),
@@ -479,5 +542,31 @@ mod tests {
         // Whatever this machine has, the state builder produces something displayable.
         let s = state_from(&f);
         assert!(!s.hostname.is_empty() && !s.timezone.is_empty());
+    }
+}
+
+#[cfg(test)]
+mod cache_page_tests {
+    use super::*;
+
+    #[test]
+    fn the_caching_page_reads_the_queue_file_and_says_what_ok_does() {
+        let dir = std::env::temp_dir().join(format!("mde-cp-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("q.json");
+        std::fs::write(&path, r#"{"jobs":[
+          {"id":1,"title":"News","state":"Running","bytes_done":250,"bytes_total":1000},
+          {"id":2,"title":"Film","state":"Queued","bytes_done":0},
+          {"id":3,"title":"Bad","state":{"Failed":"curl: (22) 404"},"bytes_done":0},
+          {"id":4,"title":"Old","state":"Done","bytes_done":3221225472}],"next_id":4}"#).unwrap();
+        let (summary, lines, paused) = cache_state(&path);
+        assert_eq!(summary, "1 running, 1 waiting, 1 failed, 1 saved");
+        assert_eq!(lines[0].1, "News \u{2014} recording 25 %");
+        assert_eq!(lines[2].2, "OK tries again");
+        assert_eq!(lines[3].1, "Old \u{2014} saved 3.0 GB");
+        assert!(!paused);
+        let _ = std::fs::remove_dir_all(&dir);
+        let (s, l, _) = cache_state(&dir.join("missing.json"));
+        assert!(s.is_empty() && l.is_empty());
     }
 }
