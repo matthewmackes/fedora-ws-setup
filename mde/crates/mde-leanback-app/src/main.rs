@@ -2643,7 +2643,8 @@ impl Ui {
             }
             A::Digit(n) if (1..=5).contains(&n) => {
                 let route = self.tv.borrow().top().route();
-                if matches!(route, Route::Home | Route::Playback | Route::NowPlaying | Route::MusicHome) {
+                // Home, the player and the music screens (shelves and album pages): never where a number means something else.
+                if matches!(&route, Route::Home | Route::Playback | Route::NowPlaying | Route::MusicHome) || matches!(&route, Route::Other(k) if k.starts_with("music")) {
                     sync::rating(&id, n);
                     self.say(&format!("{} stars", n));
                 }
