@@ -132,6 +132,8 @@ pub fn paint(panel: &gtk::Box, c: &Card) {
         prev.set_hexpand(true);
         let next = label(&if c.next.is_empty() { String::new() } else { format!("{}  \u{25B6}", c.next) }, "lb-dim");
         next.set_halign(gtk::Align::End);
+        // The five navigation icons live at the right edge of this line; end the row before them.
+        nav.set_margin_end(580);
         nav.append(&prev);
         nav.append(&next);
         foot.append(&nav);

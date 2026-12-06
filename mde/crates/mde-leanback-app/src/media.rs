@@ -1103,7 +1103,15 @@ impl HostMedia {
         // Copy it out first: the match must not hold the borrow while play_* re-records the replay.
         let replay = self.replay.borrow().clone();
         match replay {
-            Some(Replay::Video { uri, live }) => self.play_video(&uri, live),
+            Some(Replay::Video { uri, live }) => {
+                // The same thing again keeps its name: play_video alone would call a film "Video".
+                let (title, subtitle) = self.chip_lines();
+                let r = self.play_video(&uri, live);
+                if r.is_ok() && !title.is_empty() && title != "Video" && title != "Live TV" {
+                    self.remember_chip(&title, &subtitle);
+                }
+                r
+            }
             Some(Replay::YouTube { video, audio, title, live }) => self.play_youtube_urls(&video, &audio, &title, live),
             Some(Replay::Radio { uri, title, subtitle }) => self.play_radio(&uri, &title, &subtitle),
             Some(Replay::Music(uri)) => self.play_music(&uri),
