@@ -85,7 +85,8 @@ fn safe_name(s: &str) -> String {
 fn command_for(j: &Job, out_stem: &std::path::Path, playing: bool) -> (Command, PathBuf) {
     if j.kind == Kind::Youtube {
         let mut c = mde_media_core::ytdlp::command();
-        c.args(["-f", "b[height<=1080][ext=mp4]/b[height<=1080]/b", "--no-playlist", "--no-part", "--newline"]);
+        // The android client is the one that still hands out plain downloadable files on this box (the default fails with "format not available").
+        c.args(["--extractor-args", "youtube:player_client=android", "-f", "b[height<=1080]/b", "--no-playlist", "--no-part", "--newline"]);
         if playing {
             c.args(["--limit-rate", "2M"]);
         }

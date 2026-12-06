@@ -48,11 +48,59 @@ pub fn pick(channels: &[Channel], guide: &HashMap<String, Vec<Program>>, favouri
     out
 }
 
+/// How many of each followed channel's newest videos are kept (file `youtube-latest-n` beside the queue; default 3, 0 = none).
+fn youtube_latest_n() -> usize {
+    std::fs::read_to_string(Queue::default_path().with_file_name("youtube-latest-n")).ok().and_then(|t| t.trim().parse().ok()).unwrap_or(3)
+}
+
+/// The newest `n` videos of each followed channel that you have not watched yet: `(video id, title for the queue)`.
+pub fn pick_youtube(entries: &[nv::ytfeed::Entry], watched: &std::collections::HashSet<String>, n: usize) -> Vec<(String, String)> {
+    let mut by_channel: Vec<(&str, Vec<&nv::ytfeed::Entry>)> = Vec::new();
+    for e in entries.iter().filter(|e| !e.short && !e.live && !watched.contains(&e.video_id)) {
+        match by_channel.iter_mut().find(|(c, _)| *c == e.channel_id) {
+            Some((_, v)) => v.push(e),
+            None => by_channel.push((&e.channel_id, vec![e])),
+        }
+    }
+    let mut out = Vec::new();
+    for (_, mut v) in by_channel {
+        v.sort_by_key(|e| std::cmp::Reverse(e.published));
+        out.extend(v.into_iter().take(n).map(|e| (e.video_id.clone(), format!("{}: {}", e.channel, e.title))));
+    }
+    out
+}
+
+fn queue_youtube() {
+    let n = youtube_latest_n();
+    if n == 0 || disabled() {
+        return;
+    }
+    let Some(cache) = nv::ytfeed::load_cache(&nv::ytfeed::cache_path()) else { return };
+    let acct = nv::ytaccount::load(&nv::ytaccount::path());
+    let watched: std::collections::HashSet<String> = acct.watched.iter().cloned().collect();
+    let waiting = cachework::snapshot().iter().filter(|j| j.kind == mde_media_core::cachejobs::Kind::Youtube && matches!(j.state, mde_media_core::cachejobs::State::Queued)).count();
+    let have: std::collections::HashSet<String> = cachework::snapshot().into_iter().map(|j| j.source).collect();
+    let mut added = 0;
+    for (id, title) in pick_youtube(&cache.entries, &watched, n) {
+        let source = format!("https://www.youtube.com/watch?v={id}");
+        // Anything tried before, even if it failed or was cancelled, is not queued again behind the viewer's back.
+        if have.contains(&source) {
+            continue;
+        }
+        if waiting + added >= MAX_WAITING {
+            break;
+        }
+        added += 1;
+        cachework::enqueue(mde_media_core::cachejobs::Kind::Youtube, &title, &source, None, None);
+    }
+}
+
 fn disabled() -> bool {
     Queue::default_path().with_file_name("autorecord-off").exists()
 }
 
 fn run_once() {
+    queue_youtube();
     let favourites = live::load_favourites();
     if favourites.is_empty() || disabled() {
         return;
@@ -82,6 +130,10 @@ fn run_once() {
             let Some(s) = session.as_ref() else { continue };
             s.stream_url(&ch.id)
         };
+        // A showing that was tried before (even if it failed or was cancelled) is not queued again.
+        if cachework::snapshot().iter().any(|j| j.source == uri && j.start_at == Some(p.start)) {
+            continue;
+        }
         let before = cachework::snapshot().len();
         cachework::enqueue_recording(&p.channel, &p.title, &uri, p.start, p.end);
         if cachework::snapshot().len() > before {
@@ -125,6 +177,17 @@ mod tests {
         let titles: Vec<&str> = got.iter().map(|p| p.title.as_str()).collect();
         assert_eq!(titles, ["Now", "Film new"], "{got:?}");
         assert_eq!((got[0].start, got[0].end), (-600, 1200), "one already on keeps its own start (the recorder starts at once and runs to the end)");
+    }
+
+    #[test]
+    fn the_newest_unwatched_videos_of_each_channel_are_picked() {
+        let e = |c: &str, v: &str, p: i64| nv::ytfeed::Entry { channel_id: c.into(), video_id: v.into(), title: format!("T{v}"), channel: format!("Ch{c}"), published: p, views: None, short: false, live: false };
+        let entries = [e("a", "a1", 10), e("a", "a2", 30), e("a", "a3", 20), e("b", "b1", 5)];
+        let watched: std::collections::HashSet<String> = ["a2".to_string()].into();
+        let got = pick_youtube(&entries, &watched, 1);
+        assert_eq!(got, [("a3".to_string(), "Cha: Ta3".to_string()), ("b1".to_string(), "Chb: Tb1".to_string())]);
+        assert_eq!(pick_youtube(&entries, &watched, 5).len(), 3);
+        assert!(pick_youtube(&entries, &watched, 0).is_empty());
     }
 
     #[test]
