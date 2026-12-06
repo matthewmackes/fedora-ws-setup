@@ -33,3 +33,7 @@ measured throughput.
 | Goes away | When playback ends or is stopped, and while a full-screen player shows |
 
 Built 2026-12-05: the five-icon row (bottom right, greyed when unavailable), the lower-right mini player (live PIP for video, cover and song for audio, Previous / Play-Pause / Next / return icons, a progress line), Info to return to the full player (not on Home, where Info opens the notifications), Back from a player now leaves without stopping it (the Stop key stops), and a commercial break or title lead-in ends if you leave the player. Not yet: a long press of Play to return, a "Now playing" rail entry, and icons inside the screens' own text key-hint rows (the row is one shared strip for now). Radio and podcast audio have no page to return to, so Info there only says what is playing.
+
+## The look to use everywhere (owner, 2026-12-05: "I love the look of the nav icons, colors, PIP; continue that look for the full appliance")
+
+Panel: near-black `rgba(8,10,13,0.96)`, 16 px corners, 2 px edge `rgba(255,255,255,0.16)`, 12 px padding. Text: white titles (bold), amber `#ffb347` second line, dim grey for the rest. Icons: Carbon, amber `#ff9a1f`, 30-34 px, dimmed to 28% when unavailable (never removed). Progress: 6 px line, grey track, amber fill. Overlays sit in the lower right inside the safe area; anything that asks a question uses the same panel. New overlays must use these values (see `nav_view.rs`, `choice_view.rs`).

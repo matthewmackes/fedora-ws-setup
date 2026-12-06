@@ -4,7 +4,7 @@ use gtk::prelude::*;
 use gtk4 as gtk;
 
 const CSS: &str = "\
-.lb-choice { background: #0b0d10; border: 2px solid rgba(255,255,255,0.18); border-radius: 18px; padding: 36px 48px; } \
+.lb-choice { background: rgba(8,10,13,0.96); border: 2px solid rgba(255,255,255,0.16); border-radius: 16px; padding: 36px 48px; } \
 .lb-choice-head { font-size: 34px; font-weight: 700; color: #ffffff; } \
 .lb-choice-sub { font-size: 24px; color: #ffb347; } \
 .lb-choice-row { padding: 14px 24px; border-radius: 12px; background: rgba(255,255,255,0.07); } \
