@@ -1160,7 +1160,8 @@ impl Ui {
         if let Some(root) = self.win.child() {
             if on_home { root.add_css_class("lb-over-wallpaper") } else { root.remove_css_class("lb-over-wallpaper") }
         }
-        self.credit.set_visible(on_home && !self.credit.text().is_empty());
+        // The wallpaper's attribution line is not shown on screen (the credit text is still kept for the log and the command line).
+        self.credit.set_visible(false);
         let on_wny = tv.active() == AppId::Wny && tv.depth() > 1;
         if !on_wny && self.wny_page.borrow().is_some() {
             *self.wny_page.borrow_mut() = None;
