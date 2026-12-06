@@ -131,6 +131,7 @@ fn send(be: &SubsonicBackend, e: &Entry) -> Sent {
         }
         "station" => be.create_radio_station(p["url"].as_str().unwrap_or(""), p["name"].as_str().unwrap_or(""), p["homepage"].as_str().unwrap_or("")),
         "podcast-download" => be.download_podcast_episode(id),
+        "podcast-subscribe" => nm::backend::MediaBackend::subscribe_podcast(be, p["feed"].as_str().unwrap_or("")),
         other => return Sent::Refused(format!("unknown kind {other}")),
     };
     match result {
@@ -153,6 +154,14 @@ pub fn playlist(name: &str, ids: &[String]) {
         return;
     }
     push("playlist", None, json!({"name": name, "ids": ids}));
+}
+
+/// Subscribe the server to a podcast feed (the server then downloads its episodes).
+pub fn podcast_subscribe(feed_url: &str) {
+    if feed_url.is_empty() {
+        return;
+    }
+    push("podcast-subscribe", Some(feed_url), json!({"feed": feed_url}));
 }
 
 /// A radio favourite kept as a station on the server.

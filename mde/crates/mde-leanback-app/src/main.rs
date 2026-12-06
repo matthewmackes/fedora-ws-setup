@@ -2218,6 +2218,13 @@ impl Ui {
                         });
                         continue;
                     }
+                    if let Some(rest) = key.strip_prefix("subscribepodcast\u{1e}") {
+                        let mut it = rest.split('\u{1e}');
+                        let (feed, title) = (it.next().unwrap_or(""), it.next().unwrap_or(""));
+                        sync::podcast_subscribe(feed);
+                        self.say(&format!("{title}: your server will subscribe"));
+                        continue;
+                    }
                     if let Some(rest) = key.strip_prefix("savestation\u{1e}") {
                         let mut it = rest.split('\u{1e}');
                         let (title, url) = (it.next().unwrap_or(""), it.next().unwrap_or(""));

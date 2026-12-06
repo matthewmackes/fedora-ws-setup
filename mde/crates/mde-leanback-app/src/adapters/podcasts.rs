@@ -220,6 +220,15 @@ impl Screen for HostedPodcasts {
                     vec![]
                 }
                 Action::Ok | Action::Play | Action::PlayPause => self.open_show(self.col.get()),
+                // Red: have your Airsonic server subscribe to this show (shows already on it are left alone).
+                Action::Red => {
+                    let show = self.data.lock().ok().and_then(|d| d.shows.get(self.col.get()).cloned());
+                    match show {
+                        Some(s) if s.source.to_lowercase().contains("server") => vec![Effect::Toast("Already on your server".into())],
+                        Some(s) if s.feed_url.starts_with("http") => vec![Effect::Toast(format!("Subscribing your server to {}\u{2026}", s.title)), Effect::Custom(format!("subscribepodcast\u{1e}{}\u{1e}{}", s.feed_url, s.title))],
+                        _ => vec![],
+                    }
+                }
                 _ => vec![],
             };
         }
