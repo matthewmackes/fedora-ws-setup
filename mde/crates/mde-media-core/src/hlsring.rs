@@ -27,6 +27,30 @@ struct Inner {
     stop: AtomicBool,
     held: Mutex<VecDeque<Held>>,
     target_secs: Mutex<f64>,
+    /// What the buffer is made of: the picture height and data rate of the stream picked, and the bytes held.
+    meta: Mutex<Meta>,
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+struct Meta {
+    height: u32,
+    bandwidth: u64,
+}
+
+/// What a buffer is doing, for the cache popup.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct RingStats {
+    /// Segments held and the seconds of video they add up to.
+    pub segments: usize,
+    pub secs: f64,
+    /// Bytes held on disk.
+    pub bytes: u64,
+    /// The stream picked: picture height (0 when unknown) and its data rate in bits per second (0 when unknown).
+    pub height: u32,
+    pub bandwidth: u64,
+    /// Enough is held to start playing from it.
+    pub ready: bool,
+    pub stopped: bool,
 }
 
 #[derive(Clone)]
@@ -40,7 +64,7 @@ impl Ring {
     pub fn start(master_url: &str, dir: &Path, keep: usize, max_height: u32) -> Ring {
         let _ = std::fs::remove_dir_all(dir);
         let _ = std::fs::create_dir_all(dir);
-        let ring = Ring(Arc::new(Inner { dir: dir.to_path_buf(), stop: AtomicBool::new(false), held: Mutex::new(VecDeque::new()), target_secs: Mutex::new(6.0) }));
+        let ring = Ring(Arc::new(Inner { dir: dir.to_path_buf(), stop: AtomicBool::new(false), held: Mutex::new(VecDeque::new()), target_secs: Mutex::new(6.0), meta: Mutex::new(Meta::default()) }));
         let (r2, url) = (ring.clone(), master_url.to_string());
         std::thread::Builder::new().name("channel-ring".into()).spawn(move || r2.run(&url, keep, max_height)).ok();
         ring
@@ -52,6 +76,14 @@ impl Ring {
 
     pub fn is_stopped(&self) -> bool {
         self.0.stop.load(Ordering::Relaxed)
+    }
+
+    /// A snapshot of what the buffer holds and what it is made of.
+    pub fn stats(&self) -> RingStats {
+        let held = self.0.held.lock().map(|h| h.iter().map(|x| (x.seq, x.secs)).collect::<Vec<_>>()).unwrap_or_default();
+        let meta = self.0.meta.lock().map(|m| *m).unwrap_or_default();
+        let bytes = held.iter().filter_map(|(seq, _)| std::fs::metadata(self.0.dir.join(format!("{seq}.ts"))).ok()).map(|m| m.len()).sum();
+        RingStats { segments: held.len(), secs: held.iter().map(|(_, s)| *s).sum(), bytes, height: meta.height, bandwidth: meta.bandwidth, ready: held.len() >= READY_SEGMENTS, stopped: self.is_stopped() }
     }
 
     pub fn ready(&self) -> bool {
@@ -96,7 +128,12 @@ impl Ring {
                 let (top, at) = get_text_at(&http, master_url)?;
                 let vars = parse_master(&top);
                 Ok(match pick_variant(&vars, max_height) {
-                    Some(v) => join(&at, &v.uri)?,
+                    Some(v) => {
+                        if let Ok(mut m) = self.0.meta.lock() {
+                            *m = Meta { height: v.height, bandwidth: v.bandwidth };
+                        }
+                        join(&at, &v.uri)?
+                    }
                     None => at,
                 })
             })();

@@ -105,6 +105,11 @@ impl LiveSlot {
         self.session.borrow().as_ref().map(|s| s.stream_url(&ch.id))
     }
 
+    /// A channel's number and name, for the cache popup.
+    pub fn label(&self, id: &str) -> Option<(u32, String)> {
+        self.channels.borrow().iter().find(|c| c.id == id).map(|c| (c.number, c.name.clone()))
+    }
+
     /// The channels worth having ready after tuning `id`: the favourites just before and after it, and the guide channels just
     /// before and after it (EPIC-CACHE Q9-13).
     pub fn warm_targets(&self, id: &str, favourites: &[String]) -> Vec<String> {

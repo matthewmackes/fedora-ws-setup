@@ -40,6 +40,8 @@ pub struct HostMedia {
     source_host: RefCell<String>,
     /// When this play started, and whether the buffer has filled (or playback ran without a stall).
     play_at: std::cell::Cell<u64>,
+    /// When the picture first played after a start (0 until it does), for timing how fast a tune started.
+    first_play: std::cell::Cell<u64>,
     buffer_ready: std::cell::Cell<bool>,
     /// Live radio keeps playing through a buffer report. Pausing it leaves the cover up and the audio silent.
     live_audio: std::cell::Cell<bool>,
@@ -103,6 +105,7 @@ impl HostMedia {
             pos_mark: std::cell::Cell::new((0, -1.0)),
             source_host: RefCell::new(String::new()),
             play_at: std::cell::Cell::new(0),
+            first_play: std::cell::Cell::new(0),
             buffer_ready: std::cell::Cell::new(true),
             live_audio: std::cell::Cell::new(false),
             replay: RefCell::new(None),
@@ -1020,6 +1023,7 @@ impl HostMedia {
         self.video_pct.set(-1);
         self.pos_mark.set((0, -1.0));
         self.play_at.set(0);
+        self.first_play.set(0);
         self.buffer_ready.set(false);
         self.live_audio.set(false);
         self.reconnecting.set(false);
@@ -1040,6 +1044,13 @@ impl HostMedia {
                 let v = self.video.borrow();
                 let Some(p) = v.as_ref() else { return idle };
                 let playing = p.state() == PlayState::Playing;
+                if playing && self.first_play.get() == 0 {
+                    self.first_play.set(now_ms.max(1));
+                    // A clip from this box's own files (the channel-change stinger, a commercial) is not the channel: only a stream counts.
+                    if !self.source_host.borrow().is_empty() {
+                        crate::warmring::note_started(now_ms.saturating_sub(self.play_at.get()));
+                    }
+                }
                 let pos = p.position_secs();
                 let (at, last) = self.pos_mark.get();
                 let advancing = if (pos - last).abs() > 0.25 {

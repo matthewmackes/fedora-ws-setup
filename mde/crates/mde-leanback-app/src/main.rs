@@ -1007,7 +1007,14 @@ impl Ui {
         self.classic.set(false);
         *self.jf_now.borrow_mut() = None;
         // A channel whose buffer is already holding its first segments starts from this machine: the picture is up at once.
-        let uri = if uri == nv::mbo::STREAM { uri } else { warmring::local_url(channel_id).unwrap_or(uri) };
+        let uri = if uri == nv::mbo::STREAM {
+            uri
+        } else {
+            let local = warmring::local_url(channel_id);
+            // Counted for the Ring Cache popup: did this tune start from a buffer or from the service?
+            warmring::note_tune(local.is_some());
+            local.unwrap_or(uri)
+        };
         if uri == nv::mbo::STREAM {
             self.classic.set(true);
             self.classic_queue.borrow_mut().clear();
@@ -1091,6 +1098,8 @@ impl Ui {
                 wanted.push((id, u));
             }
         }
+        let labels: Vec<(String, u32, String)> = wanted.iter().filter_map(|(id, _)| live::LiveSlot::with(|s| s.label(id)).flatten().map(|(n, name)| (id.clone(), n, name))).collect();
+        warmring::set_labels(&labels);
         warmring::ensure(&wanted);
         let urls: Vec<String> = urls.into_iter().filter(|u| u.contains("m3u8") && nv::warm::due(u)).collect();
         if urls.is_empty() {
