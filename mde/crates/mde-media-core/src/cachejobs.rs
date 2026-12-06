@@ -140,14 +140,21 @@ impl Queue {
         id
     }
 
-    /// Schedule a programme recording between two times; it starts when its time comes.
+    /// Schedule a programme recording between two times; it starts when its time comes. The same channel address at the same start
+    /// time is the same recording (one address serves every programme on a channel, so the start time is part of the identity).
     pub fn add_scheduled(&mut self, title: &str, source: &str, channel: &str, start: i64, end: i64, now: i64) -> u64 {
-        let id = self.add(Kind::Live, title, source, Some(channel), now);
-        if let Some(j) = self.get_mut(id) {
-            j.start_at = Some(start);
-            j.end_at = Some(end);
+        if let Some(j) = self.jobs.iter().find(|j| j.source == source && j.start_at == Some(start) && !matches!(j.state, State::Cancelled | State::Failed(_))) {
+            return j.id;
         }
+        self.next_id += 1;
+        let id = self.next_id;
+        self.jobs.push(Job { id, kind: Kind::Live, title: title.into(), source: source.into(), channel: Some(channel.to_string()), state: State::Queued, bytes_done: 0, bytes_total: None, speed_bps: 0, priority: false, start_at: Some(start), end_at: Some(end), duration_secs: None, added: now, finished_at: None, path: None, watched: false, archived: false, keep: false });
         id
+    }
+
+    /// How many recordings are scheduled and have not started.
+    pub fn scheduled_waiting(&self) -> usize {
+        self.jobs.iter().filter(|j| j.state == State::Queued && j.start_at.is_some()).count()
     }
 
     /// A scheduled recording whose end has passed without ever starting did not happen: say so.
@@ -407,6 +414,10 @@ mod tests {
     fn a_scheduled_recording_waits_for_its_time_and_a_missed_one_fails() {
         let mut q = Queue::default();
         let a = q.add_scheduled("Film", "u://f", "ch", 1000, 2000, 0);
+        assert_eq!(q.add_scheduled("Film", "u://f", "ch", 1000, 2000, 5), a, "the same showing is not queued twice");
+        let mut other = Queue::default();
+        let x = other.add_scheduled("One", "u://f", "ch", 1000, 2000, 0);
+        assert_ne!(other.add_scheduled("Two", "u://f", "ch", 2000, 3000, 0), x, "another time on the same channel is another recording");
         assert!(q.runnable(4, 999).is_empty());
         assert_eq!(q.runnable(4, 1000), [a]);
         assert!(q.runnable(4, 2000).is_empty(), "already over");

@@ -22,6 +22,7 @@ mod radio_card;
 mod nav_view;
 mod playbar_view;
 mod stall;
+mod autorecord;
 mod cache_widget;
 mod cachework;
 mod sync;
@@ -3468,6 +3469,7 @@ fn main() -> gtk::glib::ExitCode {
     install_panic_log();
     sync::start();
         cachework::start();
+        autorecord::start();
     // The films on the household's server, so the Streaming guide can say which programmes you already have.
     jf::start_local_index();
     jf::start_vod_catalogs();

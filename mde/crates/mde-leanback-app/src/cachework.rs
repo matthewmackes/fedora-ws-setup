@@ -2,7 +2,8 @@
 //! cancel, fewer jobs while something plays, and the oldest things deleted when the disk budget is full.
 //!
 //! * YouTube: `yt-dlp` (every yt-dlp command here asks for English), best single file up to 1080p.
-//! * A stream address (`.m3u8`): `gst-launch-1.0` writes the stream as it is (no re-encoding) for the programme's length.
+//! * A stream address (`.m3u8`): the in-process recorder (`mde_media_core::hlsrec`) appends the stream's segments as they are (no
+//!   re-encoding, ad breaks left out where marked) until the programme ends.
 //! * Anything else: `curl`.
 //!
 //! Requests can also be dropped as small JSON files in `cache-inbox/` beside the queue (used by tests and other tools).
@@ -11,8 +12,8 @@ use mde_media_core::cachejobs::{self, Job, Kind, Queue, State};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 static QUEUE: OnceLock<Mutex<Queue>> = OnceLock::new();
@@ -82,7 +83,6 @@ fn safe_name(s: &str) -> String {
 }
 
 fn command_for(j: &Job, out_stem: &std::path::Path, playing: bool) -> (Command, PathBuf) {
-    let is_stream = j.source.contains(".m3u8") || j.source.starts_with("live-manifest");
     if j.kind == Kind::Youtube {
         let mut c = mde_media_core::ytdlp::command();
         c.args(["-f", "b[height<=1080][ext=mp4]/b[height<=1080]/b", "--no-playlist", "--no-part", "--newline"]);
@@ -91,19 +91,6 @@ fn command_for(j: &Job, out_stem: &std::path::Path, playing: bool) -> (Command, 
         }
         c.arg("-o").arg(format!("{}.%(ext)s", out_stem.display())).arg(&j.source);
         return (c, out_stem.to_path_buf());
-    }
-    if is_stream {
-        let path = out_stem.with_extension("ts");
-        let mut c = match j.duration_secs {
-            Some(s) => {
-                let mut c = Command::new("timeout");
-                c.args(["-s", "INT", &s.to_string(), "gst-launch-1.0"]);
-                c
-            }
-            None => Command::new("gst-launch-1.0"),
-        };
-        c.args(["-q", "-e", "souphttpsrc", &format!("location={}", j.source), "!", "hlsdemux2", "!", "filesink", &format!("location={}", path.display())]);
-        return (c, path);
     }
     let path = out_stem.with_extension("mp4");
     let mut c = Command::new("curl");
@@ -125,10 +112,57 @@ fn biggest_file(stem: &std::path::Path) -> Option<PathBuf> {
     std::fs::read_dir(dir).ok()?.flatten().filter(|e| e.file_name().to_string_lossy().starts_with(name) && !e.file_name().to_string_lossy().ends_with(".part")).max_by_key(|e| e.metadata().map(|m| m.len()).unwrap_or(0)).map(|e| e.path())
 }
 
+/// One piece of work in progress: a child process (yt-dlp, curl) or the in-process HLS recorder.
+enum Work {
+    Proc(Child),
+    Hls { stop: Arc<AtomicBool>, bytes: Arc<AtomicU64>, done: Arc<Mutex<Option<Result<f64, String>>>> },
+}
+
 struct Running {
-    child: Child,
+    work: Work,
     stem: PathBuf,
     last_size: u64,
+}
+
+impl Running {
+    fn halt(&mut self) {
+        match &mut self.work {
+            Work::Proc(c) => {
+                let _ = c.kill();
+                let _ = c.wait();
+            }
+            Work::Hls { stop, .. } => stop.store(true, Ordering::Relaxed),
+        }
+    }
+
+    fn size(&self) -> u64 {
+        match &self.work {
+            Work::Proc(_) => file_size(&self.stem),
+            Work::Hls { bytes, .. } => bytes.load(Ordering::Relaxed),
+        }
+    }
+
+    /// `Some((ok, why))` once the work has ended.
+    fn finished(&mut self, timed: bool) -> Option<(bool, String)> {
+        match &mut self.work {
+            Work::Hls { done, .. } => done.lock().ok().and_then(|d| d.clone()).map(|r| match r {
+                Ok(_) => (true, String::new()),
+                Err(e) => (false, e),
+            }),
+            Work::Proc(child) => {
+                let status = child.try_wait().ok().flatten()?;
+                let mut why = String::new();
+                if let Some(mut err) = child.stderr.take() {
+                    use std::io::Read;
+                    let mut t = String::new();
+                    let _ = err.read_to_string(&mut t);
+                    why = t.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").trim().chars().take(160).collect();
+                }
+                let _ = timed;
+                Some((status.success(), why))
+            }
+        }
+    }
 }
 
 /// Read requests dropped in the inbox.
@@ -150,6 +184,10 @@ fn read_inbox() {
     }
 }
 
+fn is_hls(j: &Job) -> bool {
+    j.kind != Kind::Youtube && (j.source.contains(".m3u8") || j.source.contains("live-manifest"))
+}
+
 /// Start the worker. Call once at start-up.
 pub fn start() {
     let _ = queue();
@@ -169,45 +207,31 @@ pub fn start() {
                     let Some(r) = running.get_mut(&id) else { continue };
                     if !matches!(state, Some(State::Running)) {
                         // Paused or cancelled (or removed): stop the fetch.
-                        let _ = r.child.kill();
-                        let _ = r.child.wait();
+                        r.halt();
                         running.remove(&id);
                         continue;
                     }
-                    let size = file_size(&r.stem);
+                    let size = r.size();
                     let speed = size.saturating_sub(r.last_size) / 2;
                     r.last_size = size;
-                    match r.child.try_wait() {
-                        Ok(Some(status)) => {
+                    let is_timed = queue().lock().ok().and_then(|q| q.get(id).and_then(|j| j.duration_secs)).is_some();
+                    match r.finished(is_timed) {
+                        Some((ok_run, why)) => {
                             let stem = r.stem.clone();
-                            let mut why = String::new();
-                            if let Some(mut err) = r.child.stderr.take() {
-                                use std::io::Read;
-                                let mut t = String::new();
-                                let _ = err.read_to_string(&mut t);
-                                why = t.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("").trim().chars().take(160).collect();
-                            }
                             running.remove(&id);
-                            // `timeout` ends a timed recording with status 124 (or 130 once the stream is closed): that is a good recording.
-                            let timed_ok = matches!(status.code(), Some(124) | Some(130) | Some(0));
                             let file = biggest_file(&stem).filter(|f| f.metadata().map(|m| m.len() > 10_000).unwrap_or(false));
-                            let is_timed = queue().lock().ok().and_then(|q| q.get(id).and_then(|j| j.duration_secs)).is_some();
-                            let ok = file.is_some() && (status.success() || (is_timed && timed_ok));
+                            let ok = file.is_some() && ok_run;
                             edit(|q| match (&file, ok) {
                                 (Some(f), true) => {
-                                    q.progress(id, f.metadata().map(|m| m.len()).unwrap_or(size), Some(f.metadata().map(|m| m.len()).unwrap_or(size)), 0);
+                                    let n = f.metadata().map(|m| m.len()).unwrap_or(size);
+                                    q.progress(id, n, Some(n), 0);
                                     q.finish(id, &f.to_string_lossy(), now());
                                 }
-                                _ => q.fail(id, if why.is_empty() { "the download ended early" } else { &why }, now()),
+                                _ => q.fail(id, if !why.is_empty() { &why } else if ok_run { "nothing was recorded" } else { "the download ended early" }, now()),
                             });
                             evict();
                         }
-                        Ok(None) => {
-                            let total = queue().lock().ok().and_then(|q| q.get(id).and_then(|j| j.duration_secs.map(|s| s * 1_000_000)));
-                            let _ = total;
-                            edit(|q| q.progress(id, size, None, speed));
-                        }
-                        Err(_) => {}
+                        None => edit(|q| q.progress(id, size, None, speed)),
                     }
                 }
                 // Start what may start.
@@ -221,12 +245,27 @@ pub fn start() {
                     }
                     let _ = std::fs::create_dir_all(cache_dir());
                     let stem = cache_dir().join(format!("{id}-{}", safe_name(&job.title)));
+                    if is_hls(&job) {
+                        let (stop, bytes, done) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicU64::new(0)), Arc::new(Mutex::new(None)));
+                        let (url, out) = (job.source.clone(), stem.with_extension("ts"));
+                        let until = job.duration_secs.map(|s| now() + s as i64);
+                        let (s2, b2, d2) = (stop.clone(), bytes.clone(), done.clone());
+                        std::thread::spawn(move || {
+                            let r = mde_media_core::hlsrec::record(&url, &out, until, 1080, &s2, &b2).map_err(|e| format!("{e:#}"));
+                            if let Ok(mut d) = d2.lock() {
+                                *d = Some(r);
+                            }
+                        });
+                        edit(|q| q.start(id));
+                        running.insert(id, Running { work: Work::Hls { stop, bytes, done }, stem, last_size: 0 });
+                        continue;
+                    }
                     let (mut cmd, _path) = command_for(&job, &stem, playing);
                     cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
                     match cmd.spawn() {
                         Ok(child) => {
                             edit(|q| q.start(id));
-                            running.insert(id, Running { child, stem, last_size: 0 });
+                            running.insert(id, Running { work: Work::Proc(child), stem, last_size: 0 });
                         }
                         Err(e) => edit(|q| q.fail(id, &format!("could not start: {e}"), now())),
                     }
@@ -323,14 +362,10 @@ mod tests {
     }
 
     #[test]
-    fn a_stream_is_recorded_for_its_length_and_a_video_asks_for_english() {
+    fn a_stream_is_recorded_in_process_and_a_video_asks_for_english() {
         let mut q = Queue::default();
         let id = q.add_timed(Kind::Live, "News", "https://x/live/playlist.m3u8", Some("c"), 1800, 0);
-        let (cmd, path) = command_for(q.get(id).unwrap(), std::path::Path::new("/c/1-News"), false);
-        let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into()).collect();
-        assert_eq!(cmd.get_program().to_string_lossy(), "timeout");
-        assert!(args.contains(&"1800".to_string()) && args.iter().any(|a| a == "hlsdemux2"));
-        assert_eq!(path, PathBuf::from("/c/1-News.ts"));
+        assert!(is_hls(q.get(id).unwrap()));
         let yid = q.add(Kind::Youtube, "V", "https://youtu.be/x", None, 0);
         let (cmd, _) = command_for(q.get(yid).unwrap(), std::path::Path::new("/c/2-V"), true);
         let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into()).collect();
