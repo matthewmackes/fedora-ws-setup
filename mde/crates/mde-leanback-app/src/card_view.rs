@@ -139,7 +139,17 @@ pub fn paint(panel: &gtk::Box, c: &Card) {
         foot.append(&nav);
     }
     if !c.keys.is_empty() {
-        let keys = label(&c.keys.join("      "), "lb-dim");
+        // "OK  Play": the key in amber and bold, what it does in the dim text, like the nav icons.
+        let markup_keys: Vec<String> = c
+            .keys
+            .iter()
+            .map(|k| match k.split_once("  ") {
+                Some((key, what)) => format!("<span foreground=\"#ff9a1f\" weight=\"bold\">{}</span>  {}", gtk::glib::markup_escape_text(key), gtk::glib::markup_escape_text(what.trim())),
+                None => gtk::glib::markup_escape_text(k).to_string(),
+            })
+            .collect();
+        let keys = label("", "lb-dim");
+        keys.set_markup(&markup_keys.join("      "));
         keys.set_wrap(true);
         foot.append(&keys);
     }
