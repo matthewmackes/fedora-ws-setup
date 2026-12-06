@@ -241,6 +241,8 @@ struct Ui {
     music_now: RefCell<Option<nm::leanback::QueuedSong>>,
     /// Every song of the queue in order (for saving it), and when it was last saved; and where to resume the first song.
     music_all: RefCell<Vec<String>>,
+    /// What the queue is ("Hotel California", a playlist, an artist), for the "playing from" line.
+    music_source: RefCell<String>,
     queue_saved: Cell<u64>,
     music_seek: Cell<Option<u64>>,
     /// The Jellyfin movie or episode playing: what to show in the bar, and when progress was last reported.
@@ -843,6 +845,14 @@ impl Ui {
 
     /// The video ended (or an ad did). A commercial covering a load is followed by the video (or another ad while it still loads);
     /// a finished video is followed by the next one on its channel, so playback never stops.
+    /// Playback is over: if the player screen is still showing, go back to where the viewer came from.
+    fn leave_finished_playback(&self) {
+        if self.tv.borrow().top().route() == Route::Playback {
+            let fx = self.tv.borrow_mut().handle(leanback::Action::Back, self.now_ms());
+            self.run_effects(fx);
+        }
+    }
+
     fn on_video_end(&self) {
         // MBO Classic never ends: on to the next clip while it is still the tuned channel.
         if self.classic.get() {
@@ -890,7 +900,17 @@ impl Ui {
             }
             return;
         }
-        let Some((channel, video)) = self.yt_now.borrow().clone() else { return };
+        let Some((channel, video)) = self.yt_now.borrow().clone() else {
+            // A film or episode (or anything else) that reached its end with nothing after it: it is over, so the pill goes.
+            if let Some(r) = self.jf_now.borrow_mut().take() {
+                let at = r.runtime_secs.max(self.jf_last_pos.get());
+                std::thread::spawn(move || jf::report(&r, at, jf::Report::Stop));
+            }
+            self.media.stop_active();
+            self.leave_finished_playback();
+            self.render();
+            return;
+        };
         if self.tv.borrow().top().route() != Route::Playback {
             return;
         }
@@ -898,6 +918,12 @@ impl Ui {
             *self.yt_now.borrow_mut() = Some((channel, next.clone()));
             self.say(&format!("Next: {title}"));
             self.begin_youtube(&next);
+        } else {
+            // The last video of the channel: playback is over.
+            *self.yt_now.borrow_mut() = None;
+            self.media.stop_active();
+            self.leave_finished_playback();
+            self.render();
         }
     }
 
@@ -2077,14 +2103,18 @@ impl Ui {
                         continue;
                     }
                     if let Some(rest) = key.strip_prefix("musiclist\u{1e}") {
-                        let spec = rest.split('\u{1e}').next().unwrap_or("").to_string();
+                        let mut it = rest.split('\u{1e}');
+                        let spec = it.next().unwrap_or("").to_string();
+                        let title = it.next().unwrap_or("").to_string();
+                        let start: usize = it.next().and_then(|s| s.parse().ok()).unwrap_or(0);
+                        let shuffle = it.next() == Some("shuffle");
                         let done = self.finished.clone();
                         std::thread::spawn(move || {
                             let msg = match nm::leanback::songs_for(&spec) {
                                 Ok(songs) if songs.is_empty() => "Nothing to play there".to_string(),
                                 Ok(songs) => {
                                     let list: Vec<serde_json::Value> = songs.iter().map(|s| serde_json::json!({"id": s.id, "title": s.title, "artist": s.artist, "album": s.album, "uri": s.uri, "art": s.art, "start": s.start_secs})).collect();
-                                    format!("MUSICLIST:{}", serde_json::Value::Array(list))
+                                    format!("MUSICLIST:{}", serde_json::json!({"title": title, "start": start, "shuffle": shuffle, "songs": list}))
                                 }
                                 Err(e) => format!("Music: {e}"),
                             };
@@ -2912,7 +2942,15 @@ impl Ui {
         if let Some(s) = self.music_now.borrow().as_ref() {
             i.title = s.title.clone();
             i.subtitle = s.artist.clone();
-            i.channel = s.album.clone();
+            // Where it came from and how far through: "Hotel California \u{b7} song 3 of 12".
+            let total = self.music_all.borrow().len();
+            let pos = total.saturating_sub(self.music_queue.borrow().len());
+            let source = self.music_source.borrow().clone();
+            i.channel = match (source.is_empty(), total) {
+                (false, n) if n > 1 => format!("{source} \u{b7} song {pos} of {n}"),
+                (false, _) => source,
+                _ => s.album.clone(),
+            };
             i.art_url = s.art.clone();
         }
         if self.liked.borrow().contains(&self.media.sync_song_id().unwrap_or_default()) {
@@ -3402,6 +3440,7 @@ fn main() -> gtk::glib::ExitCode {
             music_queue: RefCell::new(Default::default()),
             music_now: RefCell::new(None),
             music_all: RefCell::new(Vec::new()),
+            music_source: RefCell::new(String::new()),
             queue_saved: Cell::new(0),
             music_seek: Cell::new(None),
             jf_now: RefCell::new(None),
@@ -3568,7 +3607,11 @@ fn main() -> gtk::glib::ExitCode {
                         ui3.start_jf(r);
                     }
                 } else if let Some(body) = msg.strip_prefix("MUSICLIST:") {
-                    let songs: Vec<nm::leanback::QueuedSong> = serde_json::from_str::<Vec<serde_json::Value>>(body)
+                    let whole: serde_json::Value = serde_json::from_str(body).unwrap_or_default();
+                    let (title, start, shuffle) = (whole["title"].as_str().unwrap_or("").to_string(), whole["start"].as_u64().unwrap_or(0) as usize, whole["shuffle"].as_bool().unwrap_or(false));
+                    let mut songs: Vec<nm::leanback::QueuedSong> = whole["songs"]
+                        .as_array()
+                        .cloned()
                         .unwrap_or_default()
                         .iter()
                         .filter_map(|v| {
@@ -3580,11 +3623,26 @@ fn main() -> gtk::glib::ExitCode {
                                 uri: v["uri"].as_str()?.to_string(),
                                 art: v["art"].as_str().map(str::to_string),
                                 start_secs: v["start"].as_u64().unwrap_or(0),
+                                duration_secs: 0,
+                                number: None,
+                                year: None,
                             })
                         })
                         .collect();
+                    if shuffle {
+                        let mut x = commercials::seed_now() | 1;
+                        for i in (1..songs.len()).rev() {
+                            x ^= x << 13;
+                            x ^= x >> 7;
+                            x ^= x << 17;
+                            songs.swap(i, (x % (i as u64 + 1)) as usize);
+                        }
+                    }
                     *ui3.music_all.borrow_mut() = songs.iter().map(|s| s.id.clone()).collect();
-                    *ui3.music_queue.borrow_mut() = songs.into();
+                    *ui3.music_source.borrow_mut() = title;
+                    // Starting part-way through: the songs before it are left out of what plays, but the whole list is what is saved.
+                    let skip = if shuffle { 0 } else { start.min(songs.len().saturating_sub(1)) };
+                    *ui3.music_queue.borrow_mut() = songs.into_iter().skip(skip).collect();
                     ui3.next_song();
                 } else if let Some(body) = msg.strip_prefix("YTJSON:") {
                     // A commercial that is playing always finishes; the video starts when it ends (see on_video_end).
@@ -3640,11 +3698,16 @@ fn main() -> gtk::glib::ExitCode {
             ui3.media.sync_tick();
             ui3.jf_tick();
             ui3.queue_tick();
-            if ui3.media.take_music_eos() {
-                ui3.next_song();
+            if ui3.media.take_music_eos() && !ui3.next_song() {
+                // The queue (or the single song) has finished: nothing is playing, so the pill and the bar go.
+                *ui3.music_now.borrow_mut() = None;
+                ui3.media.stop_active();
+                ui3.render();
             }
             ui3.update_playbar();
             ui3.update_choice();
+            // The orange pill follows what is really playing (a song changes, playback ends, something pauses it) without waiting for a key.
+            ui3.refresh_now_playing_chip();
             ui3.check_theme();
             ui3.marquee_step.set(ui3.marquee_step.get().wrapping_add(1));
             if let Some(v) = ui3.live_view.borrow().as_ref() {

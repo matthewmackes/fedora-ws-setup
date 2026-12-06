@@ -179,7 +179,9 @@ impl HostMedia {
         let subtitle = self.chip_subtitle.borrow().clone();
         match active {
             Some(ArbPlayer::Music) => {
-                let playing = !self.user_paused.get();
+                // What the player is really doing, not just whether the viewer pressed pause (a stream filling its buffer still counts).
+                let actual = self.music.borrow().as_ref().map(|p| p.is_playing()).unwrap_or(false) || (0..100).contains(&self.music_pct.get());
+                let playing = !self.user_paused.get() && actual;
                 Some((
                     AppId::Music,
                     NowPlaying {
@@ -191,7 +193,8 @@ impl HostMedia {
                 ))
             }
             Some(ArbPlayer::Video) => {
-                let playing = !self.user_paused.get();
+                let actual = self.video.borrow().as_ref().map(|p| matches!(p.state(), PlayState::Playing) || p.is_buffering()).unwrap_or(false) || (0..100).contains(&self.video_pct.get());
+                let playing = !self.user_paused.get() && actual;
                 Some((
                     AppId::Video,
                     NowPlaying {

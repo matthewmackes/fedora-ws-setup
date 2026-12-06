@@ -126,6 +126,11 @@ impl HostedMusic {
         self.focused_card().and_then(|(_, _, play)| play)
     }
 
+    fn focused_art(&self) -> Option<String> {
+        let shelves = self.shelves.lock().ok()?;
+        shelves.get(self.row.get())?.cards.get(self.col.get())?.art_url.clone()
+    }
+
     fn focused_card(&self) -> Option<(String, String, Option<String>)> {
         let shelves = self.shelves.lock().ok()?;
         let row = shelves.get(self.row.get())?;
@@ -239,7 +244,12 @@ impl Screen for HostedMusic {
                 };
                 if play.contains("://") {
                     vec![Effect::Custom(format!("play:music:{play}"))]
-                } else if play.starts_with(nm::leanback::ALBUM_PREFIX) || play.starts_with(nm::leanback::ARTIST_PREFIX) || play.starts_with(nm::leanback::PLAYLIST_PREFIX) || play == nm::leanback::RESUME_QUEUE {
+                } else if play.starts_with(nm::leanback::ALBUM_PREFIX) || play.starts_with(nm::leanback::ARTIST_PREFIX) || play.starts_with(nm::leanback::PLAYLIST_PREFIX) {
+                    // An album, an artist's songs or a playlist opens its page first: what it is, the songs in order, and Play.
+                    let (title, subtitle, _) = self.focused_card().unwrap_or_default();
+                    let art = self.focused_art().unwrap_or_default();
+                    vec![Effect::Open(AppId::Music, Route::Other(format!("{}{play}\u{1f}{title}\u{1f}{subtitle}\u{1f}{art}", super::album_screen::ROUTE_PREFIX)))]
+                } else if play == nm::leanback::RESUME_QUEUE {
                     // An album or an artist: the window fetches the songs and plays them one after another.
                     let title = self.focused_card().map(|(t, _, _)| t).unwrap_or_default();
                     vec![Effect::Toast(format!("Loading {title}\u{2026}")), Effect::Custom(format!("musiclist\u{1e}{play}\u{1e}{title}"))]
@@ -320,6 +330,11 @@ impl LeanbackApp for MusicApp {
     }
 
     fn open(&mut self, route: &Route) -> Option<Box<dyn Screen>> {
+        if let Route::Other(k) = route {
+            if let Some(key) = k.strip_prefix(super::album_screen::ROUTE_PREFIX) {
+                return Some(Box::new(super::album_screen::AlbumScreen::new(route.clone(), key)));
+            }
+        }
         let (kind, reported) = match route {
             Route::MusicHome | Route::Home => (Kind::Music, Route::MusicHome),
             Route::Other(k) if k.contains("radio") => (Kind::Radio, route.clone()),

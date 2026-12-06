@@ -18,3 +18,16 @@ Opened 2026-12-05 from a 15-question interview. Status: designed, not built.
 Implementation notes: one `PlayBar` model in `mde-leanback` (headless, tested) fed by a `PlayInfo` each playback screen supplies; one GTK
 view in `mde-leanback-app`; replaces the current per-screen banners. Network quality comes from the player's buffer level and
 measured throughput.
+
+## Navigation icons and the mini player (decided 2026-12-05, 10 questions)
+
+| Decision | |
+|---|---|
+| Icons | Home, Back, Previous, Play/Pause, Next as Carbon icons, amber, like the menu |
+| Where | The bottom key-hint row of every screen: always all five, **greyed out when unavailable** (Home/Back where you can leave; transport while something plays; Next/Previous for queues, channels, episodes) |
+| Behaviour | Hints only: each shows the remote key that does it; nothing to navigate to |
+| Mini player | Whenever audio or video plays and you are not on its player screen; about 1/4 of the screen width, lower right, inside the safe area |
+| Picture | Video: live PIP. Audio: album art and the song |
+| Controls | Previous, Play/Pause, Next, progress line, and a "return to player" icon |
+| Return | Info (and a long press of Play) opens the full player; also a "Now playing" entry in the rail |
+| Goes away | When playback ends or is stopped, and while a full-screen player shows |

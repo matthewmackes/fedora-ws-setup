@@ -134,6 +134,9 @@ pub struct QueuedSong {
     pub art: Option<String>,
     /// Where in the song to start, in seconds (resuming a saved queue).
     pub start_secs: u64,
+    pub duration_secs: u64,
+    pub number: Option<u32>,
+    pub year: Option<u32>,
 }
 
 /// The songs behind an `album:<id>` or `artist:<id>` card, in order (an artist's are its albums' songs, newest album last, at most 100).
@@ -154,7 +157,7 @@ pub fn songs_for(spec: &str) -> Result<Vec<QueuedSong>, String> {
             .enumerate()
             .filter_map(|(i, t)| {
                 let uri = be.stream_url(&t, mode).ok().filter(|u| u.contains("://"))?;
-                Some(QueuedSong { id: t.id.clone(), title: t.title.clone(), artist: t.artist.clone(), album: t.album.clone(), uri: crate::urlfix::normalize_http_url(&uri), art: t.cover_url.clone(), start_secs: if i == 0 { pos_ms / 1000 } else { 0 } })
+                Some(QueuedSong { id: t.id.clone(), title: t.title.clone(), artist: t.artist.clone(), album: t.album.clone(), uri: crate::urlfix::normalize_http_url(&uri), art: t.cover_url.clone(), start_secs: if i == 0 { pos_ms / 1000 } else { 0 }, duration_secs: t.duration_secs.unwrap_or(0), number: t.track_num, year: t.year })
             })
             .collect());
     }
@@ -180,7 +183,7 @@ pub fn songs_for(spec: &str) -> Result<Vec<QueuedSong>, String> {
         .into_iter()
         .filter_map(|t| {
             let uri = be.stream_url(&t, mode).ok().filter(|u| u.contains("://"))?;
-            Some(QueuedSong { id: t.id.clone(), title: t.title.clone(), artist: t.artist.clone(), album: t.album.clone(), uri: crate::urlfix::normalize_http_url(&uri), art: t.cover_url.clone(), start_secs: 0 })
+            Some(QueuedSong { id: t.id.clone(), title: t.title.clone(), artist: t.artist.clone(), album: t.album.clone(), uri: crate::urlfix::normalize_http_url(&uri), art: t.cover_url.clone(), start_secs: 0, duration_secs: t.duration_secs.unwrap_or(0), number: t.track_num, year: t.year })
         })
         .collect())
 }

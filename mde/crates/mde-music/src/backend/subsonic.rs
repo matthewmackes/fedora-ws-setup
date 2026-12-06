@@ -1088,6 +1088,12 @@ pub fn parse_play_queue(v: &Value) -> Option<PlayQueue> {
 }
 
 impl SubsonicBackend {
+    /// The star rating (1-5) the user gave a song, if any.
+    pub fn song_rating(&self, id: &str) -> Result<Option<u8>> {
+        let v = self.get("getSong.view", &format!("id={}", urlencoding::encode(id)))?;
+        Ok(v.pointer("/subsonic-response/song/userRating").and_then(|r| r.as_u64()).filter(|r| (1..=5).contains(r)).map(|r| r as u8))
+    }
+
     /// The saved play queue with its songs in full (blocking): the songs, which one is current, where in it (ms) and who saved it.
     pub fn play_queue_tracks(&self) -> Result<Option<(Vec<Track>, Option<String>, u64, String)>> {
         let v = self.get("getPlayQueue.view", "")?;
