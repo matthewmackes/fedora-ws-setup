@@ -2728,7 +2728,10 @@ impl Ui {
             let fx = self.tv.borrow_mut().open_app_route(AppId::Music, Route::Other(format!("{}{page}", adapters::album_page_prefix())));
             self.run_effects(fx);
         } else {
-            self.say("Playing in the background");
+            // A podcast returns to the podcast pages, a station to Radio.
+            let key = if podcasts::status().is_some() { "music.podcasts" } else { "music.radio" };
+            let fx = self.tv.borrow_mut().open_app_route(AppId::Music, Route::Other(key.into()));
+            self.run_effects(fx);
         }
         true
     }
