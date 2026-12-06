@@ -1000,7 +1000,9 @@ impl Ui {
         // A channel change is marked with a stinger and the station ident before the picture (Skip cuts it short).
         let (tr_dir, seed) = (commercials::transitions_dir(), commercials::seed_now());
         let tr = commercials::transitions_in(&tr_dir);
-        let intro: Vec<commercials::Item> = [commercials::Kind::Stinger, commercials::Kind::Ident].iter().enumerate().filter_map(|(i, k)| commercials::pick_transition(&tr_dir, &tr, *k, seed + i as u64)).collect();
+        // A favourite starts at once: no stinger and no ident in front of the picture.
+        let favourite = live::load_favourites().iter().any(|f| f == channel_id);
+        let intro: Vec<commercials::Item> = if favourite { Vec::new() } else { [commercials::Kind::Stinger, commercials::Kind::Ident].iter().enumerate().filter_map(|(i, k)| commercials::pick_transition(&tr_dir, &tr, *k, seed + i as u64)).collect() };
         self.break_queue.borrow_mut().clear();
         *self.live_pending.borrow_mut() = None;
         self.break_outro.set(true);
@@ -1022,7 +1024,26 @@ impl Ui {
             // Avoid re-entering tune: effects from open are Open-resolved inside Tv; run the rest.
             self.run_effects(fx);
         }
+        self.warm_neighbours(channel_id);
         Ok(msg)
+    }
+
+    /// Get the channels next to this one ready in the background so stepping to them is quick (EPIC-CACHE C1).
+    fn warm_neighbours(&self, channel_id: &str) {
+        let favourites = live::load_favourites();
+        let urls: Vec<String> = live::LiveSlot::with(|s| s.warm_targets(channel_id, &favourites).iter().filter_map(|id| s.peek_uri(id)).collect()).unwrap_or_default();
+        let urls: Vec<String> = urls.into_iter().filter(|u| u.contains("m3u8") && nv::warm::due(u)).collect();
+        if urls.is_empty() {
+            return;
+        }
+        std::thread::Builder::new()
+            .name("channel-warm".into())
+            .spawn(move || {
+                for u in urls {
+                    nv::warm::prefetch(&u);
+                }
+            })
+            .ok();
     }
 
     /// A status message stays up for six seconds, then goes (it was left on screen indefinitely before).
@@ -1833,6 +1854,13 @@ impl Ui {
             match e {
                 Effect::Toast(m) => self.say(&m),
                 Effect::Custom(key) => {
+                    // A channel was starred or un-starred in the Live guide: keep it (it used to be forgotten at every restart).
+                    if let Some(rest) = key.strip_prefix("favourite:") {
+                        if let Some((id, flag)) = rest.rsplit_once(':') {
+                            live::save_favourite(id, flag == "1");
+                        }
+                        continue;
+                    }
                     if let Some(step) = key.strip_prefix("wake:") {
                         // RefreshFacts: redraw with the current time and facts. The rest need the apps and the output/CEC probes
                         // that are not in this window yet (W1195 stays partial); they are logged so a wake is visible in the journal.

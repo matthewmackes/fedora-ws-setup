@@ -2,6 +2,7 @@
 // The GTK screens (ui/) live in this library too, so a host (mde-tv) can embed the Lean Back view;
 // they were written as a binary and name this crate `nv::`, which this alias keeps working.
 extern crate self as nv;
+pub mod warm;
 pub mod cameras;
 pub mod airplay;
 pub mod auth;

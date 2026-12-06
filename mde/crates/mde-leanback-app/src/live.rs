@@ -90,6 +90,29 @@ impl LiveSlot {
         Ok(s.stream_url(&ch.id))
     }
 
+    /// The stream address of a channel without choosing it (no change to the channel that Ch+/Ch- steps from, no new session).
+    pub fn peek_uri(&self, id: &str) -> Option<String> {
+        let ch = self.channels.borrow().iter().find(|c| c.id == id).cloned()?;
+        if nv::mbo::is_mbo(&ch.id) {
+            return None;
+        }
+        if nv::samsungtv::is_samsung(&ch.id) {
+            return Some(nv::samsungtv::stream_url(&ch.id));
+        }
+        if nv::tubitv::is_tubi(&ch.id) {
+            return Some(ch.slug.clone());
+        }
+        self.session.borrow().as_ref().map(|s| s.stream_url(&ch.id))
+    }
+
+    /// The channels worth having ready after tuning `id`: the favourites just before and after it, and the guide channels just
+    /// before and after it (EPIC-CACHE Q9-13).
+    pub fn warm_targets(&self, id: &str, favourites: &[String]) -> Vec<String> {
+        let channels = self.channels.borrow();
+        let ids: Vec<&str> = channels.iter().map(|c| c.id.as_str()).collect();
+        neighbours(&ids, id, favourites)
+    }
+
     /// Throw away the Pluto session so the next stream address starts a fresh one (a session can go stale in a bad connection).
     pub fn reset_session(&self) {
         *self.session.borrow_mut() = None;
@@ -162,6 +185,66 @@ pub fn take_note() -> Option<String> {
     NOTE.lock().ok().and_then(|mut n| n.take())
 }
 
+/// The channel before and after `id` in the whole lineup, and before and after it among the `favourites` (wrapping round).
+fn neighbours(all: &[&str], id: &str, favourites: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let mut push = |c: &str| {
+        if c != id && !out.iter().any(|o| o == c) {
+            out.push(c.to_string());
+        }
+    };
+    let favs: Vec<&str> = all.iter().copied().filter(|c| favourites.iter().any(|f| f == c)).collect();
+    // Among the favourites: the next one up and down from where `id` sits in the lineup order.
+    if !favs.is_empty() {
+        let at = all.iter().position(|c| *c == id).unwrap_or(0);
+        let after = all.iter().cycle().skip(at + 1).take(all.len()).find(|c| favs.contains(c));
+        let before = all.iter().rev().cycle().skip(all.len() - at).take(all.len()).find(|c| favs.contains(c));
+        for c in [before, after].into_iter().flatten() {
+            push(c);
+        }
+    }
+    if let Some(at) = all.iter().position(|c| *c == id) {
+        if !all.is_empty() {
+            push(all[(at + 1) % all.len()]);
+            push(all[(at + all.len() - 1) % all.len()]);
+        }
+    }
+    out
+}
+
+fn favourites_path() -> std::path::PathBuf {
+    dirs::data_dir().unwrap_or_else(|| std::path::PathBuf::from(".")).join("neighbourhood-video").join("live-favourites.json")
+}
+
+/// The channels starred in the Live guide (a missing or damaged file is an empty list).
+pub fn load_favourites() -> Vec<String> {
+    read_favourites(&favourites_path())
+}
+
+fn read_favourites(path: &std::path::Path) -> Vec<String> {
+    std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+}
+
+/// Star or un-star a channel and keep the list on disk.
+pub fn save_favourite(id: &str, on: bool) {
+    write_favourite(&favourites_path(), id, on);
+}
+
+fn write_favourite(path: &std::path::Path, id: &str, on: bool) {
+    let mut list = read_favourites(path);
+    list.retain(|c| c != id);
+    if on {
+        list.push(id.to_string());
+    }
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let tmp = path.with_extension("json.tmp");
+    if serde_json::to_string(&list).ok().and_then(|j| std::fs::write(&tmp, j).ok()).is_some() {
+        let _ = std::fs::rename(&tmp, path);
+    }
+}
+
 fn guide_from_snapshot(snap: &pluto::LiveSnapshot, now: i64) -> TimelineGuide {
     let stitched: Vec<Channel> = snap.channels.iter().filter(|c| c.stitched).cloned().collect();
     let guide_map = Mutex::new(snap.guide.clone());
@@ -172,6 +255,7 @@ fn guide_from_snapshot(snap: &pluto::LiveSnapshot, now: i64) -> TimelineGuide {
     let src = PlutoGuide::new(&stitched, loader, Box::new(|| chrono::Utc::now().timestamp()));
     let mut guide = TimelineGuide::new(Box::new(src), now);
     guide.set_timezone(chrono::Local::now().offset().local_minus_utc());
+    guide.set_favourites(load_favourites());
     let names: HashMap<&str, &str> = snap.categories.iter().map(|c| (c.id.as_str(), c.name.as_str())).collect();
     let map: HashMap<String, String> = snap
         .channels
@@ -265,4 +349,33 @@ pub fn open_live_guide() -> Box<dyn Screen> {
         });
     });
     Box::new(SharedScreen(rc))
+}
+
+#[cfg(test)]
+mod favourite_tests {
+    use super::*;
+
+    #[test]
+    fn neighbours_are_the_favourites_around_it_then_the_guide_channels_around_it() {
+        let all = ["a", "b", "c", "d", "e", "f"];
+        let favs = vec!["a".to_string(), "e".to_string()];
+        assert_eq!(neighbours(&all, "c", &favs), ["a", "e", "d", "b"], "favourites first, then the plain neighbours");
+        assert_eq!(neighbours(&all, "a", &favs), ["e", "b", "f"], "wraps, and never lists itself or repeats");
+        assert_eq!(neighbours(&all, "c", &[]), ["d", "b"]);
+        assert!(neighbours(&[], "x", &[]).is_empty());
+    }
+
+    #[test]
+    fn starred_channels_are_kept_in_order_and_unstarring_removes_them() {
+        let dir = std::env::temp_dir().join(format!("mde-fav-{}", std::process::id()));
+        let path = dir.join("fav.json");
+        assert!(read_favourites(&path).is_empty());
+        write_favourite(&path, "tubi:1", true);
+        write_favourite(&path, "p2", true);
+        write_favourite(&path, "tubi:1", true);
+        assert_eq!(read_favourites(&path), ["p2", "tubi:1"], "no duplicates; the colon in an id is fine");
+        write_favourite(&path, "p2", false);
+        assert_eq!(read_favourites(&path), ["tubi:1"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

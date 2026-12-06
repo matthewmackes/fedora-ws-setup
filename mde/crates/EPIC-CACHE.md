@@ -23,7 +23,7 @@ Opened 2026-12-05 from a 25-question interview. **Goal (owner): favourite channe
 
 | ID | Item | Status |
 |---|---|---|
-| C1 | Warm start: pre-resolve and ring-buffer the neighbouring channels; first frame under 1 s | todo |
+| C1 | Warm start: pre-resolve and ring-buffer the neighbouring channels; first frame under 1 s | **partly done 2026-12-05**: favourites are now saved (they were forgotten at every restart); a favourite tunes with no stinger or ident (picture within about a second on the box); the channels before and after (favourites and guide) have their playlists fetched in the background. Not yet: the disk ring buffer, and a timed first-frame measurement |
 | C2 | Cache engine (job queue, recorder, 4 workers, bandwidth share, yield to playback) | todo |
 | C3 | Home widget | todo |
 | C4 | Settings > Caching page | todo |
