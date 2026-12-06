@@ -2236,6 +2236,13 @@ pub fn start_youtube(app: &Rc<App>, item: &Item) {
     let policy = nv::youtube::HwPolicy::from_caps(&app.caps, app.settings.borrow().youtube_cap);
     let (cache, it) = (app.yt_cache.clone(), item.clone());
     let sponsorblock = app.settings.borrow().sponsorblock;
+    // W1225: count the play (local only) so the favourite channels can be worked out.
+    if let Some(id) = nv::youtube::video_id(&item.id) {
+        let p = nv::ytwatchcount::path();
+        let mut plays = nv::ytwatchcount::Store::load(&p);
+        plays.record(id);
+        let _ = plays.save(&p);
+    }
     // Local resume: pick up where this video was left.
     let resume = nv::youtube::video_id(&item.id).and_then(|id| nv::ytresume::Store::load(&nv::ytresume::path()).resume_at(id)).unwrap_or(0);
     let gen = {
