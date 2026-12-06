@@ -26,6 +26,8 @@ pub struct AlbumScreen {
     title: String,
     subtitle: String,
     art: Option<String>,
+    /// What follows the route prefix: lets the mini player come back to this page.
+    key: String,
     cursor: Cell<usize>,
     started: Cell<bool>,
     data: Arc<Mutex<Loaded>>,
@@ -39,7 +41,7 @@ impl AlbumScreen {
         let title = it.next().unwrap_or("").to_string();
         let subtitle = it.next().unwrap_or("").to_string();
         let art = it.next().filter(|a| !a.is_empty()).map(str::to_string);
-        Self { route, spec, title, subtitle, art, cursor: Cell::new(0), started: Cell::new(false), data: Arc::new(Mutex::new(Loaded::default())) }
+        Self { route, spec, title, subtitle, art, key: key.to_string(), cursor: Cell::new(0), started: Cell::new(false), data: Arc::new(Mutex::new(Loaded::default())) }
     }
 
     fn ensure_loaded(&self) {
@@ -65,7 +67,7 @@ impl AlbumScreen {
     }
 
     fn effect(&self, start: usize, shuffle: bool) -> Vec<Effect> {
-        vec![Effect::Toast(format!("{} {}\u{2026}", if shuffle { "Shuffling" } else { "Playing" }, self.title)), Effect::Custom(format!("musiclist\u{1e}{}\u{1e}{}\u{1e}{start}\u{1e}{}", self.spec, self.title, if shuffle { "shuffle" } else { "" }))]
+        vec![Effect::Toast(format!("{} {}\u{2026}", if shuffle { "Shuffling" } else { "Playing" }, self.title)), Effect::Custom(format!("musiclist\u{1e}{}\u{1e}{}\u{1e}{start}\u{1e}{}\u{1e}{}", self.spec, self.title, if shuffle { "shuffle" } else { "" }, self.key))]
     }
 }
 
@@ -244,9 +246,9 @@ mod tests {
         s.handle(Action::Down, 0);
         s.handle(Action::Down, 0);
         let fx = |v: Vec<Effect>| v.into_iter().find_map(|e| if let Effect::Custom(c) = e { Some(c) } else { None }).unwrap();
-        assert_eq!(fx(s.handle(Action::Ok, 0)), "musiclist\u{1e}album:1\u{1e}Hotel\u{1e}2\u{1e}");
-        assert_eq!(fx(s.handle(Action::Green, 0)), "musiclist\u{1e}album:1\u{1e}Hotel\u{1e}0\u{1e}");
-        assert_eq!(fx(s.handle(Action::Blue, 0)), "musiclist\u{1e}album:1\u{1e}Hotel\u{1e}0\u{1e}shuffle");
+        assert_eq!(fx(s.handle(Action::Ok, 0)), "musiclist\u{1e}album:1\u{1e}Hotel\u{1e}2\u{1e}\u{1e}album:1\u{1f}Hotel\u{1f}Eagles\u{1f}");
+        assert_eq!(fx(s.handle(Action::Green, 0)), "musiclist\u{1e}album:1\u{1e}Hotel\u{1e}0\u{1e}\u{1e}album:1\u{1f}Hotel\u{1f}Eagles\u{1f}");
+        assert_eq!(fx(s.handle(Action::Blue, 0)), "musiclist\u{1e}album:1\u{1e}Hotel\u{1e}0\u{1e}shuffle\u{1e}album:1\u{1f}Hotel\u{1f}Eagles\u{1f}");
         for _ in 0..9 {
             s.handle(Action::Down, 0);
         }

@@ -19,6 +19,7 @@ mod live_music;
 mod live_preview;
 mod media;
 mod radio_card;
+mod nav_view;
 mod playbar_view;
 mod stall;
 mod sync;
@@ -300,6 +301,10 @@ struct Ui {
     /// "You already have this film": the question on screen (if any), and the view that draws it.
     choice: RefCell<Option<LocalChoice>>,
     choice_view: choice_view::ChoiceView,
+    navbar: nav_view::NavBar,
+    mini: nav_view::MiniPlayer,
+    /// The page the playing queue was started from (to return to it from the mini player).
+    music_page: RefCell<Option<String>>,
     /// MBO Classic is tuned: what is left of the stretch, and the clip on now (for the bar).
     classic: Cell<bool>,
     classic_queue: RefCell<std::collections::VecDeque<commercials::Item>>,
@@ -2108,6 +2113,9 @@ impl Ui {
                         let title = it.next().unwrap_or("").to_string();
                         let start: usize = it.next().and_then(|s| s.parse().ok()).unwrap_or(0);
                         let shuffle = it.next() == Some("shuffle");
+                        if let Some(page) = it.next().filter(|p| !p.is_empty()) {
+                            *self.music_page.borrow_mut() = Some(page.to_string());
+                        }
                         let done = self.finished.clone();
                         std::thread::spawn(move || {
                             let msg = match nm::leanback::songs_for(&spec) {
@@ -2703,6 +2711,83 @@ impl Ui {
         jf::local_copy(&p.title, None).map(|f| (p.title.clone(), f))
     }
 
+    /// Info, while the mini player is showing (anywhere but Home, where Info opens the notifications), returns to the full player.
+    fn mini_key(&self, action: leanback::Action) -> bool {
+        if action != leanback::Action::Info || !self.mini.widget().is_visible() {
+            return false;
+        }
+        let route = self.tv.borrow().top().route();
+        if route == Route::Home || route == Route::Playback {
+            return false;
+        }
+        if self.media.active_is_video() {
+            let fx = self.tv.borrow_mut().open_app_route(AppId::Video, Route::Playback);
+            self.run_effects(fx);
+        } else if let Some(page) = self.music_page.borrow().clone() {
+            let fx = self.tv.borrow_mut().open_app_route(AppId::Music, Route::Other(format!("{}{page}", adapters::album_page_prefix())));
+            self.run_effects(fx);
+        } else {
+            self.say("Playing in the background");
+        }
+        true
+    }
+
+    /// Which of Home, Back, Previous, Play/Pause and Next do something on this screen, and the mini player.
+    fn update_nav(&self) {
+        let route = self.tv.borrow().top().route();
+        let depth = self.tv.borrow().depth();
+        let has = self.media.has_playback();
+        let on_player = route == Route::Playback;
+        let queue_more = !self.music_queue.borrow().is_empty();
+        let music = self.music_now.borrow().is_some() && self.media.sync_song_id().is_some();
+        let live = self.media.is_live() && !self.classic.get() && self.yt_now.borrow().is_none() && self.jf_now.borrow().is_none();
+        let yt = self.yt_now.borrow().clone().is_some_and(|(c, v)| yt_guide::next_after(&c, &v).is_some());
+        let state = nav_view::NavState {
+            home: route != Route::Home,
+            back: depth > 1,
+            previous: has && (music || live || yt || self.classic.get()),
+            play_pause: has,
+            next: has && (queue_more || live || yt || self.classic.get()),
+            playing: has && !self.media.is_user_paused(),
+        };
+        self.navbar.update(state);
+        // A commercial break (or the stinger and ident before a title) only makes sense on the player's own screen: leaving it ends it.
+        if self.ad_cover.get().is_some() && !on_player {
+            self.ad_cover.set(None);
+            self.break_queue.borrow_mut().clear();
+            *self.yt_pending.borrow_mut() = None;
+            *self.live_pending.borrow_mut() = None;
+            *self.jf_pending.borrow_mut() = None;
+            self.media.stop_active();
+            self.mini.hide();
+            return;
+        }
+        // The mini player: something plays and its own screen is not showing (and nothing is covering the picture).
+        let covered = self.ad_cover.get().is_some() || self.choice.borrow().is_some();
+        if !has || on_player || covered {
+            self.mini.hide();
+            return;
+        }
+        let video = self.media.active_is_video();
+        let (position, duration, ..) = if video { self.media.bar_numbers() } else { self.media.music_numbers() };
+        let (title, subtitle) = self.media.chip_lines();
+        let mut info = nav_view::MiniInfo { title, subtitle, video, playing: !self.media.is_user_paused(), can_previous: state.previous, can_next: state.next, ..Default::default() };
+        if let Some(d) = duration.filter(|d| *d > 0.0) {
+            info.fraction = (position / d) as f32;
+        }
+        if music {
+            if let Some(s) = self.music_now.borrow().as_ref() {
+                info.title = s.title.clone();
+                info.subtitle = s.artist.clone();
+                info.art_url = s.art.clone();
+            }
+        }
+        if video {
+            self.mini.set_video_paintable(self.media.video_paintable().as_ref());
+        }
+        self.mini.update(&info);
+    }
+
     /// Show or hide the question.
     fn update_choice(&self) {
         match self.choice.borrow().as_ref() {
@@ -3032,7 +3117,7 @@ impl Ui {
                 _ => return,
             }
         }
-        if self.choice_key(action) {
+        if self.choice_key(action) || self.mini_key(action) {
             self.render();
             return;
         }
@@ -3382,6 +3467,10 @@ fn main() -> gtk::glib::ExitCode {
         overlay.add_overlay(bar_view.skip_widget());
         let choice_view = choice_view::ChoiceView::new();
         overlay.add_overlay(choice_view.widget());
+        let navbar = nav_view::NavBar::new();
+        overlay.add_overlay(navbar.widget());
+        let mini = nav_view::MiniPlayer::new();
+        overlay.add_overlay(mini.widget());
         win.set_child(Some(&overlay));
         let scrim_css = gtk::CssProvider::new();
         scrim_css.load_from_string(
@@ -3474,6 +3563,9 @@ fn main() -> gtk::glib::ExitCode {
             jf_pending: RefCell::new(None),
             choice: RefCell::new(None),
             choice_view,
+            navbar,
+            mini,
+            music_page: RefCell::new(None),
             classic: Cell::new(false),
             classic_queue: RefCell::new(Default::default()),
             classic_now: RefCell::new(None),
@@ -3708,6 +3800,7 @@ fn main() -> gtk::glib::ExitCode {
             ui3.update_choice();
             // The orange pill follows what is really playing (a song changes, playback ends, something pauses it) without waiting for a key.
             ui3.refresh_now_playing_chip();
+            ui3.update_nav();
             ui3.check_theme();
             ui3.marquee_step.set(ui3.marquee_step.get().wrapping_add(1));
             if let Some(v) = ui3.live_view.borrow().as_ref() {

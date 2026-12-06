@@ -10,5 +10,10 @@ mod video;
 mod wny;
 
 pub use music::{step_radio, MusicApp};
+
+/// The route prefix of an album, artist or playlist page.
+pub fn album_page_prefix() -> &'static str {
+    album_screen::ROUTE_PREFIX
+}
 pub use video::{toggle_watch_later, toggle_watched, VideoApp};
 pub use wny::WnyApp;

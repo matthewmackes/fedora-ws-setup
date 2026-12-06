@@ -221,8 +221,9 @@ impl Screen for HostedPlayback {
         Route::Playback
     }
     fn handle(&mut self, action: Action, now_ms: u64) -> Vec<Effect> {
+        // Back leaves the player but does not stop what is playing: it carries on in the mini player. (The Stop key stops it.)
         if action == Action::Back && !self.0.captures_back() {
-            return vec![Effect::Custom("stop:media".into()), Effect::Pop];
+            return vec![Effect::Pop];
         }
         let mut fx = self.0.handle(action, now_ms);
         if action == Action::Stop {
@@ -248,7 +249,7 @@ impl Screen for HostedPlayback {
             Context::Film => "Film",
         };
         let state = if self.0.is_playing() { "Playing" } else { "Paused" };
-        Some((vec![format!("{state} · {kind}"), "OK pause · Back stop · Ch± live".into()], Some(0)))
+        Some((vec![format!("{state} · {kind}"), "OK pause · Back leave (plays on) · Stop stops · Ch± live".into()], Some(0)))
     }
 }
 

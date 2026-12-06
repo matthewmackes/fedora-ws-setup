@@ -55,6 +55,8 @@ icons! {
     SkipForward => "skip--forward--filled",
     Rewind => "rewind--filled",
     Forward => "forward--filled",
+    Back => "arrow--left",
+    Maximize => "maximize",
 }
 
 /// The icon for a rail or menu entry, by its label.

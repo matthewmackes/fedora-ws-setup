@@ -549,6 +549,11 @@ impl HostMedia {
         self.music_eos.replace(false)
     }
 
+    /// The picture the main video surface is showing right now (the mini player shows the same one, so it moves).
+    pub fn video_paintable(&self) -> Option<gtk::gdk::Paintable> {
+        self.video_picture.borrow().as_ref().and_then(|p| p.paintable())
+    }
+
     /// The Airsonic song that is playing (for Like and rating), if one is.
     pub fn sync_song_id(&self) -> Option<String> {
         if !matches!(*self.active.borrow(), Some(ArbPlayer::Music)) || self.live_audio.get() {
@@ -739,6 +744,10 @@ impl HostMedia {
     }
 
     /// Something is playing or paused (video, music, radio, a podcast).
+    pub fn active_is_video(&self) -> bool {
+        matches!(*self.active.borrow(), Some(ArbPlayer::Video))
+    }
+
     pub fn has_playback(&self) -> bool {
         self.active.borrow().is_some()
     }
