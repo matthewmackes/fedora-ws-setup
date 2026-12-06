@@ -5,6 +5,7 @@ pub mod cachejobs;
 pub mod hlsrec;
 pub mod hlsring;
 pub mod metastore;
+pub mod tagwrite;
 pub mod cast;
 pub mod control;
 #[cfg(feature = "gst")]

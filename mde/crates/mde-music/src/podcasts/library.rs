@@ -71,15 +71,35 @@ fn save(file: &LibraryFile) {
     let _ = write_json(&library_path(), file);
 }
 
+/// Played flags also live in the shared metadata store (S106): the newest explicit choice wins, and "played anywhere counts".
+/// This is the rule on its own: the local set, with whatever the store says on top of it.
+pub fn merge_played(local: &BTreeSet<String>, shared: &[(String, String)]) -> BTreeSet<String> {
+    let mut out = local.clone();
+    for (id, v) in shared {
+        if v == "1" {
+            out.insert(id.clone());
+        } else {
+            out.remove(id);
+        }
+    }
+    out
+}
+
+fn shared_played() -> Vec<(String, String)> {
+    mde_media_core::metastore::Store::open(&mde_media_core::metastore::Store::default_path()).and_then(|s| s.all("played")).unwrap_or_default()
+}
+
 pub fn is_played(track_id: &str) -> bool {
-    load().played.contains(track_id)
+    played_set().contains(track_id)
 }
 
 pub fn played_set() -> BTreeSet<String> {
-    load().played
+    merge_played(&load().played, &shared_played())
 }
 
 pub fn set_played(track_id: &str, played: bool) {
+    // The shared store gets it too, so another app or device reading it sees the same flag.
+    let _ = mde_media_core::metastore::Store::open(&mde_media_core::metastore::Store::default_path()).and_then(|s| s.put("played", track_id, if played { "1" } else { "0" }, now()));
     let mut file = load();
     if played {
         file.played.insert(track_id.to_string());
@@ -224,5 +244,18 @@ pub fn playable_url(episode: &Episode) -> String {
     match downloaded_path(episode) {
         Some(path) => format!("file://{}", path.display()),
         None => episode.stream_url.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn shared_flags_add_played_anywhere_and_an_explicit_unplayed_removes_it() {
+        let local: BTreeSet<String> = ["a", "b"].iter().map(|s| s.to_string()).collect();
+        let shared = vec![("b".to_string(), "0".to_string()), ("c".to_string(), "1".to_string())];
+        let got = merge_played(&local, &shared);
+        assert_eq!(got.iter().cloned().collect::<Vec<_>>(), ["a", "c"]);
     }
 }

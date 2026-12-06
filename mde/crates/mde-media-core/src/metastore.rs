@@ -80,6 +80,13 @@ impl Store {
         }
     }
 
+    /// Every stored value of one kind: `(key, value)`; remembered misses are left out.
+    pub fn all(&self, kind: &str) -> Result<Vec<(String, String)>> {
+        let mut stmt = self.db.prepare("SELECT key, value FROM meta WHERE kind = ?1 AND value IS NOT NULL ORDER BY key")?;
+        let rows = stmt.query_map(params![kind], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+        Ok(rows.filter_map(|r| r.ok()).collect())
+    }
+
     pub fn count(&self, kind: &str) -> Result<usize> {
         Ok(self.db.query_row("SELECT COUNT(*) FROM meta WHERE kind = ?1 AND value IS NOT NULL", params![kind], |r| r.get::<_, i64>(0))? as usize)
     }
@@ -101,6 +108,16 @@ mod tests {
         assert_eq!(s.get_or_fetch("bio", "artist:1", 100, None, fetch).unwrap().as_deref(), Some("{\"bio\":\"x\"}"));
         assert_eq!(s.get_or_fetch("bio", "artist:1", 200, None, || panic!("fetched twice")).unwrap().as_deref(), Some("{\"bio\":\"x\"}"));
         assert_eq!((calls.get(), s.count("bio").unwrap(), s.count("lyrics").unwrap()), (1, 1, 0));
+    }
+
+    #[test]
+    fn all_lists_a_kind_without_misses() {
+        let s = Store::in_memory().unwrap();
+        s.put("played", "b", "1", 0).unwrap();
+        s.put("played", "a", "0", 0).unwrap();
+        s.put_miss("played", "c", 0).unwrap();
+        s.put("other", "z", "1", 0).unwrap();
+        assert_eq!(s.all("played").unwrap(), [("a".to_string(), "0".to_string()), ("b".to_string(), "1".to_string())]);
     }
 
     #[test]
