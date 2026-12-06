@@ -38,6 +38,7 @@ pub mod text_panel;
 mod vol_cap;
 pub mod signal_path;
 pub mod podcasts;
+pub mod polish;
 mod radio;
 mod servers;
 pub mod spectrum;

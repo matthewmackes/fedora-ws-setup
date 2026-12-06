@@ -6,7 +6,7 @@ use super::core::{Core, Entry};
 use super::home::{HomeData, Section, MENU_BASE};
 use super::list::{ListKind, ListScreen};
 use super::lyrics::ShownLine;
-use super::now_playing::{QueueItem, Snapshot, Zone};
+use crate::leanback::now_playing::{QueueItem, Snapshot, Zone};
 use super::spectrum::{Bars, BANDS};
 use super::{clock, Tile};
 use crate::model::{Track, RepeatMode};
@@ -258,6 +258,9 @@ struct NowWidgets {
     next: gtk::Label,
     progress: gtk::ProgressBar,
     time: gtk::Label,
+    /// The track's length, at the right end of the progress bar (pass 12).
+    time_total: gtk::Label,
+    time_row: gtk::Box,
     /// HF-Player-style transport row of Material icons (W1087/W1088): shuffle, previous, play/pause, next, repeat, like.
     transport: gtk::Box,
     /// The overlay holding the stage picture (hidden in cover-only mode).
@@ -496,6 +499,11 @@ impl LeanbackUi {
         content.append(legend.widget());
 
         let osd = OsdView::new();
+        // Pass 17: toasts and the volume bar sit above the colour-key legend instead of printing over it.
+        osd.widget().set_margin_bottom((metrics.row_h as f64 * 1.25) as i32);
+        osd.widget().add_css_class("mu-osd");
+        osd.widget().set_halign(gtk::Align::Center);
+        osd.widget().set_hexpand(false);
         let saver = gtk::Picture::new();
         saver.set_content_fit(gtk::ContentFit::Cover);
         saver.add_css_class("lb-root");
@@ -864,8 +872,11 @@ impl LeanbackUi {
         let right = gtk::Box::new(gtk::Orientation::Vertical, 10);
         right.set_hexpand(true);
         let title = label("", "lb-title");
+        title.set_wrap(true);
+        title.set_lines(2);
         let artist = label("", "lb-heading");
         let state = label("", "lb-small");
+        state.add_css_class("mu-status");
         let path = gtk::Box::new(gtk::Orientation::Vertical, 2);
         path.set_visible(false);
         let lyrics = gtk::Box::new(gtk::Orientation::Vertical, 6);
@@ -876,6 +887,12 @@ impl LeanbackUi {
         let progress = gtk::ProgressBar::new();
         progress.add_css_class("lb-progress");
         let time = label("", "lb-small");
+        time.set_hexpand(true);
+        let time_total = label("", "lb-small");
+        time_total.set_xalign(1.0);
+        let time_row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        time_row.append(&time);
+        time_row.append(&time_total);
         let viz = gtk::DrawingArea::new();
         viz.set_content_height((m.row_h as f64 * 3.2) as i32);
         viz.set_hexpand(true);
@@ -903,7 +920,7 @@ impl LeanbackUi {
         stage_box.add_overlay(&shader.widget);
         right.append(&stage_box);
         right.append(&progress);
-        right.append(&time);
+        right.append(&time_row);
         let transport = gtk::Box::new(gtk::Orientation::Horizontal, m.gap * 2);
         transport.set_halign(gtk::Align::Center);
         right.append(&transport);
@@ -911,8 +928,8 @@ impl LeanbackUi {
         right.append(&queue);
         root.append(&art);
         root.append(&right);
-        let fading = vec![next.clone().upcast(), queue.clone().upcast(), progress.clone().upcast(), time.clone().upcast(), state.clone().upcast()];
-        NowWidgets { root, art, title, artist, state, formats, path, lyrics, queue, next, progress, time, transport, stage_box, viz, aircraft, shader, fading }
+        let fading = vec![next.clone().upcast(), queue.clone().upcast(), progress.clone().upcast(), time_row.clone().upcast(), state.clone().upcast()];
+        NowWidgets { root, art, title, artist, state, formats, path, lyrics, queue, next, progress, time, time_total, time_row, transport, stage_box, viz, aircraft, shader, fading }
     }
 
     pub fn widget(&self) -> &gtk::Overlay {
@@ -947,6 +964,10 @@ impl LeanbackUi {
                 a = ::leanback::material::AMBER
             ));
             gtk::style_context_add_provider_for_display(&d, &amber, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 20);
+            let polish = gtk::CssProvider::new();
+            let m = i.metrics.get();
+            polish.load_from_string(&super::polish::css(m.font_px, m.small_px));
+            gtk::style_context_add_provider_for_display(&d, &polish, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 21);
         }
         i.apply_look();
         i.now.aircraft.set_high_contrast(i.look.get().contrast());
@@ -1234,7 +1255,15 @@ impl Inner {
         ] {
             let img = ::leanback::view::material_icon(name, colour, size);
             img.set_valign(gtk::Align::Center);
-            t.append(&img);
+            if name == "play" || name == "pause" {
+                let halo = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+                halo.add_css_class("mu-play");
+                halo.append(&img);
+                halo.set_valign(gtk::Align::Center);
+                t.append(&halo);
+            } else {
+                t.append(&img);
+            }
         }
     }
 
@@ -2462,14 +2491,30 @@ impl Inner {
     fn render_list(&self, l: &ListScreen) {
         let m = self.metrics.get();
         Self::clear(&self.list_page);
-        self.list_page.append(&label(l.title(), "lb-title"));
-        let row_tracks = self.list_tracks.borrow().get(l.key()).cloned().unwrap_or_default();
-        let focus = l.focused_index().unwrap_or(0);
         let vis = (((self.root.height() - 2 * m.margin_y - m.row_h * 3) / (m.row_h * 3 / 2)).max(3)) as usize;
+        let focus = l.focused_index().unwrap_or(0);
+        // Header: the title with a count under it, and where you are in a long list at the right.
+        let head = gtk::Box::new(gtk::Orientation::Horizontal, m.gap);
+        head.add_css_class("mu-head");
+        let titles = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        titles.set_hexpand(true);
+        titles.append(&label(l.title(), "lb-title"));
+        titles.append(&label(&super::polish::count_label(l.kind(), l.items().len()), "mu-count"));
+        head.append(&titles);
+        if let Some((now, of)) = super::polish::position_label(focus, l.items().len(), vis) {
+            let pos = gtk::Label::new(None);
+            pos.set_markup(&format!("<span foreground=\"{}\" weight=\"bold\">{}</span>{}", ::leanback::theme::ACCENT, now, gtk::glib::markup_escape_text(&of)));
+            pos.add_css_class("mu-pos");
+            pos.set_valign(gtk::Align::End);
+            head.append(&pos);
+        }
+        self.list_page.append(&head);
+        let row_tracks = self.list_tracks.borrow().get(l.key()).cloned().unwrap_or_default();
         let start = focus.saturating_sub(vis / 2).min(l.items().len().saturating_sub(vis));
         for (i, t) in l.items().iter().enumerate().skip(start).take(vis) {
             let row = gtk::Box::new(gtk::Orientation::Horizontal, m.gap);
             row.add_css_class("lb-menu-item");
+            row.add_css_class("mu-row");
             if i == focus {
                 row.add_css_class("lb-focused");
             }
@@ -2477,11 +2522,14 @@ impl Inner {
             pic.set_size_request(m.row_h, m.row_h);
             pic.set_content_fit(gtk::ContentFit::Cover);
             pic.set_can_shrink(true);
+            pic.set_overflow(gtk::Overflow::Hidden);
+            pic.add_css_class("mu-art");
             bind_thumb(&pic, t.art_url.as_deref());
-            let num = label(&format!("{}", i + 1), "lb-dim");
-            num.set_width_chars(3);
+            let num = label(&format!("{}", i + 1), "mu-num");
+            num.set_xalign(1.0);
             let col = gtk::Box::new(gtk::Orientation::Vertical, 0);
             col.set_hexpand(true);
+            col.set_valign(gtk::Align::Center);
             col.append(&title_label(&t.title, "lb-heading"));
             col.append(&subtitle_label(&t.subtitle, "lb-small"));
             row.append(&num);
@@ -2495,7 +2543,9 @@ impl Inner {
                 }
             }
             if let Some(b) = &t.badge {
-                row.append(&label(b, "lb-badge"));
+                let bl = label(b, "mu-badge");
+                bl.set_valign(gtk::Align::Center);
+                row.append(&bl);
             }
             row.update_property(&[gtk::accessible::Property::Label(&format!("{}. {}, {}", i + 1, t.title, t.subtitle))]);
             self.list_page.append(&row);
@@ -2675,7 +2725,7 @@ impl Inner {
         }
     }
 
-    fn render_now(&self, n: &super::now_playing::NowPlaying, idle: IdleState) {
+    fn render_now(&self, n: &crate::leanback::now_playing::NowPlaying, idle: IdleState) {
         self.render_path();
         let w = &self.now;
         let s = n.snapshot();
@@ -2687,7 +2737,20 @@ impl Inner {
             w.artist.set_markup(&artist_album_markup(&s.artist, &s.album, " \u{2014} "));
         }
         bind_art(&w.art, s.art_url.as_deref());
-        w.state.set_text(if s.playing { "Playing" } else { "Paused" });
+        // Pass 11: no cover yet (or none at all) shows a note, not an empty box.
+        let has_art = s.art_url.as_deref().map(str::trim).filter(|u| !u.is_empty()).and_then(crate::artwork::cached_image_path).is_some();
+        if has_art {
+            w.art.remove_css_class("mu-art-empty");
+        } else {
+            w.art.add_css_class("mu-art-empty");
+        }
+        // Pass 14: the state is a small amber chip with its own glyph.
+        w.state.set_text(super::polish::status_text(s.playing, s.track_id.is_empty()));
+        if s.playing {
+            w.state.remove_css_class("mu-status-paused");
+        } else {
+            w.state.add_css_class("mu-status-paused");
+        }
         Self::clear(&w.formats);
         if let Some(track) = self.state.player.current().filter(|t| t.id == s.track_id) {
             for b in super::quality::brands(&track) {
@@ -2699,10 +2762,9 @@ impl Inner {
         }
         w.progress.set_fraction(n.progress().unwrap_or(0.0) as f64);
         self.build_transport(s.playing);
-        w.time.set_text(&match s.duration_secs {
-            Some(d) => format!("{} / {}", clock(s.position_secs), clock(d)),
-            None => clock(s.position_secs),
-        });
+        // Pass 12: elapsed at the left end of the bar, the length at the right end.
+        w.time.set_text(&clock(s.position_secs));
+        w.time_total.set_text(&s.duration_secs.map(clock).unwrap_or_default());
         Self::clear(&w.lyrics);
         let lines: Vec<ShownLine> = n.lyric_lines(2, 3);
         if lines.is_empty() && n.lyrics_visible() {
@@ -2718,12 +2780,19 @@ impl Inner {
             lab.set_ellipsize(gtk::pango::EllipsizeMode::None);
             w.lyrics.append(&lab);
         }
-        w.next.set_text(&n.up_next().map(|u| format!("Up next: {} \u{2014} {}", u.title, u.artist)).unwrap_or_default());
+        // Pass 15: UP NEXT is a small amber caption, then the song.
+        match n.up_next() {
+            Some(u) => w.next.set_markup(&super::polish::up_next_markup(&u.title, &u.artist)),
+            None => w.next.set_text(""),
+        }
         Self::clear(&w.queue);
         for (i, q) in n.queue_peek() {
-            let l = label(&format!("{}  {} \u{2014} {}", i + 1, q.title, q.artist), "lb-small");
+            // Pass 16: the queue index is a quiet number, the song reads first, the artist is dim.
+            let l = label("", "lb-small");
+            l.set_markup(&super::polish::queue_row_markup(i + 1, &q.title, &q.artist));
             if n.zone() == Zone::Queue && n.queue_cursor() == i {
                 l.add_css_class("lb-menu-item");
+                l.add_css_class("mu-row");
                 l.add_css_class("lb-focused");
             }
             w.queue.append(&l);
@@ -3149,6 +3218,130 @@ mod tests {
             None => eprintln!("no display: skipped"),
             Some(false) => eprintln!("no AppState available: skipped"),
             Some(true) => {}
+        }
+    }
+
+    /// Pictures of every Music screen with made-up albums, for looking at the polish (no server, no playback). Run under a
+    /// display: `gtk4-broadwayd :7 &` then `GDK_BACKEND=broadway BROADWAY_DISPLAY=:7 NV_MUSIC_GALLERY=/some/dir cargo test
+    /// -p mde-music --lib music_gallery -- --nocapture`. Writes `music-<scene>.png` (1920x1080).
+    #[test]
+    fn music_gallery() {
+        let Some(dir) = std::env::var_os("NV_MUSIC_GALLERY").map(std::path::PathBuf::from) else { return };
+        std::fs::create_dir_all(&dir).unwrap();
+        let ran = on_gtk(move || {
+            let Some(state) = test_state() else { return false };
+            // Covers: coloured gradients, put straight into the thumbnail cache so no network is touched.
+            let hues = [(232u8, 93u8, 52u8), (52, 152, 219), (155, 89, 182), (46, 204, 113), (241, 196, 15), (231, 76, 60), (26, 188, 156), (230, 126, 34)];
+            for n in 0..24usize {
+                let (r, g, b) = hues[n % hues.len()];
+                let pb = gtk::gdk_pixbuf::Pixbuf::new(gtk::gdk_pixbuf::Colorspace::Rgb, false, 8, 320, 320).unwrap();
+                for y in 0..320u32 {
+                    for x in 0..320u32 {
+                        let f = (x + y) as f32 / 640.0;
+                        let px = [(r as f32 * (1.0 - f * 0.7)) as u8, (g as f32 * (1.0 - f * 0.7)) as u8, (b as f32 * (1.0 - f * 0.7)) as u8, 255];
+                        pb.put_pixel(x, y, px[0], px[1], px[2], px[3]);
+                    }
+                }
+                THUMBS.with(|m| m.borrow_mut().insert(format!("cover:{n}"), gtk::gdk::Texture::for_pixbuf(&pb)));
+            }
+            let names = ["Midnight Echoes", "Golden Hour", "Paper Planes", "The Long Way Home", "Static Bloom", "Northern Lights", "Velvet Rain", "Hollow Crown", "Salt & Honey", "Neon Garden", "Quiet Machines", "Kingfisher"];
+            let artists = ["Aria Vale", "The Hollows", "Juno Park", "Mira & the Tides", "Open Fields", "Dex Harlan"];
+            let album = |n: usize| Tile { id: format!("a{n}"), title: names[n % names.len()].into(), subtitle: artists[n % artists.len()].into(), art_url: Some(format!("cover:{n}")), badge: Some("LIB".into()) };
+            let artist = |n: usize| Tile { id: format!("r{n}"), title: artists[n % artists.len()].into(), subtitle: format!("{} albums", 2 + n % 5), art_url: Some(format!("cover:{}", n + 7)), badge: None };
+            let ui = LeanbackUi::new(state);
+            let i = ui.inner.clone();
+            // What `enter` does for looks, without a server: the theme, the amber spinner and card rules, the look layer.
+            {
+                let d = gtk::gdk::Display::default().expect("display");
+                let m = metrics_for_display(&d);
+                i.metrics.set(m);
+                let _theme = install_theme(&d, &m);
+                std::mem::forget(_theme);
+                let amber = gtk::CssProvider::new();
+                amber.load_from_string(&format!("spinner.lb-amber-spinner {{ color: {a}; }} .lb-now-card {{ background: #1a1e24; border-radius: 12px; }} spinner.lb-amber-spinner.lb-still {{ opacity: 0.4; }}", a = ::leanback::material::AMBER));
+                gtk::style_context_add_provider_for_display(&d, &amber, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 20);
+                let polish = gtk::CssProvider::new();
+                polish.load_from_string(&crate::leanback::polish::css(m.font_px, m.small_px));
+                gtk::style_context_add_provider_for_display(&d, &polish, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 21);
+                i.apply_look();
+                i.data_loaded.set(true);
+            }
+            let win = gtk::Window::new();
+            win.set_default_size(1920, 1080);
+            win.set_child(Some(ui.widget()));
+            win.present();
+            let shot = |name: &str| {
+                let ctx = gtk::glib::MainContext::default();
+                for _ in 0..60 {
+                    while ctx.iteration(false) {}
+                    std::thread::sleep(std::time::Duration::from_millis(15));
+                }
+                let paintable = gtk::WidgetPaintable::new(win.child().as_ref());
+                let snap = gtk::Snapshot::new();
+                snap.append_color(&gtk::gdk::RGBA::new(0.043, 0.051, 0.063, 1.0), &gtk::graphene::Rect::new(0.0, 0.0, 1920.0, 1080.0));
+                paintable.snapshot(&snap, 1920.0, 1080.0);
+                let node = snap.to_node().expect("drawn");
+                use gtk::prelude::NativeExt;
+                let tex = win.native().and_then(|n| n.renderer()).expect("renderer").render_texture(node, None);
+                tex.save_to_png(dir.join(format!("music-{name}.png"))).expect("png");
+            };
+            {
+                let mut c = i.core.borrow_mut();
+                c.set_home_data(HomeData {
+                    artists: (0..12).map(artist).collect(),
+                    albums: (0..12).map(album).collect(),
+                    for_you: (4..12).map(album).collect(),
+                    new_albums: (2..10).map(album).collect(),
+                    recent: (0..8).map(|n| Tile { id: format!("t{n}"), title: format!("Song number {n}"), subtitle: format!("{} \u{b7} {}", artists[n % 6], names[n % 12]), art_url: Some(format!("cover:{n}")), badge: None }).collect(),
+                    ..Default::default()
+                });
+            }
+            i.render();
+            shot("1-home");
+            ui.press(Action::Right);
+            ui.press(Action::Menu);
+            i.render();
+            shot("2-menu");
+            ui.press(Action::Back);
+            i.core.borrow_mut().push_list(ListScreen::new(
+                "album:1",
+                "Midnight Echoes",
+                ListKind::Tracks,
+                (0..14).map(|n| Tile { id: format!("t{n}"), title: ["Intro", "Falling Slowly", "Harbour Lights", "Ghost of Spring", "Wide Awake", "Undertow", "Lanterns", "Afterglow", "Meridian", "Small Hours", "Paper Moon", "Drift", "Embers", "Outro"][n].into(), subtitle: format!("Aria Vale \u{b7} {}:{:02}", 2 + n % 4, 10 + n * 3 % 50), art_url: Some("cover:0".into()), badge: None }).collect(),
+            ));
+            i.render();
+            shot("3-tracks");
+            ui.press(Action::Back);
+            i.core.borrow_mut().push_list(ListScreen::new("albums:all", "Albums", ListKind::Albums, (0..12).map(album).collect()));
+            i.render();
+            shot("4-albums");
+            ui.press(Action::Back);
+            i.core.borrow_mut().set_snapshot(
+                crate::leanback::now_playing::Snapshot {
+                    track_id: "t3".into(),
+                    title: "Ghost of Spring".into(),
+                    artist: "Aria Vale".into(),
+                    album: "Midnight Echoes".into(),
+                    art_url: None,
+                    position_secs: 97,
+                    duration_secs: Some(241),
+                    playing: true,
+                    queue: (0..6).map(|n| crate::leanback::now_playing::QueueItem { title: format!("Queued song {n}"), artist: artists[n % 6].into() }).collect(),
+                    index: 0,
+                    shuffle: false,
+                    liked: true,
+                },
+                now_ms(),
+            );
+            i.core.borrow_mut().show_now_playing();
+            i.render();
+            shot("5-now");
+            true
+        });
+        match ran {
+            None => eprintln!("no display: skipped"),
+            Some(false) => eprintln!("no AppState available: skipped"),
+            Some(true) => eprintln!("gallery written"),
         }
     }
 
