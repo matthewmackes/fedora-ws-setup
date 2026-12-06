@@ -34,6 +34,20 @@ fn main() -> anyhow::Result<()> {
         }
         return Ok(());
     }
+    if std::env::args().any(|a| a == "--retention-dry") {
+        // Read-only: what the podcast sweep would delete. Played flags come from this machine's own library file (empty here).
+        let eps = be.podcast_episode_states()?;
+        let mut by_status = std::collections::BTreeMap::new();
+        for e in &eps {
+            *by_status.entry(e.status.clone()).or_insert(0) += 1;
+        }
+        println!("server holds {} episodes: {by_status:?}", eps.len());
+        let played: std::collections::BTreeSet<String> = eps.iter().map(|e| format!("pc:{}", e.id)).collect();
+        let starred: std::collections::BTreeSet<String> = be.starred_song_ids()?.into_iter().collect();
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs() as i64;
+        println!("if every episode were played, the sweep would remove: {:?} (cap {})", nm::retention::deletable(&eps, &played, &starred, now, 7), nm::retention::MAX_PER_SWEEP);
+        return Ok(());
+    }
     if std::env::args().any(|a| a == "--starred") {
         println!("starred songs: {:?}", be.starred_song_ids()?);
         return Ok(());
