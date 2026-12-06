@@ -111,6 +111,10 @@ fn send(be: &SubsonicBackend, e: &Entry) -> Sent {
         "scrobble" => be.scrobble_at(id, p["time_ms"].as_i64().unwrap_or(0), p["submission"].as_bool().unwrap_or(true)),
         "star" => nm::backend::MediaBackend::set_favorite(be, id, p["on"].as_bool().unwrap_or(true)),
         "rating" => be.set_rating(id, p["rating"].as_u64().unwrap_or(0) as u8),
+        "queue" => {
+            let ids: Vec<String> = p["ids"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()).unwrap_or_default();
+            be.save_play_queue(&ids, p["current"].as_str(), p["position_ms"].as_u64().unwrap_or(0))
+        }
         other => return Sent::Refused(format!("unknown kind {other}")),
     };
     match result {
@@ -142,6 +146,14 @@ pub fn scrobble(id: &str, time_ms: i64, submission: bool) {
     }
     let key = if submission { None } else { Some("now-playing") };
     push("scrobble", key, json!({"id": id, "time_ms": time_ms, "submission": submission}));
+}
+
+/// Save the play queue (the whole list, the song on now and where in it) so another device can pick it up. Only the latest is kept.
+pub fn play_queue(ids: &[String], current: &str, position_secs: u64) {
+    if ids.is_empty() || current.is_empty() || !ids.iter().any(|i| i == current) {
+        return;
+    }
+    push("queue", Some("play-queue"), json!({"ids": ids, "current": current, "position_ms": position_secs * 1000}));
 }
 
 /// A star rating, 1-5.

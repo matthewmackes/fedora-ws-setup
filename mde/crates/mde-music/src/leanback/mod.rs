@@ -120,6 +120,8 @@ fn card_from_album(a: &crate::model::Album) -> ::leanback::screen::ShelfCard {
 pub const ALBUM_PREFIX: &str = "album:";
 pub const ARTIST_PREFIX: &str = "artist:";
 pub const PLAYLIST_PREFIX: &str = "playlist:";
+/// The queue another device (or this one earlier) saved on the server.
+pub const RESUME_QUEUE: &str = "queue:resume";
 
 /// One song of a play list: what to show and the address to stream it from.
 #[derive(Debug, Clone, PartialEq)]
@@ -130,6 +132,8 @@ pub struct QueuedSong {
     pub album: String,
     pub uri: String,
     pub art: Option<String>,
+    /// Where in the song to start, in seconds (resuming a saved queue).
+    pub start_secs: u64,
 }
 
 /// The songs behind an `album:<id>` or `artist:<id>` card, in order (an artist's are its albums' songs, newest album last, at most 100).
@@ -138,6 +142,22 @@ pub fn songs_for(spec: &str) -> Result<Vec<QueuedSong>, String> {
     let servers: Vec<_> = servers.into_iter().filter(|s| matches!(s.kind, crate::model::BackendKind::Subsonic)).collect();
     let server = crate::places::startup_server(servers, None).ok_or_else(|| "no Airsonic server is set up".to_string())?;
     let be = crate::backend::connect(&server).map_err(|e| format!("{e:#}"))?;
+    // The saved queue: from the current song on, the first one starting where it was left.
+    if spec == RESUME_QUEUE {
+        let sub = crate::backend::subsonic::SubsonicBackend::connect(&server).map_err(|e| format!("{e:#}"))?;
+        let (tracks, current, pos_ms, _) = sub.play_queue_tracks().map_err(|e| format!("{e:#}"))?.ok_or_else(|| "No saved queue".to_string())?;
+        let at = current.as_ref().and_then(|c| tracks.iter().position(|t| &t.id == c)).unwrap_or(0);
+        let mode = crate::model::TranscodeMode::Direct;
+        return Ok(tracks
+            .into_iter()
+            .skip(at)
+            .enumerate()
+            .filter_map(|(i, t)| {
+                let uri = be.stream_url(&t, mode).ok().filter(|u| u.contains("://"))?;
+                Some(QueuedSong { id: t.id.clone(), title: t.title.clone(), artist: t.artist.clone(), album: t.album.clone(), uri: crate::urlfix::normalize_http_url(&uri), art: t.cover_url.clone(), start_secs: if i == 0 { pos_ms / 1000 } else { 0 } })
+            })
+            .collect());
+    }
     let mut tracks = Vec::new();
     if let Some(id) = spec.strip_prefix(ALBUM_PREFIX) {
         tracks = be.album_tracks(id).map_err(|e| format!("{e:#}"))?;
@@ -160,7 +180,7 @@ pub fn songs_for(spec: &str) -> Result<Vec<QueuedSong>, String> {
         .into_iter()
         .filter_map(|t| {
             let uri = be.stream_url(&t, mode).ok().filter(|u| u.contains("://"))?;
-            Some(QueuedSong { id: t.id.clone(), title: t.title.clone(), artist: t.artist.clone(), album: t.album.clone(), uri: crate::urlfix::normalize_http_url(&uri), art: t.cover_url.clone() })
+            Some(QueuedSong { id: t.id.clone(), title: t.title.clone(), artist: t.artist.clone(), album: t.album.clone(), uri: crate::urlfix::normalize_http_url(&uri), art: t.cover_url.clone(), start_secs: 0 })
         })
         .collect())
 }
@@ -172,6 +192,24 @@ pub fn music_home_shelves() -> Vec<::leanback::screen::Shelf> {
         // The library is on the Airsonic/Subsonic server (a Jellyfin "video" place has no albums), as for the radio and the shows.
         let servers: Vec<_> = servers.into_iter().filter(|s| matches!(s.kind, crate::model::BackendKind::Subsonic)).collect();
         if let Some(server) = crate::places::startup_server(servers, None) {
+            // What was playing when it was last left (this TV earlier, or another device): a way to carry on.
+            if let Ok(sub) = crate::backend::subsonic::SubsonicBackend::connect(&server) {
+                if let Ok(Some((tracks, current, _, _))) = sub.play_queue_tracks() {
+                    if let Some(t) = current.as_ref().and_then(|c| tracks.iter().find(|t| &t.id == c)).or_else(|| tracks.first()) {
+                        shelves.push(::leanback::screen::Shelf {
+                            title: "Pick up where you left off".into(),
+                            cards: vec![::leanback::screen::ShelfCard {
+                                title: t.title.clone(),
+                                subtitle: format!("{} \u{b7} {} songs in the queue", t.artist, tracks.len()),
+                                art_url: t.cover_url.clone(),
+                                play: Some(RESUME_QUEUE.to_string()),
+                                ..Default::default()
+                            }],
+                            focus: None,
+                        });
+                    }
+                }
+            }
             if let Ok(be) = crate::backend::connect(&server) {
                 if let Ok(lists) = be.playlists() {
                     let cards: Vec<_> = lists

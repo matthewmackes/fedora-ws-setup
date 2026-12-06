@@ -1088,6 +1088,17 @@ pub fn parse_play_queue(v: &Value) -> Option<PlayQueue> {
 }
 
 impl SubsonicBackend {
+    /// The saved play queue with its songs in full (blocking): the songs, which one is current, where in it (ms) and who saved it.
+    pub fn play_queue_tracks(&self) -> Result<Option<(Vec<Track>, Option<String>, u64, String)>> {
+        let v = self.get("getPlayQueue.view", "")?;
+        let Some(q) = v.pointer("/subsonic-response/playQueue") else { return Ok(None) };
+        let tracks: Vec<Track> = json_vec(q.get("entry")).iter().map(|e| self.parse_track(e)).collect();
+        if tracks.is_empty() {
+            return Ok(None);
+        }
+        Ok(Some((tracks, json_id_value(q.get("current")), q.get("position").and_then(|p| p.as_u64()).unwrap_or(0), q.get("changedBy").and_then(|c| c.as_str()).unwrap_or("").to_string())))
+    }
+
     /// The songs that are starred (liked).
     pub fn starred_song_ids(&self) -> Result<Vec<String>> {
         Ok(starred_songs(&self.get("getStarred2.view", "")?))

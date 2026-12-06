@@ -15,6 +15,13 @@ fn main() -> anyhow::Result<()> {
     let target = servers.into_iter().find(|s| s.kind == BackendKind::Subsonic).ok_or_else(|| anyhow::anyhow!("no Subsonic/Airsonic server in the saved places"))?;
     println!("server: {} ({})", target.name, target.base_url);
     let be = SubsonicBackend::connect(&target)?;
+    if std::env::args().any(|a| a == "--queue") {
+        match be.play_queue_tracks()? {
+            Some((tracks, current, pos, by)) => println!("saved queue: {} songs, current {:?} ({}), at {} s, saved by {by:?}", tracks.len(), current, tracks.iter().find(|t| Some(&t.id) == current.as_ref()).map(|t| t.title.as_str()).unwrap_or("?"), pos / 1000),
+            None => println!("no saved queue"),
+        }
+        return Ok(());
+    }
     if std::env::args().any(|a| a == "--starred") {
         println!("starred songs: {:?}", be.starred_song_ids()?);
         return Ok(());

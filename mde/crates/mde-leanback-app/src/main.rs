@@ -239,6 +239,10 @@ struct Ui {
     music_queue: RefCell<std::collections::VecDeque<nm::leanback::QueuedSong>>,
     /// The song of the queue that is playing (for the Now Playing bar).
     music_now: RefCell<Option<nm::leanback::QueuedSong>>,
+    /// Every song of the queue in order (for saving it), and when it was last saved; and where to resume the first song.
+    music_all: RefCell<Vec<String>>,
+    queue_saved: Cell<u64>,
+    music_seek: Cell<Option<u64>>,
     /// The Jellyfin movie or episode playing: what to show in the bar, and when progress was last reported.
     jf_now: RefCell<Option<jf::Ready>>,
     jf_reported: Cell<u64>,
@@ -2079,7 +2083,7 @@ impl Ui {
                             let msg = match nm::leanback::songs_for(&spec) {
                                 Ok(songs) if songs.is_empty() => "Nothing to play there".to_string(),
                                 Ok(songs) => {
-                                    let list: Vec<serde_json::Value> = songs.iter().map(|s| serde_json::json!({"id": s.id, "title": s.title, "artist": s.artist, "album": s.album, "uri": s.uri, "art": s.art})).collect();
+                                    let list: Vec<serde_json::Value> = songs.iter().map(|s| serde_json::json!({"id": s.id, "title": s.title, "artist": s.artist, "album": s.album, "uri": s.uri, "art": s.art, "start": s.start_secs})).collect();
                                     format!("MUSICLIST:{}", serde_json::Value::Array(list))
                                 }
                                 Err(e) => format!("Music: {e}"),
@@ -2540,6 +2544,30 @@ impl Ui {
         }
     }
 
+    /// Save the queue and where we are in it, so another device can carry on (every 30 s while it plays, and when a song starts).
+    fn save_queue(&self, position_secs: u64) {
+        let Some(now) = self.music_now.borrow().as_ref().map(|s| s.id.clone()) else { return };
+        let ids = self.music_all.borrow().clone();
+        sync::play_queue(&ids, &now, position_secs);
+        self.queue_saved.set(self.now_ms());
+    }
+
+    /// While a queue plays: apply a resume position once the song's length is known, and keep the saved queue up to date.
+    fn queue_tick(&self) {
+        if self.music_now.borrow().is_none() || self.media.sync_song_id().is_none() {
+            return;
+        }
+        let (pos, dur, ..) = self.media.music_numbers();
+        if let (Some(at), Some(_)) = (self.music_seek.get(), dur) {
+            self.music_seek.set(None);
+            let _ = self.media.seek(at as i64);
+            return;
+        }
+        if self.now_ms().saturating_sub(self.queue_saved.get()) >= 30_000 && pos >= 10.0 {
+            self.save_queue(pos as u64);
+        }
+    }
+
     /// Play the next song of the queue (an album or an artist's songs). False when the queue is empty.
     fn next_song(&self) -> bool {
         let song = self.music_queue.borrow_mut().pop_front();
@@ -2547,7 +2575,9 @@ impl Ui {
         match self.media.play_music(&song.uri) {
             Ok(_) => {
                 self.media.announce(&song.title, &format!("{} \u{b7} {}", song.artist, song.album));
+                self.music_seek.set((song.start_secs >= 5).then_some(song.start_secs));
                 *self.music_now.borrow_mut() = Some(song.clone());
+                self.save_queue(0);
                 self.bar.borrow_mut().raise(self.now_ms(), leanback::playbar::Raise::Event);
                 self.say(&format!("{} \u{2014} {}", song.title, song.artist));
                 true
@@ -3371,6 +3401,9 @@ fn main() -> gtk::glib::ExitCode {
             liked: RefCell::new(Default::default()),
             music_queue: RefCell::new(Default::default()),
             music_now: RefCell::new(None),
+            music_all: RefCell::new(Vec::new()),
+            queue_saved: Cell::new(0),
+            music_seek: Cell::new(None),
             jf_now: RefCell::new(None),
             jf_reported: Cell::new(0),
             jf_resume: Cell::new(None),
@@ -3546,9 +3579,11 @@ fn main() -> gtk::glib::ExitCode {
                                 album: v["album"].as_str().unwrap_or("").to_string(),
                                 uri: v["uri"].as_str()?.to_string(),
                                 art: v["art"].as_str().map(str::to_string),
+                                start_secs: v["start"].as_u64().unwrap_or(0),
                             })
                         })
                         .collect();
+                    *ui3.music_all.borrow_mut() = songs.iter().map(|s| s.id.clone()).collect();
                     *ui3.music_queue.borrow_mut() = songs.into();
                     ui3.next_song();
                 } else if let Some(body) = msg.strip_prefix("YTJSON:") {
@@ -3604,6 +3639,7 @@ fn main() -> gtk::glib::ExitCode {
             ui3.media.tick_podcast();
             ui3.media.sync_tick();
             ui3.jf_tick();
+            ui3.queue_tick();
             if ui3.media.take_music_eos() {
                 ui3.next_song();
             }
