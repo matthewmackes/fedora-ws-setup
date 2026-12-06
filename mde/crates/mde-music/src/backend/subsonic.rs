@@ -1137,6 +1137,57 @@ impl SubsonicBackend {
         Ok(())
     }
 
+    /// Every episode the server holds, with what the sweep needs: id, download status, publish time (unix seconds, 0 if unknown).
+    pub fn podcast_episode_states(&self) -> Result<Vec<ServerEpisode>> {
+        let v = self.get("getPodcasts.view", "includeEpisodes=true")?;
+        let mut out = Vec::new();
+        for ch in json_vec(v.pointer("/subsonic-response/podcasts/channel")) {
+            for e in json_vec(ch.get("episode")) {
+                let Some(id) = json_id_value(e.get("id")).filter(|i| !i.is_empty()) else { continue };
+                let published = e.get("publishDate").and_then(|v| v.as_str()).and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok()).map(|d| d.timestamp()).unwrap_or(0);
+                out.push(ServerEpisode {
+                    stream_id: json_id_value(e.get("streamId")).unwrap_or_default(),
+                    status: e.get("status").and_then(|v| v.as_str()).unwrap_or("").to_ascii_lowercase(),
+                    id,
+                    published,
+                });
+            }
+        }
+        Ok(out)
+    }
+
+    /// Ask the server to download an episode it has only listed.
+    pub fn download_podcast_episode(&self, id: &str) -> Result<()> {
+        self.get("downloadPodcastEpisode.view", &format!("id={}", urlencoding::encode(id)))?;
+        Ok(())
+    }
+
+    /// Remove an episode (and its downloaded file) from the server.
+    pub fn delete_podcast_episode(&self, id: &str) -> Result<()> {
+        self.get("deletePodcastEpisode.view", &format!("id={}", urlencoding::encode(id)))?;
+        Ok(())
+    }
+
+    /// A playlist from a list of song ids.
+    pub fn create_playlist(&self, name: &str, song_ids: &[String]) -> Result<()> {
+        let mut q = format!("name={}", urlencoding::encode(name));
+        for id in song_ids {
+            q.push_str(&format!("&songId={}", urlencoding::encode(id)));
+        }
+        self.get("createPlaylist.view", &q)?;
+        Ok(())
+    }
+
+    /// An internet radio station on the server.
+    pub fn create_radio_station(&self, stream_url: &str, name: &str, homepage: &str) -> Result<()> {
+        let mut q = format!("streamUrl={}&name={}", urlencoding::encode(stream_url), urlencoding::encode(name));
+        if !homepage.is_empty() {
+            q.push_str(&format!("&homepageUrl={}", urlencoding::encode(homepage)));
+        }
+        self.get("createInternetRadioStation.view", &q)?;
+        Ok(())
+    }
+
     /// Save the play queue (the whole list, which one is current and where in it).
     pub fn save_play_queue(&self, ids: &[String], current: Option<&str>, position_ms: u64) -> Result<()> {
         self.get("savePlayQueue.view", &play_queue_query(ids, current, position_ms))?;
@@ -1184,4 +1235,13 @@ mod writeback_tests {
 /// The ids of the songs in a `getStarred2` reply.
 pub fn starred_songs(v: &Value) -> Vec<String> {
     json_vec(v.pointer("/subsonic-response/starred2/song")).iter().filter_map(|s| json_id_value(s.get("id"))).collect()
+}
+
+/// One podcast episode as the server lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ServerEpisode {
+    pub id: String,
+    pub stream_id: String,
+    pub status: String,
+    pub published: i64,
 }

@@ -18,6 +18,7 @@ pub mod places;
 pub mod player;
 pub mod podcasts;
 pub mod radio;
+pub mod retention;
 pub mod sync;
 pub mod taste;
 pub mod leanback;

@@ -27,8 +27,18 @@ pub fn start() {
         .name("sync-outbox".into())
         .spawn(|| {
             let mut backend: Option<SubsonicBackend> = None;
+            let mut last_sweep = std::time::Instant::now() - Duration::from_secs(6 * 3600) + Duration::from_secs(120);
             loop {
                 std::thread::sleep(Duration::from_secs(5));
+                if last_sweep.elapsed() > Duration::from_secs(6 * 3600) {
+                    last_sweep = std::time::Instant::now();
+                    if backend.is_none() {
+                        backend = connect();
+                    }
+                    if let Some(be) = backend.as_ref() {
+                        sweep_podcasts(be);
+                    }
+                }
                 let due = outbox().lock().map(|o| !o.is_empty()).unwrap_or(false);
                 if !due {
                     continue;
@@ -115,6 +125,12 @@ fn send(be: &SubsonicBackend, e: &Entry) -> Sent {
             let ids: Vec<String> = p["ids"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()).unwrap_or_default();
             be.save_play_queue(&ids, p["current"].as_str(), p["position_ms"].as_u64().unwrap_or(0))
         }
+        "playlist" => {
+            let ids: Vec<String> = p["ids"].as_array().map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect()).unwrap_or_default();
+            be.create_playlist(p["name"].as_str().unwrap_or("MDE Leanback"), &ids)
+        }
+        "station" => be.create_radio_station(p["url"].as_str().unwrap_or(""), p["name"].as_str().unwrap_or(""), p["homepage"].as_str().unwrap_or("")),
+        "podcast-download" => be.download_podcast_episode(id),
         other => return Sent::Refused(format!("unknown kind {other}")),
     };
     match result {
@@ -129,6 +145,49 @@ fn push(kind: &str, key: Option<&str>, payload: serde_json::Value) {
             tracing::warn!("could not queue a {kind}: {e:#}");
         }
     }
+}
+
+/// A new playlist on the server from song ids.
+pub fn playlist(name: &str, ids: &[String]) {
+    if name.is_empty() || ids.is_empty() {
+        return;
+    }
+    push("playlist", None, json!({"name": name, "ids": ids}));
+}
+
+/// A radio favourite kept as a station on the server.
+pub fn station(name: &str, url: &str, homepage: &str) {
+    if url.is_empty() || name.is_empty() {
+        return;
+    }
+    push("station", Some(url), json!({"name": name, "url": url, "homepage": homepage}));
+}
+
+/// How many days a finished podcast episode stays on the server (file `retention-days` beside the outbox; 0 turns deleting off).
+fn retention_days() -> i64 {
+    let path = Outbox::default_path().with_file_name("retention-days");
+    std::fs::read_to_string(path).ok().and_then(|t| t.trim().parse().ok()).unwrap_or(nm::retention::DEFAULT_DAYS)
+}
+
+/// One sweep: delete finished, downloaded, unstarred podcast episodes older than the retention period (R-S4). Returns how many went.
+pub fn sweep_podcasts(be: &SubsonicBackend) -> usize {
+    let days = retention_days();
+    let Ok(eps) = be.podcast_episode_states() else { return 0 };
+    // If the star list cannot be read, delete nothing: a star must never be lost to a failed lookup.
+    let Ok(starred) = be.starred_song_ids() else { return 0 };
+    let starred: std::collections::BTreeSet<String> = starred.into_iter().collect();
+    let played = nm::podcasts::library::played_set();
+    let gone = nm::retention::deletable(&eps, &played, &starred, now(), days);
+    let mut n = 0;
+    for id in &gone {
+        if be.delete_podcast_episode(id).is_ok() {
+            n += 1;
+        }
+    }
+    if !gone.is_empty() {
+        note(&format!("removed {n} finished podcast episode(s) older than {days} days"));
+    }
+    n
 }
 
 /// Save a resume point for an episode or long track (only the latest one waiting is kept).
