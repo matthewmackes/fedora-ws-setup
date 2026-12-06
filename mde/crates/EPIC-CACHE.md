@@ -1,0 +1,34 @@
+# EPIC: Caching and instant channels (C-series)
+
+Opened 2026-12-05 from a 25-question interview. **Goal (owner): favourite channels load instantly.** Build order: ALL (instant start first in practice, then widget, recording, Caching page, archive).
+
+## Decisions
+
+| # | Area | Decision |
+|---|---|---|
+| Q1-4 | Home widget | Upper right of Home, always shown, in the approved dark panel look ([[leanback-ui-look]] / EPIC-PLAYBAR). Disk bar split by kind (Jellyfin/Airsonic media, cached by us, other, free) with numbers, plus one line per running job (title, %, speed) and a queued count. Focusable: Up from the top of Home, OK opens Settings > Caching |
+| Q5 | Sources | Live TV favourites (recorded programmes), YouTube followed channels, and a **Record button on all content not served by Jellyfin or Airsonic** |
+| Q6 | "Not on the servers" | Reuse the local match per kind: films title+year and shows by title against Jellyfin; songs and podcasts by artist+title / show+episode against Airsonic |
+| Q7 | YouTube | Latest N per followed channel, best English up to 1080p |
+| Q8 | DRM and ads | Never touch DRM; **cut ad breaks where the stream marks them**, otherwise keep as aired |
+| Q9-12 | Instant start | Hot buffer + recorded programme. Picture within **1 second** of OK on a favourite. Warm only the channels **before and after the one on**, in both the favourites list and the full guide. Warm data is a **disk ring buffer per channel** (about 30-60 s) |
+| Q14-16 | Running | Any time, always yielding to playback; automatic share, never above 50 % of the link; up to **4** jobs at once plus the warm buffers |
+| Q17-20 | Caching page | New **Caching** page in Settings: status, rules per source (on/off), schedule/limits, queue (reorder, pause, resume, cancel, "now" priority), history of finished and failed jobs, and the **status of copying to Jellyfin for archive**. Record button on cards, guide cells and the player bar (only for items not on Jellyfin/Airsonic). PIN only for deleting or clearing |
+| Q21 | Archive | Copy to Jellyfin **only on a button press** ("Archive to Jellyfin") |
+| Q22 | Quality | Best available stream **capped at 1080p**, stored as-is (no re-encode), English audio |
+| Q23 | Eviction | Under the disk-cap setting: archived first, then watched, then oldest unwatched; never an item being watched or marked keep |
+| Q24 | Alerts | Widget and history only (red dot on the widget for a failure); no pop-ups |
+
+## Items
+
+| ID | Item | Status |
+|---|---|---|
+| C1 | Warm start: pre-resolve and ring-buffer the neighbouring channels; first frame under 1 s | todo |
+| C2 | Cache engine (job queue, recorder, 4 workers, bandwidth share, yield to playback) | todo |
+| C3 | Home widget | todo |
+| C4 | Settings > Caching page | todo |
+| C5 | Record button (cards, guide, bar) with the not-on-servers rule | todo |
+| C6 | Favourite-channel recordings from the guide; YouTube latest-N | todo |
+| C7 | Ad cutting where marked; 1080p cap | todo |
+| C8 | Archive to Jellyfin (button) and its status | todo |
+| C9 | Eviction under the disk cap | todo |
