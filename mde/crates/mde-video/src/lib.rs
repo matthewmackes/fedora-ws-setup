@@ -57,5 +57,6 @@ pub mod ytresume;
 pub mod ytupkeep;
 pub mod ytprecache;
 pub mod ytwatchcount;
+pub mod ytwrite;
 // GTK screens, including the Lean Back view (`ui::lb`). Needs a display only when run.
 pub mod ui;

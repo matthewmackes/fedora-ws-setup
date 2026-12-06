@@ -5,6 +5,32 @@ fn main() -> gtk4::glib::ExitCode {
         mde_media_core::ytdlp::set_local_dir(nv::ytupkeep::local_dir());
         std::process::exit(nv::selftest::run());
     }
+    // One write to the YouTube account, on purpose: `--yt-write like|unlike|subscribe|unsubscribe <video or channel id>` (W810).
+    // Refused unless Settings > Apps > "YouTube likes and subscriptions" is on.
+    if let Some(i) = std::env::args().position(|a| a == "--yt-write") {
+        let (verb, id) = (std::env::args().nth(i + 1).unwrap_or_default(), std::env::args().nth(i + 2).unwrap_or_default());
+        let outcome = (|| -> anyhow::Result<String> {
+            let w = nv::ytwrite::Write::parse(&verb, &id)?;
+            if !nv::ytwrite::enabled() {
+                anyhow::bail!("switched off: turn on Settings > Apps > YouTube likes and subscriptions first");
+            }
+            let profiles = nv::ytaccount::firefox_profiles();
+            let Some(p) = nv::ytaccount::pick_profile(&profiles) else { anyhow::bail!("Firefox's cookies were not found") };
+            let cookies = nv::ytwrite::read_cookies(&p.path)?;
+            let ts = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_secs();
+            nv::ytwrite::perform(&w, &cookies, &nv::ytwrite::Net, ts)
+        })();
+        match outcome {
+            Ok(msg) => {
+                println!("{msg}");
+                std::process::exit(0);
+            }
+            Err(e) => {
+                eprintln!("{e:#}");
+                std::process::exit(1);
+            }
+        }
+    }
     // One overnight pre-cache run of the most-watched channels (W1225); put it on a timer to make it nightly.
     if std::env::args().any(|a| a == "--precache-yt") {
         tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::new("warn")).init();

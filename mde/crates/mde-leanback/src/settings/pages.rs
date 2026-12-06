@@ -81,6 +81,8 @@ pub struct State {
     pub setup_pending: bool,
     /// YouTube feed depth (videos kept per channel) and max age in days (W1219).
     pub yt_per_channel: i32,
+    /// Opt-in: likes and subscriptions are written to the viewer's YouTube account (off unless chosen).
+    pub yt_writes: bool,
     pub yt_max_age_days: i32,
     /// Shared default media server label for Accounts / Apps (Video and Music).
     pub default_server: Option<String>,
@@ -128,6 +130,7 @@ impl Default for State {
             wallpaper: true,
             setup_pending: false,
             yt_per_channel: 15,
+            yt_writes: false,
             yt_max_age_days: 90,
             default_server: None,
             ip: None,
@@ -272,6 +275,7 @@ pub fn apps(s: &State) -> Vec<Row> {
         action("apps.clear_cache", "Clear cached pictures and data"),
         Row::new("apps.yt_depth", "YouTube videos per channel", RowKind::Slider { min: 3, max: 15, step: 1, value: s.yt_per_channel.clamp(3, 15), unit: "" }),
         Row::new("apps.yt_age", "YouTube feed age", RowKind::Slider { min: 7, max: 365, step: 7, value: s.yt_max_age_days.clamp(7, 365), unit: " days" }),
+        toggle("apps.yt_writes", "YouTube likes and subscriptions (writes to your account)", s.yt_writes),
         action("apps.yt_add_channel", "Add a YouTube channel\u{2026}"),
         action("apps.yt_import_takeout", "Re-import YouTube Takeout from USB\u{2026}"),
         action("apps.default_server", "Choose default media server\u{2026}"),

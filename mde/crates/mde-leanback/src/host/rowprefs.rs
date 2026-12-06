@@ -19,6 +19,7 @@ pub fn fill_state(state: &mut State, p: &Prefs) {
     state.volume_cap_pct = p.volume_cap.map(|c| (c * 100.0).round() as i32).unwrap_or(100);
     state.yt_per_channel = p.extra.get("yt_per_channel").and_then(|v| v.as_u64()).unwrap_or(15) as i32;
     state.yt_max_age_days = p.extra.get("yt_max_age_days").and_then(|v| v.as_u64()).unwrap_or(90) as i32;
+    state.yt_writes = p.extra.get("yt_writes").and_then(|v| v.as_bool()).unwrap_or(false);
     state.night_mode = p.extra.get("night_mode").and_then(|v| v.as_bool()).unwrap_or(false);
     state.web_remote = web_remote_on(p);
 }
@@ -72,6 +73,12 @@ pub fn apply_row(row_id: &str, slider: Option<i32>, p: &mut Prefs) -> bool {
             let n = (n as u64).clamp(7, 365);
             let changed = p.extra.get("yt_max_age_days").and_then(|v| v.as_u64()) != Some(n);
             p.extra.insert("yt_max_age_days".into(), serde_json::Value::from(n));
+            changed
+        }
+        ("apps.yt_writes", Some(v)) => {
+            let on = v != 0;
+            let changed = p.extra.get("yt_writes").and_then(|b| b.as_bool()) != Some(on);
+            p.extra.insert("yt_writes".into(), serde_json::Value::Bool(on));
             changed
         }
         ("sound.night", Some(v)) => {
