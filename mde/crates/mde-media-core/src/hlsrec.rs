@@ -22,6 +22,8 @@ pub struct Segment {
     pub secs: f64,
     /// Inside a marked ad break.
     pub ad: bool,
+    /// The `#EXT-X-KEY` line in force for this segment (standard AES-128 only), to hand on to a player as it is.
+    pub key: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]
@@ -32,6 +34,8 @@ pub struct Media {
     pub ended: bool,
     /// An `#EXT-X-KEY` that is not NONE: protected content.
     pub encrypted: bool,
+    /// A key that is anything but plain HLS AES-128 (SAMPLE-AES, a key format of a DRM system): never relayed or recorded.
+    pub drm: bool,
 }
 
 fn attr<'a>(line: &'a str, name: &str) -> Option<&'a str> {
@@ -70,6 +74,7 @@ pub fn parse_media(text: &str) -> Media {
     let mut m = Media { target_secs: 6.0, ..Default::default() };
     let mut in_ad = false;
     let mut pending_secs: Option<f64> = None;
+    let mut cur_key: Option<String> = None;
     for l in text.lines().map(str::trim) {
         if let Some(v) = l.strip_prefix("#EXT-X-TARGETDURATION:") {
             m.target_secs = v.parse().unwrap_or(6.0);
@@ -78,9 +83,14 @@ pub fn parse_media(text: &str) -> Media {
         } else if l.starts_with("#EXT-X-ENDLIST") {
             m.ended = true;
         } else if let Some(k) = l.strip_prefix("#EXT-X-KEY:") {
-            if attr(k, "METHOD").is_some_and(|v| v != "NONE") {
+            let method = attr(k, "METHOD").unwrap_or("NONE");
+            if method != "NONE" {
                 m.encrypted = true;
             }
+            if method != "NONE" && (method != "AES-128" || attr(k, "KEYFORMAT").is_some_and(|f| f != "identity")) {
+                m.drm = true;
+            }
+            cur_key = (method == "AES-128").then(|| l.to_string());
         } else if l.starts_with("#EXT-X-CUE-OUT") {
             // Also the "-CONT" form: a recording that joins part-way through a break only ever sees that one.
             in_ad = true;
@@ -96,7 +106,7 @@ pub fn parse_media(text: &str) -> Media {
             pending_secs = v.split(',').next().and_then(|d| d.parse().ok());
         } else if !l.is_empty() && !l.starts_with('#') {
             if let Some(secs) = pending_secs.take() {
-                m.segments.push(Segment { uri: l.to_string(), secs, ad: in_ad });
+                m.segments.push(Segment { uri: l.to_string(), secs, ad: in_ad, key: cur_key.clone() });
             }
         }
     }
@@ -211,6 +221,16 @@ mod tests {
     fn protected_streams_are_recognised_and_plain_keys_are_not() {
         assert!(parse_media("#EXT-X-KEY:METHOD=AES-128,URI=\"k\"\n#EXTINF:4,\na.ts\n").encrypted);
         assert!(!parse_media("#EXT-X-KEY:METHOD=NONE\n#EXTINF:4,\na.ts\n").encrypted);
+    }
+
+    #[test]
+    fn plain_aes128_is_told_apart_from_drm_and_its_key_line_travels_with_the_segment() {
+        let m = parse_media("#EXT-X-KEY:METHOD=AES-128,URI=\"https://k/1\"\n#EXTINF:4,\na.ts\n#EXT-X-KEY:METHOD=NONE\n#EXTINF:4,\nb.ts\n");
+        assert!(m.encrypted && !m.drm);
+        assert_eq!(m.segments[0].key.as_deref(), Some("#EXT-X-KEY:METHOD=AES-128,URI=\"https://k/1\""));
+        assert_eq!(m.segments[1].key, None);
+        assert!(parse_media("#EXT-X-KEY:METHOD=SAMPLE-AES,URI=\"x\"\n#EXTINF:4,\na.ts\n").drm);
+        assert!(parse_media("#EXT-X-KEY:METHOD=AES-128,URI=\"x\",KEYFORMAT=\"com.apple.streamingkeydelivery\"\n#EXTINF:4,\na.ts\n").drm);
     }
 
     #[test]

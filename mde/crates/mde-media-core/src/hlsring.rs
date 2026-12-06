@@ -18,6 +18,8 @@ use std::time::{Duration, Instant};
 pub struct Held {
     pub seq: u64,
     pub secs: f64,
+    /// The AES-128 key line for this segment, passed on to the player unchanged (its address is the service's own).
+    pub key: Option<String>,
 }
 
 struct Inner {
@@ -64,7 +66,15 @@ impl Ring {
         }
         let target = self.0.target_secs.lock().map(|t| *t).unwrap_or(6.0).ceil() as u64;
         let mut out = format!("#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-TARGETDURATION:{target}\n#EXT-X-MEDIA-SEQUENCE:{}\n", held.front()?.seq);
+        let mut prev: Option<&Option<String>> = None;
         for h in held.iter() {
+            if prev != Some(&h.key) {
+                match &h.key {
+                    Some(k) => out.push_str(&format!("{k}\n")),
+                    None => out.push_str("#EXT-X-KEY:METHOD=NONE\n"),
+                }
+            }
+            prev = Some(&h.key);
             out.push_str(&format!("#EXTINF:{:.3},\n{}.ts\n", h.secs, h.seq));
         }
         Some(out)
@@ -98,8 +108,8 @@ impl Ring {
             while !self.is_stopped() && began.elapsed() < Duration::from_secs(120) {
                 let Ok((text, at)) = get_text_at(&http, &media_url) else { break };
                 let m = parse_media(&text);
-                if m.encrypted {
-                    // Protected: never buffered.
+                if m.drm {
+                    // Copy-protected (not plain HLS AES-128): never buffered.
                     self.stop();
                     return;
                 }
@@ -127,7 +137,7 @@ impl Ring {
                     }
                     next_seq = Some(seq + 1);
                     if let Ok(mut held) = self.0.held.lock() {
-                        held.push_back(Held { seq, secs: seg.secs });
+                        held.push_back(Held { seq, secs: seg.secs, key: seg.key.clone() });
                         while held.len() > keep {
                             if let Some(old) = held.pop_front() {
                                 let _ = std::fs::remove_file(self.0.dir.join(format!("{}.ts", old.seq)));
@@ -225,7 +235,7 @@ mod tests {
         assert!(ring.playlist().is_none() && !ring.ready());
         for seq in [10u64, 11] {
             std::fs::write(dir.join(format!("{seq}.ts")), vec![seq as u8; 100]).unwrap();
-            ring.0.held.lock().unwrap().push_back(Held { seq, secs: 6.006 });
+            ring.0.held.lock().unwrap().push_back(Held { seq, secs: 6.006, key: None });
         }
         assert!(ring.ready());
         let pl = ring.playlist().unwrap();

@@ -28,7 +28,11 @@ fn rings() -> &'static Rings {
 }
 
 fn port() -> Option<u16> {
-    *PORT.get_or_init(|| hlsring::serve(rings().clone()).ok())
+    *PORT.get_or_init(|| {
+        // Whatever an earlier run left behind is stale: start clean.
+        let _ = std::fs::remove_dir_all(base_dir());
+        hlsring::serve(rings().clone()).ok()
+    })
 }
 
 fn base_dir() -> PathBuf {
