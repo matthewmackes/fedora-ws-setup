@@ -363,6 +363,11 @@ impl Ready {
 /// The episode after `(season, number)` that is on the server (a missing one has no item, so it is skipped), as its item id.
 /// Regular episodes go on to regular episodes; specials never follow a regular one.
 pub fn next_after(series_id: &str, season: u32, number: u32) -> Result<Option<String>, String> {
+    if let Some(show) = series_id.strip_prefix(PLUTO_SERIES) {
+        let mut eps: Vec<(u32, u32, String)> = PLUTO_POS.lock().map_err(|_| "busy".to_string())?.iter().filter(|(_, s, _, _)| s == show).map(|(e, _, s, n)| (*s, *n, e.clone())).collect();
+        eps.sort();
+        return Ok(pick_next(&eps.iter().map(|(s, n, e)| (*s, *n, e.as_str())).collect::<Vec<_>>(), season, number).map(str::to_string));
+    }
     let be = backend()?;
     let mut eps: Vec<Item> = be.episodes(series_id, None).map_err(|e| format!("{e:#}"))?;
     eps.sort_by_key(|e| (e.season_number.unwrap_or(0), e.episode_number.unwrap_or(0)));
@@ -380,6 +385,15 @@ fn playable(be: &JellyfinVideo, item: Item) -> Result<Item, String> {
     }
     let eps = be.episodes(&item.id, None).map_err(|e| format!("{e:#}"))?;
     eps.iter().find(|e| e.resume_secs > 0 && !e.played).or_else(|| eps.iter().find(|e| !e.played)).or_else(|| eps.first()).cloned().ok_or_else(|| "That show has no episodes".to_string())
+}
+
+/// The episode that follows `(season, number)`, ready to play: on the server, or on Pluto for a Pluto show. `None` when it was the last.
+pub fn next_ready(series_id: &str, season: u32, number: u32) -> Result<Option<Ready>, String> {
+    match next_after(series_id, season, number)? {
+        Some(id) if series_id.starts_with(PLUTO_SERIES) => vod_ready(nv::vod::PLUTO, &id).map(Some),
+        Some(id) => ready(&id).map(Some),
+        None => Ok(None),
+    }
 }
 
 pub fn ready(id: &str) -> Result<Ready, String> {
@@ -837,7 +851,9 @@ pub fn vod_ready(source: &str, id: &str) -> Result<Ready, String> {
         media_source_id: String::new(),
         source_name: t.source.clone(),
         reports: false,
-        series: None,
+        series: (source == nv::vod::PLUTO)
+            .then(|| PLUTO_POS.lock().ok().and_then(|g| g.iter().find(|(e, ..)| *e == t.id).map(|(_, show, s, n)| format!("{PLUTO_SERIES}{show}|{s}|{n}"))))
+            .flatten(),
     })
 }
 
@@ -861,11 +877,33 @@ fn pluto_episode_live() {
         let eps = show_episodes(&format!("{}:{}", nv::vod::PLUTO, show.id)).expect("episodes");
         let first = &eps[0];
         let ready = vod_ready(nv::vod::PLUTO, &first.id);
+        if let Ok(r) = &ready {
+            let marker = r.series.clone().unwrap_or_default();
+            let mut it = marker.split('|');
+            let (sid, s, n) = (it.next().unwrap_or("").to_string(), it.next().and_then(|x| x.parse().ok()).unwrap_or(0u32), it.next().and_then(|x| x.parse().ok()).unwrap_or(0u32));
+            eprintln!("marker {marker} -> next: {:?}", next_ready(&sid, s, n).map(|o| o.map(|r| r.title)));
+        }
         eprintln!("{} / {} -> {:?}", show.title, first.title, ready.as_ref().map(|r| (r.title.clone(), r.runtime_secs, r.resume_secs)).map_err(|e| e.clone()));
         if let (Ok(r), Some(out)) = (ready, std::env::var_os("PLUTO_URL_OUT")) {
             std::fs::write(out, r.url).unwrap();
             return;
         }
+    }
+}
+
+#[cfg(test)]
+mod pluto_next_tests {
+    use super::*;
+
+    #[test]
+    fn a_pluto_episode_rolls_into_the_next_one_of_its_show_only() {
+        {
+            let mut g = PLUTO_POS.lock().unwrap();
+            g.clear();
+            g.extend([("e1".to_string(), "showA".to_string(), 1, 1), ("e2".into(), "showA".into(), 1, 2), ("x1".into(), "showB".into(), 1, 3)]);
+        }
+        assert_eq!(next_after("Pluto:showA", 1, 1), Ok(Some("e2".to_string())));
+        assert_eq!(next_after("Pluto:showA", 1, 2), Ok(None));
     }
 }
 
@@ -926,6 +964,13 @@ pub struct Episode {
 /// Pluto episodes seen so far, so playing one can find its stream path (the catalogue only lists the series).
 static EPISODES: Mutex<Vec<nv::vod::VodTitle>> = Mutex::new(Vec::new());
 
+/// Where each Pluto episode sits in its show: episode id -> (show id, season, number). Filled when a show's episodes are listed, so the
+/// episode that is playing knows what follows it.
+static PLUTO_POS: Mutex<Vec<(String, String, u32, u32)>> = Mutex::new(Vec::new());
+
+/// The series marker Pluto episodes carry ("Pluto:<show>|season|number"), read back by `next_after`.
+const PLUTO_SERIES: &str = "Pluto:";
+
 /// What a show card opens: `jf:<id>` or `Pluto:<id>`.
 pub fn show_spec(source: &str, id: &str) -> String {
     format!("{source}:{id}")
@@ -962,6 +1007,10 @@ pub fn show_episodes(spec: &str) -> Result<Vec<Episode>, String> {
             let list = nv::vod::parse_pluto_seasons(&json);
             if list.is_empty() {
                 return Err("That show has no episodes".into());
+            }
+            if let Ok(mut g) = PLUTO_POS.lock() {
+                g.retain(|(_, show, _, _)| show != id);
+                g.extend(list.iter().map(|e| (e.id.clone(), id.to_string(), e.season, e.number)));
             }
             if let Ok(mut g) = EPISODES.lock() {
                 for e in &list {

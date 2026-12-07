@@ -1013,9 +1013,9 @@ impl Ui {
                     let done = self.finished.clone();
                     self.say("Next episode\u{2026}");
                     std::thread::spawn(move || {
-                        let msg = match jf::next_after(&sid, s, n) {
-                            Ok(Some(id)) => jf::ready(&id).map(|r| r.to_message()).unwrap_or_else(|e| format!("JFEND:{e}")),
-                            Ok(None) => "JFEND:That was the last episode on your server".to_string(),
+                        let msg = match jf::next_ready(&sid, s, n) {
+                            Ok(Some(r)) => r.to_message(),
+                            Ok(None) => "JFEND:That was the last episode".to_string(),
                             Err(e) => format!("JFEND:{e}"),
                         };
                         if let Ok(mut q) = done.lock() {
