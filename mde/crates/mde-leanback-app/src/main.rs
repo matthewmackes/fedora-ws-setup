@@ -2283,6 +2283,38 @@ impl Ui {
                         self.say(&msg);
                         continue;
                     }
+                    if let Some(rest) = key.strip_prefix("trailer\u{1e}") {
+                        // Movies, Yellow: the film's trailer from YouTube (searched through the English-only yt-dlp path).
+                        let mut it = rest.split('\u{1e}');
+                        let (title, year, film_id) = (it.next().unwrap_or("").to_string(), it.next().unwrap_or("").to_string(), it.next().unwrap_or("").to_string());
+                        let done = self.finished.clone();
+                        std::thread::spawn(move || {
+                            // The trailer stored with the film on the server comes first; YouTube only when there is none.
+                            if !film_id.is_empty() {
+                                if let Some(r) = jf::local_trailer(&film_id) {
+                                    if let Ok(mut q) = done.lock() {
+                                        q.push(r.to_message());
+                                    }
+                                    return;
+                                }
+                            }
+                            let query = format!("{title} {year} official trailer");
+                            let msg = match nv::youtube::search(query.trim(), 5) {
+                                Ok(hits) => {
+                                    let pick = hits.iter().find(|h| h.runtime_secs.is_some_and(|d| d <= 600)).or_else(|| hits.first());
+                                    match pick.and_then(|h| h.id.strip_prefix("yt:")) {
+                                        Some(id) => format!("TRAILER\u{1e}{id}"),
+                                        None => format!("Video: No trailer found for {title}"),
+                                    }
+                                }
+                                Err(_) => format!("Video: Could not look up a trailer for {title}"),
+                            };
+                            if let Ok(mut q) = done.lock() {
+                                q.push(msg);
+                            }
+                        });
+                        continue;
+                    }
                     if let Some(rest) = key.strip_prefix("jfplay\u{1e}") {
                         let id = rest.split('\u{1e}').next().unwrap_or("").to_string();
                         let done = self.finished.clone();
@@ -4118,6 +4150,10 @@ fn main() -> gtk::glib::ExitCode {
                     ui3.notes.borrow_mut().post(&key, kind, &text, ui3.now_ms());
                 } else if let Some(key) = msg.strip_prefix("CLEAR\u{1e}") {
                     ui3.notes.borrow_mut().resolve(key);
+                } else if let Some(id) = msg.strip_prefix("TRAILER\u{1e}") {
+                    let fx = ui3.tv.borrow_mut().open_app_route(AppId::Video, Route::Other(format!("youtube:watch:{id}")));
+                    ui3.run_effects(fx);
+                    ui3.render();
                 } else if let Some(text) = msg.strip_prefix("JFEND:") {
                     // The last episode on the server was watched: playback is over.
                     ui3.media.stop_active();

@@ -344,6 +344,53 @@ pub fn parse_candidates(json: &str, movie: bool) -> Vec<Candidate> {
         .unwrap_or_default()
 }
 
+/// A film Radarr is after but the library does not have yet: waiting for a release, being searched for, or downloading.
+#[derive(Debug, Clone, PartialEq)]
+pub struct WantedFilm {
+    pub title: String,
+    pub year: Option<u32>,
+    pub overview: String,
+    pub poster: Option<String>,
+    /// "Downloading 42%", "Wanted, searching" or "Not released yet".
+    pub state: String,
+    /// Downloading first, then wanted, then unreleased (for ordering).
+    pub rank: u8,
+}
+
+/// Radarr's `/movie` list and `/queue`, reduced to the films that are monitored but have no file.
+pub fn parse_wanted_films(movies_json: &str, queue_json: &str) -> Vec<WantedFilm> {
+    let v: Value = serde_json::from_str(movies_json).unwrap_or(Value::Null);
+    let queue = parse_queue(queue_json);
+    let mut out: Vec<WantedFilm> = v
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter(|m| m["monitored"].as_bool().unwrap_or(true) && !m["hasFile"].as_bool().unwrap_or(false))
+                .filter_map(|m| {
+                    let title = m["title"].as_str()?.to_string();
+                    let id = m["id"].as_u64();
+                    let q = queue.iter().find(|q| id.is_some() && q.movie_id == id);
+                    let (state, rank) = match q {
+                        Some(q) => (format!("Downloading {}%", q.percent), 0),
+                        None if m["isAvailable"].as_bool().unwrap_or(true) => ("Wanted, searching".to_string(), 1),
+                        None => ("Not released yet".to_string(), 2),
+                    };
+                    Some(WantedFilm {
+                        title,
+                        year: m["year"].as_u64().filter(|y| *y > 0).map(|y| y as u32),
+                        overview: m["overview"].as_str().unwrap_or("").to_string(),
+                        poster: m["images"].as_array().and_then(|im| im.iter().find(|i| i["coverType"] == "poster")).and_then(|i| i["remoteUrl"].as_str()).map(str::to_string),
+                        state,
+                        rank,
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    out.sort_by(|a, b| a.rank.cmp(&b.rank).then_with(|| a.title.cmp(&b.title)));
+    out
+}
+
 // ------------------------------------------------------------------------------------------------ Prowlarr updates (popup) ---
 
 /// One indexer as the Prowlarr popup shows it.
@@ -998,6 +1045,14 @@ impl Client {
         out
     }
 
+    /// The films Radarr wants or is downloading. Empty when Radarr is not set up or cannot be reached.
+    pub fn wanted_films(&self) -> Vec<WantedFilm> {
+        let Some(r) = self.config.radarr.as_ref() else { return Vec::new() };
+        let Ok(movies) = self.call(Kind::Radarr, &get(Kind::Radarr, r, "/movie")) else { return Vec::new() };
+        let queue = self.call(Kind::Radarr, &get(Kind::Radarr, r, "/queue?pageSize=200")).unwrap_or_default();
+        parse_wanted_films(&movies, &queue)
+    }
+
     /// Prowlarr's indexers and recent activity, for the popup. `None` when Prowlarr is not set up.
     pub fn prowlarr_snapshot(&self) -> Option<Result<ProwlarrSnapshot>> {
         let p = self.config.prowlarr.as_ref()?;
@@ -1030,6 +1085,20 @@ impl Client {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn wanted_films_are_the_monitored_ones_without_a_file_downloading_first() {
+        let movies = r#"[{"id":1,"title":"Have It","year":2000,"monitored":true,"hasFile":true},
+            {"id":2,"title":"Later","year":2027,"monitored":true,"hasFile":false,"isAvailable":false},
+            {"id":3,"title":"Coming","year":2020,"monitored":true,"hasFile":false,"isAvailable":true,"images":[{"coverType":"poster","remoteUrl":"http://p/3.jpg"}]},
+            {"id":4,"title":"Ignored","monitored":false,"hasFile":false},
+            {"id":5,"title":"Busy","year":2019,"monitored":true,"hasFile":false}]"#;
+        let queue = r#"{"records":[{"movieId":5,"title":"Busy","size":100.0,"sizeleft":58.0,"trackedDownloadState":"downloading"}]}"#;
+        let w = parse_wanted_films(movies, queue);
+        let names: Vec<_> = w.iter().map(|f| (f.title.as_str(), f.state.as_str())).collect();
+        assert_eq!(names, vec![("Busy", "Downloading 42%"), ("Coming", "Wanted, searching"), ("Later", "Not released yet")]);
+        assert_eq!(w[1].poster.as_deref(), Some("http://p/3.jpg"));
+    }
+
     use super::*;
 
     fn svc() -> Service {

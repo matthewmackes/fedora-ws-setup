@@ -404,6 +404,11 @@ impl JellyfinVideo {
             .unwrap_or_default())
     }
 
+    /// The trailers stored with a film on the server (Jellyfin's `LocalTrailers`); empty when it has none.
+    pub fn local_trailers(&self, item_id: &str) -> Result<Vec<Item>> {
+        self.list(&format!("/Users/{}/Items/{item_id}/LocalTrailers", self.uid()))
+    }
+
     fn list(&self, path: &str) -> Result<Vec<Item>> {
         let v = self.client.get(path)?;
         let arr = v.get("Items").and_then(|i| i.as_array()).or_else(|| v.as_array());

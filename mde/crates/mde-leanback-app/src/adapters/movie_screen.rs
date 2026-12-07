@@ -1,23 +1,27 @@
 //! The Movies page: one film at a time, large, with everything the server knows about it. Left and Right move to the next and the
-//! previous film; Up and Down jump ten. OK plays.
+//! previous film; Up and Down jump ten; Red, Page Up and Page Down jump a letter. OK (or Green) plays, Yellow plays the trailer, Info goes
+//! to the next film in the same collection. Films Radarr is fetching come last, marked with where they stand.
 
 use crate::jf::{Movie, MovieList, PlaySpec};
 use leanback::action::Action;
 use leanback::screen::{Card, CardSection, Effect, Legend, Route, Screen};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::sync::{Arc, Mutex};
 
 const JUMP: usize = 10;
 
 pub struct MovieScreen {
     index: Cell<usize>,
+    /// The film the cursor is on (the list can be replaced under it when the server answers), and whether the saved one was looked up yet.
+    focus_id: RefCell<Option<String>>,
+    restored: Cell<bool>,
     started: Cell<bool>,
     list: Arc<Mutex<MovieList>>,
 }
 
 impl MovieScreen {
     pub fn new() -> Self {
-        Self { index: Cell::new(0), started: Cell::new(false), list: Arc::new(Mutex::new(MovieList::default())) }
+        Self { index: Cell::new(0), focus_id: RefCell::new(None), restored: Cell::new(false), started: Cell::new(false), list: Arc::new(Mutex::new(MovieList::default())) }
     }
 
     fn ensure_loaded(&self) {
@@ -37,8 +41,83 @@ impl MovieScreen {
         let n = self.count() as i64;
         if n > 0 {
             self.index.set((self.index.get() as i64 + delta).rem_euclid(n) as usize);
+            self.remember();
         }
     }
+
+    fn go(&self, i: usize) {
+        if i < self.count() {
+            self.index.set(i);
+            self.remember();
+        }
+    }
+
+    /// Note which film the cursor is on, and keep it for next time.
+    fn remember(&self) {
+        let id = self.list.lock().ok().and_then(|g| g.movies.get(self.index.get()).map(|m| m.id.clone()));
+        if let Some(id) = id {
+            if self.focus_id.borrow().as_deref() != Some(id.as_str()) {
+                crate::jf::remember_movie(&id);
+                *self.focus_id.borrow_mut() = Some(id);
+            }
+        }
+    }
+
+    /// Start on the film you were last on, and stay on it when the list is replaced by a fresher one.
+    fn settle(&self) {
+        let found = {
+            let Ok(g) = self.list.lock() else { return };
+            if g.movies.is_empty() {
+                return;
+            }
+            let want = if self.restored.get() { self.focus_id.borrow().clone() } else { crate::jf::last_movie() };
+            want.filter(|w| g.movies.get(self.index.get()).map(|m| &m.id) != Some(w)).and_then(|w| g.movies.iter().position(|m| m.id == w))
+        };
+        if !self.restored.replace(true) {
+            if let Some(i) = found {
+                self.index.set(i);
+            }
+            self.remember();
+        } else if let Some(i) = found {
+            self.index.set(i);
+        }
+    }
+}
+
+/// The letter a film files under: its first letter or digit; digits and the rest share "#".
+pub fn letter_of(title: &str) -> char {
+    let t = title.trim_start();
+    let t = ["the ", "a ", "an "].iter().find_map(|a| t.to_lowercase().strip_prefix(a).map(|_| &t[a.len()..])).unwrap_or(t);
+    t.chars().find(|c| c.is_alphanumeric()).map(|c| if c.is_alphabetic() { c.to_ascii_uppercase() } else { '#' }).unwrap_or('#')
+}
+
+/// Page Down / Page Up: the first film of the next (or previous) letter. Only your own films, A to Z, count; from the ones in
+/// progress or the extras at the end it goes to the nearest end of the A-Z run.
+pub fn letter_jump(movies: &[Movie], from: usize, forward: bool) -> Option<usize> {
+    let az: Vec<usize> = movies.iter().enumerate().filter(|(_, m)| !m.continuing && m.pending.is_none() && m.source.is_empty()).map(|(i, _)| i).collect();
+    if az.is_empty() {
+        return None;
+    }
+    // Where each letter's run starts.
+    let mut starts: Vec<usize> = Vec::new();
+    for (k, &i) in az.iter().enumerate() {
+        if k == 0 || letter_of(&movies[az[k - 1]].title) != letter_of(&movies[i].title) {
+            starts.push(i);
+        }
+    }
+    if forward {
+        starts.iter().copied().find(|s| *s > from).or_else(|| starts.first().copied())
+    } else {
+        starts.iter().rev().copied().find(|s| *s < from).or_else(|| starts.last().copied())
+    }
+}
+
+/// Info: the next film in the same collection (by place in it), wrapping round.
+pub fn next_in_collection(movies: &[Movie], from: usize) -> Option<usize> {
+    let c = movies.get(from)?.collection.as_ref()?;
+    let mut members: Vec<(usize, usize)> = movies.iter().enumerate().filter_map(|(i, m)| m.collection.as_ref().filter(|x| x.id == c.id).map(|x| (x.part, i))).collect();
+    members.sort();
+    members.iter().find(|(p, _)| *p > c.part).or_else(|| members.first()).map(|(_, i)| *i)
 }
 
 /// "1 h 50 min" / "48 min".
@@ -56,6 +135,9 @@ pub fn card_for(m: &Movie, i: usize, n: usize, prev: &str, next: &str) -> Card {
     let kicker = if m.continuing { format!("CONTINUE WATCHING  \u{b7}  {} OF {n}", i + 1) } else { format!("MOVIE  \u{b7}  {} OF {n}{from}", i + 1) };
     let subtitle = [m.year.map(|y| y.to_string()), m.runtime_min.map(runtime_text), m.rating.clone()].into_iter().flatten().collect::<Vec<_>>().join("  \u{b7}  ");
     let mut facts: Vec<String> = Vec::new();
+    if let Some(c) = &m.collection {
+        facts.push(format!("{}  \u{b7}  part {} of {}", c.name, c.part, c.of));
+    }
     if !m.genres.is_empty() {
         facts.push(m.genres.join(", "));
     }
@@ -79,7 +161,12 @@ pub fn card_for(m: &Movie, i: usize, n: usize, prev: &str, next: &str) -> Card {
     if !m.cast.is_empty() {
         sections.push(CardSection { title: "CAST".into(), rows: m.cast.iter().take(5).map(|t| (t.clone(), false)).collect() });
     }
+    let kicker = match &m.pending {
+        Some(_) => format!("ON ITS WAY  \u{b7}  {} OF {n}", i + 1),
+        None => kicker,
+    };
     let (progress, status) = match (m.resume_secs, m.runtime_min) {
+        _ if m.pending.is_some() => (None, m.pending.clone().unwrap_or_default()),
         (r, Some(rt)) if r >= 30 && rt > 0 => (Some((r as f64 / (rt * 60) as f64, format!("{} of {}", runtime_text(r / 60), runtime_text(rt)))), "Resume where you left off".to_string()),
         _ if m.played => (None, "Watched".to_string()),
         _ => (None, String::new()),
@@ -95,13 +182,51 @@ pub fn card_for(m: &Movie, i: usize, n: usize, prev: &str, next: &str) -> Card {
         status,
         body: if m.overview.trim().is_empty() { "No description on the server.".into() } else { m.overview.clone() },
         sections,
-        badges: m.also.iter().map(|(s, _)| format!("Also on {s}")).collect(),
-        keys: [Some("OK  Play".to_string()), matches!(m.play, PlaySpec::Service(..)).then(|| "Red  Record".to_string()), (!m.also.is_empty()).then(|| format!("Blue  Watch on {}", m.also[0].0))].into_iter().flatten().chain(vec![ "\u{25C0} \u{25B6}  Previous / next film".into(), "\u{25B2} \u{25BC}  Ten films".into(), "Back  Home".into()]).collect(),
+        badges: m.badges.iter().cloned().chain(m.also.iter().map(|(s, _)| format!("Also on {s}"))).collect(),
+        keys: movie_keys(m),
         prev: prev.to_string(),
         next: next.to_string(),
         portrait: true,
         ..Default::default()
     }
+}
+
+/// The "on its way" row every film's page carries while Radarr is fetching films: what is downloading first, then what is wanted.
+/// Not shown on the pages of those films themselves (they say it already).
+pub fn on_its_way(movies: &[Movie], at: usize) -> Option<CardSection> {
+    if movies.get(at).is_some_and(|m| m.pending.is_some()) {
+        return None;
+    }
+    let waiting: Vec<&Movie> = movies.iter().filter(|m| m.pending.is_some()).collect();
+    if waiting.is_empty() {
+        return None;
+    }
+    let mut rows: Vec<(String, bool)> = waiting.iter().take(3).map(|m| (format!("{}  \u{b7}  {}", m.title, m.pending.clone().unwrap_or_default()), m.pending.as_deref().is_some_and(|p| p.starts_with("Downloading")))).collect();
+    if waiting.len() > 3 {
+        rows.push((format!("and {} more at the end of the list", waiting.len() - 3), false));
+    }
+    Some(CardSection { title: format!("ON ITS WAY ({})", waiting.len()), rows })
+}
+
+/// The keys that work on this film's page, as the bottom line shows them.
+fn movie_keys(m: &Movie) -> Vec<String> {
+    let mut keys: Vec<String> = Vec::new();
+    if m.pending.is_none() {
+        keys.push("OK  Play".into());
+    }
+    keys.push("Yellow  Trailer".into());
+    keys.push(if matches!(m.play, PlaySpec::Service(..)) { "Red  Record".to_string() } else { "Red  Next letter".to_string() });
+    if let Some((svc, _)) = m.also.first() {
+        keys.push(format!("Blue  Watch on {svc}"));
+    }
+    if m.collection.is_some() {
+        keys.push("Info  Next in collection".into());
+    }
+    keys.push("\u{25C0} \u{25B6}  Previous / next film".into());
+    keys.push("\u{25B2} \u{25BC}  Ten films".into());
+    keys.push("Page \u{25B2}\u{25BC}  A to Z".into());
+    keys.push("Back  Home".into());
+    keys
 }
 
 impl Screen for MovieScreen {
@@ -111,7 +236,34 @@ impl Screen for MovieScreen {
 
     fn handle(&mut self, action: Action, _now_ms: u64) -> Vec<Effect> {
         self.ensure_loaded();
+        self.settle();
         match action {
+            Action::PageDown | Action::PageUp => {
+                let to = self.list.lock().ok().and_then(|g| letter_jump(&g.movies, self.index.get(), action == Action::PageDown));
+                if let Some(i) = to {
+                    self.go(i);
+                    let letter = self.list.lock().ok().and_then(|g| g.movies.get(i).map(|m| letter_of(&m.title)));
+                    return letter.map(|l| vec![Effect::Toast(l.to_string())]).unwrap_or_default();
+                }
+                vec![]
+            }
+            Action::Info => {
+                let to = self.list.lock().ok().and_then(|g| next_in_collection(&g.movies, self.index.get()));
+                match to {
+                    Some(i) => {
+                        self.go(i);
+                        vec![]
+                    }
+                    None => vec![Effect::Toast("Not part of a collection".into())],
+                }
+            }
+            Action::Yellow => {
+                let film = self.list.lock().ok().and_then(|g| g.movies.get(self.index.get()).cloned());
+                match film {
+                    Some(m) => vec![Effect::Toast(format!("Finding the trailer for {}\u{2026}", m.title)), Effect::Custom(format!("trailer\u{1e}{}\u{1e}{}\u{1e}{}", m.title, m.year.map(|y| y.to_string()).unwrap_or_default(), if m.source.is_empty() && m.pending.is_none() { m.id.as_str() } else { "" }))],
+                    None => vec![],
+                }
+            }
             Action::Left | Action::Previous => {
                 self.step(-1);
                 vec![]
@@ -128,13 +280,13 @@ impl Screen for MovieScreen {
                 self.step(JUMP as i64);
                 vec![]
             }
-            // Red: record a film that streams from a service and is not on your server.
+            // Red: record a film that streams from a service and is not on your server; on one of your own, jump to the next letter.
             Action::Red => {
                 let film = self.list.lock().ok().and_then(|g| g.movies.get(self.index.get()).cloned());
                 match film {
-                    Some(m) => match (&m.play, m.also.is_empty()) {
-                        (PlaySpec::Service(source, id), _) => vec![Effect::Toast(format!("Recording {}\u{2026}", m.title)), Effect::Custom(format!("recordvod\u{1e}{source}\u{1e}{id}\u{1e}{}", m.title))],
-                        _ => vec![Effect::Toast("Already on your server".into())],
+                    Some(m) => match &m.play {
+                        PlaySpec::Service(source, id) if m.pending.is_none() => vec![Effect::Toast(format!("Recording {}\u{2026}", m.title)), Effect::Custom(format!("recordvod\u{1e}{source}\u{1e}{id}\u{1e}{}", m.title))],
+                        _ => self.handle(Action::PageDown, 0),
                     },
                     None => vec![],
                 }
@@ -147,9 +299,10 @@ impl Screen for MovieScreen {
                     None => vec![],
                 }
             }
-            Action::Ok | Action::Play | Action::PlayPause => {
+            Action::Ok | Action::Green | Action::Play | Action::PlayPause => {
                 let film = self.list.lock().ok().and_then(|g| g.movies.get(self.index.get()).cloned());
                 match film {
+                    Some(m) if m.pending.is_some() => vec![Effect::Toast(format!("{}: {}", m.title, m.pending.clone().unwrap_or_default()))],
                     Some(m) => {
                         let effect = match &m.play {
                             PlaySpec::Local => format!("jfplay\u{1e}{}\u{1e}{}", m.id, m.title),
@@ -169,12 +322,19 @@ impl Screen for MovieScreen {
     }
 
     fn legend(&self) -> Legend {
-        let streamed = self.list.lock().ok().and_then(|g| g.movies.get(self.index.get()).map(|m| matches!(m.play, PlaySpec::Service(..)))).unwrap_or(false);
-        Legend { green: Some("Play".into()), red: streamed.then(|| "Record".into()), ..Default::default() }
+        let film = self.list.lock().ok().and_then(|g| g.movies.get(self.index.get()).cloned());
+        let Some(m) = film else { return Legend::default() };
+        Legend {
+            green: m.pending.is_none().then(|| "Play".into()),
+            red: Some(if matches!(m.play, PlaySpec::Service(..)) { "Record".into() } else { "Next letter".into() }),
+            yellow: Some("Trailer".into()),
+            blue: m.also.first().map(|(s, _)| format!("Watch on {s}")),
+        }
     }
 
     fn card(&self) -> Option<Card> {
         self.ensure_loaded();
+        self.settle();
         let g = self.list.lock().ok()?;
         if g.movies.is_empty() {
             let status = g.error.clone().unwrap_or_else(|| "Loading your films\u{2026}".into());
@@ -186,6 +346,9 @@ impl Screen for MovieScreen {
         let prev = if n > 1 { g.movies[(i + n - 1) % n].title.clone() } else { String::new() };
         let next = if n > 1 { g.movies[(i + 1) % n].title.clone() } else { String::new() };
         let mut card = card_for(&g.movies[i], i, total, &prev, &next);
+        if let Some(row) = on_its_way(&g.movies, i) {
+            card.sections.push(row);
+        }
         if !g.done {
             card.status = if card.status.is_empty() { format!("Loading more films ({n} of {total})") } else { card.status };
         }
@@ -257,5 +420,89 @@ mod tests {
         assert_eq!(s.index.get(), 0, "right of the last is the first");
         s.step(10);
         assert_eq!(s.index.get(), 1, "ten on wraps too");
+    }
+
+    fn titled(t: &str) -> Movie {
+        Movie { id: t.into(), title: t.into(), ..Default::default() }
+    }
+
+    #[test]
+    fn page_down_goes_to_the_next_letter_and_page_up_to_the_one_before() {
+        let mut list: Vec<Movie> = ["Alien", "Aliens", "Brazil", "The Birds", "Casablanca", "Dune"].iter().map(|t| titled(t)).collect();
+        list.insert(0, Movie { continuing: true, ..titled("Zodiac") });
+        list.push(Movie { pending: Some("Wanted, searching".into()), source: "Radarr".into(), ..titled("Aaa") });
+        // Films file under their first letter, "The" ignored: Alien, Aliens | Brazil, The Birds | Casablanca | Dune.
+        assert_eq!(letter_of("The Birds"), 'B');
+        assert_eq!(letter_of("2001: A Space Odyssey"), '#');
+        assert_eq!(letter_jump(&list, 1, true), Some(3), "from Alien to Brazil");
+        assert_eq!(letter_jump(&list, 0, true), Some(1), "from a film in progress to the first A-Z film");
+        assert_eq!(letter_jump(&list, 6, true), Some(1), "past the last letter wraps");
+        assert_eq!(letter_jump(&list, 2, false), Some(1), "Aliens back to the start of A");
+        assert_eq!(letter_jump(&list, 3, false), Some(1), "Brazil back to A");
+        assert_eq!(letter_jump(&list, 1, false), Some(6), "back from the first letter wraps to the last, not Radarr's film");
+    }
+
+    #[test]
+    fn info_walks_a_collection_in_order_and_wraps() {
+        let part = |t: &str, n: usize| Movie { collection: Some(crate::jf::FilmCollection { id: "c".into(), name: "Alien".into(), part: n, of: 3 }), ..titled(t) };
+        let list = vec![part("Aliens", 2), titled("Brazil"), part("Alien", 1), part("Alien 3", 3)];
+        assert_eq!(next_in_collection(&list, 2), Some(0));
+        assert_eq!(next_in_collection(&list, 0), Some(3));
+        assert_eq!(next_in_collection(&list, 3), Some(2), "wraps to part 1");
+        assert_eq!(next_in_collection(&list, 1), None);
+        let c = card_for(&list[0], 0, 4, "", "");
+        assert_eq!(c.facts[0], "Alien  \u{b7}  part 2 of 3");
+        assert!(c.keys.iter().any(|k| k.contains("Next in collection")));
+    }
+
+    #[test]
+    fn a_film_radarr_is_fetching_says_where_it_stands_and_cannot_be_played() {
+        let m = Movie { pending: Some("Downloading 42%".into()), source: "Radarr".into(), ..titled("Busy") };
+        let c = card_for(&m, 5, 6, "", "");
+        assert!(c.kicker.starts_with("ON ITS WAY"));
+        assert_eq!(c.status, "Downloading 42%");
+        assert!(!c.keys.iter().any(|k| k.starts_with("OK")));
+        let mut s = MovieScreen::new();
+        s.list.lock().unwrap().movies = vec![m];
+        s.started.set(true);
+        s.restored.set(true);
+        assert!(matches!(s.handle(Action::Ok, 0)[0], Effect::Toast(ref t) if t.contains("Downloading 42%")));
+        assert_eq!(s.legend().green, None);
+    }
+
+    #[test]
+    fn the_legend_names_every_key_that_works() {
+        let s = MovieScreen::new();
+        s.list.lock().unwrap().movies = vec![Movie { also: vec![("Pluto".into(), "p1".into())], ..film() }];
+        s.started.set(true);
+        s.restored.set(true);
+        let l = s.legend();
+        assert_eq!((l.green.as_deref(), l.yellow.as_deref(), l.blue.as_deref(), l.red.clone()), (Some("Play"), Some("Trailer"), Some("Watch on Pluto"), Some("Next letter".to_string())));
+    }
+
+    #[test]
+    fn red_jumps_a_letter_on_your_own_films_and_the_trailer_asks_the_server_first() {
+        let mut s = MovieScreen::new();
+        s.list.lock().unwrap().movies = ["Alien", "Aliens", "Brazil"].iter().map(|t| titled(t)).collect();
+        s.started.set(true);
+        s.restored.set(true);
+        s.handle(Action::Red, 0);
+        assert_eq!(s.index.get(), 2, "Red goes from A to B");
+        let fx = s.handle(Action::Yellow, 0);
+        assert!(matches!(&fx[1], Effect::Custom(k) if k == "trailer\u{1e}Brazil\u{1e}\u{1e}Brazil"), "the film's own id rides along so the server's trailer is tried first");
+    }
+
+    #[test]
+    fn every_page_carries_a_row_of_what_radarr_is_fetching() {
+        let wait = |t: &str, st: &str| Movie { pending: Some(st.into()), source: "Radarr".into(), ..titled(t) };
+        let mut list = vec![titled("Alien")];
+        assert!(on_its_way(&list, 0).is_none(), "nothing wanted, no row");
+        list.extend([wait("Busy", "Downloading 42%"), wait("Coming", "Wanted, searching"), wait("Later", "Not released yet"), wait("Far", "Not released yet")]);
+        let row = on_its_way(&list, 0).unwrap();
+        assert_eq!(row.title, "ON ITS WAY (4)");
+        assert_eq!(row.rows[0], ("Busy  \u{b7}  Downloading 42%".to_string(), true));
+        assert_eq!(row.rows.len(), 4, "three films and a line for the rest");
+        assert!(row.rows[3].0.contains("1 more"));
+        assert!(on_its_way(&list, 1).is_none(), "a wanted film's own page does not repeat it");
     }
 }

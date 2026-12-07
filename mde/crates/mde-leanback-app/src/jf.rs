@@ -96,7 +96,7 @@ fn library_of(be: &JellyfinVideo, kind: &str) -> Option<String> {
 }
 
 /// Everything the single-movie page shows about one film.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub struct Movie {
     pub id: String,
     pub title: String,
@@ -122,10 +122,29 @@ pub struct Movie {
     pub play: PlaySpec,
     /// The same film on a service, when it is also on your server: (service, id).
     pub also: Vec<(String, String)>,
+    /// What the file is: "4K", "HDR10", "H.265", "Dolby Atmos"... (only what the server reports).
+    #[serde(default)]
+    pub badges: Vec<String>,
+    /// The Jellyfin collection this film belongs to, when it has company: its id, its name, this film's place and how many there are.
+    #[serde(default)]
+    pub collection: Option<FilmCollection>,
+    /// Radarr's word for a film that is not on the server yet ("Downloading 42%", "Wanted, searching", "Not released yet").
+    #[serde(default)]
+    pub pending: Option<String>,
+}
+
+/// A film's place in a collection (a trilogy, a franchise).
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
+pub struct FilmCollection {
+    pub id: String,
+    pub name: String,
+    /// 1-based.
+    pub part: usize,
+    pub of: usize,
 }
 
 /// Where a film plays from.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize)]
 pub enum PlaySpec {
     #[default]
     Local,
@@ -155,6 +174,9 @@ pub fn movie_from(be: &JellyfinVideo, item: &Item, continuing: bool) -> Movie {
         source: String::new(),
         play: PlaySpec::Local,
         also: Vec::new(),
+        badges: item.media.brands().iter().map(|b| b.label.to_string()).collect(),
+        collection: None,
+        pending: None,
     }
 }
 
@@ -224,7 +246,7 @@ pub struct MovieList {
 pub const PAGE: u64 = 200;
 
 /// Fill `list` from the server (blocking; run it on a worker thread). Each page is added as it arrives so the page can be used at once.
-pub fn load_movies(list: &Mutex<MovieList>) {
+fn fetch_movies(list: &Mutex<MovieList>) {
     let fail = |why: String| {
         if let Ok(mut g) = list.lock() {
             g.error = Some(why);
@@ -284,6 +306,131 @@ pub fn load_movies(list: &Mutex<MovieList>) {
         }
         g.total = g.movies.len();
     }
+}
+
+fn movies_cache_path() -> std::path::PathBuf {
+    dirs::cache_dir().unwrap_or_else(|| std::path::PathBuf::from(".")).join("neighbourhood-video").join("movies-list.json")
+}
+
+fn last_movie_path() -> std::path::PathBuf {
+    dirs::state_dir().or_else(dirs::data_local_dir).unwrap_or_else(|| std::path::PathBuf::from(".")).join("neighbourhood-video").join("movies-last.txt")
+}
+
+/// The film the Movies page was last on (its Jellyfin id or streaming id).
+pub fn last_movie() -> Option<String> {
+    std::fs::read_to_string(last_movie_path()).ok().map(|t| t.trim().to_string()).filter(|t| !t.is_empty())
+}
+
+pub fn remember_movie(id: &str) {
+    let path = last_movie_path();
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    let _ = std::fs::write(path, id);
+}
+
+/// Put the films Radarr is after at the end of the list (once, whatever the list already holds).
+pub fn append_wanted(movies: &mut Vec<Movie>) {
+    movies.retain(|m| m.pending.is_none());
+    let config = mde_media_core::arr::Config::load(&mde_media_core::arr::config_path());
+    if config.radarr.is_none() {
+        return;
+    }
+    let have: std::collections::HashSet<String> = movies.iter().map(|m| normalize(&m.title).0).collect();
+    for w in mde_media_core::arr::Client::new(config).wanted_films() {
+        if have.contains(&normalize(&w.title).0) {
+            continue;
+        }
+        movies.push(Movie {
+            id: format!("radarr:{}:{}", w.title, w.year.unwrap_or(0)),
+            title: w.title,
+            year: w.year.map(|y| y as i32),
+            overview: w.overview,
+            art: w.poster,
+            pending: Some(w.state),
+            source: "Radarr".into(),
+            ..Default::default()
+        });
+    }
+}
+
+/// Jellyfin's collections: which films belong to one with company, and where they stand in it (release order).
+fn collections_of(be: &JellyfinVideo) -> std::collections::HashMap<String, FilmCollection> {
+    let mut out = std::collections::HashMap::new();
+    let lib = library_of(be, "boxsets");
+    let q = ItemQuery { parent_id: lib, kinds: vec![ItemKind::Collection], sort_by: Some("SortName".into()), limit: 200, ..Default::default() };
+    let Ok(sets) = be.items(&q) else { return out };
+    for set in sets.items.into_iter().filter(|i| i.kind == ItemKind::Collection) {
+        let q = ItemQuery { parent_id: Some(set.id.clone()), kinds: vec![ItemKind::Movie], sort_by: Some("PremiereDate".into()), limit: 100, ..Default::default() };
+        let Ok(members) = be.items(&q) else { continue };
+        let of = members.items.len();
+        if of < 2 {
+            continue;
+        }
+        for (i, m) in members.items.iter().enumerate() {
+            out.entry(m.id.clone()).or_insert(FilmCollection { id: set.id.clone(), name: set.title.clone(), part: i + 1, of });
+        }
+    }
+    out
+}
+
+/// Fill `list` from the server (blocking; run it on a worker thread). The last list is shown at once from disk while the server is asked again.
+pub fn load_movies(list: &Mutex<MovieList>) {
+    let cached: Option<Vec<Movie>> = std::fs::read_to_string(movies_cache_path()).ok().and_then(|t| serde_json::from_str(&t).ok()).filter(|v: &Vec<Movie>| !v.is_empty());
+    let Some(cached) = cached else {
+        fetch_movies(list);
+        finish_movies(list);
+        return;
+    };
+    if let Ok(mut g) = list.lock() {
+        g.total = cached.len();
+        g.movies = cached;
+        g.done = true;
+    }
+    let fresh = Mutex::new(MovieList::default());
+    fetch_movies(&fresh);
+    let f = fresh.into_inner().unwrap_or_default();
+    if f.error.is_none() && !f.movies.is_empty() {
+        if let Ok(mut g) = list.lock() {
+            g.total = f.movies.len();
+            g.movies = f.movies;
+        }
+        finish_movies(list);
+    }
+}
+
+/// Collections and Radarr's films go on last, and the list is saved for the next visit.
+fn finish_movies(list: &Mutex<MovieList>) {
+    let mut movies = list.lock().map(|g| g.movies.clone()).unwrap_or_default();
+    if movies.is_empty() {
+        return;
+    }
+    if let Ok(be) = backend() {
+        let sets = collections_of(&be);
+        for m in movies.iter_mut().filter(|m| m.source.is_empty()) {
+            m.collection = sets.get(&m.id).cloned();
+        }
+    }
+    if let Ok(text) = serde_json::to_string(&movies) {
+        let path = movies_cache_path();
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(path, text);
+    }
+    append_wanted(&mut movies);
+    if let Ok(mut g) = list.lock() {
+        g.total = movies.len();
+        g.movies = movies;
+        g.done = true;
+    }
+}
+
+/// The trailer stored on the server for this film, ready to play (`None` when it has none, so the caller can fall back to YouTube).
+pub fn local_trailer(film_id: &str) -> Option<Ready> {
+    let be = backend().ok()?;
+    let t = be.local_trailers(film_id).ok()?.into_iter().next()?;
+    ready(&t.id).ok()
 }
 
 /// Movies: what you were watching, what was added lately, and everything A to Z.
