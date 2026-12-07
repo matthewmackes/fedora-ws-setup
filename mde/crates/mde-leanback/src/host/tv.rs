@@ -1231,9 +1231,10 @@ impl Tv {
         if action == Action::Home && self.nav.routes().contains(&Route::Other(crate::host::safemode::ROUTE_KEY.into())) {
             return Vec::new();
         }
-        let was_home = action == Action::Home;
         let fx = self.nav.dispatch(action, now_ms);
-        if was_home && self.nav.depth() == 1 {
+        // Back on Home is Home again, whichever key got there (Home or Back out of an app's first page): otherwise the
+        // next Home-owned screen (the Power prompt) was drawn as the app last left (WNY Now's map over the prompt).
+        if self.nav.depth() == 1 {
             self.active = AppId::Home;
         }
         self.resolve(fx)
@@ -2202,6 +2203,18 @@ mod tests {
         }
         let root = Opener { route: Route::Home, on_ok: Some(Effect::Open(AppId::Video, Route::Home)) };
         Tv::new(host, Box::new(root))
+    }
+
+    #[test]
+    fn back_out_of_an_app_is_home_again_so_the_power_prompt_is_not_drawn_as_that_app() {
+        let mut tv = tv_with(&[AppId::Video, AppId::Music]);
+        tv.handle(Action::Ok, 0);
+        assert_eq!((tv.active(), tv.depth()), (AppId::Video, 2));
+        tv.handle(Action::Back, 10);
+        assert_eq!((tv.active(), tv.depth()), (AppId::Home, 1), "Back to Home, not only the Home key, makes Home active");
+        tv.ask_power();
+        assert_eq!(tv.top().route(), Route::Other(crate::leave::ROUTE_KEY.into()));
+        assert_eq!(tv.active(), AppId::Home, "the Power prompt opened from Home belongs to Home");
     }
 
     #[test]

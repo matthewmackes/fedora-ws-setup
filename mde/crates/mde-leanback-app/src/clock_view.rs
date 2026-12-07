@@ -59,10 +59,36 @@ const CSS: &str = "\
 .lb-bigclock-date { font-family: 'IBM Plex Sans', 'Noto Sans', sans-serif; font-weight: 300; font-size: 46px; color: #ffffff; text-shadow: 0 2px 8px rgba(0,0,0,0.6); } \
 .lb-smallclock { font-family: 'IBM Plex Sans', 'Noto Sans', sans-serif; font-weight: 300; font-size: 24px; color: #ffffff; }";
 
+/// The open part of Home the clock may fill, in window pixels: x, y, width, height.
+pub type Field = (i32, i32, i32, i32);
+
+/// Rough width of `text` in em for the thin clock face (digits are tabular, about 0.58 em; a colon 0.3; a space 0.25).
+pub fn text_em(text: &str) -> f64 {
+    text.chars()
+        .map(|c| match c {
+            '0'..='9' => 0.58,
+            ':' => 0.3,
+            ' ' => 0.25,
+            _ => 0.55,
+        })
+        .sum()
+}
+
+/// The time's font size (px) that fills a field `w` by `h` with the date under it, with a margin all round. The date is a
+/// quarter of the time's size; the two lines together are about 1.6 times the time's size high.
+pub fn fit_px(w: i32, h: i32, time: &str) -> i32 {
+    let em = text_em(time).max(1.0);
+    let by_width = w as f64 * 0.86 / em;
+    let by_height = h as f64 * 0.86 / 1.6;
+    by_width.min(by_height).clamp(48.0, 900.0).floor() as i32
+}
+
 pub struct ClockView {
     root: gtk::Box,
     time: gtk::Label,
     date: gtk::Label,
+    size_css: gtk::CssProvider,
+    shown_px: std::cell::Cell<i32>,
 }
 
 impl ClockView {
@@ -88,7 +114,12 @@ impl ClockView {
         date.set_xalign(1.0);
         root.append(&time);
         root.append(&date);
-        Self { root, time, date }
+        // Sizes for the fitted clock (set by `place`), above the fixed sizes in CSS.
+        let size_css = gtk::CssProvider::new();
+        if let Some(d) = gtk::gdk::Display::default() {
+            gtk::style_context_add_provider_for_display(&d, &size_css, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 31);
+        }
+        Self { root, time, date, size_css, shown_px: std::cell::Cell::new(0) }
     }
 
     pub fn widget(&self) -> &gtk::Box {
@@ -116,15 +147,67 @@ impl ClockView {
             self.date.set_text(&d);
         }
         let end = big_clock_end_margin(pip_open).max(if pip_open { EDGE + pip_width + GAP } else { 0 });
-        if self.root.margin_end() != end {
+        if !self.root.has_css_class("lb-bigclock-fit") && self.root.margin_end() != end {
             self.root.set_margin_end(end);
         }
+    }
+}
+
+impl ClockView {
+    /// Centre the big clock in `field` and size it to fill it (the open part of Home: right of the rail, under the entry's
+    /// description, above the bottom strip, left of the picture-in-picture box). `None` keeps the corner placement.
+    pub fn place(&self, field: Option<Field>) {
+        let Some((x, y, w, h)) = field.filter(|f| f.2 > 200 && f.3 > 150) else { return };
+        let px = fit_px(w, h, &self.time.text());
+        if self.shown_px.get() != px {
+            self.shown_px.set(px);
+            let date_px = (px as f64 * 0.25).round().max(24.0) as i32;
+            self.size_css.load_from_string(&format!(
+                ".lb-bigclock.lb-bigclock-fit {{ padding: 0; }} \
+                 .lb-bigclock-fit .lb-bigclock-time {{ font-size: {px}px; }} \
+                 .lb-bigclock-fit .lb-bigclock-date {{ font-size: {date_px}px; margin-top: -{lift}px; }}",
+                lift = (px as f64 * 0.08).round() as i32
+            ));
+        }
+        self.root.add_css_class("lb-bigclock-fit");
+        self.root.set_halign(gtk::Align::Start);
+        self.root.set_valign(gtk::Align::Start);
+        self.root.set_margin_end(0);
+        self.root.set_margin_bottom(0);
+        if self.root.margin_start() != x {
+            self.root.set_margin_start(x);
+        }
+        if self.root.margin_top() != y {
+            self.root.set_margin_top(y);
+        }
+        self.root.set_size_request(w, h);
+        for l in [&self.time, &self.date] {
+            l.set_xalign(0.5);
+            l.set_halign(gtk::Align::Center);
+        }
+        self.time.set_valign(gtk::Align::End);
+        self.time.set_vexpand(true);
+        self.date.set_valign(gtk::Align::Start);
+        self.date.set_vexpand(true);
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_fitted_clock_fills_the_field_by_its_tighter_side() {
+        // A wide field: the height decides.
+        assert_eq!(fit_px(1300, 600, "20:04"), (600.0 * 0.86 / 1.6) as i32);
+        // A narrow field (PIP open): the width decides, so the time never runs into the PIP.
+        let px = fit_px(700, 700, "20:04");
+        assert!(px as f64 * text_em("20:04") <= 700.0 * 0.86 + 1.0, "{px}");
+        // Longer text (12-hour with seconds) gets a smaller face in the same field.
+        assert!(fit_px(1300, 600, "12:00:09 pm") < fit_px(1300, 600, "20:04"));
+        // Never absurd.
+        assert_eq!(fit_px(10, 10, "20:04"), 48);
+    }
 
     #[test]
     fn the_time_follows_the_preferences() {

@@ -134,30 +134,6 @@ fn expected_rail() -> &'static [&'static str] {
     ]
 }
 
-/// Which Home rail label belongs to the open hosted route (in-app chrome highlight).
-fn active_rail_label(tv: &Tv) -> Option<&'static str> {
-    match tv.top().route() {
-        Route::Search => Some("Search"),
-        Route::Movies | Route::Bookmarks => Some("Movies"),
-        Route::Shows => Some("TV"),
-        Route::LiveGuide => Some("Live TV"),
-        Route::YouTubeGuide | Route::Playback => Some("YouTube"),
-        Route::MusicHome => Some("Music"),
-        Route::Other(ref k) if k.contains("radio") => Some("Radio"),
-        Route::Other(ref k) if k.contains("podcast") => Some("Podcasts"),
-        Route::Other(ref k) if k == "music.root" => Some("Music"),
-        Route::Other(ref k) if k == "video.root" => Some("Movies"),
-        Route::Other(ref k) if k.contains("wny") || k == "cameras" => Some("WNY Now"),
-        Route::Other(ref k) if k.starts_with("youtube:") => Some("YouTube"),
-        _ => match tv.active() {
-            AppId::Music => Some("Music"),
-            AppId::Wny => Some("WNY Now"),
-            AppId::Video => Some("Movies"),
-            _ => None,
-        },
-    }
-}
-
 fn build_settop(restricted: bool, appliance: bool, first_boot: bool) -> Tv {
     home::build_with_host(home::host_with(hosted_apps(restricted)), restricted, appliance, first_boot)
 }
@@ -210,7 +186,7 @@ struct Ui {
     play_down: Cell<Option<u64>>,
     clock_tick: Cell<u64>,
     /// The Back arrow in the lower left of Home (the navigation icons are not shown there).
-    home_back: gtk::Box,
+    home_back: home_view::BackPill,
     /// Where the Settings list started on the last frame (so it scrolls by the least it can).
     scroll_start: Cell<usize>,
     /// Window into a long hosted list (YouTube rows). Reset when the route changes.
@@ -221,7 +197,6 @@ struct Ui {
     finished: Arc<Mutex<Vec<String>>>,
     /// The accessibility look's CSS layer on top of the theme, and what it needs to be rebuilt when the look changes.
     idle: RefCell<leanback::idle::Idle>,
-    preview: RefCell<leanback::host::preview::Preview>,
     /// A Wi-Fi scan that finished on its worker thread, waiting for the timer to show it.
     scanned: Arc<Mutex<Option<Vec<leanback::host::wifi::Network>>>>,
     kbd: leanback::keyboard_view::KeyboardView,
@@ -1215,6 +1190,10 @@ impl Ui {
 
     fn render(&self) {
         self.draw();
+        // When there is no rail, content starts at the safe-area edge, in line with the back pill below it.
+        if self.idle.borrow().state(self.now_ms()) != leanback::idle::IdleState::Screensaver {
+            self.panel.set_margin_start(if self.rail.is_visible() { self.margins.gap } else { self.margins.edge_x });
+        }
         self.sync_bluetooth();
         // The state file changes only when the screen does (cheap to compare, tiny to write).
         let mut snap = state::snapshot(&self.tv.borrow(), &self.status.text());
@@ -1657,27 +1636,12 @@ impl Ui {
             self.rail.set_visible(!on_radio);
         }
         // Hosted Video / Music / WNY screens (in-process): host rail + browse_lines from the app screen.
-        if tv.depth() > 1 && matches!(tv.active(), AppId::Video | AppId::Music | AppId::Wny) {
+        // The Power prompt is the TV's own screen even when it was opened over an app's page.
+        let on_leave = tv.top().route() == Route::Other(leanback::leave::ROUTE_KEY.into());
+        if tv.depth() > 1 && !on_leave && matches!(tv.active(), AppId::Video | AppId::Music | AppId::Wny) {
+            // Every app screen is full width: the Home rail belongs to Home only (the back pill, lower left, is the way back).
             clear(&self.rail);
-            self.rail.set_visible(!on_radio);
-            let title = gtk::Label::builder().label(identity::NAME).xalign(0.0).build();
-            title.add_css_class("lb-brand");
-            self.rail.append(&title);
-            let active = active_rail_label(&tv);
-            let labels = tv.home_labels();
-            let focus_idx = active.and_then(|a| labels.iter().position(|l| l == a)).unwrap_or(0);
-            let (start, end) = leanback::host::settings_view::window(labels.len(), focus_idx, self.scroll_start.get(), self.visible_rows);
-            self.scroll_start.set(start);
-            if start > 0 {
-                self.rail.append(&home_view::more_cue(true));
-            }
-            for (i, label) in labels.iter().enumerate().skip(start).take(end.saturating_sub(start)) {
-                let prev = if i > start { labels.get(i - 1).map(String::as_str) } else { None };
-                self.rail.append(&rail_entry(label, prev, active == Some(label.as_str()), self.metrics.scale));
-            }
-            if end < labels.len() {
-                self.rail.append(&home_view::more_cue(false));
-            }
+            self.rail.set_visible(false);
             clear(&self.panel);
             if matches!(tv.active(), AppId::Wny) {
                 self.rail.set_visible(false);
@@ -1783,7 +1747,8 @@ impl Ui {
         let title = gtk::Label::builder().label(identity::NAME).xalign(0.0).build();
         title.add_css_class("lb-brand");
         self.rail.append(&title);
-        // On the prompt the rail stays visible, but nothing in it is focused.
+        // The Power prompt is full width like every other screen: no rail beside it.
+        self.rail.set_visible(!on_prompt);
         // Only one thing holds the focus: not the rail while the viewer is inside the video shelf either.
         let in_shelf = tv.shelf_view().is_some_and(|(_, f)| f.is_some());
         let rail_focus = if on_prompt || in_shelf { None } else { Some(focus) };
@@ -1852,21 +1817,7 @@ impl Ui {
                 self.panel.append(&home_view::blurb_label(&name));
                 self.panel.append(&home_view::hint_label(&name));
             }
-            // The newest videos from the viewer's subscriptions, when the Video app has fetched them: a column the
-            // viewer can move into (Right) and open (OK).
-            if let Some((lines, focused)) = tv.shelf_view() {
-                let h = gtk::Label::builder().label("New from your subscriptions").xalign(0.0).build();
-                h.add_css_class("lb-heading");
-                self.panel.append(&h);
-                for (i, line) in lines.iter().enumerate() {
-                    self.panel.append(&row(line, focused == Some(i)));
-                }
-                if focused.is_none() {
-                    let hint = gtk::Label::builder().label("Press Right to choose one").xalign(0.0).build();
-                    hint.add_css_class("lb-dim");
-                    self.panel.append(&hint);
-                }
-            }
+            // (No YouTube list here: the open field to the right belongs to the clock. YouTube's own screen has the feed.)
         }
         self.refresh_now_playing_chip();
         self.refresh_badge();
@@ -1952,15 +1903,31 @@ impl Ui {
         self.wp_next_check.set(now + 1800);
     }
 
-    /// Re-read the subscription feed once a minute and hand Home the newest videos.
-    fn refresh_shelf(&self) {
-        let now_s = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
-        let mut p = self.preview.borrow_mut();
-        let (items, due) = p.video(now_s, 60);
-        if due {
-            let items = items.to_vec();
-            self.tv.borrow_mut().set_shelf(items);
+    /// The open part of Home the big clock fills, in the clock's own overlay coordinates: right of the rail, under the room
+    /// kept for the focused entry's title and description, above the bottom strip, and left of the picture-in-picture box
+    /// when it is open. Only the PIP opening or closing changes it, so the clock stays put while the viewer moves.
+    /// `None` until the window has been laid out.
+    fn home_open_field(&self) -> Option<clock_view::Field> {
+        use gtk::prelude::WidgetExt;
+        let reference = self.big_clock.widget().parent()?;
+        let (w, h) = (reference.width(), reference.height());
+        if w <= 0 || h <= 0 {
+            return None;
         }
+        let gap = self.margins.gap as f32;
+        let left = if self.rail.is_visible() { self.rail.compute_bounds(&reference).map(|b| b.x() + b.width())? + gap } else { self.margins.edge_x as f32 };
+        // A fixed top edge with room for the title, a two-line description and the key hint: measuring the panel moved the
+        // clock with every entry (and the panel is rebuilt each refresh, so its fresh labels measured as empty: it jumped).
+        let top = self.margins.panel_top as f32 + (250.0 * self.metrics.scale) as f32;
+        let bottom = self.status.parent().and_then(|strip| strip.compute_bounds(&reference)).map(|b| b.y() - gap / 2.0).unwrap_or(h as f32 - gap);
+        let mut right = w as f32 - self.margins.edge_x as f32;
+        if self.mini.widget().is_visible() {
+            if let Some(b) = self.mini.widget().compute_bounds(&reference) {
+                right = right.min(b.x() - gap / 2.0);
+            }
+        }
+        let (fw, fh) = (right - left, bottom - top);
+        (fw > 0.0 && fh > 0.0).then(|| (left.round() as i32, top.round() as i32, fw.round() as i32, fh.round() as i32))
     }
 
     fn update_clock(&self) {
@@ -1972,6 +1939,9 @@ impl Ui {
         };
         // One clock everywhere: huge on Home, a small one in the corner on every other screen.
         self.big_clock.update(home && !saver, self.mini.widget().is_visible(), self.mini.widget().width(), f, &now);
+        if home && !saver {
+            self.big_clock.place(self.home_open_field());
+        }
         let weekday = now.format("%a").map(|s| s.to_string()).unwrap_or_default();
         let month = now.format("%b").map(|s| s.to_string()).unwrap_or_default();
         let small = format!("{}   {}", clock_view::date_text(&weekday, now.day_of_month() as u32, &month), clock_view::time_text(f, now.hour() as u32, now.minute() as u32, now.second() as u32));
@@ -3081,8 +3051,9 @@ impl Ui {
         // The player's own bar carries these controls: the row steps aside while it is open.
         let on_home = route == Route::Home && depth == 1;
         self.navbar.set_visible(!on_home && !(on_player && self.bar_view.widget().is_visible()));
-        // Home carries only a Back arrow (lower left); the playing-media pill sits lower right.
-        self.home_back.set_visible(on_home);
+        // One back pill, lower left, on every screen (on the player only while its bar is up; never over the screensaver).
+        let saver = self.idle.borrow().state(self.now_ms()) == leanback::idle::IdleState::Screensaver;
+        self.home_back.update(depth, !saver && !(on_player && !self.bar_view.widget().is_visible()));
         // A commercial break (or the stinger and ident before a title) only makes sense on the player's own screen: leaving it ends it.
         if self.ad_cover.get().is_some() && !on_player {
             self.ad_cover.set(None);
@@ -3781,21 +3752,20 @@ fn main() -> gtk::glib::ExitCode {
         let credit = gtk::Label::builder().xalign(1.0).ellipsize(gtk::pango::EllipsizeMode::End).max_width_chars(90).build();
         credit.add_css_class("lb-dim");
         credit.set_visible(false);
-        let home_back = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-        home_back.add_css_class("lb-nav-item");
-        home_back.append(&icons::picture(icons::Icon::Back, 30, icons::ACCENT));
-        let back_label = gtk::Label::new(Some("Back"));
-        back_label.add_css_class("lb-nav-label");
-        home_back.append(&back_label);
-        home_back.set_visible(false);
-        strip.append(&home_back);
+        let home_back = home_view::BackPill::new(metrics.scale);
+        strip.append(home_back.widget());
         strip.append(&status);
         strip.append(&chip);
         strip.append(&credit);
         strip.append(&badge);
         strip.append(&clock);
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        root.append(&top);
+        // A page taller than the screen (a film's card, long shelves) is clipped inside its own area instead of pushing
+        // the bottom strip (back pill, status, clock) off the screen. No scrollbar, no scrolling to follow focus.
+        let top_clip = gtk::ScrolledWindow::builder().hscrollbar_policy(gtk::PolicyType::Never).vscrollbar_policy(gtk::PolicyType::External).vexpand(true).build();
+        let top_view = gtk::Viewport::builder().scroll_to_focus(false).child(&top).build();
+        top_clip.set_child(Some(&top_view));
+        root.append(&top_clip);
         root.append(&strip);
         // The Home wallpaper (Bing's image of the day) sits behind everything, with a dark gradient over it for legibility.
         let wallpaper = gtk::Picture::new();
@@ -3886,7 +3856,6 @@ fn main() -> gtk::glib::ExitCode {
             last_state: RefCell::new(String::new()),
             finished: Arc::new(Mutex::new(Vec::new())),
             idle: RefCell::new(leanback::idle::Idle::new(0)),
-            preview: RefCell::new(Default::default()),
             scanned: Arc::new(Mutex::new(None)),
             kbd: leanback::keyboard_view::KeyboardView::new(),
             win: win.clone(),
@@ -3976,7 +3945,6 @@ fn main() -> gtk::glib::ExitCode {
             ui.tv.borrow_mut().open_safe_mode();
         }
         ui.load_wallpaper();
-        ui.refresh_shelf();
         ui.render();
         if power::allowed(ui.profile.as_deref(), std::env::var("MDE_TV_ALLOW_POWER").ok().as_deref()) {
             let done = ui.finished.clone();
@@ -4143,7 +4111,6 @@ fn main() -> gtk::glib::ExitCode {
                 ui3.say(&msg);
             }
             ui3.media.drain_mpris();
-            ui3.refresh_shelf();
             ui3.tick_wallpaper();
             ui3.expire_status();
             if let Some(found) = ui3.scanned.lock().ok().and_then(|mut s| s.take()) {

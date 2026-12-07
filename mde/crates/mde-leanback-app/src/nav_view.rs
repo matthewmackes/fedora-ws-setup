@@ -76,7 +76,8 @@ impl NavBar {
         let (prev, _) = icon_item(Icon::SkipBack, "", 30);
         let (play, play_slot) = icon_item(Icon::Pause, "", 30);
         let (next, _) = icon_item(Icon::SkipForward, "", 30);
-        for w in [&home, &back, &prev, &play, &next] {
+        // Home and Back live in the back pill, lower left on every screen (home_view::BackPill); this row keeps the media keys.
+        for w in [&prev, &play, &next] {
             root.append(w);
         }
         Self { root, items: [home, back, prev, play, next], play_slot, shown_playing: std::cell::Cell::new(None), last: std::cell::Cell::new(None) }

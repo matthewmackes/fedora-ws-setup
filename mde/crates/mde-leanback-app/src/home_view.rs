@@ -97,6 +97,65 @@ pub fn more_cue(up: bool) -> gtk::Label {
     l
 }
 
+/// What the back pill says: the Back key's label, and whether a separate Home item is shown beside it.
+/// On Home itself Back opens the Sleep / Restart / Power off prompt; one level in, Back is the way Home; deeper, Back goes one
+/// page up and Home is offered next to it.
+pub fn back_words(depth: usize) -> (&'static str, bool) {
+    match depth {
+        0 | 1 => ("Back", false),
+        2 => ("Back to Home", false),
+        _ => ("Back", true),
+    }
+}
+
+/// The one back button: lower left, in the same place on every screen, in the approved panel look.
+pub struct BackPill {
+    root: gtk::Box,
+    back_label: gtk::Label,
+    home_item: gtk::Box,
+}
+
+impl BackPill {
+    pub fn new(scale: f64) -> Self {
+        let px = ((30.0 * scale).round() as i32).max(20);
+        let root = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+        root.add_css_class("lb-nav");
+        root.add_css_class("lb-back-pill");
+        root.set_valign(gtk::Align::Center);
+        root.set_can_target(false);
+        let back = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        back.add_css_class("lb-nav-item");
+        back.append(&crate::icons::picture(crate::icons::Icon::Back, px, crate::icons::ACCENT));
+        let back_label = gtk::Label::new(Some("Back"));
+        back_label.add_css_class("lb-nav-label");
+        back.append(&back_label);
+        let home_item = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        home_item.add_css_class("lb-nav-item");
+        home_item.append(&crate::icons::picture(crate::icons::Icon::Home, px, crate::icons::ACCENT));
+        let home_label = gtk::Label::new(Some("Home"));
+        home_label.add_css_class("lb-nav-label");
+        home_item.append(&home_label);
+        root.append(&back);
+        root.append(&home_item);
+        root.set_visible(false);
+        Self { root, back_label, home_item }
+    }
+
+    pub fn widget(&self) -> &gtk::Box {
+        &self.root
+    }
+
+    /// Show it (or not) for a screen `depth` deep.
+    pub fn update(&self, depth: usize, visible: bool) {
+        let (label, home) = back_words(depth);
+        if self.back_label.text() != label {
+            self.back_label.set_text(label);
+        }
+        self.home_item.set_visible(home);
+        self.root.set_visible(visible);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -126,6 +185,13 @@ mod tests {
     fn the_hint_names_ok_so_it_is_drawn_amber() {
         assert!(crate::hints::markup(hint("Movies")).contains("weight=\"bold\">OK<"));
         assert_eq!(hint("Set up this TV"), "OK starts");
+    }
+
+    #[test]
+    fn the_back_pill_says_where_back_goes() {
+        assert_eq!(back_words(1), ("Back", false), "on Home Back opens the power prompt");
+        assert_eq!(back_words(2), ("Back to Home", false), "one level in, Back is the way Home");
+        assert_eq!(back_words(4), ("Back", true), "deeper, Home is offered beside Back");
     }
 
     #[test]
