@@ -91,11 +91,11 @@ after a read-only survey of how they run today.
 | W1310 | 2 | Replace `EpisodeScreen` carousel | **done** (routed to `SeriesScreen`); old file and legacy `lb.rs` Shows path left in place (A7 unchanged) |
 | W1315 | 3 | TV page shelves | **done** 2026-12-06: one shelf per first letter (Down = letter jump), "New episodes", Pluto by genre, amber unwatched-count pill in the poster corner (`ShelfCard.badge`). |
 | W1320 | 4 | Back End Stack pod on 172.20.0.2 | **done 2026-12-06**: pod `arr` (Sonarr, Radarr, Prowlarr, NZBGet) running, config in `/STORAGE1B/arr-config`, root folders = Jellyfin's, NZBGet as download client, Prowlarr synced. **Waiting on owner:** Usenet provider login (NZBGet) and indexers (Prowlarr). |
-| W1321 | 4 | Ports / health / restart on boot | **done** (firewalld is off on the server; units enabled; podman-auto-update timer on). Reboot test not run. |
+| W1321 | 4 | Ports / health / restart on boot | **done** (firewalld is off on the server; units enabled; podman-auto-update timer on).  |
 | W1325 | 5 | `arr` client crate, config hand-over | **done** `mde-media-core/src/arr.rs`; config file written on this box |
 | W1326 | 5 | Sonarr chips, search episode, hero update | **done** (see W1308) |
 | W1327 | 5 | Settings > Back End Stack | **done** incl. server disk/OS-update/container-update status and Home notices |
 | W1330 | 6 | Movie hero + Request in Radarr; search-to-request | **done in a lighter form** 2026-12-06: Search lists shows (Sonarr) and films (Radarr) not in the library as Request tiles; first OK shows the blurb, a second OK requests and searches (guards stray presses). A full movie hero page was not built. |
 | W1335 | 6 | On-screen checks on the TV box + key soak | **partly done** 2026-12-06: build deployed to .21; Back End Stack page seen on the real screen; `e2e-box.py` 19/19 with the new binary. Series page, request tiles and badges not seen on the real screen: the TV was off (all outputs disconnected), so screenshots are blank. |
 
-Server: `server/arr-stack/mde-container-logs.logrotate` installed as `/etc/logrotate.d/mde-container-logs` on 172.20.0.2 (100 MB cap per container log, copytruncate). Pod reboot test deliberately not run: the host also serves Jellyfin, Airsonic and files.
+Server: `server/arr-stack/mde-container-logs.logrotate` installed as `/etc/logrotate.d/mde-container-logs` on 172.20.0.2 (100 MB cap per container log, copytruncate). Pod restart test run 2026-12-06 (pod-arr.service restart: all four back, APIs answer; the pod unit is enabled and Wants the four container units). A full host reboot was not done because the host also serves Jellyfin, Airsonic and files.
