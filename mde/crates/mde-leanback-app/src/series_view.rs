@@ -108,13 +108,14 @@ fn hero(p: &SeriesPage) -> gtk::Widget {
         Some(logo) => {
             let pic = gtk::Picture::new();
             // The server sends it 220 px tall; draw it at that size, never stretched to fill the column.
-            pic.set_can_shrink(false);
+            pic.set_can_shrink(true);
             pic.set_hexpand(false);
             pic.set_vexpand(false);
             pic.set_halign(gtk::Align::Start);
             pic.set_valign(gtk::Align::Start);
             pic.set_content_fit(gtk::ContentFit::ScaleDown);
-            super::load_art(Some(logo), &pic);
+            pic.set_size_request(-1, LOGO_H);
+            load_logo(logo, &pic);
             col.append(&pic);
         }
         None => col.append(&wrapped(&p.info.title, 2, 28, "lb-series-title")),
@@ -279,6 +280,38 @@ fn list(p: &SeriesPage) -> gtk::Widget {
     keys.set_margin_bottom(40);
     root.add_overlay(&keys);
     root.upcast()
+}
+
+/// How tall the title logo is drawn.
+const LOGO_H: i32 = 150;
+
+/// Show a title logo at LOGO_H tall, as wide as its own proportions make it (at most the column), never at its natural size.
+fn load_logo(url: &str, pic: &gtk::Picture) {
+    fn fit(pic: &gtk::Picture, path: &std::path::Path) {
+        // Scaled here, so the picture's natural size is the drawn size (a size request only sets a minimum).
+        match gtk::gdk_pixbuf::Pixbuf::from_file_at_scale(path, 860, LOGO_H, true) {
+            Ok(pb) => {
+                pic.set_pixbuf(Some(&pb));
+                pic.set_size_request(pb.width(), pb.height());
+            }
+            Err(_) => pic.set_filename(Some(path)),
+        }
+    }
+    let cache = mde_media_core::imaging::ImageCache::shared("mde-leanback", "MDELeanback/2026");
+    if let Some(path) = cache.cached(url) {
+        fit(pic, std::path::Path::new(&path));
+        return;
+    }
+    let url = url.to_string();
+    let weak = pic.downgrade();
+    nv::ui::bg(
+        move || mde_media_core::imaging::ImageCache::shared("mde-leanback", "MDELeanback/2026").fetch(&url).ok(),
+        move |path| {
+            if let (Some(pic), Some(path)) = (weak.upgrade(), path) {
+                fit(&pic, std::path::Path::new(&path));
+            }
+        },
+    );
 }
 
 pub fn paint(panel: &gtk::Box, p: &SeriesPage) {
