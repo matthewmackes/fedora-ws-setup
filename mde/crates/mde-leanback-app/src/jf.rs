@@ -841,6 +841,33 @@ pub fn vod_ready(source: &str, id: &str) -> Result<Ready, String> {
     })
 }
 
+/// Live check of the Pluto episode path the app takes (`PLUTO_URL_OUT=/some/file cargo test ... pluto_episode_live -- --ignored`): the first
+/// episode of the first series in the saved catalogue, and the address `vod_ready` hands to the player.
+#[cfg(test)]
+#[test]
+#[ignore = "talks to Pluto"]
+fn pluto_episode_live() {
+    start_vod_catalogs();
+    for _ in 0..150 {
+        if !vod_titles().is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_secs(1));
+    }
+    let series: Vec<_> = vod_titles().into_iter().filter(|t| t.kind == nv::vod::Kind::Series && t.source == nv::vod::PLUTO).collect();
+    assert!(!series.is_empty(), "no saved Pluto catalogue on this machine");
+    for show in series.iter().take(3) {
+        let eps = show_episodes(&format!("{}:{}", nv::vod::PLUTO, show.id)).expect("episodes");
+        let first = &eps[0];
+        let ready = vod_ready(nv::vod::PLUTO, &first.id);
+        eprintln!("{} / {} -> {:?}", show.title, first.title, ready.as_ref().map(|r| (r.title.clone(), r.runtime_secs, r.resume_secs)).map_err(|e| e.clone()));
+        if let (Ok(r), Some(out)) = (ready, std::env::var_os("PLUTO_URL_OUT")) {
+            std::fs::write(out, r.url).unwrap();
+            return;
+        }
+    }
+}
+
 #[cfg(test)]
 mod vod_tests {
     use super::*;

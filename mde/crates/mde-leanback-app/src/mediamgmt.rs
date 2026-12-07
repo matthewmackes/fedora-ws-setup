@@ -32,6 +32,20 @@ fn poll_prowlarr() {
     }
 }
 
+static NZBGET: OnceLock<Mutex<Option<arr::NzbSnapshot>>> = OnceLock::new();
+
+/// NZBGet's queue, speed and news-server connection (None when it is not set up or not reachable), for the popup.
+pub fn nzbget() -> Option<arr::NzbSnapshot> {
+    NZBGET.get_or_init(|| Mutex::new(None)).lock().ok().and_then(|g| g.clone())
+}
+
+fn poll_nzbget() {
+    let snap = Client::new(Config::load(&arr::config_path())).nzb_snapshot().and_then(|r| r.ok());
+    if let Ok(mut g) = NZBGET.get_or_init(|| Mutex::new(None)).lock() {
+        *g = snap;
+    }
+}
+
 static SNAP: OnceLock<Mutex<Snapshot>> = OnceLock::new();
 static WAKE: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
 
@@ -82,7 +96,8 @@ pub fn start() {
         .name("prowlarr-popup".into())
         .spawn(|| loop {
             poll_prowlarr();
-            std::thread::sleep(Duration::from_secs(10));
+            poll_nzbget();
+            std::thread::sleep(Duration::from_secs(5));
         })
         .ok();
     std::thread::Builder::new()

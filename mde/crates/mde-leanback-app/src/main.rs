@@ -27,6 +27,7 @@ mod stall;
 mod autorecord;
 mod warmring;
 mod cache_widget;
+mod nzbget_widget;
 mod prowlarr_widget;
 mod hints;
 mod clock_view;
@@ -304,6 +305,7 @@ struct Ui {
     navbar: nav_view::NavBar,
     cache_widget: cache_widget::CacheWidget,
     prowlarr_widget: prowlarr_widget::ProwlarrWidget,
+    nzbget_widget: nzbget_widget::NzbgetWidget,
     /// The viewer asked for the caching widget (Stop when nothing plays); consumed by the next update.
     cache_called: Cell<bool>,
     /// The disk figures, read at most every ten seconds: (when, total, free, cached).
@@ -3065,6 +3067,8 @@ impl Ui {
         self.cache_widget.update(now, over_video, called, &cachework::snapshot(), disk);
         // Prowlarr's popup shares the corner and waits while the Ring Cache one is up.
         self.prowlarr_widget.update(now, over_video, self.cache_widget.is_shown(), mediamgmt::prowlarr().as_ref());
+        // NZBGet's popup goes last: it waits for the Ring Cache and Prowlarr popups, then stays while downloads run.
+        self.nzbget_widget.update(now, over_video, self.cache_widget.is_shown() || self.prowlarr_widget.is_shown(), mediamgmt::nzbget().as_ref());
     }
 
     /// Info, while the mini player is showing (anywhere but Home, where Info opens the notifications), returns to the full player.
@@ -3880,6 +3884,8 @@ fn main() -> gtk::glib::ExitCode {
         overlay.add_overlay(cache_widget.widget());
         let prowlarr_widget = prowlarr_widget::ProwlarrWidget::new();
         overlay.add_overlay(prowlarr_widget.widget());
+        let nzbget_widget = nzbget_widget::NzbgetWidget::new();
+        overlay.add_overlay(nzbget_widget.widget());
         home_view::install(metrics.scale);
         let big_clock = clock_view::ClockView::new();
         overlay.add_overlay(big_clock.widget());
@@ -3992,6 +3998,7 @@ fn main() -> gtk::glib::ExitCode {
             navbar,
             cache_widget,
             prowlarr_widget,
+            nzbget_widget,
             cache_called: Cell::new(false),
             disk_seen: RefCell::new((0, None)),
             mini,

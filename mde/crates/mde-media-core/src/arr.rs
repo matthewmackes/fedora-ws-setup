@@ -443,6 +443,126 @@ pub fn parse_prowlarr(indexers: &str, status: &str, stats: &str, history: &str) 
     ProwlarrSnapshot { indexers, events: history["totalRecords"].as_u64().unwrap_or(0), last }
 }
 
+// ------------------------------------------------------------------------------------------------- NZBGet updates (popup) ---
+
+/// The news server the downloads go through.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NewsServer {
+    pub host: String,
+    pub port: u16,
+    pub ssl: bool,
+    pub connections: u32,
+}
+
+impl NewsServer {
+    /// "news.eweka.nl : 563" for the popup's connection line.
+    pub fn address(&self) -> String {
+        format!("{} : {}", self.host, self.port)
+    }
+
+    pub fn detail(&self) -> String {
+        format!("{}  \u{b7}  {} connection{}", if self.ssl { "SSL" } else { "NOT encrypted" }, self.connections, if self.connections == 1 { "" } else { "s" })
+    }
+}
+
+/// One download in the queue.
+#[derive(Debug, Clone, PartialEq)]
+pub struct NzbItem {
+    pub name: String,
+    pub percent: u8,
+    pub status: String,
+}
+
+/// What NZBGet is doing, for the popup.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct NzbSnapshot {
+    pub paused: bool,
+    pub rate_bps: u64,
+    pub remaining_mb: u64,
+    pub free_disk_mb: u64,
+    pub queue: Vec<NzbItem>,
+    /// Finished downloads on record.
+    pub history: u64,
+    pub server: Option<NewsServer>,
+}
+
+impl NzbSnapshot {
+    /// Downloads that are moving or about to.
+    pub fn active(&self) -> usize {
+        if self.paused {
+            0
+        } else {
+            self.queue.len()
+        }
+    }
+
+    pub fn word(&self) -> &'static str {
+        if self.paused {
+            "Paused"
+        } else if self.rate_bps > 0 {
+            "Downloading"
+        } else if !self.queue.is_empty() {
+            "Starting"
+        } else {
+            "Idle"
+        }
+    }
+
+    /// Changes when something is added, finished or paused, not with the speed.
+    pub fn signature(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        (self.paused, self.history).hash(&mut h);
+        for i in &self.queue {
+            (i.name.as_str(), i.status.as_str()).hash(&mut h);
+        }
+        self.server.as_ref().map(|s| (s.host.as_str(), s.port, s.ssl)).hash(&mut h);
+        h.finish()
+    }
+}
+
+/// Build the snapshot from NZBGet's `status`, `listgroups`, `history` and `config` replies (each the whole JSON-RPC answer).
+pub fn parse_nzb_snapshot(status: &str, groups: &str, history: &str, config: &str) -> NzbSnapshot {
+    let result = |t: &str| serde_json::from_str::<Value>(t).map(|v| v["result"].clone()).unwrap_or(Value::Null);
+    let (st, groups, hist, cfg) = (result(status), result(groups), result(history), result(config));
+    let queue = groups
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|g| {
+                    let total = g["FileSizeMB"].as_u64().unwrap_or(0);
+                    let left = g["RemainingSizeMB"].as_u64().unwrap_or(0);
+                    Some(NzbItem {
+                        name: g["NZBName"].as_str()?.to_string(),
+                        percent: if total > 0 { (total.saturating_sub(left) * 100 / total).min(100) as u8 } else { 0 },
+                        status: g["Status"].as_str().unwrap_or("").to_string(),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    // The first server that is switched on.
+    let value = |name: &str| cfg.as_array().and_then(|a| a.iter().find(|i| i["Name"] == name)).and_then(|i| i["Value"].as_str()).map(str::to_string);
+    let server = (1..=9).find_map(|n| {
+        let p = format!("Server{n}.");
+        (value(&format!("{p}Active")).as_deref() == Some("yes")).then(|| NewsServer {
+            host: value(&format!("{p}Host")).unwrap_or_default(),
+            port: value(&format!("{p}Port")).and_then(|v| v.parse().ok()).unwrap_or(0),
+            ssl: value(&format!("{p}Encryption")).as_deref() == Some("yes"),
+            connections: value(&format!("{p}Connections")).and_then(|v| v.parse().ok()).unwrap_or(0),
+        })
+    });
+    NzbSnapshot {
+        paused: st["DownloadPaused"].as_bool().unwrap_or(false),
+        rate_bps: st["DownloadRate"].as_u64().unwrap_or(0),
+        remaining_mb: st["RemainingSizeMB"].as_u64().unwrap_or(0),
+        free_disk_mb: st["FreeDiskSpaceMB"].as_u64().unwrap_or(0),
+        queue,
+        history: hist.as_array().map(|a| a.len() as u64).unwrap_or(0),
+        server,
+    }
+}
+
 /// The body that adds a looked-up show to Sonarr, monitored, searching for what is missing (hero "Queue an update", Q7).
 pub fn add_series_body(lookup: &Value, root: &str, quality_profile_id: u32) -> Value {
     let mut b = lookup.clone();
@@ -787,6 +907,18 @@ impl Client {
         self.nzb("status", json!([])).ok().and_then(|j| parse_nzb_status(&j))
     }
 
+    /// NZBGet's queue, speed and news-server connection, for the popup. `None` when NZBGet is not set up.
+    pub fn nzb_snapshot(&self) -> Option<Result<NzbSnapshot>> {
+        self.config.nzbget.as_ref()?;
+        Some((|| {
+            let status = self.nzb("status", json!([]))?;
+            let groups = self.nzb("listgroups", json!([0])).unwrap_or_default();
+            let history = self.nzb("history", json!([false])).unwrap_or_default();
+            let config = self.nzb("config", json!([])).unwrap_or_default();
+            Ok(parse_nzb_snapshot(&status, &groups, &history, &config))
+        })())
+    }
+
     pub fn set_downloads_paused(&self, paused: bool) -> Result<()> {
         self.nzb(if paused { "pausedownload" } else { "resumedownload" }, json!([])).map(|_| ())
     }
@@ -1041,5 +1173,25 @@ mod tests {
         fn new() -> ProwlarrSnapshot {
             parse_prowlarr(r#"[{"id":1,"name":"NZBFinder","enable":true}]"#, "[]", "{}", r#"{"totalRecords":8,"records":[]}"#)
         }
+    }
+
+    #[test]
+    fn the_nzbget_snapshot_names_the_connection_port_and_reads_the_queue() {
+        let status = r#"{"result":{"DownloadPaused":false,"DownloadRate":3145728,"RemainingSizeMB":600,"FreeDiskSpaceMB":900}}"#;
+        let groups = r#"{"result":[{"NZBName":"Some.Show.S01E01","FileSizeMB":1000,"RemainingSizeMB":600,"Status":"DOWNLOADING"}]}"#;
+        let history = r#"{"result":[{"Name":"old"},{"Name":"older"}]}"#;
+        let config = r#"{"result":[{"Name":"Server1.Active","Value":"no"},{"Name":"Server1.Host","Value":"old.example"},
+            {"Name":"Server2.Active","Value":"yes"},{"Name":"Server2.Host","Value":"news.eweka.nl"},{"Name":"Server2.Port","Value":"563"},{"Name":"Server2.Encryption","Value":"yes"},{"Name":"Server2.Connections","Value":"50"}]}"#;
+        let s = parse_nzb_snapshot(status, groups, history, config);
+        let server = s.server.clone().unwrap();
+        assert_eq!((server.address().as_str(), server.detail().as_str()), ("news.eweka.nl : 563", "SSL  \u{b7}  50 connections"));
+        assert_eq!((s.queue[0].percent, s.word(), s.active(), s.history), (40, "Downloading", 1, 2));
+        let plain = parse_nzb_snapshot(status, groups, history, r#"{"result":[{"Name":"Server1.Active","Value":"yes"},{"Name":"Server1.Host","Value":"h"},{"Name":"Server1.Port","Value":"119"}]}"#);
+        assert!(plain.server.unwrap().detail().starts_with("NOT encrypted"));
+        assert_eq!(parse_nzb_snapshot("", "", "", "").word(), "Idle");
+        let mut paused = s.clone();
+        paused.paused = true;
+        assert_eq!((paused.word(), paused.active()), ("Paused", 0));
+        assert_ne!(s.signature(), paused.signature());
     }
 }
