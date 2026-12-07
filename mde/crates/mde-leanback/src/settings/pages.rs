@@ -52,6 +52,8 @@ pub struct State {
     pub hostname: String,
     pub timezone: String,
     pub decode_summary: String,
+    /// About this TV: (label, value) read-only lines at the end of System.
+    pub about: Vec<(String, String)>,
     // Remotes
     pub paired_phones: usize,
     // Apps
@@ -123,6 +125,7 @@ impl Default for State {
             hostname: "mde-leanback".into(),
             timezone: "auto".into(),
             decode_summary: String::new(),
+            about: Vec::new(),
             paired_phones: 0,
             video_version: String::new(),
             music_version: String::new(),
@@ -265,6 +268,9 @@ pub fn system(s: &State) -> Vec<Row> {
     }
     rows.push(action("system.diagnostics", "Diagnostics\u{2026}"));
     rows.push(destructive("system.reset", "Reset this TV to factory settings\u{2026}"));
+    for (label, value) in &s.about {
+        rows.push(info(&format!("about.{}", label.to_lowercase().split_whitespace().next().unwrap_or("x")), label, value));
+    }
     rows
 }
 

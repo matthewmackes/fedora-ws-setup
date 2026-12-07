@@ -157,6 +157,7 @@ pub fn state_from(f: &Facts) -> State {
         update_note: f.update_note.clone(),
         storage_summary: f.storage.clone(),
         sync_summary: sync_summary(),
+        about: crate::host::sysfacts::read(),
         cache_fill_pct: cache_fill_pct(),
         cache_summary: cache.0,
         cache_jobs: cache.1,

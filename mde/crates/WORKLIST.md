@@ -4074,3 +4074,22 @@ Owner at the living-room TV confirmed "looks good" for: Settings pages (real val
 TV shows in Leanback: series hero page, full episode list with missing episodes greyed (Jellyfin virtual episodes), Sonarr/Radarr/
 Prowlarr/NZBGet on the media server managed from every box's Settings. 25 owner decisions and the audit live in the epic.
 W1300 (Pluto on-demand played the takedown slate: VOD now goes through the `/v2` stitcher) done 2026-12-06.
+
+## HDMI-CEC (W1350–W1369), opened 2026-12-07 — owner: "an important feature"
+
+Found in the Settings audit: `cec.rs` (policy: PowerOnTv, StandbyTv, ActiveSource, VolumeUp/Down, Mute; `cec-client` stdin lines) is tested but **nothing runs it and no Settings row uses it**. `evdev.rs` handles TV-remote passthrough only. W763 (older Video epic) is only partly done. Rule for this epic: a Settings row ships only with the thing that reads it (no switch that does nothing).
+
+Facts: .21 (ThinkPad T480) has `/usr/bin/cec-client` but **no `/dev/cec*`**, so there is no CEC hardware path yet. Needs a Pulse-Eight USB-CEC adapter (or a DP/USB-C-to-HDMI adapter that passes CEC). Everything below must be a silent no-op with no adapter (one info line in the log).
+
+| ID | Item | Status |
+|----|------|--------|
+| W1350 | **Runner** `host/cecrun.rs`: a long-lived `cec-client -d 8` child (or `/dev/cec0` via `cec-ctl`), stdin lines from `cec::Cmd`, stdout parsed to events; restarts on exit; no-op when no adapter. Register as a playback device named from the TV's host name | todo |
+| W1351 | **Detect + report**: adapter present/absent, TV make and power state, HDMI port, CEC version, active source. Shown as info rows | todo |
+| W1352 | **Settings > Display & Sound rows** (saved in prefs, read by the runner): TV power sync (wake/sleep the TV with the box), switch TV input to this box, send volume to TV/receiver (system audio), pass the TV remote through, Back/Exit key choice. Plus "Test: turn TV on / standby / switch input" actions | todo |
+| W1353 | **Wake and sleep hooks**: `on_wake` at start and on resume; `on_sleep` before suspend, power-off and idle screensaver-to-standby (optional delay); the TV staying on when the box restarts | todo |
+| W1354 | **Remote passthrough**: CEC user-control codes (Select, arrows, Exit, Play/Pause/Stop, FF/Rew, Skip, 0-9, colour keys, Channel +/-, Menu, Info) → `Action`s, in Home, Settings, players; same keymap and remap as evdev (`remap.rs`) | todo |
+| W1355 | **System audio / volume**: volume keys go to the TV or AVR via CEC when it answers and the box is not set to bit-perfect; show the OSD volume from the CEC reply; mute follows | todo |
+| W1356 | **Active-source tracking**: when the TV switches away, pause playback (setting); when it switches back, resume; Now Playing chip does not claim the screen while inactive | todo |
+| W1357 | **Standby follows the TV**: TV off by its remote → box screensaver/sleep (setting, default off) | todo |
+| W1358 | **Deploy + hardware check on .21 with a real adapter**; document the adapter in the README and `REQUIRES.txt`; remove W763's CEC note | todo — blocked on adapter |
+| W1359 | Tests: parser fixtures from real `cec-client` output, runner restart, no-adapter no-op, every row changes what the runner sends | todo |

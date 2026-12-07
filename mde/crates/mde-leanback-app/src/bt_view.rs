@@ -202,8 +202,7 @@ impl BtView {
         }
         self.panel.append(&list);
 
-        let keys = hints::label(&v.keys);
-        keys.set_xalign(0.0);
+        let keys = hints::row(&v.keys);
         self.panel.append(&keys);
         *self.last.borrow_mut() = Some(v.clone());
     }

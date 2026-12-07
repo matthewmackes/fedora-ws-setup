@@ -36,6 +36,18 @@ pub fn visible_rows(height: i32) -> usize {
     ((room / pitch).floor() as i64).clamp(4, 14) as usize
 }
 
+/// Rows of the dense Settings list: a compact row (58 % of a normal one) with a 4 px gap, in the same room as [`visible_rows`].
+pub fn settings_rows(height: i32) -> usize {
+    let scale = (height as f64 / 1080.0).clamp(0.6, 3.0);
+    let m = margins(1920, height);
+    let pitch = 64.0 * scale * 0.58 + 4.0;
+    let heading = 28.0 * scale * 1.5 + 12.0;
+    let notes = 2.0 * (22.0 * scale * 1.5 + 12.0);
+    let footer = 28.0 * scale * 1.5 + m.strip_bottom as f64 + 12.0;
+    let room = height as f64 - m.panel_top as f64 - heading - notes - footer - m.edge_y as f64;
+    ((room / pitch).floor() as i64).clamp(6, 24) as usize
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

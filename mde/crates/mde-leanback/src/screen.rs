@@ -193,6 +193,9 @@ pub struct ShelfCard {
     pub status: crate::status::CardStatus,
     /// A count drawn in the poster's top-right corner (a show's unwatched episodes).
     pub badge: Option<String>,
+    /// One line of facts beside a poster ("2024 \u{b7} Drama, Crime \u{b7} 8.1") and a short synopsis; only the poster-shaped shelves draw them.
+    pub facts: String,
+    pub blurb: String,
 }
 
 /// A horizontal row of cards. `focus` is the card index when this row holds the cursor.

@@ -1,7 +1,6 @@
 //! In-process [`leanback::app::LeanbackApp`] adapters for Video, Music, and WNY (one PID on the settop).
 
 mod album_screen;
-mod episode_screen;
 pub(crate) mod request_screen;
 mod series_screen;
 mod jf_screen;

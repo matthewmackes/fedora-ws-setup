@@ -306,6 +306,12 @@ fn urlencode(t: &str) -> String {
     t.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
 }
 
+/// The TVDB ids of every series Sonarr has (`/series`). Pure.
+pub fn parse_tvdb_ids(json: &str) -> std::collections::HashSet<String> {
+    let v: Value = serde_json::from_str(json).unwrap_or(Value::Null);
+    v.as_array().map(|a| a.iter().filter_map(|s| s["tvdbId"].as_u64().filter(|n| *n > 0)).map(|n| n.to_string()).collect()).unwrap_or_default()
+}
+
 /// Something Sonarr or Radarr found by name that the library does not have yet (Q20: search-to-request).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Candidate {
@@ -1022,6 +1028,18 @@ impl Client {
         Ok("Added to Sonarr; searching for every episode".into())
     }
 
+    /// The TVDB id of every show Sonarr has, so a list of new shows can leave out the ones already added.
+    pub fn sonarr_tvdb_ids(&self) -> Result<std::collections::HashSet<String>> {
+        let s = self.config.sonarr.as_ref().context("Sonarr is not set up")?;
+        Ok(parse_tvdb_ids(&self.call(Kind::Sonarr, &get(Kind::Sonarr, s, "/series"))?))
+    }
+
+    /// Pull a season: one search for every given missing episode of it.
+    pub fn search_episodes(&self, episode_ids: &[u64]) -> Result<()> {
+        let s = self.config.sonarr.as_ref().context("Sonarr is not set up")?;
+        self.call(Kind::Sonarr, &command(Kind::Sonarr, s, "EpisodeSearch", json!({ "episodeIds": episode_ids }))).map(|_| ())
+    }
+
     /// Row action on a missing episode (Q15): search for that one episode.
     pub fn search_episode(&self, episode_id: u64) -> Result<()> {
         let s = self.config.sonarr.as_ref().context("Sonarr is not set up")?;
@@ -1085,6 +1103,14 @@ impl Client {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn sonarrs_series_list_gives_the_tvdb_ids_it_has() {
+        let ids = parse_tvdb_ids(r#"[{"id":1,"tvdbId":81189},{"id":2,"tvdbId":0},{"id":3},{"id":4,"tvdbId":7}]"#);
+        assert_eq!(ids.len(), 2);
+        assert!(ids.contains("81189") && ids.contains("7"));
+        assert!(parse_tvdb_ids("nope").is_empty());
+    }
+
     #[test]
     fn wanted_films_are_the_monitored_ones_without_a_file_downloading_first() {
         let movies = r#"[{"id":1,"title":"Have It","year":2000,"monitored":true,"hasFile":true},

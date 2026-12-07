@@ -2,7 +2,7 @@
 //! (USB drives, network shares, phones, sample rate) and a plain sentence about where to do it when it cannot. Pure and tested:
 //! the readers take the text of the system files / commands, the window layer supplies it.
 
-use crate::host::{storagefacts, usbexport};
+use crate::host::usbexport;
 
 /// USB drives, from `/proc/mounts` text: `None connected`, `STICK`, `2 drives: A, B`.
 pub fn usb_line(proc_mounts: &str) -> String {

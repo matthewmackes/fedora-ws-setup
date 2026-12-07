@@ -16,6 +16,9 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+/// The route prefix of a show page: `tv:show:<spec>\u{1f}<show title>`.
+pub const ROUTE_PREFIX: &str = "tv:show:";
+
 struct Shared {
     model: SeriesModel,
     /// What to play for each row of `model.rows`, same order (`None` = not on the server).
@@ -49,7 +52,7 @@ pub fn merge(have: &[Episode], maze: &[tvmaze::Episode], states: &HashMap<(u32, 
                 overview: if e.overview.trim().is_empty() { m.overview.clone() } else { e.overview.clone() },
                 runtime_min: if e.runtime_min > 0 { e.runtime_min as u32 } else { m.runtime_min },
                 air_date: m.air_date.clone(),
-                thumb: e.art.clone().or_else(|| m.image.clone()),
+                thumb: None,
                 state: EpState::Present { played: e.played, resume_secs: e.resume_secs },
                 item_id: Some(e.id.clone()),
                 sonarr_id: sonarr_id(&key),
@@ -62,7 +65,7 @@ pub fn merge(have: &[Episode], maze: &[tvmaze::Episode], states: &HashMap<(u32, 
                 } else {
                     EpState::Missing(states.get(&key).map(|s| s.1.chip()).unwrap_or_else(|| "Not in library".into()))
                 };
-                EpRow { season: m.season, number: m.number, title: m.title.clone(), overview: m.overview.clone(), runtime_min: m.runtime_min, air_date: m.air_date.clone(), thumb: m.image.clone(), state, item_id: None, sonarr_id: sonarr_id(&key) }
+                EpRow { season: m.season, number: m.number, title: m.title.clone(), overview: m.overview.clone(), runtime_min: m.runtime_min, air_date: m.air_date.clone(), thumb: None, state, item_id: None, sonarr_id: sonarr_id(&key) }
             }
         };
         out.push((row, mine.get(&key).map(|e| e.play.clone())));
@@ -71,7 +74,7 @@ pub fn merge(have: &[Episode], maze: &[tvmaze::Episode], states: &HashMap<(u32, 
     let known: std::collections::HashSet<(u32, u32)> = maze.iter().map(|m| (m.season, m.number)).collect();
     for e in have.iter().filter(|e| !known.contains(&(e.season, e.number))) {
         out.push((
-            EpRow { season: e.season, number: e.number, title: e.title.clone(), overview: e.overview.clone(), runtime_min: e.runtime_min as u32, air_date: String::new(), thumb: e.art.clone(), state: EpState::Present { played: e.played, resume_secs: e.resume_secs }, item_id: Some(e.id.clone()), sonarr_id: None },
+            EpRow { season: e.season, number: e.number, title: e.title.clone(), overview: e.overview.clone(), runtime_min: e.runtime_min as u32, air_date: String::new(), thumb: None, state: EpState::Present { played: e.played, resume_secs: e.resume_secs }, item_id: Some(e.id.clone()), sonarr_id: None },
             Some(e.play.clone()),
         ));
     }
@@ -308,9 +311,24 @@ impl Screen for SeriesScreen {
                 self.background(move || arr::Client::new(config).queue_show(&tvdb).map_err(|e| format!("Sonarr: {e:#}")));
                 vec![Effect::Toast("Asking Sonarr\u{2026}".into())]
             }
-            SeriesEvent::SearchEpisode(i) => {
-                let Some(id) = rows[i].sonarr_id else { return vec![Effect::Toast("Sonarr does not have this show yet: use Update from Sonarr first".into())] };
+            SeriesEvent::SearchSeason(ids) => {
+                if ids.is_empty() {
+                    return vec![Effect::Toast("Nothing missing in this season".into())];
+                }
+                let n = ids.len();
                 let config = arr::Config::load(&arr::config_path());
+                self.background(move || arr::Client::new(config).search_episodes(&ids).map(|_| format!("Sonarr is searching for {n} episode{}", if n == 1 { "" } else { "s" })).map_err(|e| format!("Sonarr: {e:#}")));
+                vec![Effect::Toast("Asking Sonarr\u{2026}".into())]
+            }
+            SeriesEvent::SearchEpisode(i) => {
+                if let leanback::series::EpState::Upcoming(when) = &rows[i].state {
+                    return vec![Effect::Toast(format!("Not out yet ({when}): nothing to search for"))];
+                }
+                let config = arr::Config::load(&arr::config_path());
+                if config.sonarr.is_none() {
+                    return vec![Effect::Toast("Sonarr is not set up on this TV".into())];
+                }
+                let Some(id) = rows[i].sonarr_id else { return vec![Effect::Toast("Sonarr does not have this show yet: choose Update from Sonarr on the show's page first".into())] };
                 self.background(move || arr::Client::new(config).search_episode(id).map(|_| "Sonarr is searching for that episode".to_string()).map_err(|e| format!("Sonarr: {e:#}")));
                 vec![Effect::Toast("Asking Sonarr\u{2026}".into())]
             }
@@ -363,7 +381,7 @@ mod tests {
         let (rows, plays) = merge(&[have(1, 1, true), have(1, 2, false)], &list, &states, "2026-12-06");
         assert_eq!(rows.len(), 7);
         assert_eq!(rows[0].state, EpState::Present { played: true, resume_secs: 0 });
-        assert_eq!((rows[0].title.as_str(), rows[0].thumb.as_deref(), rows[0].overview.as_str()), ("Mine 1", Some("jf-art"), "From TVmaze."), "the server's title and picture win; its blank synopsis is filled in");
+        assert_eq!((rows[0].title.as_str(), rows[0].thumb.as_deref(), rows[0].overview.as_str()), ("Mine 1", None, "From TVmaze."), "the server's title wins (no frame shots); its blank synopsis is filled in");
         assert_eq!(rows[2].state, EpState::Missing("Downloading 42%".into()));
         assert_eq!(rows[3].state, EpState::Missing("Wanted".into()));
         assert_eq!(rows[4].state, EpState::Missing("Not in library".into()), "Sonarr does not know it");

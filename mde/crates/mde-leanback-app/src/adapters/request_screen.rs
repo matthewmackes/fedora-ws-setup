@@ -73,6 +73,10 @@ impl Screen for RequestScreen {
                         Some(("show", id)) => client.queue_show(id).map_err(|e| format!("{e:#}")),
                         _ => Err("Nothing to request".to_string()),
                     };
+                    if let (Ok(_), Some(("show", id))) = (&res, what.split_once(':')) {
+                        // Sonarr has it now: it leaves the Hero's list of new shows.
+                        crate::hero::remove(id);
+                    }
                     if let Ok(mut g) = shared.lock() {
                         g.sending = false;
                         g.result = Some(res.unwrap_or_else(|e| format!("Request failed: {e}")));

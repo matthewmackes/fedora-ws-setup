@@ -151,7 +151,7 @@ fn hero(p: &SeriesPage) -> gtk::Widget {
     root.upcast()
 }
 
-fn row_widget(r: &EpRow, focused: bool) -> gtk::Widget {
+fn row_widget(r: &EpRow, focused: bool, logo: Option<&str>, show: &str) -> gtk::Widget {
     let card = gtk::Box::new(gtk::Orientation::Horizontal, 18);
     card.add_css_class("lb-series-row");
     // A row is one fixed height wherever it sits, so a season with a single episode does not blow its thumbnail up.
@@ -165,13 +165,26 @@ fn row_widget(r: &EpRow, focused: bool) -> gtk::Widget {
     thumb.set_size_request(152, 86);
     thumb.set_overflow(gtk::Overflow::Hidden);
     thumb.add_css_class("lb-series-thumb");
-    if r.thumb.is_some() {
-        let pic = gtk::Picture::new();
-        pic.set_size_request(152, 86);
-        pic.set_content_fit(gtk::ContentFit::Cover);
-        pic.set_can_shrink(true);
-        super::load_art(r.thumb.as_deref(), &pic);
-        thumb.set_child(Some(&pic));
+    // The show's own logo, never a frame from the episode. No logo: the show's name on the plate.
+    match logo {
+        Some(url) => {
+            let pic = gtk::Picture::new();
+            pic.set_size_request(152, 86);
+            pic.set_content_fit(gtk::ContentFit::Contain);
+            pic.set_can_shrink(true);
+            pic.set_margin_top(6);
+            pic.set_margin_bottom(6);
+            pic.set_margin_start(8);
+            pic.set_margin_end(8);
+            super::load_art(Some(url), &pic);
+            thumb.set_child(Some(&pic));
+        }
+        None => {
+            let name = wrapped(show, 2, 14, "lb-series-meta");
+            name.set_halign(gtk::Align::Center);
+            name.set_valign(gtk::Align::Center);
+            thumb.set_child(Some(&name));
+        }
     }
     card.append(&thumb);
 
@@ -251,8 +264,14 @@ fn list(p: &SeriesPage) -> gtk::Widget {
     page.append(&strip);
 
     let tabs = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    if p.tabs_before > 0 {
+        tabs.append(&label("\u{2039}", "lb-series-tab"));
+    }
     for t in &p.tabs {
         tabs.append(&label(&t.label, if t.selected { "lb-series-tab lb-series-tab-on" } else { "lb-series-tab" }));
+    }
+    if p.tabs_after > 0 {
+        tabs.append(&label("\u{203a}", "lb-series-tab"));
     }
     page.append(&tabs);
 
@@ -262,7 +281,7 @@ fn list(p: &SeriesPage) -> gtk::Widget {
     let rows = gtk::Box::new(gtk::Orientation::Vertical, 10);
     rows.set_vexpand(true);
     for r in &p.rows {
-        rows.append(&row_widget(&r.row, r.focused));
+        rows.append(&row_widget(&r.row, r.focused, p.info.logo.as_deref(), &p.info.title));
     }
     page.append(&rows);
     if p.more_below {
@@ -291,7 +310,7 @@ fn load_logo(url: &str, pic: &gtk::Picture) {
         // Scaled here, so the picture's natural size is the drawn size (a size request only sets a minimum).
         match gtk::gdk_pixbuf::Pixbuf::from_file_at_scale(path, 860, LOGO_H, true) {
             Ok(pb) => {
-                pic.set_pixbuf(Some(&pb));
+                pic.set_paintable(Some(&gtk::gdk::Texture::for_pixbuf(&pb)));
                 pic.set_size_request(pb.width(), pb.height());
             }
             Err(_) => pic.set_filename(Some(path)),

@@ -29,6 +29,7 @@ mod warmring;
 mod cache_widget;
 mod nzbget_widget;
 mod prowlarr_widget;
+mod hero;
 mod hints;
 mod clock_view;
 mod home_view;
@@ -209,6 +210,8 @@ struct Ui {
     margins: leanback::host::layout::Margins,
     /// How many list rows fit on this screen.
     visible_rows: usize,
+    /// Rows of the dense Settings list.
+    settings_rows: usize,
     wallpaper: gtk::Picture,
     scrim: gtk::Box,
     credit: gtk::Label,
@@ -356,26 +359,80 @@ fn load_art(url: Option<&str>, pic: &gtk::Picture) {
 
 /// Cards are a fixed size, so a row never changes shape as the focus moves; the window of visible cards slides so the focused
 /// card stays on screen with a neighbour or two either side. The focused card has a ring, and the row says where it is in the list.
-fn paint_shelves(panel: &gtk::Box, shelves: &[leanback::screen::Shelf], wide: bool) {
-    let (w, h, visible): (i32, i32, usize) = if wide { (300, 168, 4) } else { (210, 210, 5) };
+/// Width of the text beside a poster.
+const POSTER_TEXT: i32 = 190;
+
+/// The shape of the cards in a shelf: wide (16:9), square, or a tall movie poster.
+#[derive(Clone, Copy, PartialEq)]
+enum CardShape {
+    Wide,
+    Square,
+    Poster,
+}
+
+/// Width, height and how many cards fit across. Posters are 2:3 and at most three across (a poster and its text is about 420 px, three fill a 1080p panel), so the TV page stays calm and each
+/// show reads as its poster.
+fn card_size(shape: CardShape) -> (i32, i32, usize) {
+    match shape {
+        CardShape::Wide => (300, 168, 4),
+        CardShape::Square => (210, 210, 5),
+        CardShape::Poster => (180, 270, 3),
+    }
+}
+
+fn paint_shelves(panel: &gtk::Box, shelves: &[leanback::screen::Shelf], shape: CardShape) {
+    let (w, h, visible) = card_size(shape);
     let focused_row = shelves.iter().position(|s| s.focus.is_some()).unwrap_or(0);
-    let from = focused_row.saturating_sub(1);
-    let to = (focused_row + 2).min(shelves.len());
+    let has_hero = shelves.first().is_some_and(|s| s.title == hero::TITLE);
+    // Posters are tall: the focused shelf and the next one fit, not three rows. With a Hero, the first shelf shows under it.
+    let (from, to) = if shape == CardShape::Poster {
+        let from = if has_hero && focused_row <= 1 { 0 } else { focused_row };
+        (from, (from + 2).min(shelves.len()))
+    } else { (focused_row.saturating_sub(1), (focused_row + 2).min(shelves.len())) };
     for shelf in shelves.iter().skip(from).take(to.saturating_sub(from)) {
+        if shelf.title == hero::TITLE {
+            paint_hero(panel, shelf);
+            continue;
+        }
         let n = shelf.cards.len();
+        // A shelf that is only a notice ("No video server is set up"): one calm panel instead of an empty poster plate.
+        if shape == CardShape::Poster && n == 1 && shelf.cards[0].art_url.as_deref().map_or(true, str::is_empty) && shelf.cards[0].play.is_none() {
+            let c = &shelf.cards[0];
+            let box_ = gtk::Box::new(gtk::Orientation::Vertical, 10);
+            box_.add_css_class("lb-empty-state");
+            box_.set_halign(gtk::Align::Start);
+            box_.set_margin_top(24);
+            let msg = gtk::Label::builder().label(&c.title).xalign(0.0).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).max_width_chars(46).build();
+            msg.add_css_class("lb-heading");
+            box_.append(&msg);
+            if !c.subtitle.is_empty() {
+                let sub = gtk::Label::builder().label(&c.subtitle).xalign(0.0).wrap(true).max_width_chars(52).build();
+                sub.add_css_class("lb-home-blurb");
+                box_.append(&sub);
+            }
+            panel.append(&box_);
+            continue;
+        }
         let focus = shelf.focus.unwrap_or(0).min(n.saturating_sub(1));
         let head = gtk::Box::new(gtk::Orientation::Horizontal, 16);
+        head.set_margin_top(10);
+        head.set_margin_bottom(6);
+        head.set_margin_start(8);
         let title = gtk::Label::builder().label(&shelf.title).xalign(0.0).build();
         title.add_css_class("lb-heading");
+        title.add_css_class("lb-shelf-title");
         head.append(&title);
         if n > visible && shelf.focus.is_some() {
             let pos = gtk::Label::builder().label(format!("{} of {n}", focus + 1)).xalign(0.0).build();
             pos.add_css_class("lb-dim");
+            pos.add_css_class("lb-shelf-pos");
+            pos.set_valign(gtk::Align::Center);
             head.append(&pos);
         }
         panel.append(&head);
-        let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, if shape == CardShape::Poster { 28 } else { 12 });
         row.set_halign(gtk::Align::Start);
+        row.set_margin_bottom(10);
         // Slide the window only as far as needed to keep the focus inside it, with two cards of context before it.
         let start = focus.saturating_sub(2).min(n.saturating_sub(visible));
         let end = (start + visible).min(n);
@@ -395,6 +452,8 @@ fn paint_shelves(panel: &gtk::Box, shelves: &[leanback::screen::Shelf], wide: bo
             pic.set_halign(gtk::Align::Start);
             pic.set_content_fit(gtk::ContentFit::Cover);
             pic.set_can_shrink(true);
+            pic.set_overflow(gtk::Overflow::Hidden);
+            pic.add_css_class("lb-card-art");
             load_art(card.art_url.as_deref(), &pic);
             // Status: a coloured badge on the art, a bar under it, and Watched art dimmed.
             if let (Some(icon), Some(colour)) = (icons::for_status(card.status), card.status.colour()) {
@@ -412,7 +471,9 @@ fn paint_shelves(panel: &gtk::Box, shelves: &[leanback::screen::Shelf], wide: bo
                     t.set_markup(&format!("<span foreground=\"{colour}\" weight=\"bold\">{}</span>", card.status.label()));
                     chip.append(&t);
                 }
-                over.add_overlay(&chip);
+                // The chip sits under the picture, in the free space below the poster, so it never covers the art.
+                chip.set_margin_start(0);
+                chip.set_margin_top(8);
                 add_count_badge(&over, card.badge.as_deref());
                 if card.status == leanback::status::CardStatus::Watched {
                     pic.set_opacity(0.55);
@@ -431,6 +492,7 @@ fn paint_shelves(panel: &gtk::Box, shelves: &[leanback::screen::Shelf], wide: bo
                 bar.set_size_request(w, 6);
                 bar.set_halign(gtk::Align::Start);
                 tile.append(&bar);
+                tile.append(&chip);
             } else if card.badge.is_some() {
                 let over = gtk::Overlay::new();
                 over.set_child(Some(&pic));
@@ -439,7 +501,43 @@ fn paint_shelves(panel: &gtk::Box, shelves: &[leanback::screen::Shelf], wide: bo
             } else {
                 tile.append(&pic);
             }
-            let chars = (w / 19).max(9) as i32;
+            if shape == CardShape::Poster {
+                // The poster with its details beside it, so four across fill the page instead of leaving it empty.
+                let words = gtk::Box::new(gtk::Orientation::Vertical, 8);
+                words.set_valign(gtk::Align::Start);
+                words.set_size_request(POSTER_TEXT, -1);
+                words.set_margin_start(6);
+                words.set_margin_top(6);
+                let name = gtk::Label::builder().xalign(0.0).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).ellipsize(gtk::pango::EllipsizeMode::End).lines(2).max_width_chars(22).build();
+                name.set_markup(&format!("<span weight=\"bold\" size=\"large\" foreground=\"#ffffff\">{}</span>", gtk::glib::markup_escape_text(&card.title)));
+                words.append(&name);
+                if !card.subtitle.is_empty() {
+                    let sub = gtk::Label::builder().xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).max_width_chars(24).build();
+                    sub.set_markup(&format!("<span foreground=\"#ffb347\">{}</span>", gtk::glib::markup_escape_text(&card.subtitle)));
+                    words.append(&sub);
+                }
+                if !card.facts.is_empty() {
+                    let facts = gtk::Label::builder().label(&card.facts).xalign(0.0).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).ellipsize(gtk::pango::EllipsizeMode::End).lines(2).max_width_chars(26).build();
+                    facts.add_css_class("lb-dim");
+                    words.append(&facts);
+                }
+                if !card.blurb.is_empty() {
+                    let blurb = gtk::Label::builder().label(&card.blurb).xalign(0.0).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).ellipsize(gtk::pango::EllipsizeMode::End).lines(6).max_width_chars(28).build();
+                    blurb.add_css_class("lb-dim");
+                    words.append(&blurb);
+                }
+                let both = gtk::Box::new(gtk::Orientation::Horizontal, 12);
+                both.add_css_class("lb-poster-pair");
+                if shelf.focus != Some(i) {
+                    both.add_css_class("lb-poster-idle");
+                }
+                both.set_halign(gtk::Align::Start);
+                both.append(&tile);
+                both.append(&words);
+                row.append(&both);
+                continue;
+            }
+            let chars = (w / 19).max(9);
             let name = gtk::Label::builder().label(&card.title).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).width_chars(chars).max_width_chars(chars).build();
             tile.append(&name);
             let sub = gtk::Label::builder().label(&card.subtitle).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).width_chars(chars).max_width_chars(chars).build();
@@ -449,6 +547,69 @@ fn paint_shelves(panel: &gtk::Box, shelves: &[leanback::screen::Shelf], wide: bo
         }
         panel.append(&row);
     }
+}
+
+/// The Hero banner: the show's poster, what it is and when it premieres, its synopsis, and the keys. The first card is the one shown.
+fn paint_hero(panel: &gtk::Box, shelf: &leanback::screen::Shelf) {
+    let Some(card) = shelf.cards.first() else { return };
+    let tvdb = card.play.as_deref().and_then(|p| p.strip_prefix(hero::PLAY_PREFIX)).unwrap_or("");
+    let all = hero::shows();
+    let pos = all.iter().position(|s| s.tvdb == tvdb).map(|i| i + 1).unwrap_or(1);
+    let blurb = hero::get(tvdb).map(|s| s.summary).unwrap_or_default();
+
+    let frame = gtk::Box::new(gtk::Orientation::Horizontal, 20);
+    frame.add_css_class("lb-hero");
+    if shelf.focus.is_some() {
+        frame.add_css_class("lb-hero-focus");
+    }
+    frame.set_halign(gtk::Align::Fill);
+    frame.set_hexpand(true);
+    frame.set_margin_end(24);
+    frame.set_margin_bottom(12);
+
+    let plate = gtk::Overlay::new();
+    plate.set_size_request(150, 225);
+    plate.set_overflow(gtk::Overflow::Hidden);
+    plate.add_css_class("lb-tuner-plate");
+    let mark = gtk::Label::builder().label(tuner_mark(&card.title)).halign(gtk::Align::Center).valign(gtk::Align::Center).build();
+    mark.add_css_class("lb-tuner-mark");
+    plate.set_child(Some(&mark));
+    if card.art_url.as_deref().is_some_and(|u| !u.is_empty()) {
+        let pic = gtk::Picture::new();
+        pic.set_size_request(150, 225);
+        pic.set_content_fit(gtk::ContentFit::Cover);
+        pic.set_can_shrink(true);
+        load_art(card.art_url.as_deref(), &pic);
+        plate.add_overlay(&pic);
+    }
+    frame.append(&plate);
+
+    let words = gtk::Box::new(gtk::Orientation::Vertical, 8);
+    words.set_valign(gtk::Align::Center);
+    words.set_hexpand(true);
+    let year = chrono::Local::now().format("%Y");
+    let kicker = gtk::Label::builder().label(format!("NEW IN {year}  \u{b7}  {pos} OF {}", all.len().max(pos))).xalign(0.0).build();
+    kicker.add_css_class("lb-hero-kicker");
+    words.append(&kicker);
+    let title = gtk::Label::builder().xalign(0.0).wrap(true).ellipsize(gtk::pango::EllipsizeMode::End).lines(2).max_width_chars(40).build();
+    title.set_markup(&format!("<span size=\"xx-large\" weight=\"bold\" foreground=\"#ffffff\">{}</span>", gtk::glib::markup_escape_text(&card.title)));
+    words.append(&title);
+    let when = gtk::Label::builder().label(&card.subtitle).xalign(0.0).build();
+    when.set_markup(&format!("<span size=\"large\" foreground=\"#ffb347\">{}</span>", gtk::glib::markup_escape_text(&card.subtitle)));
+    words.append(&when);
+    if !blurb.is_empty() {
+        let b = gtk::Label::builder().label(&blurb).xalign(0.0).wrap(true).wrap_mode(gtk::pango::WrapMode::WordChar).ellipsize(gtk::pango::EllipsizeMode::End).lines(4).max_width_chars(64).build();
+        b.add_css_class("lb-dim");
+        words.append(&b);
+    }
+    if let Some(problem) = hero::problem() {
+        let p = gtk::Label::builder().label(&problem).xalign(0.0).build();
+        p.add_css_class("lb-heading");
+        words.append(&p);
+    }
+    words.append(&hints::label("OK  Details   Green  Add to Sonarr   Left/Right  Next show   Down  The shelves"));
+    frame.append(&words);
+    panel.append(&frame);
 }
 
 /// The amber unwatched-count pill in a poster's top-right corner.
@@ -462,136 +623,6 @@ fn add_count_badge(over: &gtk::Overlay, badge: Option<&str>) {
         l.set_margin_top(8);
         over.add_overlay(&l);
     }
-}
-
-const TUNER_LOGO: i32 = 220;
-
-/// Last, the station on air, and next. Every logo is the same plate, so a channel step reads as a dial.
-fn paint_radio(panel: &gtk::Box, shelves: &[leanback::screen::Shelf], now: Option<String>) {
-    let Some(shelf) = shelves.iter().find(|s| s.focus.is_some()).or_else(|| shelves.first()) else {
-        return;
-    };
-    if shelf.cards.is_empty() {
-        let title = gtk::Label::builder().label(if shelf.title.is_empty() { "Finding stations" } else { shelf.title.as_str() }).xalign(0.0).build();
-        title.add_css_class("lb-title");
-        panel.append(&title);
-        return;
-    }
-    let n = shelf.cards.len();
-    let focus = shelf.focus.unwrap_or(0) % n;
-    let last = (focus + n - 1) % n;
-    let next = (focus + 1) % n;
-
-    let stage = gtk::Box::new(gtk::Orientation::Vertical, 28);
-    stage.set_halign(gtk::Align::Center);
-    stage.set_valign(gtk::Align::Center);
-    stage.set_vexpand(true);
-    stage.set_margin_top(4);
-    stage.set_margin_bottom(12);
-
-    let row = gtk::Box::new(gtk::Orientation::Horizontal, 56);
-    row.set_halign(gtk::Align::Center);
-    if n == 1 {
-        row.append(&tuner_station(&shelf.cards[focus], focus + 1, "ON AIR", true, now.as_deref()));
-    } else {
-        row.append(&tuner_station(&shelf.cards[last], last + 1, "LAST", false, None));
-        row.append(&tuner_station(&shelf.cards[focus], focus + 1, "ON AIR", true, now.as_deref()));
-        row.append(&tuner_station(&shelf.cards[next], next + 1, "NEXT", false, None));
-    }
-    stage.append(&row);
-
-    let hint = gtk::Label::builder()
-        .label(format!("{:02} of {n}      Channel +  next      Channel \u{2212}  last", focus + 1))
-        .halign(gtk::Align::Center)
-        .build();
-    hint.add_css_class("lb-dim");
-    stage.append(&hint);
-    panel.append(&stage);
-}
-
-fn tuner_station(card: &leanback::screen::ShelfCard, number: usize, kicker: &str, on_air: bool, now: Option<&str>) -> gtk::Box {
-    let col = gtk::Box::new(gtk::Orientation::Vertical, 10);
-    col.set_halign(gtk::Align::Center);
-    col.set_valign(gtk::Align::Start);
-    if !on_air {
-        col.add_css_class("lb-tuner-side");
-    }
-    let kick = gtk::Label::builder().label(kicker).halign(gtk::Align::Center).build();
-    kick.add_css_class(if on_air { "lb-tuner-kicker-now" } else { "lb-tuner-kicker" });
-    col.append(&kick);
-
-    let plate = gtk::Overlay::new();
-    plate.set_size_request(TUNER_LOGO, TUNER_LOGO);
-    plate.set_halign(gtk::Align::Center);
-    plate.set_overflow(gtk::Overflow::Hidden);
-    plate.add_css_class("lb-tuner-plate");
-    plate.add_css_class(tuner_tint(&card.title));
-    if on_air {
-        plate.add_css_class("lb-tuner-now");
-    }
-    // Same square for every station. A missing logo is the station's initials, not an empty hole.
-    let mark = gtk::Label::builder().label(tuner_mark(&card.title)).halign(gtk::Align::Center).valign(gtk::Align::Center).build();
-    mark.add_css_class("lb-tuner-mark");
-    plate.set_child(Some(&mark));
-    if card.art_url.as_deref().is_some_and(|u| !u.is_empty()) {
-        let pic = gtk::Picture::new();
-        pic.set_size_request(TUNER_LOGO, TUNER_LOGO);
-        pic.set_halign(gtk::Align::Fill);
-        pic.set_valign(gtk::Align::Fill);
-        pic.set_hexpand(true);
-        pic.set_vexpand(true);
-        pic.set_content_fit(gtk::ContentFit::Cover);
-        pic.set_can_shrink(true);
-        load_art(card.art_url.as_deref(), &pic);
-        plate.add_overlay(&pic);
-    }
-    let bug = gtk::Label::builder().label(format!("{:02}", number)).halign(gtk::Align::Start).valign(gtk::Align::End).build();
-    bug.add_css_class("lb-tuner-bug");
-    plate.add_overlay(&bug);
-    col.append(&plate);
-
-    let name = gtk::Label::builder()
-        .label(&card.title)
-        .halign(gtk::Align::Center)
-        .justify(gtk::Justification::Center)
-        .ellipsize(gtk::pango::EllipsizeMode::End)
-        .max_width_chars(18)
-        .wrap(false)
-        .build();
-    name.set_width_request(TUNER_LOGO);
-    name.add_css_class("lb-heading");
-    col.append(&name);
-    // Same height under every plate, so a track title does not shove the dial when it arrives.
-    let meta = gtk::Box::new(gtk::Orientation::Vertical, 4);
-    meta.set_size_request(TUNER_LOGO + 48, 72);
-    if on_air {
-        if !card.subtitle.is_empty() {
-            let sub = gtk::Label::builder()
-                .label(&card.subtitle)
-                .halign(gtk::Align::Center)
-                .justify(gtk::Justification::Center)
-                .ellipsize(gtk::pango::EllipsizeMode::End)
-                .max_width_chars(28)
-                .build();
-            sub.set_width_request(TUNER_LOGO + 40);
-            sub.add_css_class("lb-dim");
-            meta.append(&sub);
-        }
-        if let Some(now) = now.filter(|s| !s.is_empty()) {
-            let line = gtk::Label::builder()
-                .label(format!("Now  {now}"))
-                .halign(gtk::Align::Center)
-                .justify(gtk::Justification::Center)
-                .ellipsize(gtk::pango::EllipsizeMode::End)
-                .max_width_chars(32)
-                .build();
-            line.set_width_request(TUNER_LOGO + 48);
-            line.add_css_class("lb-heading");
-            meta.append(&line);
-        }
-    }
-    col.append(&meta);
-    col
 }
 
 /// Two letters, stable for the station, so a list with no artwork still reads as a dial.
@@ -638,8 +669,11 @@ fn rail_entry(label: &str, prev: Option<&str>, focused: bool, scale: f64) -> gtk
     if let Some(p) = prev {
         if leanback::host::home::rail_group(p) != leanback::host::home::rail_group(label) {
             let gap = gtk::Box::new(gtk::Orientation::Vertical, 0);
-            gap.set_height_request((26.0 * scale).round() as i32);
+            gap.set_height_request((8.0 * scale).round() as i32);
             wrap.append(&gap);
+            let rule = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            rule.add_css_class("lb-home-rail-rule");
+            wrap.append(&rule);
         }
     }
     let r = rail_row(label, focused, scale);
@@ -1235,6 +1269,7 @@ impl Ui {
     }
 
     fn render(&self) {
+        self.panel.set_spacing(12);
         self.draw();
         // When there is no rail, content starts at the safe-area edge, in line with the back pill below it.
         if self.idle.borrow().state(self.now_ms()) != leanback::idle::IdleState::Screensaver {
@@ -1364,7 +1399,7 @@ impl Ui {
             let h = gtk::Label::builder().label("Test your remote").xalign(0.0).build();
             h.add_css_class("lb-heading");
             self.panel.append(&h);
-            let hint = hints::label("Press any button. Press Back twice to leave.");
+            let hint = hints::row("Press any button. Press Back twice to leave.");
             self.panel.append(&hint);
             if lines.is_empty() {
                 let w = gtk::Label::builder().label("Waiting for a button\u{2026}").xalign(0.0).build();
@@ -1588,7 +1623,7 @@ impl Ui {
             return;
         }
         // Settings: the nine categories on the left, the focused category's rows (label and value) on the right.
-        if let Some(v) = tv.settings_view_from(self.scroll_start.get(), self.visible_rows) {
+        if let Some(v) = tv.settings_view_from(self.scroll_start.get(), self.settings_rows) {
             clear(&self.rail);
             let title = gtk::Label::builder().label("Settings").xalign(0.0).build();
             title.add_css_class("lb-title");
@@ -1598,6 +1633,7 @@ impl Ui {
                 self.rail.append(&row(c, i == v.category && !v.in_rows));
             }
             clear(&self.panel);
+            self.panel.set_spacing(4);
             let h = gtk::Label::builder().label(v.categories.get(v.category).map(String::as_str).unwrap_or("")).xalign(0.0).build();
             h.add_css_class("lb-heading");
             self.panel.append(&h);
@@ -1609,7 +1645,9 @@ impl Ui {
                 self.panel.append(&m);
             }
             for (i, (label, value)) in v.rows.iter().enumerate().skip(v.shown.0).take(v.shown.1 - v.shown.0) {
-                self.panel.append(&row2(label, value, v.in_rows && i == v.row));
+                let r = row2(label, value, v.in_rows && i == v.row);
+                r.add_css_class("lb-compact");
+                self.panel.append(&r);
             }
             if v.more_below {
                 let m = gtk::Label::builder().label("\u{25BC} more").xalign(0.0).build();
@@ -1753,7 +1791,12 @@ impl Ui {
                         radio_card::paint(&self.panel, shelf, title.as_deref(), &self.radio.borrow(), &status, self.media.listening_secs(self.now_ms()));
                     }
                 } else {
-                    paint_shelves(&self.panel, &shelves, matches!(tv.top().route(), Route::YouTubeGuide));
+                    let shape = match tv.top().route() {
+                        Route::YouTubeGuide => CardShape::Wide,
+                        Route::Shows => CardShape::Poster,
+                        _ => CardShape::Square,
+                    };
+                    paint_shelves(&self.panel, &shelves, shape);
                 }
             } else if let Some((lines, focused)) = tv.top().browse_lines() {
                 let route_key = format!("{:?}", tv.top().route());
@@ -1792,10 +1835,19 @@ impl Ui {
                 let spacer = gtk::Box::new(gtk::Orientation::Vertical, 0);
                 spacer.set_vexpand(true);
                 self.panel.append(&spacer);
+                let mut bits = bits;
+                if tv.top().route() == Route::Shows {
+                    bits.insert(bits.len() - 1, "Channel \u{25B2}\u{25BC} next letter".to_string());
+                }
                 let line = hints::label(&bits.join("   \u{00B7}   "));
                 line.set_wrap(true);
-                line.set_margin_bottom(64);
-                self.panel.append(&line);
+                // The approved panel look (as the Back pill and mini player), not a bare line of text.
+                let pill = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+                pill.add_css_class("lb-nav");
+                pill.set_halign(gtk::Align::Start);
+                pill.set_margin_bottom(64);
+                pill.append(&line);
+                self.panel.append(&pill);
             }
             self.update_clock();
             return;
@@ -1838,7 +1890,7 @@ impl Ui {
             for (n, label) in ["Pause", "Stop", "Stay here"].iter().enumerate() {
                 self.panel.append(&row(label, n == i));
             }
-            let hint = hints::label("OK chooses. Back closes.");
+            let hint = hints::row("OK chooses. Back closes.");
             self.panel.append(&hint);
         } else if let Some(i) = self.notes_open.get() {
             let h = gtk::Label::builder().label("Notifications").xalign(0.0).build();
@@ -1855,7 +1907,7 @@ impl Ui {
                 self.panel.append(&row(&format!("{mark}{}", note.text), n == i));
             }
             drop(notes);
-            let hint = hints::label("OK dismisses. Back marks them read.");
+            let hint = hints::row("OK dismisses. Back marks them read.");
             self.panel.append(&hint);
         } else if on_prompt {
             let h = gtk::Label::builder().label("What would you like to do?").xalign(0.0).build();
@@ -1873,6 +1925,10 @@ impl Ui {
             h.add_css_class("lb-title");
             self.panel.append(&h);
             if !home_view::blurb(&name).is_empty() {
+                let rule = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+                rule.add_css_class("lb-home-title-rule");
+                rule.set_halign(gtk::Align::Start);
+                self.panel.append(&rule);
                 self.panel.append(&home_view::blurb_label(&name));
                 self.panel.append(&home_view::hint_label(&name));
             }
@@ -2017,6 +2073,11 @@ impl Ui {
             match e {
                 Effect::Toast(m) => self.say(&m),
                 Effect::Custom(key) => {
+                    // A screen changed something by itself (the Hero banner moved on): draw it.
+                    if key == "redraw" {
+                        self.render();
+                        continue;
+                    }
                     // Record a programme from the Live guide's options (Q18).
                     if let Some(rest) = key.strip_prefix("record\u{1e}") {
                         let msg = self.record_programme(rest);
@@ -3973,6 +4034,7 @@ fn main() -> gtk::glib::ExitCode {
             monitor: leanback::view::monitor_size(&display),
             margins,
             visible_rows: leanback::host::layout::visible_rows(mh),
+            settings_rows: leanback::host::layout::settings_rows(mh),
             wallpaper,
             scrim,
             credit,

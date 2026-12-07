@@ -53,16 +53,40 @@ pub fn more_text(up: bool) -> &'static str {
 pub fn css(scale: f64) -> String {
     let px = |v: f64| (v * scale).round() as i32;
     format!(
-        ".lb-home-blurb {{ color: #ffb347; font-size: {f}px; margin-top: {mt}px; text-shadow: 0 1px 6px rgba(0,0,0,0.6); }} \
-         .lb-home-hint {{ margin-top: {ht}px; }} \
-         .lb-home-rail .lb-menu-item.lb-focused {{ background: alpha(#ff9a1f, 0.14); box-shadow: inset 0 0 0 {ring}px #ff9a1f; }} \
-         .lb-home-more {{ color: alpha(#ff9a1f, 0.85); font-size: {s}px; font-weight: 700; letter-spacing: 0.06em; margin-left: {ml}px; }}",
+        // 1 blurb: calmer amber, roomier line height, readable measure. 2 hint: key-cap "OK", more air above it.
+        ".lb-home-blurb {{ color: #ffb347; font-size: {f}px; margin-top: {mt}px; line-height: 1.35; text-shadow: 0 1px 6px rgba(0,0,0,0.6); }} \
+         .lb-home-hint {{ margin-top: {ht}px; opacity: 0.9; }} \
+         .lb-home-title-rule {{ min-height: {rule_h}px; min-width: {rule_w}px; background: #ff9a1f; border-radius: 999px; margin-top: {mt}px; }} \
+         /* 3 rail rows: more padding, unfocused rows quieter so the focus reads at a glance, smooth focus change. */ \
+         .lb-home-rail .lb-menu-item {{ padding: {rp}px {rx}px; opacity: 0.82; transition: background 140ms ease, box-shadow 140ms ease, opacity 140ms ease; }} \
+         .lb-home-rail .lb-menu-item.lb-focused {{ opacity: 1; font-weight: 700; background: alpha(#ff9a1f, 0.14); box-shadow: inset 0 0 0 {ring}px #ff9a1f, 0 {sh}px {sh2}px alpha(black, 0.45); }} \
+         /* 4 group divider between rail groups. */ \
+         .lb-home-rail-rule {{ min-height: 1px; background: alpha(white, 0.10); margin: {rm}px {rx}px; }} \
+         .lb-home-more {{ color: alpha(#ff9a1f, 0.85); font-size: {s}px; font-weight: 700; letter-spacing: 0.06em; margin-left: {ml}px; }} \
+         /* 5 the Back pill is a quiet affordance on Home until the page is deeper. */ \
+         .lb-back-pill {{ opacity: 0.8; }} \
+         /* TV page: calmer shelves. Idle posters step back, art is rounded, the counter is a pill, focus eases in. */ \
+         .lb-shelf-title {{ letter-spacing: 0.02em; }} \
+         .lb-shelf-pos {{ background: alpha(white, 0.10); border-radius: 999px; padding: 1px 12px; }} \
+         .lb-card {{ border-radius: 18px; transition: background 140ms ease, border-color 140ms ease; }} \
+         .lb-card-art {{ border-radius: 12px; }} \
+         .lb-poster-idle {{ opacity: 0.78; transition: opacity 140ms ease; }} \
+         .lb-poster-pair {{ padding: 2px 4px; }} \
+         .lb-card-focus {{ transform: scale(1.04); }} \
+         .lb-empty-state {{ background: rgba(8,10,13,0.96); border-radius: 16px; border: 2px solid alpha(white, 0.16); padding: 28px 36px; }}",
         f = px(26.0),
         mt = px(6.0),
-        ht = px(14.0),
+        ht = px(18.0),
         s = px(20.0),
         ring = px(3.0).max(2),
         ml = px(24.0),
+        rule_h = px(4.0).max(3),
+        rule_w = px(64.0),
+        rp = px(2.0),
+        rx = px(14.0),
+        sh = px(4.0),
+        sh2 = px(16.0),
+        rm = px(6.0),
     )
 }
 

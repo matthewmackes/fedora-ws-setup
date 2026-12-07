@@ -75,7 +75,12 @@ pub enum SeriesEvent {
     ToggleWatched(usize),
     MarkSeasonWatched(u32),
     SearchEpisode(usize),
+    /// Red: ask Sonarr for every missing episode of the season on show (Sonarr's episode ids; empty when nothing is missing).
+    SearchSeason(Vec<u64>),
 }
+
+/// The pseudo-season of the first tab, "Continue watching": only this show's episodes that are part-way through.
+pub const CONTINUE: u32 = u32::MAX;
 
 pub const HERO_BUTTONS: usize = 4;
 /// Rows drawn at once in list mode.
@@ -124,6 +129,9 @@ pub struct SeriesPage {
     pub progress: String,
     pub buttons: Vec<Button>,
     pub tabs: Vec<Tab>,
+    /// Tabs left out of the row to the left / right of the ones shown (a long show does not run off the screen).
+    pub tabs_before: usize,
+    pub tabs_after: usize,
     pub rows: Vec<RowView>,
     /// More rows above / below the window.
     pub more_above: bool,
@@ -131,6 +139,30 @@ pub struct SeriesPage {
     /// The focused episode's full synopsis (list mode).
     pub detail: Option<EpRow>,
     pub keys: Vec<String>,
+}
+
+/// The most tabs drawn at once.
+pub const TAB_WINDOW: usize = 6;
+
+/// The tab's text: the one you are on in full ("Season 3", "Continue watching"), the others short ("S4", "Continue"), so a show
+/// with many seasons keeps its row inside the screen.
+pub fn tab_label(season: u32, selected: bool) -> String {
+    match (season, selected) {
+        (CONTINUE, true) => "Continue watching".into(),
+        (CONTINUE, false) => "Continue".into(),
+        (0, _) => "Specials".into(),
+        (n, true) => format!("Season {n}"),
+        (n, false) => format!("S{n}"),
+    }
+}
+
+/// Which tabs (`from..to`) to draw: at most [`TAB_WINDOW`], with the selected one inside, as centred as the ends allow.
+pub fn tab_window(total: usize, selected: usize) -> (usize, usize) {
+    if total <= TAB_WINDOW {
+        return (0, total);
+    }
+    let from = selected.saturating_sub(TAB_WINDOW / 2).min(total - TAB_WINDOW);
+    (from, from + TAB_WINDOW)
 }
 
 impl SeriesModel {
@@ -150,6 +182,7 @@ impl SeriesModel {
     }
 
     /// Season numbers in display order: 1, 2, 3 … then 0 (Specials) last (Q14).
+    /// The "Continue watching" tab (`CONTINUE`) comes first, and only while an episode of this show is part-way through.
     pub fn seasons(&self) -> Vec<u32> {
         let mut s: Vec<u32> = self.rows.iter().map(|r| r.season).collect();
         s.sort_unstable();
@@ -158,7 +191,14 @@ impl SeriesModel {
             let z = s.remove(i);
             s.push(z);
         }
+        if self.rows.iter().any(Self::in_progress) {
+            s.insert(0, CONTINUE);
+        }
         s
+    }
+
+    fn in_progress(r: &EpRow) -> bool {
+        matches!(r.state, EpState::Present { played: false, resume_secs } if resume_secs > 0)
     }
 
     fn current_season(&self) -> Option<u32> {
@@ -166,6 +206,9 @@ impl SeriesModel {
     }
 
     fn in_season(&self, season: u32) -> Vec<usize> {
+        if season == CONTINUE {
+            return self.rows.iter().enumerate().filter(|(_, r)| Self::in_progress(r)).map(|(i, _)| i).collect();
+        }
         self.rows.iter().enumerate().filter(|(_, r)| r.season == season).map(|(i, _)| i).collect()
     }
 
@@ -203,8 +246,10 @@ impl SeriesModel {
 
     fn place_on_next(&mut self) {
         let Some(i) = self.next_to_watch().or(if self.rows.is_empty() { None } else { Some(0) }) else { return };
-        let season = self.rows[i].season;
-        self.tab = self.seasons().iter().position(|s| *s == season).unwrap_or(0);
+        let seasons = self.seasons();
+        // With an episode part-way through, the page opens on the Continue watching tab.
+        let season = if seasons.first() == Some(&CONTINUE) { CONTINUE } else { self.rows[i].season };
+        self.tab = seasons.iter().position(|s| *s == season).unwrap_or(0);
         self.focus = self.in_season(season).iter().position(|g| *g == i).unwrap_or(0);
     }
 
@@ -308,8 +353,13 @@ impl SeriesModel {
             },
             Action::Info => self.focused_row().map(SeriesEvent::Info).unwrap_or(SeriesEvent::None),
             Action::Yellow => self.focused_row().filter(|i| self.rows[*i].present()).map(SeriesEvent::ToggleWatched).unwrap_or(SeriesEvent::None),
-            Action::Menu => season.map(SeriesEvent::MarkSeasonWatched).unwrap_or(SeriesEvent::None),
-            Action::Blue => self.focused_row().filter(|i| !self.rows[*i].present() && self.rows[*i].sonarr_id.is_some()).map(SeriesEvent::SearchEpisode).unwrap_or(SeriesEvent::None),
+            Action::Menu => season.filter(|s| *s != CONTINUE).map(SeriesEvent::MarkSeasonWatched).unwrap_or(SeriesEvent::None),
+            // Any greyed row answers: the screen searches when Sonarr knows the episode and says why when it does not.
+            Action::Blue => self.focused_row().filter(|i| !self.rows[*i].present()).map(SeriesEvent::SearchEpisode).unwrap_or(SeriesEvent::None),
+            Action::Red => match season.filter(|s| *s != CONTINUE) {
+                Some(s) => SeriesEvent::SearchSeason(self.rows.iter().filter(|r| r.season == s && !r.present()).filter_map(|r| r.sonarr_id).collect()),
+                None => SeriesEvent::None,
+            },
             Action::Back => {
                 self.mode = Mode::Hero;
                 SeriesEvent::Moved
@@ -320,7 +370,10 @@ impl SeriesModel {
 
     pub fn page(&self) -> SeriesPage {
         let seasons = self.seasons();
-        let tabs = seasons.iter().enumerate().map(|(i, s)| Tab { season: *s, label: if *s == 0 { "Specials".into() } else { format!("Season {s}") }, selected: i == self.tab }).collect();
+        let all: Vec<Tab> = seasons.iter().enumerate().map(|(i, s)| Tab { season: *s, label: tab_label(*s, i == self.tab), selected: i == self.tab }).collect();
+        let (from, to) = tab_window(all.len(), self.tab);
+        let (tabs_before, tabs_after) = (from, all.len() - to);
+        let tabs: Vec<Tab> = all[from..to].to_vec();
         let (mut rows, mut above, mut below) = (Vec::new(), false, false);
         if let Some(s) = self.current_season() {
             let idx = self.in_season(s);
@@ -345,9 +398,9 @@ impl SeriesModel {
         let buttons = labels.into_iter().enumerate().map(|(i, label)| Button { label, focused: self.mode == Mode::Hero && i == self.button }).collect();
         let keys = match self.mode {
             Mode::Hero => vec!["OK  Choose".into(), "Down  Episodes".into(), "Back  Shows".into()],
-            Mode::List => vec!["OK  Play".into(), "Info  Details".into(), "Yellow  Watched".into(), "Blue  Search missing".into(), "Menu  Season watched".into(), "Left/Right  Season".into(), "Back  Hero".into()],
+            Mode::List => vec!["OK  Play".into(), "Info  Details".into(), "Yellow  Watched".into(), "Blue  Search missing".into(), "Red  Pull season".into(), "Menu  Season watched".into(), "Left/Right  Season".into(), "Back  Hero".into()],
         };
-        SeriesPage { mode: self.mode, info: self.info.clone(), status, progress, buttons, tabs, detail: self.focused_row().filter(|_| self.mode == Mode::List).map(|i| self.rows[i].clone()), rows, more_above: above, more_below: below, keys }
+        SeriesPage { mode: self.mode, info: self.info.clone(), status, progress, buttons, tabs, tabs_before, tabs_after, detail: self.focused_row().filter(|_| self.mode == Mode::List).map(|i| self.rows[i].clone()), rows, more_above: above, more_below: below, keys }
     }
 }
 
@@ -380,8 +433,54 @@ mod tests {
         let m = model();
         assert_eq!(m.mode(), Mode::Hero);
         assert_eq!(m.play_label(), "Resume S1E2");
-        assert_eq!(m.seasons(), [1, 2, 0], "specials come last");
+        assert_eq!(m.seasons(), [CONTINUE, 1, 2, 0], "Continue watching first (an episode is part-way through), specials last");
         assert_eq!(m.page().tabs.last().unwrap().label, "Specials");
+        assert_eq!(m.page().tabs[0].label, "Continue watching");
+        assert!(m.page().tabs[0].selected, "the page opens on it");
+    }
+
+    #[test]
+    fn the_continue_tab_lists_only_this_shows_part_watched_episodes_and_goes_when_there_are_none() {
+        let mut m = model();
+        m.rows[4].state = have(false, 120);
+        m.rows[5].state = have(false, 60);
+        m.rows[0].state = have(true, 0);
+        let p = m.page();
+        let listed: Vec<u32> = p.rows.iter().map(|r| r.row.number).collect();
+        assert_eq!(listed, [2, 1, 2], "S1E2, S2E1 and S2E2 are the part-watched ones; nothing else");
+        assert_eq!(m.handle(Action::Menu), SeriesEvent::None, "no mark-season-watched on the Continue tab");
+        for r in m.rows.iter_mut() {
+            if let EpState::Present { resume_secs, .. } = &mut r.state {
+                *resume_secs = 0;
+            }
+        }
+        let rows = m.rows.clone();
+        m.replace_rows(rows);
+        assert_eq!(m.seasons(), [1, 2, 0], "no tab when nothing is part-watched");
+    }
+
+    #[test]
+    fn a_long_show_draws_a_short_window_of_tabs_with_the_current_one_in_full() {
+        assert_eq!(tab_window(4, 3), (0, 4), "few tabs: all of them");
+        assert_eq!(tab_window(20, 0), (0, TAB_WINDOW));
+        assert_eq!(tab_window(20, 10), (7, 13), "centred");
+        assert_eq!(tab_window(20, 19), (14, 20), "stops at the end");
+        for sel in 0..20 {
+            let (a, b) = tab_window(20, sel);
+            assert!(a <= sel && sel < b && b - a == TAB_WINDOW);
+        }
+        assert_eq!((tab_label(3, true).as_str(), tab_label(4, false).as_str()), ("Season 3", "S4"));
+        assert_eq!((tab_label(CONTINUE, true).as_str(), tab_label(CONTINUE, false).as_str()), ("Continue watching", "Continue"));
+        let mut m = SeriesModel::new(SeriesInfo::default());
+        m.set_rows((1..=12).map(|n| row(n, 1, have(true, 0))).collect());
+        m.handle(Action::Down);
+        for _ in 0..7 {
+            m.handle(Action::Right);
+        }
+        let p = m.page();
+        assert_eq!(p.tabs.len(), TAB_WINDOW);
+        assert_eq!(p.tabs_before + p.tabs.len() + p.tabs_after, 12);
+        assert!(p.tabs.iter().any(|t| t.selected && t.label == "Season 8"));
     }
 
     #[test]
@@ -402,8 +501,7 @@ mod tests {
         let mut m = model();
         assert_eq!(m.handle(Action::Down), SeriesEvent::Moved);
         assert_eq!(m.mode(), Mode::List);
-        assert_eq!(m.focused_row(), Some(2), "S1E2, in progress");
-        assert_eq!(m.handle(Action::Up), SeriesEvent::Moved);
+        assert_eq!(m.focused_row(), Some(2), "S1E2, in progress, on the Continue tab");
         assert_eq!(m.handle(Action::Up), SeriesEvent::Moved);
         assert_eq!(m.mode(), Mode::Hero);
     }
@@ -413,12 +511,16 @@ mod tests {
         let mut m = model();
         m.handle(Action::Down);
         assert_eq!(m.handle(Action::Ok), SeriesEvent::Play(2));
+        m.handle(Action::Right);
+        m.handle(Action::Down);
         m.handle(Action::Down);
         assert_eq!(m.focused_row(), Some(3));
         assert_eq!(m.handle(Action::Ok), SeriesEvent::Info(3), "nothing plays on a missing episode (Q4)");
         assert_eq!(m.handle(Action::Blue), SeriesEvent::SearchEpisode(3), "Blue searches Sonarr for it (Q15)");
         assert_eq!(m.handle(Action::Yellow), SeriesEvent::None, "a missing episode cannot be marked watched");
+        assert!(matches!(m.handle(Action::Red), SeriesEvent::SearchSeason(_)), "Red pulls the season with Sonarr");
         m.handle(Action::Up);
+        assert_eq!(m.focused_row(), Some(2));
         assert_eq!(m.handle(Action::Yellow), SeriesEvent::ToggleWatched(2));
         assert_eq!(m.handle(Action::Blue), SeriesEvent::None, "Blue is only for greyed rows");
     }
@@ -427,6 +529,7 @@ mod tests {
     fn left_and_right_change_season_and_a_season_you_do_not_own_starts_at_its_top() {
         let mut m = model();
         m.handle(Action::Down);
+        m.handle(Action::Right);
         assert_eq!(m.handle(Action::Right), SeriesEvent::Moved);
         assert_eq!(m.page().tabs.iter().find(|t| t.selected).unwrap().season, 2);
         assert_eq!(m.focused_row(), Some(4));
@@ -468,10 +571,12 @@ mod tests {
 
     #[test]
     fn the_page_reports_progress_a_window_of_rows_and_loading_before_data() {
-        let m = model();
+        let mut m = model();
+        m.handle(Action::Down);
+        m.handle(Action::Right);
         let p = m.page();
         assert_eq!(p.progress, "1 of 3 watched \u{b7} 3 in library");
-        assert!(p.status.is_empty() && p.rows.len() == 3 && p.detail.is_none());
+        assert!(p.status.is_empty() && p.rows.len() == 3 && p.detail.is_some());
         let empty = SeriesModel::new(SeriesInfo::default());
         assert_eq!(empty.page().status, "Loading episodes\u{2026}");
         let mut big = SeriesModel::new(SeriesInfo::default());

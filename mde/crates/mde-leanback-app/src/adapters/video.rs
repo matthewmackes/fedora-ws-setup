@@ -6,9 +6,8 @@ use leanback::screen::{Effect, Legend, Route, Screen};
 use nv::lb::home::{BrowseScreen, HomeInputs, HomeScreen, Source, Tile};
 use nv::lb::playback::{Context, PlaybackScreen};
 use nv::lb::search::SearchScreen;
-use nv::lb::yt_screen::{self, RowKind, TileRow, YouTubeScreen};
+use nv::lb::yt_screen::{self, RowKind, TileRow};
 use nv::ytfeed::Entry;
-use std::cell::Cell;
 use std::collections::HashSet;
 
 /// Distinct from the host's [`Route::Home`] so the GTK host can tell them apart.
@@ -253,131 +252,6 @@ impl Screen for HostedPlayback {
     }
 }
 
-struct HostedYouTube {
-    screen: YouTubeScreen,
-    /// More menu: 0 Watch later, 1 Mark watched, 2 Go to channel. `None` while the cards have focus.
-    menu: Cell<Option<usize>>,
-}
-
-impl HostedYouTube {
-    fn new(rows: Vec<TileRow>) -> Self {
-        Self { screen: YouTubeScreen::new(rows), menu: Cell::new(None) }
-    }
-
-    fn card_effect(&mut self, which: usize) -> Vec<Effect> {
-        let key = self.screen.focused_tile().map(|t| t.key());
-        self.menu.set(None);
-        match which {
-            0 => key.map(|k| vec![Effect::Custom(format!("ytlater:{k}"))]).unwrap_or_default(),
-            1 => key.map(|k| vec![Effect::Custom(format!("ytwatched:{k}"))]).unwrap_or_default(),
-            _ => {
-                self.screen.handle(Action::Menu, 0);
-                vec![Effect::Toast("That channel's row".into())]
-            }
-        }
-    }
-}
-
-impl Screen for HostedYouTube {
-    fn route(&self) -> Route {
-        Route::YouTubeGuide
-    }
-    fn handle(&mut self, action: Action, now_ms: u64) -> Vec<Effect> {
-        if let Some(i) = self.menu.get() {
-            return match action {
-                Action::Up => {
-                    self.menu.set(Some(i.saturating_sub(1)));
-                    vec![]
-                }
-                Action::Down => {
-                    self.menu.set(Some((i + 1).min(2)));
-                    vec![]
-                }
-                Action::Back => {
-                    self.menu.set(None);
-                    vec![]
-                }
-                Action::Ok | Action::Play => self.card_effect(i),
-                _ => vec![],
-            };
-        }
-        if matches!(action, Action::Menu | Action::Info) {
-            self.menu.set(Some(0));
-            return vec![];
-        }
-        self.screen.handle(action, now_ms)
-    }
-    fn focused(&self) -> Option<u32> {
-        Screen::focused(&self.screen)
-    }
-    fn legend(&self) -> Legend {
-        if self.menu.get().is_some() {
-            Legend {
-                red: Some("Watch later".into()),
-                green: Some("Mark watched".into()),
-                yellow: Some("Go to channel".into()),
-                blue: None,
-            }
-        } else {
-            let mut legend = self.screen.legend();
-            if legend.blue.is_none() {
-                legend.blue = Some("Menu".into());
-            }
-            legend
-        }
-    }
-    fn captures_back(&self) -> bool {
-        self.menu.get().is_some()
-    }
-    fn browse_lines(&self) -> Option<(Vec<String>, Option<usize>)> {
-        if let Some(i) = self.menu.get() {
-            return Some((
-                vec!["Watch later".into(), "Mark watched or unwatched".into(), "Go to channel".into()],
-                Some(i),
-            ));
-        }
-        let rows = self.screen.rows();
-        if rows.is_empty() {
-            let empty = leanback::emptystate::describe(leanback::emptystate::Why::NothingYet, "subscriptions", None);
-            return Some((vec![empty.title, empty.hint.unwrap_or_default()], Some(0)));
-        }
-        None
-    }
-
-    fn shelves(&self) -> Option<Vec<leanback::screen::Shelf>> {
-        if self.menu.get().is_some() {
-            return None;
-        }
-        let rows = self.screen.rows();
-        if rows.is_empty() {
-            return None;
-        }
-        let focus = self.screen.focused_tile().map(|t| t.id.clone());
-        let mut out = Vec::new();
-        for row in rows {
-            let mut focus_i = None;
-            let cards = row
-                .tiles
-                .iter()
-                .enumerate()
-                .map(|(i, t)| {
-                    if focus.as_ref() == Some(&t.id) {
-                        focus_i = Some(i);
-                    }
-                    leanback::screen::ShelfCard {
-                        title: t.title.clone(),
-                        subtitle: t.subtitle.clone().unwrap_or_default(),
-                        art_url: t.art_url.clone(),
-                        play: None, ..Default::default()
-                    }
-                })
-                .collect();
-            out.push(leanback::screen::Shelf { title: row.title.clone(), cards, focus: focus_i });
-        }
-        Some(out)
-    }
-}
-
 struct HostedSearch(SearchScreen, Option<(String, std::sync::mpsc::Receiver<Vec<Tile>>)>);
 impl HostedSearch {
     /// Shows and films Sonarr/Radarr can fetch that the library does not have (only where this TV is set up for them).
@@ -537,7 +411,7 @@ impl Screen for HostedSearch {
                         .tiles
                         .iter()
                         .enumerate()
-                        .map(|(c, t)| leanback::screen::ShelfCard {
+                        .map(|(_c, t)| leanback::screen::ShelfCard {
                             title: t.title.clone(),
                             subtitle: t.subtitle.clone().unwrap_or_default(),
                             art_url: t.art_url.clone(),
@@ -593,8 +467,8 @@ impl LeanbackApp for VideoApp {
             Route::Shows => Box::new(super::jf_screen::JfScreen::new(super::jf_screen::What::Tv)),
             Route::Home => self.root_screen(),
             // A show: its episodes, one at a time.
-            Route::Other(s) if s.starts_with(super::episode_screen::ROUTE_PREFIX) => {
-                Box::new(super::series_screen::SeriesScreen::new(route.clone(), &s[super::episode_screen::ROUTE_PREFIX.len()..]))
+            Route::Other(s) if s.starts_with(super::series_screen::ROUTE_PREFIX) => {
+                Box::new(super::series_screen::SeriesScreen::new(route.clone(), &s[super::series_screen::ROUTE_PREFIX.len()..]))
             }
             Route::Other(s) if s.starts_with(super::request_screen::ROUTE_PREFIX) => {
                 Box::new(super::request_screen::RequestScreen::new(route.clone(), &s[super::request_screen::ROUTE_PREFIX.len()..]))

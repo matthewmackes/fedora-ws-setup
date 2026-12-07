@@ -91,6 +91,7 @@ window.lb-window, .lb-root {{ background: {bg}; color: {text}; font-family: {FON
 .lb-safe {{ padding: {my}px {mx}px; }}
 .lb-menu {{ min-width: {menu_w}px; background: alpha(black, 0.45); }}
 .lb-menu-item {{ min-height: {row_h}px; padding: 0 {gap}px; border-radius: {rad}px; font-size: {f}px; }}
+.lb-menu-item.lb-compact {{ min-height: {crow}px; padding: 0 {pad}px; font-size: {csmall}px; border-radius: {rad_s}px; }}
 .lb-menu-item:selected, .lb-menu-item.lb-focused {{ background: alpha({ACCENT}, 0.28); }}
 .lb-tile {{ min-width: {tw}px; min-height: {th}px; border-radius: {rad}px; background: #1a1e24; }}
 .lb-tile-caption {{ font-size: {small}px; }}
@@ -176,6 +177,9 @@ window.lb-window, .lb-root {{ background: {bg}; color: {text}; font-family: {FON
 .lb-series-btn-focus {{ background: {ACCENT}; color: #14161a; border-color: {ACCENT}; }}
 .lb-series-tab {{ color: alpha(white, 0.55); font-weight: 700; padding: 6px 18px; border-radius: 12px; border: 2px solid transparent; }}
 .lb-series-tab-on {{ color: white; border-color: {ACCENT}; }}
+.lb-hero {{ background: rgba(8,10,13,0.96); border-radius: 16px; border: 2px solid rgba(255,255,255,0.16); padding: 12px; }}
+.lb-hero-focus {{ border-color: {ACCENT}; }}
+.lb-hero-kicker {{ color: {ACCENT}; font-weight: 800; letter-spacing: 1px; }}
 .lb-series-row {{ background: rgba(8,10,13,0.96); border-radius: 16px; border: 2px solid alpha(white, 0.18); padding: 8px 14px; }}
 .lb-series-row-focus {{ border-color: {ACCENT}; background: rgba(40,28,10,0.96); }}
 .lb-series-row-title {{ color: white; font-weight: 700; }}
@@ -226,6 +230,8 @@ window.lb-window, .lb-root {{ background: {bg}; color: {text}; font-family: {FON
         my = m.margin_y,
         menu_w = m.menu_w,
         row_h = m.row_h,
+        crow = (m.row_h as f64 * 0.58).round() as i32,
+        csmall = (m.small_px as f64 * 1.12).round() as i32,
         gap = m.gap,
         gap2 = m.gap * 2,
         rad = (12.0 * m.scale).round() as i32,

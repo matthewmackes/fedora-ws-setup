@@ -37,9 +37,13 @@ fn now() -> i64 {
 }
 
 fn art(be: &JellyfinVideo, item: &Item) -> Option<String> {
-    // An episode is shown by its show's picture when it has none of its own.
-    let id = if item.has_primary { &item.id } else { item.series_id.as_deref().unwrap_or(&item.id) };
-    be.image_url(id, "Primary", 0, 420)
+    // An episode is shown by its show's poster, never by a frame from the episode itself.
+    if item.kind == ItemKind::Episode {
+        if let Some(show) = item.series_id.as_deref() {
+            return be.image_url(show, "Primary", 0, 450);
+        }
+    }
+    be.image_url(&item.id, "Primary", 0, 450)
 }
 
 /// A line under the title: year and length for a movie, "S2 E4 · Show" for an episode.
@@ -75,6 +79,24 @@ fn status(item: &Item, show: bool) -> CardStatus {
     status_for(age, item.resume_secs, item.runtime_secs.unwrap_or(0), item.played)
 }
 
+/// One line of facts for a poster card: year, the first genres, the community rating, the studio. Pure.
+pub fn facts(item: &Item) -> String {
+    let mut bits: Vec<String> = Vec::new();
+    if let Some(y) = item.year.filter(|y| *y > 0) {
+        bits.push(y.to_string());
+    }
+    if !item.genres.is_empty() {
+        bits.push(item.genres.iter().take(2).cloned().collect::<Vec<_>>().join(", "));
+    }
+    if let Some(r) = item.community_rating.filter(|r| *r > 0.0) {
+        bits.push(format!("\u{2605}\u{a0}{r:.1}"));
+    }
+    if let Some(s) = item.studios.first().filter(|s| !s.is_empty()) {
+        bits.push(s.clone());
+    }
+    bits.join("  \u{b7}  ")
+}
+
 fn card(be: &JellyfinVideo, item: &Item, show_status: bool) -> ShelfCard {
     ShelfCard {
         title: if item.kind == ItemKind::Episode { item.title.clone() } else { item.title.clone() },
@@ -83,6 +105,8 @@ fn card(be: &JellyfinVideo, item: &Item, show_status: bool) -> ShelfCard {
         play: Some(if item.kind == ItemKind::Series { format!("show:{}", show_spec("Jellyfin", &item.id)) } else { format!("{PLAY_PREFIX}{}", item.id) }),
         status: status(item, show_status),
         badge: (item.kind == ItemKind::Series).then_some(item.unplayed).flatten().filter(|n| *n > 0).map(|n| n.to_string()),
+        facts: facts(item),
+        blurb: item.overview.trim().to_string(),
     }
 }
 
@@ -451,17 +475,34 @@ pub fn movie_shelves() -> Result<Vec<Shelf>, String> {
     Ok(shelves)
 }
 
-/// TV: what is next to watch, what you were part-way through, the shows themselves.
+/// Made-up shows for looking at the layout (see `MDE_TV_SAMPLE`).
+fn sample_shelves() -> Vec<Shelf> {
+    let card = |t: &str, sub: &str, facts: &str, blurb: &str, badge: Option<&str>| ShelfCard { title: t.into(), subtitle: sub.into(), facts: facts.into(), blurb: blurb.into(), badge: badge.map(str::to_string), play: Some("show:x".into()), ..Default::default() };
+    let long = "A washed-up detective returns to the small town he left behind to look into a decades-old disappearance, and finds that nobody there is quite who they claimed to be. Old friends, older secrets.";
+    let mk = |title: &str| Shelf { title: title.into(), cards: vec![
+        card("The Long Harbour", "4 seasons", "2019  \u{b7}  Drama, Crime  \u{b7}  \u{2605} 8.1  \u{b7}  HBO", long, Some("3")),
+        card("Quiet Orbit", "2 seasons", "2022  \u{b7}  Sci-Fi  \u{b7}  \u{2605} 7.6", "Four engineers on a failing station.", None),
+        card("Brass & Bone", "1 season", "2024  \u{b7}  Comedy, Fantasy  \u{b7}  Netflix", long, Some("8")),
+        card("Nine Lives of Tom Finch", "6 seasons", "2014  \u{b7}  Mystery, Drama  \u{b7}  \u{2605} 8.9  \u{b7}  BBC", long, None),
+        card("Last Light", "3 seasons", "2020  \u{b7}  Thriller", long, None),
+    ], focus: None };
+    vec![mk("New episodes"), mk("Shows \u{b7} A"), mk("Shows \u{b7} B")]
+}
+
+/// TV: what is new, then Continue watching (part-watched episodes, by the owner's choice), then the shows themselves.
 pub fn tv_shelves() -> Result<Vec<Shelf>, String> {
+    // Development only: `MDE_TV_SAMPLE=1` fills the page with made-up shows (no server), so the layout can be photographed.
+    if std::env::var_os("MDE_TV_SAMPLE").is_some() {
+        return Ok(sample_shelves());
+    }
     let be = backend()?;
     let lib = library_of(&be, "tvshows");
     let mut shelves = Vec::new();
-    shelves.extend(shelf("Next up", &be, &be.next_up(20).unwrap_or_default(), true));
-    let resume: Vec<Item> = be.resume(30).unwrap_or_default().into_iter().filter(|i| i.kind == ItemKind::Episode).collect();
-    shelves.extend(shelf("Continue watching", &be, &resume, true));
     if let Some(l) = &lib {
         shelves.extend(shelf("New episodes", &be, &be.latest(l, 24).unwrap_or_default(), true));
     }
+    let resume: Vec<Item> = be.resume(30).unwrap_or_default().into_iter().filter(|i| i.kind == ItemKind::Episode).collect();
+    shelves.extend(shelf("Continue watching", &be, &resume, true));
     let q = ItemQuery { parent_id: lib, kinds: vec![ItemKind::Series], sort_by: Some("SortName".into()), limit: 3000, ..Default::default() };
     // One shelf per first letter, so Down is the letter jump through a library of thousands.
     for (letter, items) in group_by_letter(be.items(&q).map(|p| p.items).unwrap_or_default()) {
@@ -892,6 +933,14 @@ pub fn start_local_index() {
 mod local_tests {
     use super::*;
 
+    #[test]
+    fn a_posters_facts_line_has_year_genres_rating_and_studio_and_skips_what_is_missing() {
+        let item = Item { year: Some(2024), genres: vec!["Drama".into(), "Crime".into(), "Thriller".into()], community_rating: Some(8.14), studios: vec!["HBO".into()], ..Default::default() };
+        assert_eq!(facts(&item), "2024  \u{b7}  Drama, Crime  \u{b7}  \u{2605}\u{a0}8.1  \u{b7}  HBO");
+        assert_eq!(facts(&Item { year: Some(2019), ..Default::default() }), "2019");
+        assert_eq!(facts(&Item::default()), "");
+    }
+
     fn film(id: &str, title: &str, year: Option<i32>, h: Option<u32>) -> LocalFilm {
         LocalFilm { id: id.into(), title: title.into(), year, runtime_min: 112, height: h }
     }
@@ -1267,7 +1316,7 @@ pub fn group_by_genre(shows: Vec<nv::vod::VodTitle>, max_shelves: usize, per_she
             let cards = list
                 .iter()
                 .take(per_shelf)
-                .map(|t| ShelfCard { title: t.title.clone(), subtitle: t.source.clone(), art_url: t.art.clone(), play: Some(format!("show:{}", show_spec(&t.source, &t.id))), status: CardStatus::None, badge: None })
+                .map(|t| ShelfCard { title: t.title.clone(), subtitle: t.source.clone(), art_url: t.art.clone(), play: Some(format!("show:{}", show_spec(&t.source, &t.id))), status: CardStatus::None, badge: None, ..Default::default() })
                 .collect();
             Shelf { title: format!("Free on Pluto \u{b7} {genre}"), cards, focus: None }
         })
@@ -1281,6 +1330,6 @@ pub fn streaming_shows() -> Vec<ShelfCard> {
     shows
         .into_iter()
         .take(240)
-        .map(|t| ShelfCard { title: t.title.clone(), subtitle: format!("{} \u{b7} {}", t.source, t.genre.clone().unwrap_or_else(|| "Series".into())), art_url: t.art.clone(), play: Some(format!("show:{}", show_spec(&t.source, &t.id))), status: CardStatus::None, badge: None })
+        .map(|t| ShelfCard { title: t.title.clone(), subtitle: format!("{} \u{b7} {}", t.source, t.genre.clone().unwrap_or_else(|| "Series".into())), art_url: t.art.clone(), play: Some(format!("show:{}", show_spec(&t.source, &t.id))), status: CardStatus::None, badge: None, ..Default::default() })
         .collect()
 }

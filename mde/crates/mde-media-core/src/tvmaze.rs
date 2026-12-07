@@ -147,6 +147,121 @@ pub fn show_episodes(tvdb: Option<&str>, imdb: Option<&str>) -> Result<(ShowInfo
     }
 }
 
+
+// -------------------------------------------------------------------------------------------------------- new shows ---
+
+/// A series that premieres in a given year, with what the TV page's Hero needs (and the TVDB id Sonarr adds it by).
+#[derive(Debug, Clone, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct NewShow {
+    pub tvdb: String,
+    pub tvmaze: u64,
+    pub title: String,
+    /// `YYYY-MM-DD`.
+    pub premiered: String,
+    pub network: String,
+    /// Plain text.
+    pub summary: String,
+    pub image: Option<String>,
+}
+
+/// One page of `/shows?page=N`: the English-language series that premiere in `year` and have a TVDB id (Sonarr's key). Newest
+/// premiere first. Pure.
+pub fn parse_shows_page(json: &str, year: &str) -> Vec<NewShow> {
+    let v: Value = serde_json::from_str(json).unwrap_or(Value::Null);
+    let mut out: Vec<NewShow> = v
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter(|x| x["premiered"].as_str().is_some_and(|d| d.starts_with(year)))
+                .filter(|x| x["language"].as_str() == Some("English"))
+                .filter_map(|x| {
+                    let tvdb = x["externals"]["thetvdb"].as_u64().filter(|n| *n > 0)?;
+                    Some(NewShow {
+                        tvdb: tvdb.to_string(),
+                        tvmaze: x["id"].as_u64()?,
+                        title: x["name"].as_str()?.to_string(),
+                        premiered: x["premiered"].as_str()?.to_string(),
+                        network: x["network"]["name"].as_str().or(x["webChannel"]["name"].as_str()).unwrap_or("").to_string(),
+                        summary: strip_html(x["summary"].as_str().unwrap_or("")),
+                        image: x["image"]["original"].as_str().or(x["image"]["medium"].as_str()).map(|u| u.replacen("http://", "https://", 1)),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    out.sort_by(|a, b| b.premiered.cmp(&a.premiered).then(a.title.cmp(&b.title)));
+    out
+}
+
+/// `Ok(None)` for a page past the end (TVmaze answers 404 there).
+fn get_page(n: u32) -> Result<Option<String>> {
+    match ureq::get(&format!("https://api.tvmaze.com/shows?page={n}")).set("User-Agent", "MDE-Leanback/2026").timeout(Duration::from_secs(15)).call() {
+        Ok(r) => Ok(Some(r.into_string().context("reading TVmaze's reply")?)),
+        Err(ureq::Error::Status(404, _)) => Ok(None),
+        Err(ureq::Error::Status(c, _)) => bail!("TVmaze answered HTTP {c}"),
+        Err(e) => bail!("could not reach TVmaze ({})", e.kind()),
+    }
+}
+
+/// The last page that exists: double until past the end, then bisect.
+fn last_page() -> Result<u32> {
+    let (mut lo, mut hi) = (0u32, 1u32);
+    while get_page(hi)?.is_some() {
+        lo = hi;
+        hi *= 2;
+        if hi > 4096 {
+            bail!("TVmaze's list is longer than expected");
+        }
+    }
+    while hi - lo > 1 {
+        let mid = (lo + hi) / 2;
+        if get_page(mid)?.is_some() {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    Ok(lo)
+}
+
+/// How many pages back from the newest to read (250 shows a page; new shows have the newest ids, announced ones a bit older).
+const NEW_SHOW_PAGES: u32 = 8;
+
+/// Series premiering in `year`, newest first, at most `max`. Read from the end of TVmaze's list (newest ids first). Kept for a day
+/// (`new-shows-<year>.json`); a failed fetch falls back to the last copy however old. Blocking: call off the UI thread.
+pub fn new_shows(year: &str, max: usize) -> Result<Vec<NewShow>> {
+    let path = cache_dir().join(format!("new-shows-{year}.json"));
+    let read = |p: &PathBuf| -> Option<Vec<NewShow>> { serde_json::from_str(&std::fs::read_to_string(p).ok()?).ok() };
+    let fresh = std::fs::metadata(&path).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age < Duration::from_secs(24 * 3600));
+    if fresh {
+        if let Some(hit) = read(&path) {
+            return Ok(hit.into_iter().take(max).collect());
+        }
+    }
+    let fetched = (|| -> Result<Vec<NewShow>> {
+        let last = last_page()?;
+        let mut all: Vec<NewShow> = Vec::new();
+        for n in (last.saturating_sub(NEW_SHOW_PAGES - 1)..=last).rev() {
+            if let Some(page) = get_page(n)? {
+                all.extend(parse_shows_page(&page, year));
+            }
+        }
+        all.sort_by(|a, b| b.premiered.cmp(&a.premiered).then(a.title.cmp(&b.title)));
+        all.dedup_by(|a, b| a.tvdb == b.tvdb);
+        Ok(all)
+    })();
+    match fetched {
+        Ok(all) => {
+            let _ = std::fs::create_dir_all(cache_dir());
+            if let Ok(j) = serde_json::to_string(&all) {
+                let _ = std::fs::write(&path, j);
+            }
+            Ok(all.into_iter().take(max).collect())
+        }
+        Err(e) => read(&path).map(|v| v.into_iter().take(max).collect()).ok_or(e),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -178,5 +293,22 @@ mod tests {
         assert_eq!(eps[3].image.as_deref(), Some("https://x/y.jpg"));
         assert_eq!(eps[1].runtime_min, 58);
         assert!(eps[0].special && !eps[1].special);
+    }
+
+    #[test]
+    fn new_shows_are_this_years_english_series_with_a_tvdb_id_newest_first() {
+        let page = r#"[
+          {"id":1,"name":"Old","premiered":"2019-05-01","language":"English","externals":{"thetvdb":11}},
+          {"id":2,"name":"Spring","premiered":"2026-03-04","language":"English","externals":{"thetvdb":22},"network":{"name":"HBO"},"summary":"<p>A <b>new</b> show.</p>","image":{"original":"http://x/p.jpg"}},
+          {"id":3,"name":"Autumn","premiered":"2026-10-01","language":"English","externals":{"thetvdb":33},"webChannel":{"name":"Netflix"}},
+          {"id":4,"name":"Foreign","premiered":"2026-02-01","language":"Korean","externals":{"thetvdb":44}},
+          {"id":5,"name":"No id","premiered":"2026-02-02","language":"English","externals":{"thetvdb":null}},
+          {"id":6,"name":"No date","premiered":null,"language":"English","externals":{"thetvdb":66}}]"#;
+        let shows = parse_shows_page(page, "2026");
+        assert_eq!(shows.iter().map(|s| s.title.as_str()).collect::<Vec<_>>(), ["Autumn", "Spring"], "newest premiere first; other years, languages and shows Sonarr cannot add are left out");
+        assert_eq!((shows[1].tvdb.as_str(), shows[1].network.as_str(), shows[1].summary.as_str()), ("22", "HBO", "A new show."));
+        assert_eq!(shows[1].image.as_deref(), Some("https://x/p.jpg"));
+        assert_eq!(shows[0].network, "Netflix");
+        assert!(parse_shows_page("not json", "2026").is_empty());
     }
 }
