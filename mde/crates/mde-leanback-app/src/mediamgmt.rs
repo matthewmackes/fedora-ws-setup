@@ -17,6 +17,21 @@ pub struct Snapshot {
     pub checked: String,
 }
 
+static PROWLARR: OnceLock<Mutex<Option<arr::ProwlarrSnapshot>>> = OnceLock::new();
+
+/// Prowlarr's indexers and latest activity (None when it is not set up or not reachable), for the popup.
+pub fn prowlarr() -> Option<arr::ProwlarrSnapshot> {
+    PROWLARR.get_or_init(|| Mutex::new(None)).lock().ok().and_then(|g| g.clone())
+}
+
+fn poll_prowlarr() {
+    let config = Config::load(&arr::config_path());
+    let snap = Client::new(config).prowlarr_snapshot().and_then(|r| r.ok());
+    if let Ok(mut g) = PROWLARR.get_or_init(|| Mutex::new(None)).lock() {
+        *g = snap;
+    }
+}
+
 static SNAP: OnceLock<Mutex<Snapshot>> = OnceLock::new();
 static WAKE: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
 
@@ -61,8 +76,15 @@ fn check() {
     }
 }
 
-/// Start the poller. Cheap when nothing is set up: it re-reads the small config file each round.
+/// Start the poller (and, beside it, the quicker Prowlarr one that feeds the popup). Cheap when nothing is set up: it re-reads the small config file each round.
 pub fn start() {
+    std::thread::Builder::new()
+        .name("prowlarr-popup".into())
+        .spawn(|| loop {
+            poll_prowlarr();
+            std::thread::sleep(Duration::from_secs(10));
+        })
+        .ok();
     std::thread::Builder::new()
         .name("media-mgmt".into())
         .spawn(|| {

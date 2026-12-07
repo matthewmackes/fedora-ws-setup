@@ -55,8 +55,8 @@ pub fn subtitle(item: &Item) -> String {
         }
         ItemKind::Series => {
             let seasons = item.child_count.map(|n| format!("{n} season{}", if n == 1 { "" } else { "s" }));
-            let new = item.unplayed.filter(|n| *n > 0).map(|n| format!("{n} unwatched"));
-            [seasons, new].into_iter().flatten().collect::<Vec<_>>().join(" \u{b7} ")
+            // The unwatched count is the badge on the poster, not text here.
+            seasons.unwrap_or_default()
         }
         _ => {
             let year = item.year.map(|y| y.to_string()).unwrap_or_default();
@@ -294,7 +294,7 @@ pub fn movie_shelves() -> Result<Vec<Shelf>, String> {
     let resume: Vec<Item> = be.resume(30).unwrap_or_default().into_iter().filter(|i| i.kind == ItemKind::Movie).collect();
     shelves.extend(shelf("Continue watching", &be, &resume, false));
     if let Some(l) = &lib {
-        shelves.extend(shelf("New episodes", &be, &be.latest(l, 24).unwrap_or_default(), false));
+        shelves.extend(shelf("Recently added", &be, &be.latest(l, 24).unwrap_or_default(), false));
     }
     let q = ItemQuery { parent_id: lib, kinds: vec![ItemKind::Movie], sort_by: Some("SortName".into()), limit: 120, ..Default::default() };
     shelves.extend(shelf("All movies", &be, &be.items(&q).map(|p| p.items).unwrap_or_default(), false));
@@ -313,7 +313,7 @@ pub fn tv_shelves() -> Result<Vec<Shelf>, String> {
     let resume: Vec<Item> = be.resume(30).unwrap_or_default().into_iter().filter(|i| i.kind == ItemKind::Episode).collect();
     shelves.extend(shelf("Continue watching", &be, &resume, true));
     if let Some(l) = &lib {
-        shelves.extend(shelf("Recently added", &be, &be.latest(l, 24).unwrap_or_default(), true));
+        shelves.extend(shelf("New episodes", &be, &be.latest(l, 24).unwrap_or_default(), true));
     }
     let q = ItemQuery { parent_id: lib, kinds: vec![ItemKind::Series], sort_by: Some("SortName".into()), limit: 3000, ..Default::default() };
     // One shelf per first letter, so Down is the letter jump through a library of thousands.
@@ -511,10 +511,10 @@ mod tests {
     }
 
     #[test]
-    fn a_show_tile_says_how_many_seasons_and_how_many_episodes_are_unwatched() {
+    fn a_show_tile_says_how_many_seasons() {
         let s = |c, u| subtitle(&Item { kind: ItemKind::Series, child_count: c, unplayed: u, ..Default::default() });
         assert_eq!(s(Some(1), None), "1 season");
-        assert_eq!(s(Some(4), Some(5)), "4 seasons \u{b7} 5 unwatched");
+        assert_eq!(s(Some(4), Some(5)), "4 seasons", "the count is the poster badge");
         assert_eq!(s(Some(4), Some(0)), "4 seasons");
     }
 

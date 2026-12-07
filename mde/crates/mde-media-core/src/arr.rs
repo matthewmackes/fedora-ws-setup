@@ -344,6 +344,105 @@ pub fn parse_candidates(json: &str, movie: bool) -> Vec<Candidate> {
         .unwrap_or_default()
 }
 
+// ------------------------------------------------------------------------------------------------ Prowlarr updates (popup) ---
+
+/// One indexer as the Prowlarr popup shows it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct IndexerInfo {
+    pub name: String,
+    pub enabled: bool,
+    /// Prowlarr has paused it after failures, until this time (as it reports it).
+    pub blocked_until: Option<String>,
+    pub queries: u64,
+    pub grabs: u64,
+    pub failed: u64,
+    pub avg_ms: u64,
+}
+
+/// What Prowlarr is doing: its indexers, how many events it has logged, and the latest one in words.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ProwlarrSnapshot {
+    pub indexers: Vec<IndexerInfo>,
+    /// Total history records: grows with every search and grab, so a change means something happened.
+    pub events: u64,
+    /// "Sonarr searched \"ubuntu\" \u{b7} 5 results" and when it was, for the popup's footer.
+    pub last: Option<String>,
+}
+
+impl ProwlarrSnapshot {
+    pub fn failing(&self) -> usize {
+        self.indexers.iter().filter(|i| i.enabled && (i.blocked_until.is_some() || (i.failed > 0 && i.failed * 2 >= i.queries.max(1)))).count()
+    }
+
+    /// A calm word for the popup's heading.
+    pub fn word(&self) -> &'static str {
+        match (self.indexers.iter().filter(|i| i.enabled).count(), self.failing()) {
+            (0, _) => "No indexers",
+            (_, 0) => "Healthy",
+            _ => "Check indexers",
+        }
+    }
+
+    /// A number that changes when something happens (an event, an indexer blocked or unblocked), not with timing figures.
+    pub fn signature(&self) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        self.events.hash(&mut h);
+        for i in &self.indexers {
+            (i.name.as_str(), i.enabled, i.blocked_until.is_some()).hash(&mut h);
+        }
+        h.finish()
+    }
+}
+
+/// Build the snapshot from `/indexer`, `/indexerstatus`, `/indexerstats` and `/history?pageSize=1`. Anything unreadable gives less, not an error.
+pub fn parse_prowlarr(indexers: &str, status: &str, stats: &str, history: &str) -> ProwlarrSnapshot {
+    let j = |t: &str| serde_json::from_str::<Value>(t).unwrap_or(Value::Null);
+    let (list, status, stats, history) = (j(indexers), j(status), j(stats), j(history));
+    let blocked: HashMap<u64, String> = status.as_array().map(|a| a.iter().filter_map(|s| Some((s["indexerId"].as_u64()?, s["disabledTill"].as_str()?.to_string()))).collect()).unwrap_or_default();
+    let figures: HashMap<u64, &Value> = stats["indexers"].as_array().map(|a| a.iter().filter_map(|s| Some((s["indexerId"].as_u64()?, s))).collect()).unwrap_or_default();
+    let indexers = list
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|i| {
+                    let id = i["id"].as_u64()?;
+                    let f = figures.get(&id);
+                    let n = |k: &str| f.and_then(|f| f[k].as_u64()).unwrap_or(0);
+                    Some(IndexerInfo {
+                        name: i["name"].as_str()?.to_string(),
+                        enabled: i["enable"].as_bool().unwrap_or(true),
+                        blocked_until: blocked.get(&id).cloned(),
+                        queries: n("numberOfQueries"),
+                        grabs: n("numberOfGrabs"),
+                        failed: n("numberOfFailedQueries") + n("numberOfFailedGrabs"),
+                        avg_ms: n("averageResponseTime"),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let latest = history["records"].as_array().and_then(|r| r.first());
+    // The query text is shown; the address (which carries the API key) never is.
+    let last = latest.map(|r| {
+        let d = &r["data"];
+        let who = d["source"].as_str().filter(|s| !s.is_empty()).unwrap_or("Prowlarr");
+        let what = r["eventType"].as_str().unwrap_or("");
+        match what {
+            "releaseGrabbed" => format!("{who} grabbed {}", d["title"].as_str().unwrap_or("a release")),
+            _ => {
+                let q = d["query"].as_str().filter(|q| !q.is_empty());
+                let n = d["queryResults"].as_str().map(|n| format!(" \u{b7} {n} results")).unwrap_or_default();
+                match q {
+                    Some(q) => format!("{who} searched \"{q}\"{n}"),
+                    None => format!("{who} checked the indexers"),
+                }
+            }
+        }
+    });
+    ProwlarrSnapshot { indexers, events: history["totalRecords"].as_u64().unwrap_or(0), last }
+}
+
 /// The body that adds a looked-up show to Sonarr, monitored, searching for what is missing (hero "Queue an update", Q7).
 pub fn add_series_body(lookup: &Value, root: &str, quality_profile_id: u32) -> Value {
     let mut b = lookup.clone();
@@ -767,6 +866,19 @@ impl Client {
         out
     }
 
+    /// Prowlarr's indexers and recent activity, for the popup. `None` when Prowlarr is not set up.
+    pub fn prowlarr_snapshot(&self) -> Option<Result<ProwlarrSnapshot>> {
+        let p = self.config.prowlarr.as_ref()?;
+        let get = |path: &str| self.call(Kind::Prowlarr, &get(Kind::Prowlarr, p, path));
+        Some((|| {
+            let indexers = get("/indexer")?;
+            let status = get("/indexerstatus").unwrap_or_default();
+            let stats = get("/indexerstats").unwrap_or_default();
+            let history = get("/history?pageSize=1&sortKey=date&sortDirection=descending").unwrap_or_default();
+            Ok(parse_prowlarr(&indexers, &status, &stats, &history))
+        })())
+    }
+
     /// Request a film (Q20): search it when Radarr has it, add it (and search) when it does not.
     pub fn request_movie(&self, tmdb: &str) -> Result<String> {
         let r = self.config.radarr.as_ref().context("Radarr is not set up")?;
@@ -905,5 +1017,29 @@ mod tests {
         assert_eq!(c.len(), 1);
         assert_eq!((c[0].title.as_str(), c[0].id.as_str(), c[0].year, c[0].poster.as_deref()), ("New", "2", Some(2011), Some("http://p")));
         assert_eq!(urlencode("a b&c"), "a%20b%26c");
+    }
+
+    #[test]
+    fn the_prowlarr_snapshot_reads_indexers_activity_and_never_the_api_key() {
+        let indexers = r#"[{"id":1,"name":"NZBFinder","enable":true},{"id":2,"name":"Other","enable":true}]"#;
+        let status = r#"[{"indexerId":2,"disabledTill":"2026-12-07T07:00:00Z"}]"#;
+        let stats = r#"{"indexers":[{"indexerId":1,"numberOfQueries":4,"numberOfGrabs":1,"numberOfFailedQueries":0,"averageResponseTime":230},{"indexerId":2,"numberOfQueries":2,"numberOfFailedQueries":2}]}"#;
+        let history = r#"{"totalRecords":9,"records":[{"eventType":"indexerQuery","data":{"source":"Sonarr","query":"severance","queryResults":"5","url":"https://x/api?apikey=SECRET"}}]}"#;
+        let s = parse_prowlarr(indexers, status, stats, history);
+        assert_eq!(s.indexers.len(), 2);
+        assert_eq!((s.indexers[0].queries, s.indexers[0].grabs, s.indexers[0].avg_ms), (4, 1, 230));
+        assert!(s.indexers[1].blocked_until.is_some());
+        assert_eq!((s.failing(), s.word(), s.events), (1, "Check indexers", 9));
+        assert_eq!(s.last.as_deref(), Some("Sonarr searched \"severance\" \u{b7} 5 results"));
+        assert!(!format!("{s:?}").contains("SECRET"));
+        assert_ne!(s.signature(), ParseSame::new().signature());
+        assert_eq!(parse_prowlarr("", "", "", "").word(), "No indexers");
+    }
+
+    struct ParseSame;
+    impl ParseSame {
+        fn new() -> ProwlarrSnapshot {
+            parse_prowlarr(r#"[{"id":1,"name":"NZBFinder","enable":true}]"#, "[]", "{}", r#"{"totalRecords":8,"records":[]}"#)
+        }
     }
 }

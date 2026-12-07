@@ -107,9 +107,13 @@ fn hero(p: &SeriesPage) -> gtk::Widget {
     match p.info.logo.as_deref() {
         Some(logo) => {
             let pic = gtk::Picture::new();
-            pic.set_size_request(640, 150);
+            // The server sends it 220 px tall; draw it at that size, never stretched to fill the column.
+            pic.set_can_shrink(false);
+            pic.set_hexpand(false);
+            pic.set_vexpand(false);
             pic.set_halign(gtk::Align::Start);
-            pic.set_content_fit(gtk::ContentFit::Contain);
+            pic.set_valign(gtk::Align::Start);
+            pic.set_content_fit(gtk::ContentFit::ScaleDown);
             super::load_art(Some(logo), &pic);
             col.append(&pic);
         }
@@ -149,6 +153,10 @@ fn hero(p: &SeriesPage) -> gtk::Widget {
 fn row_widget(r: &EpRow, focused: bool) -> gtk::Widget {
     let card = gtk::Box::new(gtk::Orientation::Horizontal, 18);
     card.add_css_class("lb-series-row");
+    // A row is one fixed height wherever it sits, so a season with a single episode does not blow its thumbnail up.
+    card.set_height_request(162);
+    card.set_vexpand(false);
+    card.set_valign(gtk::Align::Start);
     if focused {
         card.add_css_class("lb-series-row-focus");
     }

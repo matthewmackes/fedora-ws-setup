@@ -27,6 +27,7 @@ mod stall;
 mod autorecord;
 mod warmring;
 mod cache_widget;
+mod prowlarr_widget;
 mod hints;
 mod clock_view;
 mod home_view;
@@ -302,6 +303,7 @@ struct Ui {
     bt_checked: Cell<Option<Instant>>,
     navbar: nav_view::NavBar,
     cache_widget: cache_widget::CacheWidget,
+    prowlarr_widget: prowlarr_widget::ProwlarrWidget,
     /// The viewer asked for the caching widget (Stop when nothing plays); consumed by the next update.
     cache_called: Cell<bool>,
     /// The disk figures, read at most every ten seconds: (when, total, free, cached).
@@ -3061,6 +3063,8 @@ impl Ui {
         let over_video = route == Route::Playback || self.ad_cover.get().is_some();
         let called = self.cache_called.replace(false);
         self.cache_widget.update(now, over_video, called, &cachework::snapshot(), disk);
+        // Prowlarr's popup shares the corner and waits while the Ring Cache one is up.
+        self.prowlarr_widget.update(now, over_video, self.cache_widget.is_shown(), mediamgmt::prowlarr().as_ref());
     }
 
     /// Info, while the mini player is showing (anywhere but Home, where Info opens the notifications), returns to the full player.
@@ -3874,6 +3878,8 @@ fn main() -> gtk::glib::ExitCode {
         overlay.add_overlay(choice_view.widget());
         let cache_widget = cache_widget::CacheWidget::new();
         overlay.add_overlay(cache_widget.widget());
+        let prowlarr_widget = prowlarr_widget::ProwlarrWidget::new();
+        overlay.add_overlay(prowlarr_widget.widget());
         home_view::install(metrics.scale);
         let big_clock = clock_view::ClockView::new();
         overlay.add_overlay(big_clock.widget());
@@ -3985,6 +3991,7 @@ fn main() -> gtk::glib::ExitCode {
             bt_checked: Cell::new(Some(Instant::now() - std::time::Duration::from_secs(240))),
             navbar,
             cache_widget,
+            prowlarr_widget,
             cache_called: Cell::new(false),
             disk_seen: RefCell::new((0, None)),
             mini,
