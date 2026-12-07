@@ -980,7 +980,27 @@ impl Ui {
             // A film or episode (or anything else) that reached its end with nothing after it: it is over, so the pill goes.
             if let Some(r) = self.jf_now.borrow_mut().take() {
                 let at = r.runtime_secs.max(self.jf_last_pos.get());
+                let series = r.series.clone();
                 std::thread::spawn(move || jf::report(&r, at, jf::Report::Stop));
+                // Q16: with "autoplay next" on, an episode rolls into the next one on the server (missing ones are skipped); with it
+                // off, playback ends and the series page is back with the next episode ready.
+                if let (Some(series), true) = (series, nv::settings::Settings::load().autoplay_next) {
+                    let mut it = series.split('|');
+                    let (sid, s, n) = (it.next().unwrap_or("").to_string(), it.next().and_then(|x| x.parse().ok()).unwrap_or(0u32), it.next().and_then(|x| x.parse().ok()).unwrap_or(0u32));
+                    let done = self.finished.clone();
+                    self.say("Next episode\u{2026}");
+                    std::thread::spawn(move || {
+                        let msg = match jf::next_after(&sid, s, n) {
+                            Ok(Some(id)) => jf::ready(&id).map(|r| r.to_message()).unwrap_or_else(|e| format!("JFEND:{e}")),
+                            Ok(None) => "JFEND:That was the last episode on your server".to_string(),
+                            Err(e) => format!("JFEND:{e}"),
+                        };
+                        if let Ok(mut q) = done.lock() {
+                            q.push(msg);
+                        }
+                    });
+                    return;
+                }
             }
             self.media.stop_active();
             self.leave_finished_playback();
@@ -4062,6 +4082,12 @@ fn main() -> gtk::glib::ExitCode {
                     ui3.notes.borrow_mut().post(&key, kind, &text, ui3.now_ms());
                 } else if let Some(key) = msg.strip_prefix("CLEAR\u{1e}") {
                     ui3.notes.borrow_mut().resolve(key);
+                } else if let Some(text) = msg.strip_prefix("JFEND:") {
+                    // The last episode on the server was watched: playback is over.
+                    ui3.media.stop_active();
+                    ui3.leave_finished_playback();
+                    ui3.say(text);
+                    ui3.render();
                 } else if let Some(body) = msg.strip_prefix("JFPLAY:") {
                     if let Ok(v) = serde_json::from_str::<serde_json::Value>(body) {
                         let text = |k: &str| v[k].as_str().unwrap_or("").to_string();
@@ -4078,6 +4104,7 @@ fn main() -> gtk::glib::ExitCode {
                             media_source_id: text("source"),
                             source_name: if text("source_name").is_empty() { "Jellyfin".into() } else { text("source_name") },
                             reports: v["reports"].as_bool().unwrap_or(true),
+                            series: v["series"].as_str().map(str::to_string),
                         };
                         ui3.start_jf(r);
                     }

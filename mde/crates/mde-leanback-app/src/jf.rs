@@ -340,6 +340,33 @@ pub struct Ready {
     pub source_name: String,
     /// Only Jellyfin is told how far along it is.
     pub reports: bool,
+    /// A Jellyfin episode's show and place, `<series id>|<season>|<episode>`: what plays after it (Q16).
+    pub series: Option<String>,
+}
+
+impl Ready {
+    /// The `JFPLAY:` message that carries this to the UI thread.
+    pub fn to_message(&self) -> String {
+        format!(
+            "JFPLAY:{}",
+            serde_json::json!({"item_id": self.item_id, "url": self.url, "title": self.title, "subtitle": self.subtitle, "overview": self.overview, "art": self.art,
+                "resume": self.resume_secs, "runtime": self.runtime_secs, "session": self.play_session_id, "source": self.media_source_id, "source_name": self.source_name,
+                "reports": self.reports, "series": self.series})
+        )
+    }
+}
+
+/// The episode after `(season, number)` that is on the server (a missing one has no item, so it is skipped), as its item id.
+/// Regular episodes go on to regular episodes; specials never follow a regular one.
+pub fn next_after(series_id: &str, season: u32, number: u32) -> Result<Option<String>, String> {
+    let be = backend()?;
+    let mut eps: Vec<Item> = be.episodes(series_id, None).map_err(|e| format!("{e:#}"))?;
+    eps.sort_by_key(|e| (e.season_number.unwrap_or(0), e.episode_number.unwrap_or(0)));
+    Ok(pick_next(&eps.iter().map(|e| (e.season_number.unwrap_or(0), e.episode_number.unwrap_or(0), e.id.as_str())).collect::<Vec<_>>(), season, number).map(str::to_string))
+}
+
+pub fn pick_next<'a>(sorted: &[(u32, u32, &'a str)], season: u32, number: u32) -> Option<&'a str> {
+    sorted.iter().find(|(s, n, _)| (*s, *n) > (season, number) && (*s != 0 || season == 0)).map(|(_, _, id)| *id)
 }
 
 /// A show plays its next unwatched episode (or the one in progress); anything else plays itself.
@@ -370,6 +397,10 @@ pub fn ready(id: &str) -> Result<Ready, String> {
         media_source_id: plan.media_source_id,
         source_name: "Jellyfin".into(),
         reports: true,
+        series: match (item.kind, item.series_id.as_deref(), item.season_number, item.episode_number) {
+            (ItemKind::Episode, Some(sid), Some(s), Some(e)) => Some(format!("{sid}|{s}|{e}")),
+            _ => None,
+        },
     })
 }
 
@@ -418,6 +449,15 @@ mod tests {
         assert_eq!(s(Some(1), None), "1 season");
         assert_eq!(s(Some(4), Some(5)), "4 seasons \u{b7} 5 unwatched");
         assert_eq!(s(Some(4), Some(0)), "4 seasons");
+    }
+
+    #[test]
+    fn the_next_episode_skips_the_gaps_and_never_jumps_from_a_regular_episode_into_the_specials() {
+        let eps = [(0, 1, "sp"), (1, 1, "a"), (1, 2, "b"), (1, 4, "d"), (2, 1, "e")];
+        assert_eq!(pick_next(&eps, 1, 2), Some("d"), "episode 3 is not on the server");
+        assert_eq!(pick_next(&eps, 1, 4), Some("e"), "on to the next season");
+        assert_eq!(pick_next(&eps, 2, 1), None, "the last one on the server");
+        assert_eq!(pick_next(&eps, 0, 1), Some("a"), "a special leads back to the regular run");
     }
 
     #[test]
@@ -730,6 +770,7 @@ pub fn vod_ready(source: &str, id: &str) -> Result<Ready, String> {
         media_source_id: String::new(),
         source_name: t.source.clone(),
         reports: false,
+        series: None,
     })
 }
 
