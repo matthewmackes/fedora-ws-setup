@@ -158,6 +158,7 @@ pub fn state_from(f: &Facts) -> State {
         storage_summary: f.storage.clone(),
         sync_summary: sync_summary(),
         about: crate::host::sysfacts::read(),
+        cec_adapter: crate::host::cecrun::adapter_line(),
         cache_fill_pct: cache_fill_pct(),
         cache_summary: cache.0,
         cache_jobs: cache.1,

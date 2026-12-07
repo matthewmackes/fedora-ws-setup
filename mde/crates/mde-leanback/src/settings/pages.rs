@@ -54,6 +54,12 @@ pub struct State {
     pub decode_summary: String,
     /// About this TV: (label, value) read-only lines at the end of System.
     pub about: Vec<(String, String)>,
+    // HDMI-CEC (what the box says to the TV)
+    pub cec_tv_power: bool,
+    pub cec_active_source: bool,
+    pub cec_system_volume: bool,
+    /// What `cecrun::adapter_line` found.
+    pub cec_adapter: String,
     // Remotes
     pub paired_phones: usize,
     // Apps
@@ -126,6 +132,10 @@ impl Default for State {
             timezone: "auto".into(),
             decode_summary: String::new(),
             about: Vec::new(),
+            cec_tv_power: true,
+            cec_active_source: true,
+            cec_system_volume: true,
+            cec_adapter: "No adapter found".into(),
             paired_phones: 0,
             video_version: String::new(),
             music_version: String::new(),
@@ -207,6 +217,12 @@ pub fn display(s: &State) -> Vec<Row> {
         toggle("display.afr", "Match frame rate to video", s.frame_rate_matching),
         Row::new("display.overscan", "Screen size", RowKind::Slider { min: -10, max: 10, step: 1, value: s.overscan_pct, unit: " %" }),
         Row::new("display.screensaver", "Screensaver after", RowKind::Slider { min: 0, max: 60, step: 5, value: screensaver, unit: " min" }),
+        info("cec.adapter", "HDMI-CEC adapter", &s.cec_adapter),
+        toggle("cec.tv_power", "HDMI-CEC: turn the TV on and off with this box", s.cec_tv_power),
+        toggle("cec.active_source", "HDMI-CEC: switch the TV to this input", s.cec_active_source),
+        action("cec.test_on", "HDMI-CEC test: turn the TV on"),
+        action("cec.test_input", "HDMI-CEC test: switch the TV to this input"),
+        action("cec.test_standby", "HDMI-CEC test: put the TV in standby"),
     ]
 }
 
@@ -217,6 +233,7 @@ pub fn sound(s: &State) -> Vec<Row> {
         Row::new("sound.rate", "Sample rate", RowKind::Choice { selected: s.sample_rate_index.min(options.len().saturating_sub(1)), options }),
         Row::new("sound.cap", "Volume limit", RowKind::Slider { min: 50, max: 100, step: 10, value: s.volume_cap_pct, unit: " %" }),
         toggle("sound.night", "Night mode", s.night_mode),
+        toggle("cec.system_volume", "HDMI-CEC: volume keys control the TV or receiver", s.cec_system_volume),
         toggle("sound.bitperfect", "Bit-perfect (no EQ or volume processing)", s.bit_perfect),
         action("sound.eq", "Equaliser\u{2026}"),
         action("sound.bluetooth", "Bluetooth speakers and headphones\u{2026}"),

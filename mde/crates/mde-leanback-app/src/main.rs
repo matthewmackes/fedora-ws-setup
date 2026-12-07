@@ -2169,6 +2169,24 @@ impl Ui {
                         });
                         continue;
                     }
+                    if let Some(cmd) = key.strip_prefix("settings:run:").and_then(leanback::host::cecrun::test_cmd) {
+                        if leanback::host::cecrun::adapter().is_none() {
+                            self.say("No HDMI-CEC adapter found. Plug in a Pulse-Eight USB-CEC adapter or a DisplayPort adapter that carries CEC");
+                            continue;
+                        }
+                        self.say("Sending to the TV\u{2026}");
+                        let done = self.finished.clone();
+                        std::thread::spawn(move || {
+                            let msg = match leanback::host::cecrun::send(&[cmd]) {
+                                Ok(m) => m,
+                                Err(e) => format!("HDMI-CEC: {e}"),
+                            };
+                            if let Ok(mut q) = done.lock() {
+                                q.push(msg);
+                            }
+                        });
+                        continue;
+                    }
                     if key == "settings:run:apps.clear_cache" {
                         self.say(&leanback::host::clearcache::run());
                         continue;
@@ -2661,7 +2679,17 @@ impl Ui {
         let really = power::allowed(self.profile.as_deref(), std::env::var("MDE_TV_ALLOW_POWER").ok().as_deref());
         self.say(&power::announcement(what, really));
         if really {
-            let _ = Command::new(prog).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+            // Tell the TV to go to standby first (sleep and power off only), then do it. With no adapter this is instant.
+            let standby = if what == "restart" { Vec::new() } else { leanback::cec::on_sleep(&leanback::host::rowprefs::cec_prefs(&leanback::host::rowprefs::load())) };
+            let args: Vec<&'static str> = args;
+            std::thread::spawn(move || {
+                if !standby.is_empty() {
+                    if let Err(e) = leanback::host::cecrun::send(&standby) {
+                        eprintln!("mde-leanback: cec: {e}");
+                    }
+                }
+                let _ = Command::new(prog).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
+            });
         }
     }
 
@@ -4111,6 +4139,11 @@ fn main() -> gtk::glib::ExitCode {
             eprintln!("mde-leanback: video surface: {e}");
         }
         ui.media.ensure_mpris();
+        // The box just started: wake the TV and take its input (a quiet no-op with no adapter).
+        if power::allowed(ui.profile.as_deref(), std::env::var("MDE_TV_ALLOW_POWER").ok().as_deref()) {
+            let cp = leanback::host::rowprefs::cec_prefs(&leanback::host::rowprefs::load());
+            leanback::host::cecrun::send_background(leanback::cec::on_wake(&cp), &cp);
+        }
         leanback::idle::set_screensaver_minutes(leanback::host::rowprefs::saver_minutes(leanback::host::rowprefs::load().screensaver_secs));
         eprintln!("mde-leanback: {devices} remote/gamepad device(s) opened (mpris={})", ui.media.mpris_name());
         // The session found the host crash-looping: start in safe mode instead of Home. (`MDE_TV_SAFEMODE=1` forces it in

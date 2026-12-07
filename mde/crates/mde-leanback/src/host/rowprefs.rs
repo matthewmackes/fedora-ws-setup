@@ -22,6 +22,14 @@ pub fn fill_state(state: &mut State, p: &Prefs) {
     state.yt_writes = p.extra.get("yt_writes").and_then(|v| v.as_bool()).unwrap_or(false);
     state.night_mode = p.extra.get("night_mode").and_then(|v| v.as_bool()).unwrap_or(false);
     state.web_remote = web_remote_on(p);
+    let c = cec_prefs(p);
+    (state.cec_tv_power, state.cec_active_source, state.cec_system_volume) = (c.tv_power, c.active_source, c.system_volume);
+}
+
+/// The HDMI-CEC choices (all on unless the owner switched them off).
+pub fn cec_prefs(p: &Prefs) -> crate::cec::Prefs {
+    let get = |k: &str| p.extra.get(k).and_then(|v| v.as_bool()).unwrap_or(true);
+    crate::cec::Prefs { tv_power: get("cec_tv_power"), active_source: get("cec_active_source"), system_volume: get("cec_system_volume") }
 }
 
 pub fn web_remote_on(p: &Prefs) -> bool {
@@ -79,6 +87,13 @@ pub fn apply_row(row_id: &str, slider: Option<i32>, p: &mut Prefs) -> bool {
             let on = v != 0;
             let changed = p.extra.get("yt_writes").and_then(|b| b.as_bool()) != Some(on);
             p.extra.insert("yt_writes".into(), serde_json::Value::Bool(on));
+            changed
+        }
+        ("cec.tv_power" | "cec.active_source" | "cec.system_volume", Some(v)) => {
+            let key = format!("cec_{}", &row_id[4..]);
+            let on = v != 0;
+            let changed = p.extra.get(&key).and_then(|b| b.as_bool()).unwrap_or(true) != on;
+            p.extra.insert(key, serde_json::Value::Bool(on));
             changed
         }
         ("sound.night", Some(v)) => {
@@ -146,6 +161,20 @@ pub fn change(row_id: &str, slider: Option<i32>) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_cec_rows_save_and_default_to_on() {
+        let mut p = Prefs::default();
+        assert_eq!(cec_prefs(&p), crate::cec::Prefs { tv_power: true, active_source: true, system_volume: true });
+        assert!(apply_row("cec.tv_power", Some(0), &mut p));
+        assert!(!apply_row("cec.tv_power", Some(0), &mut p), "no change the second time");
+        assert!(apply_row("cec.system_volume", Some(0), &mut p));
+        let c = cec_prefs(&p);
+        assert_eq!((c.tv_power, c.active_source, c.system_volume), (false, true, false));
+        let mut st = State::default();
+        fill_state(&mut st, &p);
+        assert_eq!((st.cec_tv_power, st.cec_active_source, st.cec_system_volume), (false, true, false));
+    }
 
     #[test]
     fn the_screensaver_row_saves_seconds_and_zero_means_never() {

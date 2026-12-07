@@ -31,6 +31,7 @@ pub mod serversel;
 pub mod settings_info;
 pub mod settings_view;
 pub mod sysfacts;
+pub mod cecrun;
 pub mod share;
 pub mod soundfacts;
 pub mod startup;
