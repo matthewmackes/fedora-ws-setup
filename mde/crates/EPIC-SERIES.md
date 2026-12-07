@@ -82,18 +82,20 @@ after a read-only survey of how they run today.
 | W | Stage | Item | Status |
 |---|---|---|---|
 | W1300 | 1 | Pluto VOD through the `/v2` stitcher (A1) | **done** 2026-12-06; test added; real episode decoded headless. Needs a deploy to the TV box and an on-screen check. |
-| W1301 | 1 | Pluto episodes keep watched/resume locally (A5) | todo |
+| W1301 | 1 | Pluto episodes keep watched/resume locally (A5) | **done** 2026-12-06: `jf::Progress` in `~/.local/state/mde/vod-progress.json` (resume, watched >=90 %), read by the series page and Pluto play; watched toggles/season/show marks work on Pluto. |
 | W1305 | 2 | Full episode list incl. missing | **done, changed source**: Jellyfin 10.10 has no missing-episode feature (checked: server is 10.10.5), so the list comes from TVmaze (`mde-media-core/src/tvmaze.rs`), Jellyfin supplies which exist. Supersedes Q2's "Jellyfin missing eps". |
 | W1306 | 2 | Headless series model (hero/list, tabs, focus rules) | **done** `mde-leanback/src/series.rs`, 8 tests |
 | W1307 | 2 | GTK view: hero, list, greyed/upcoming rows | **done** `series_view.rs`, seen in rendered PNGs. **Not done:** Ken Burns pan (GTK has no cheap animation; would cost CPU on the T480), per-row thumbnails were not checked against real artwork. |
 | W1308 | 2 | Row and hero actions | **done**: smart Play, From the start, Mark all watched, Watched toggle, Mark season (Menu), Info toast, Sonarr search (Blue) and Update (hero button). Untested against live Jellyfin writes (rule: no writes to the shared server in tests). |
-| W1309 | 2 | End-of-episode return / autoplay-next skipping missing (Q16) | **todo** (playback end still uses the old path) |
+| W1309 | 2 | End-of-episode return / autoplay-next skipping missing (Q16) | **done** 2026-12-06: with autoplay-next on, an episode rolls to the next one on the server (missing skipped, specials never follow regular); off, playback ends back on the series page, which now reloads after playback. |
 | W1310 | 2 | Replace `EpisodeScreen` carousel | **done** (routed to `SeriesScreen`); old file and legacy `lb.rs` Shows path left in place (A7 unchanged) |
-| W1315 | 3 | TV page shelves | **partly done**: uncapped All shows A–Z, Pluto by genre (8 shelves x 40), unwatched count in the tile subtitle. **Not done:** letter jump, "New episodes" shelf, corner badge on the poster (the count is text in the subtitle). |
+| W1315 | 3 | TV page shelves | **done** (except corner badge): uncapped shows split into one shelf per first letter (Down = letter jump), "New episodes" shelf, Pluto by genre, unwatched count in the tile subtitle. Corner poster badge not done (text subtitle instead). |
 | W1320 | 4 | Back End Stack pod on 172.20.0.2 | **done 2026-12-06**: pod `arr` (Sonarr, Radarr, Prowlarr, NZBGet) running, config in `/STORAGE1B/arr-config`, root folders = Jellyfin's, NZBGet as download client, Prowlarr synced. **Waiting on owner:** Usenet provider login (NZBGet) and indexers (Prowlarr). |
 | W1321 | 4 | Ports / health / restart on boot | **done** (firewalld is off on the server; units enabled; podman-auto-update timer on). Reboot test not run. |
 | W1325 | 5 | `arr` client crate, config hand-over | **done** `mde-media-core/src/arr.rs`; config file written on this box |
 | W1326 | 5 | Sonarr chips, search episode, hero update | **done** (see W1308) |
 | W1327 | 5 | Settings > Back End Stack | **done** incl. server disk/OS-update/container-update status and Home notices |
-| W1330 | 6 | Movie hero + Request in Radarr; search-to-request | **todo** |
+| W1330 | 6 | Movie hero + Request in Radarr; search-to-request | **partly done** 2026-12-06: Search lists shows (Sonarr) and films (Radarr) not in the library as "Request" tiles; OK requests and searches at once. Lookups checked live (read-only). **Not done:** a movie hero page with a Request button for missing collection entries. |
 | W1335 | 6 | On-screen checks on the TV box + key soak | **todo** (series page seen only as rendered fixtures on the dev machine) |
+
+Server: `server/arr-stack/mde-container-logs.logrotate` installed as `/etc/logrotate.d/mde-container-logs` on 172.20.0.2 (100 MB cap per container log, copytruncate). Pod reboot test deliberately not run: the host also serves Jellyfin, Airsonic and files.

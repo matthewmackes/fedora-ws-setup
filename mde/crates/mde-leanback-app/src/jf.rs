@@ -293,7 +293,7 @@ pub fn movie_shelves() -> Result<Vec<Shelf>, String> {
     let resume: Vec<Item> = be.resume(30).unwrap_or_default().into_iter().filter(|i| i.kind == ItemKind::Movie).collect();
     shelves.extend(shelf("Continue watching", &be, &resume, false));
     if let Some(l) = &lib {
-        shelves.extend(shelf("Recently added", &be, &be.latest(l, 24).unwrap_or_default(), false));
+        shelves.extend(shelf("New episodes", &be, &be.latest(l, 24).unwrap_or_default(), false));
     }
     let q = ItemQuery { parent_id: lib, kinds: vec![ItemKind::Movie], sort_by: Some("SortName".into()), limit: 120, ..Default::default() };
     shelves.extend(shelf("All movies", &be, &be.items(&q).map(|p| p.items).unwrap_or_default(), false));
@@ -315,7 +315,10 @@ pub fn tv_shelves() -> Result<Vec<Shelf>, String> {
         shelves.extend(shelf("Recently added", &be, &be.latest(l, 24).unwrap_or_default(), true));
     }
     let q = ItemQuery { parent_id: lib, kinds: vec![ItemKind::Series], sort_by: Some("SortName".into()), limit: 3000, ..Default::default() };
-    shelves.extend(shelf("All shows A\u{2013}Z", &be, &be.items(&q).map(|p| p.items).unwrap_or_default(), false));
+    // One shelf per first letter, so Down is the letter jump through a library of thousands.
+    for (letter, items) in group_by_letter(be.items(&q).map(|p| p.items).unwrap_or_default()) {
+        shelves.extend(shelf(&format!("Shows \u{b7} {letter}"), &be, &items, false));
+    }
     shelves.extend(streaming_shelves());
     if shelves.is_empty() {
         return Err("No TV shows on the server yet.".into());
@@ -404,6 +407,40 @@ pub fn ready(id: &str) -> Result<Ready, String> {
     })
 }
 
+/// Where each Pluto episode was left, kept in `~/.local/state/mde/vod-progress.json`: id -> (seconds, watched).
+#[derive(Debug, Default, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+pub struct Progress(std::collections::BTreeMap<String, (u64, bool)>);
+
+pub fn progress_path() -> std::path::PathBuf {
+    std::path::PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".local/state/mde/vod-progress.json")
+}
+
+impl Progress {
+    pub fn load(path: &std::path::Path) -> Self {
+        std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    }
+    pub fn save(&self, path: &std::path::Path) {
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        if let Ok(t) = serde_json::to_string(self) {
+            let _ = std::fs::write(path, t);
+        }
+    }
+    /// Past 90 % of the length (or no length known and past the end) counts as watched and clears the resume point.
+    pub fn record(&mut self, id: &str, pos: u64, runtime: u64) {
+        let done = runtime > 0 && pos * 10 >= runtime * 9;
+        self.0.insert(id.to_string(), (if done { 0 } else { pos }, done || self.0.get(id).is_some_and(|x| x.1)));
+    }
+    /// (resume seconds, watched) for an episode.
+    pub fn get(&self, id: &str) -> (u64, bool) {
+        self.0.get(id).copied().unwrap_or((0, false))
+    }
+    pub fn set_watched(&mut self, id: &str, watched: bool) {
+        self.0.insert(id.to_string(), (0, watched));
+    }
+}
+
 /// What kind of report: the film started, it is part-way, or the viewer left.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Report {
@@ -415,6 +452,12 @@ pub enum Report {
 /// Tell the server how far along playback is (it keeps the resume point and the watched mark). Blocks on the network.
 pub fn report(r: &Ready, position_secs: u64, what: Report) {
     if !r.reports {
+        // Pluto has no account here: its place is kept on this box (A5).
+        if r.source_name == nv::vod::PLUTO && position_secs >= 5 {
+            let mut book = Progress::load(&progress_path());
+            book.record(&r.item_id, position_secs, r.runtime_secs);
+            book.save(&progress_path());
+        }
         return;
     }
     let Ok(be) = backend() else { return };
@@ -432,6 +475,29 @@ pub fn report(r: &Ready, position_secs: u64, what: Report) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn shows_group_by_first_letter_with_symbols_and_digits_under_hash() {
+        let it = |t: &str| Item { title: t.into(), ..Default::default() };
+        let g = group_by_letter(vec![it("Zed"), it("alpha"), it("24"), it("Apple"), it("\"Quoted\"")]);
+        let names: Vec<_> = g.iter().map(|(l, v)| (l.as_str(), v.len())).collect();
+        assert_eq!(names, [("#", 1), ("A", 2), ("Q", 1), ("Z", 1)]);
+    }
+
+    #[test]
+    fn pluto_progress_keeps_the_place_and_marks_watched_past_ninety_percent() {
+        let dir = std::env::temp_dir().join(format!("mde-prog-{}", std::process::id()));
+        let path = dir.join("p.json");
+        let mut b = Progress::load(&path);
+        b.record("e1", 600, 3000);
+        b.record("e2", 2800, 3000);
+        b.save(&path);
+        let b = Progress::load(&path);
+        assert_eq!(b.get("e1"), (600, false));
+        assert_eq!(b.get("e2"), (0, true));
+        assert_eq!(b.get("nope"), (0, false));
+        let _ = std::fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn pluto_series_are_grouped_by_genre_biggest_first_a_to_z_and_capped() {
@@ -764,7 +830,7 @@ pub fn vod_ready(source: &str, id: &str) -> Result<Ready, String> {
         subtitle,
         overview: t.overview.clone(),
         art: t.art.clone(),
-        resume_secs: 0,
+        resume_secs: if t.source == nv::vod::PLUTO { Progress::load(&progress_path()).get(&t.id).0 } else { 0 },
         runtime_secs: t.runtime_min * 60,
         play_session_id: String::new(),
         media_source_id: String::new(),
@@ -886,13 +952,34 @@ pub fn show_episodes(spec: &str) -> Result<Vec<Episode>, String> {
                     });
                 }
             }
+            let book = Progress::load(&progress_path());
             Ok(list
                 .into_iter()
-                .map(|e| Episode { id: e.id.clone(), title: e.title, season: e.season, number: e.number, overview: e.overview, runtime_min: e.runtime_min, resume_secs: 0, played: false, art: e.art, play: PlaySpec::Service(nv::vod::PLUTO.into(), e.id) })
+                .map(|e| {
+                    let (resume_secs, played) = book.get(&e.id);
+                    Episode { id: e.id.clone(), title: e.title, season: e.season, number: e.number, overview: e.overview, runtime_min: e.runtime_min, resume_secs, played, art: e.art, play: PlaySpec::Service(nv::vod::PLUTO.into(), e.id) }
+                })
                 .collect())
         }
         other => Err(format!("Cannot list episodes from {other}")),
     }
+}
+
+/// Shows grouped by first letter (digits and symbols under `#`), A to Z.
+pub fn group_by_letter(items: Vec<Item>) -> Vec<(String, Vec<Item>)> {
+    let mut groups: std::collections::BTreeMap<String, Vec<Item>> = std::collections::BTreeMap::new();
+    for i in items {
+        let first = i.title.trim_start_matches(|c: char| !c.is_alphanumeric()).chars().next().map(|c| c.to_uppercase().next().unwrap_or(c));
+        let key = match first {
+            Some(c) if c.is_alphabetic() => c.to_string(),
+            _ => "#".to_string(),
+        };
+        groups.entry(key).or_default().push(i);
+    }
+    let mut v: Vec<_> = groups.into_iter().collect();
+    // "#" first, then A to Z (BTreeMap puts "#" before letters already).
+    v.sort_by(|a, b| a.0.cmp(&b.0));
+    v
 }
 
 /// Pluto's series as shelves by genre (the biggest genres first, A to Z inside each, capped) instead of one flat shelf of thousands.

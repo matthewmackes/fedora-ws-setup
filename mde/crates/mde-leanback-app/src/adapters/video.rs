@@ -380,6 +380,44 @@ impl Screen for HostedYouTube {
 
 struct HostedSearch(SearchScreen);
 impl HostedSearch {
+    /// Shows and films Sonarr/Radarr can fetch that the library does not have (only where this TV is set up for them).
+    fn request_tiles(q: &str) -> Vec<Tile> {
+        let config = mde_media_core::arr::Config::load(&mde_media_core::arr::config_path());
+        if q.trim().len() < 2 || (config.sonarr.is_none() && config.radarr.is_none()) {
+            return Vec::new();
+        }
+        mde_media_core::arr::Client::new(config)
+            .lookup(q.trim(), 4)
+            .into_iter()
+            .map(|c| Tile {
+                backend_id: "arr".into(),
+                id: format!("{}:{}", if c.movie { "movie" } else { "show" }, c.id),
+                title: c.title,
+                subtitle: Some(format!("Request {}{}", if c.movie { "film" } else { "show" }, c.year.map(|y| format!(" \u{b7} {y}")).unwrap_or_default())),
+                source: Source::Request,
+                art_url: c.poster,
+                fanart_url: None,
+                summary: c.overview,
+                progress: None,
+                live: false,
+                brands: vec![],
+                played: false,
+                is_new: false,
+            })
+            .collect()
+    }
+
+    /// OK on a request tile: ask Radarr or Sonarr (they search at once; the result lands in the library when it downloads).
+    fn request(what: &str) -> String {
+        let client = mde_media_core::arr::Client::new(mde_media_core::arr::Config::load(&mde_media_core::arr::config_path()));
+        let res = match what.split_once(':') {
+            Some(("movie", id)) => client.request_movie(id),
+            Some(("show", id)) => client.queue_show(id),
+            _ => return "Nothing to request".into(),
+        };
+        res.unwrap_or_else(|e| format!("Request failed: {e:#}"))
+    }
+
     fn search_local(q: &str) -> Vec<Tile> {
         let needle = q.trim().to_lowercase();
         if needle.is_empty() {
@@ -421,13 +459,18 @@ impl Screen for HostedSearch {
         for e in fx {
             if let Effect::Custom(s) = &e {
                 if let Some(q) = s.strip_prefix("search:") {
-                    let tiles = Self::search_local(q);
+                    let mut tiles = Self::search_local(q);
+                    tiles.extend(Self::request_tiles(q));
                     let n = tiles.len();
                     self.0.set_results(tiles);
-                    out.push(Effect::Toast(if n == 0 { format!("No titles match \u{201C}{q}\u{201D}") } else { format!("{n} from your subscriptions") }));
+                    out.push(Effect::Toast(if n == 0 { format!("No titles match \u{201C}{q}\u{201D}") } else { format!("{n} found") }));
                     continue;
                 }
                 if s.starts_with("changed:") {
+                    continue;
+                }
+                if let Some(rest) = s.strip_prefix("open:arr|") {
+                    out.push(Effect::Toast(Self::request(rest)));
                     continue;
                 }
             }

@@ -29,6 +29,8 @@ pub struct SeriesScreen {
     route: Route,
     spec: String,
     started: Cell<bool>,
+    /// When a Play was sent: the page reloads once it is on top again (after the video), so watched marks are current.
+    played_at: Cell<Option<Instant>>,
     shared: Arc<Mutex<Shared>>,
 }
 
@@ -172,7 +174,7 @@ impl SeriesScreen {
     pub fn new(route: Route, route_key: &str) -> Self {
         let (spec, title) = route_key.split_once('\u{1f}').unwrap_or((route_key, ""));
         let model = SeriesModel::new(SeriesInfo { title: title.to_string(), ..Default::default() });
-        Self { route, spec: spec.to_string(), started: Cell::new(false), shared: Arc::new(Mutex::new(Shared { model, plays: Vec::new(), series_id: String::new(), tvdb: None, message: None })) }
+        Self { route, spec: spec.to_string(), started: Cell::new(false), played_at: Cell::new(None), shared: Arc::new(Mutex::new(Shared { model, plays: Vec::new(), series_id: String::new(), tvdb: None, message: None })) }
     }
 
     fn title(&self) -> String {
@@ -225,8 +227,12 @@ impl Screen for SeriesScreen {
         let local = self.spec.starts_with("Jellyfin:");
         match ev {
             SeriesEvent::None | SeriesEvent::Moved | SeriesEvent::Back => vec![],
-            SeriesEvent::Play(i) => Self::play_effects(&plays, &rows, i),
+            SeriesEvent::Play(i) => {
+                self.played_at.set(Some(Instant::now()));
+                Self::play_effects(&plays, &rows, i)
+            }
             SeriesEvent::PlayFromStart => {
+                self.played_at.set(Some(Instant::now()));
                 let first = rows.iter().position(|r| r.present() && r.season != 0).or_else(|| rows.iter().position(|r| r.present()));
                 match first {
                     Some(i) => Self::play_effects(&plays, &rows, i),
@@ -264,7 +270,35 @@ impl Screen for SeriesScreen {
                 });
                 vec![Effect::Toast("Marking the season watched\u{2026}".into())]
             }
-            SeriesEvent::MarkSeriesWatched | SeriesEvent::ToggleWatched(_) | SeriesEvent::MarkSeasonWatched(_) => vec![Effect::Toast("Streaming shows are not tracked as watched".into())],
+            // Streaming shows have no account: the marks live on this box.
+            SeriesEvent::MarkSeriesWatched | SeriesEvent::ToggleWatched(_) | SeriesEvent::MarkSeasonWatched(_) => {
+                let mut book = jf::Progress::load(&jf::progress_path());
+                let msg = match ev {
+                    SeriesEvent::ToggleWatched(i) => {
+                        let id = rows[i].item_id.clone().unwrap_or_default();
+                        let was = book.get(&id).1 || matches!(rows[i].state, EpState::Present { played: true, .. });
+                        book.set_watched(&id, !was);
+                        if was { "Marked unwatched" } else { "Marked watched" }.to_string()
+                    }
+                    SeriesEvent::MarkSeasonWatched(season) => {
+                        for r in rows.iter().filter(|r| r.season == season) {
+                            if let Some(id) = &r.item_id {
+                                book.set_watched(id, true);
+                            }
+                        }
+                        "Marked the season watched".to_string()
+                    }
+                    _ => {
+                        for id in rows.iter().filter_map(|r| r.item_id.clone()) {
+                            book.set_watched(&id, true);
+                        }
+                        "Marked the whole show watched".to_string()
+                    }
+                };
+                book.save(&jf::progress_path());
+                self.started.set(false);
+                vec![Effect::Toast(msg)]
+            }
             SeriesEvent::QueueUpdate => {
                 let Some(tvdb) = tvdb else { return vec![Effect::Toast("This show has no TVDB id, so Sonarr cannot find it".into())] };
                 let config = arr::Config::load(&arr::config_path());
@@ -292,6 +326,11 @@ impl Screen for SeriesScreen {
     }
 
     fn series_page(&self) -> Option<SeriesPage> {
+        // Back on this page after a video: load again so the watched marks and "next to watch" are current.
+        if self.played_at.get().is_some_and(|t| t.elapsed() > Duration::from_secs(8)) {
+            self.played_at.set(None);
+            self.started.set(false);
+        }
         self.ensure_loaded();
         let g = self.shared.lock().ok()?;
         let mut page = g.model.page();

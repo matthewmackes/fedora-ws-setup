@@ -66,7 +66,7 @@ impl SearchScreen {
     /// first, then downloads, Pluto, YouTube) and external sources are filtered for R7.
     pub fn set_results(&mut self, tiles: Vec<Tile>) {
         let mut groups: Vec<Group> = vec![];
-        for src in [Source::Jellyfin, Source::Local, Source::Pluto, Source::YouTube] {
+        for src in [Source::Jellyfin, Source::Local, Source::Pluto, Source::YouTube, Source::Request] {
             let ts: Vec<Tile> = tiles.iter().filter(|t| t.source == src && t.allowed(self.allow_external)).cloned().collect();
             if !ts.is_empty() {
                 groups.push(Group { source: src, tiles: ts });

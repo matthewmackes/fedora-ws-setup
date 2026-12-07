@@ -302,6 +302,48 @@ pub fn parse_first_id(json: &str) -> Option<u64> {
     v.as_array().and_then(|a| a.first()).and_then(|s| s["id"].as_u64())
 }
 
+fn urlencode(t: &str) -> String {
+    t.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect()
+}
+
+/// Something Sonarr or Radarr found by name that the library does not have yet (Q20: search-to-request).
+#[derive(Debug, Clone, PartialEq)]
+pub struct Candidate {
+    pub movie: bool,
+    pub title: String,
+    pub year: Option<u32>,
+    /// TVDB id for a show, TMDB id for a film.
+    pub id: String,
+    pub overview: String,
+    pub poster: Option<String>,
+}
+
+/// Results of `/series/lookup` or `/movie/lookup`. Entries the service already has (they carry its own `id`) are left out.
+pub fn parse_candidates(json: &str, movie: bool) -> Vec<Candidate> {
+    let v: Value = serde_json::from_str(json).unwrap_or(Value::Null);
+    v.as_array()
+        .map(|a| {
+            a.iter()
+                .filter(|x| x["id"].as_u64().unwrap_or(0) == 0)
+                .filter_map(|x| {
+                    let id = if movie { x["tmdbId"].as_u64()? } else { x["tvdbId"].as_u64()? };
+                    if id == 0 {
+                        return None;
+                    }
+                    Some(Candidate {
+                        movie,
+                        title: x["title"].as_str()?.to_string(),
+                        year: x["year"].as_u64().filter(|y| *y > 0).map(|y| y as u32),
+                        id: id.to_string(),
+                        overview: x["overview"].as_str().unwrap_or("").to_string(),
+                        poster: x["images"].as_array().and_then(|im| im.iter().find(|i| i["coverType"] == "poster")).and_then(|i| i["remoteUrl"].as_str()).map(str::to_string),
+                    })
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 /// The body that adds a looked-up show to Sonarr, monitored, searching for what is missing (hero "Queue an update", Q7).
 pub fn add_series_body(lookup: &Value, root: &str, quality_profile_id: u32) -> Value {
     let mut b = lookup.clone();
@@ -708,6 +750,23 @@ impl Client {
         self.call(Kind::Sonarr, &command(Kind::Sonarr, s, "EpisodeSearch", json!({ "episodeIds": [episode_id] }))).map(|_| ())
     }
 
+    /// Search-to-request (Q20): shows Sonarr and films Radarr can find by this name that are not in the library yet (at most `n` of each).
+    pub fn lookup(&self, term: &str, n: usize) -> Vec<Candidate> {
+        let q = urlencode(term);
+        let mut out = Vec::new();
+        if let Some(s) = self.config.sonarr.as_ref() {
+            if let Ok(t) = self.call(Kind::Sonarr, &get(Kind::Sonarr, s, &format!("/series/lookup?term={q}"))) {
+                out.extend(parse_candidates(&t, false).into_iter().take(n));
+            }
+        }
+        if let Some(r) = self.config.radarr.as_ref() {
+            if let Ok(t) = self.call(Kind::Radarr, &get(Kind::Radarr, r, &format!("/movie/lookup?term={q}"))) {
+                out.extend(parse_candidates(&t, true).into_iter().take(n));
+            }
+        }
+        out
+    }
+
     /// Request a film (Q20): search it when Radarr has it, add it (and search) when it does not.
     pub fn request_movie(&self, tmdb: &str) -> Result<String> {
         let r = self.config.radarr.as_ref().context("Radarr is not set up")?;
@@ -837,5 +896,14 @@ mod tests {
             assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
         }
         std::fs::remove_dir_all(&d).ok();
+    }
+
+    #[test]
+    fn lookup_results_skip_what_the_library_already_has() {
+        let json = r#"[{"title":"Have","tvdbId":1,"id":7,"year":2000},{"title":"New","tvdbId":2,"year":2011,"overview":"x","images":[{"coverType":"poster","remoteUrl":"http://p"}]},{"title":"NoId","tvdbId":0}]"#;
+        let c = parse_candidates(json, false);
+        assert_eq!(c.len(), 1);
+        assert_eq!((c[0].title.as_str(), c[0].id.as_str(), c[0].year, c[0].poster.as_deref()), ("New", "2", Some(2011), Some("http://p")));
+        assert_eq!(urlencode("a b&c"), "a%20b%26c");
     }
 }

@@ -16,6 +16,8 @@ pub enum Source {
     Local,
     Pluto,
     YouTube,
+    /// Not in the library yet: a show or film Sonarr/Radarr can fetch on request.
+    Request,
 }
 
 impl Source {
@@ -24,6 +26,7 @@ impl Source {
             crate::pluto::BACKEND_ID => Source::Pluto,
             crate::youtube::BACKEND_ID => Source::YouTube,
             crate::offline::BACKEND_ID => Source::Local,
+            "arr" => Source::Request,
             _ => Source::Jellyfin,
         }
     }
@@ -35,6 +38,7 @@ impl Source {
             Source::Local => "Downloaded",
             Source::Pluto => "Pluto",
             Source::YouTube => "YouTube",
+            Source::Request => "Request",
         }
     }
 

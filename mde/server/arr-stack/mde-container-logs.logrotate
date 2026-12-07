@@ -1,0 +1,9 @@
+# Container console logs (Jellyfin's grew to 12 GB): keep each under 100 MB, two old copies, compressed.
+/var/lib/containers/storage/overlay-containers/*/userdata/ctr.log {
+    size 100M
+    rotate 2
+    compress
+    missingok
+    notifempty
+    copytruncate
+}
