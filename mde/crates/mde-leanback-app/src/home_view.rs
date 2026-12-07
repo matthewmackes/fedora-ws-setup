@@ -1,0 +1,137 @@
+//! Home's detail panel and rail cues in the approved look: the entry's name in white bold (the same name the rail shows), one
+//! short line in amber saying what it is, then a single key hint ("OK opens") instead of "Press OK" repeated in every line. The
+//! "more" cues above and below the rail are small amber arrows lined up with the icons. The focused rail row is an amber ring on a
+//! faint amber wash, as in Music. Wording is plain functions, tested
+//! without a window.
+
+use gtk::prelude::*;
+use gtk4 as gtk;
+
+/// The panel's title for a rail entry: what the rail itself calls it ("Streaming", not the internal "Live TV").
+pub fn title(label: &str) -> &str {
+    leanback::host::home::rail_display(label)
+}
+
+/// One short line saying what the entry is (no key instructions: the hint line carries those).
+pub fn blurb(label: &str) -> &'static str {
+    match label {
+        "Search" => "Find films, shows and YouTube videos.",
+        "Movies" => "Your movie library.",
+        "TV" => "Your TV shows and episodes.",
+        "Live TV" => "Live channels from Pluto TV, with a guide and a live preview.",
+        "YouTube" => "Your subscriptions and feed.",
+        "Music" => "Your music library.",
+        "Radio" => "Live radio stations.",
+        "Podcasts" => "Your podcasts and new episodes.",
+        "WNY Now" => "Western New York weather, cameras and the tour.",
+        "Settings" => "Network, display, sound, system and more.",
+        "Power" => "Sleep, restart or power off.",
+        "Set up this TV" => "Welcome. Connect to your network and give this TV a name.",
+        _ => "",
+    }
+}
+
+/// The key hint under the line: what OK does here.
+pub fn hint(label: &str) -> &'static str {
+    match label {
+        "Set up this TV" => "OK starts",
+        "" => "",
+        _ => "OK opens",
+    }
+}
+
+/// The amber "more" cue above or below the rail.
+pub fn more_text(up: bool) -> &'static str {
+    if up {
+        "\u{25B2}  more"
+    } else {
+        "\u{25BC}  more"
+    }
+}
+
+/// Home-only styles. `scale` is the theme's (1.0 at 1080p).
+pub fn css(scale: f64) -> String {
+    let px = |v: f64| (v * scale).round() as i32;
+    format!(
+        ".lb-home-blurb {{ color: #ffb347; font-size: {f}px; margin-top: {mt}px; text-shadow: 0 1px 6px rgba(0,0,0,0.6); }} \
+         .lb-home-hint {{ margin-top: {ht}px; }} \
+         .lb-home-rail .lb-menu-item.lb-focused {{ background: alpha(#ff9a1f, 0.14); box-shadow: inset 0 0 0 {ring}px #ff9a1f; }} \
+         .lb-home-more {{ color: alpha(#ff9a1f, 0.85); font-size: {s}px; font-weight: 700; letter-spacing: 0.06em; margin-left: {ml}px; }}",
+        f = px(26.0),
+        mt = px(6.0),
+        ht = px(14.0),
+        s = px(20.0),
+        ring = px(3.0).max(2),
+        ml = px(24.0),
+    )
+}
+
+/// Install the Home styles for the display (once, at start). Above the theme (+10) and motion (+11), below the viewer's
+/// look (+20), so high contrast keeps its own solid focus fill.
+pub fn install(scale: f64) {
+    let css_p = gtk::CssProvider::new();
+    css_p.load_from_string(&css(scale));
+    if let Some(d) = gtk::gdk::Display::default() {
+        gtk::style_context_add_provider_for_display(&d, &css_p, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION + 15);
+    }
+}
+
+/// The amber line under the title (wraps at a comfortable width rather than across the whole panel).
+pub fn blurb_label(label: &str) -> gtk::Label {
+    let l = gtk::Label::builder().label(blurb(label)).xalign(0.0).wrap(true).max_width_chars(44).build();
+    l.add_css_class("lb-home-blurb");
+    l
+}
+
+/// The key hint line ("OK opens", with OK in amber bold).
+pub fn hint_label(label: &str) -> gtk::Label {
+    let l = crate::hints::label(hint(label));
+    l.add_css_class("lb-home-hint");
+    l
+}
+
+/// The rail's "more" cue.
+pub fn more_cue(up: bool) -> gtk::Label {
+    let l = gtk::Label::builder().label(more_text(up)).xalign(0.0).build();
+    l.add_css_class("lb-home-more");
+    l
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RAIL: &[&str] = &["Search", "Movies", "TV", "Live TV", "YouTube", "Music", "Radio", "Podcasts", "WNY Now", "Settings", "Power", "Set up this TV"];
+
+    #[test]
+    fn the_title_is_the_name_the_rail_shows() {
+        assert_eq!(title("Live TV"), "Streaming");
+        assert_eq!(title("Radio"), "Digital Radio");
+        assert_eq!(title("Movies"), "Movies");
+    }
+
+    #[test]
+    fn every_rail_entry_has_a_short_line_and_no_key_instructions_in_it() {
+        for l in RAIL {
+            let b = blurb(l);
+            assert!(!b.is_empty(), "{l} has a line");
+            assert!(b.len() <= 64, "{l}: short enough for one or two lines");
+            assert!(!b.contains("Press") && !b.contains("OK"), "{l}: the hint line carries the keys");
+            assert!(!hint(l).is_empty(), "{l} has a hint");
+        }
+        assert_eq!(blurb("Something new"), "");
+    }
+
+    #[test]
+    fn the_hint_names_ok_so_it_is_drawn_amber() {
+        assert!(crate::hints::markup(hint("Movies")).contains("weight=\"bold\">OK<"));
+        assert_eq!(hint("Set up this TV"), "OK starts");
+    }
+
+    #[test]
+    fn styles_scale_with_the_screen() {
+        assert!(css(1.0).contains("font-size: 26px"));
+        assert!(css(2.0).contains("font-size: 52px"));
+        assert!(more_text(true).starts_with('\u{25B2}') && more_text(false).starts_with('\u{25BC}'));
+    }
+}

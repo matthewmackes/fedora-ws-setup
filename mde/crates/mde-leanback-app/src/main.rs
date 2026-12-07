@@ -28,6 +28,7 @@ mod warmring;
 mod cache_widget;
 mod hints;
 mod clock_view;
+mod home_view;
 mod cachework;
 mod sync;
 mod yt_guide;
@@ -1668,14 +1669,14 @@ impl Ui {
             let (start, end) = leanback::host::settings_view::window(labels.len(), focus_idx, self.scroll_start.get(), self.visible_rows);
             self.scroll_start.set(start);
             if start > 0 {
-                self.rail.append(&more_cue(true));
+                self.rail.append(&home_view::more_cue(true));
             }
             for (i, label) in labels.iter().enumerate().skip(start).take(end.saturating_sub(start)) {
                 let prev = if i > start { labels.get(i - 1).map(String::as_str) } else { None };
                 self.rail.append(&rail_entry(label, prev, active == Some(label.as_str()), self.metrics.scale));
             }
             if end < labels.len() {
-                self.rail.append(&more_cue(false));
+                self.rail.append(&home_view::more_cue(false));
             }
             clear(&self.panel);
             if matches!(tv.active(), AppId::Wny) {
@@ -1796,14 +1797,14 @@ impl Ui {
             (s, e)
         };
         if start > 0 {
-            self.rail.append(&more_cue(true));
+            self.rail.append(&home_view::more_cue(true));
         }
         for (i, label) in labels.iter().enumerate().skip(start).take(end.saturating_sub(start)) {
             let prev = if i > start { labels.get(i - 1).map(String::as_str) } else { None };
             self.rail.append(&rail_entry(label, prev, rail_focus == Some(i), self.metrics.scale));
         }
         if end < labels.len() {
-            self.rail.append(&more_cue(false));
+            self.rail.append(&home_view::more_cue(false));
         }
         clear(&self.panel);
         if let Some(i) = self.chip_menu.get() {
@@ -1844,27 +1845,13 @@ impl Ui {
             self.panel.append(&hint);
         } else {
             let name = labels.get(focus).cloned().unwrap_or_default();
-            let h = gtk::Label::builder().label(&name).xalign(0.0).build();
+            let h = gtk::Label::builder().label(home_view::title(&name)).xalign(0.0).build();
             h.add_css_class("lb-title");
             self.panel.append(&h);
-            let sub = match name.as_str() {
-                "Search" => "Search movies, shows and YouTube. Press OK.",
-                "Movies" => "Your movie library. Press OK to browse.",
-                "TV" => "TV shows and episodes. Press OK to browse.",
-                "Live TV" => "Pluto guide with live preview. Press OK.",
-                "YouTube" => "Subscriptions and feed. Press OK. Right opens New from your subscriptions when listed.",
-                "Music" => "Your music library. Press OK to open.",
-                "Radio" => "Live radio stations. Press OK.",
-                "Podcasts" => "Podcasts and episodes. Press OK.",
-                "WNY Now" => "Western New York weather, cameras and tour. Press OK.",
-                "Settings" => "Network, display, sound, system and more. Press OK.",
-                "Power" => "Sleep, restart or power off. Press OK.",
-                "Set up this TV" => "Welcome to MDE Leanback. Press OK to connect to your network and name this TV.",
-                _ => "",
-            };
-            let s = gtk::Label::builder().label(sub).xalign(0.0).wrap(true).build();
-            s.add_css_class("lb-dim");
-            self.panel.append(&s);
+            if !home_view::blurb(&name).is_empty() {
+                self.panel.append(&home_view::blurb_label(&name));
+                self.panel.append(&home_view::hint_label(&name));
+            }
             // The newest videos from the viewer's subscriptions, when the Video app has fetched them: a column the
             // viewer can move into (Right) and open (OK).
             if let Some((lines, focused)) = tv.shelf_view() {
@@ -3760,6 +3747,7 @@ fn main() -> gtk::glib::ExitCode {
         let profile = std::env::var("MDE_SESSION_PROFILE").ok();
         let appliance = profile.as_deref() == Some("settop");
         let rail = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        rail.add_css_class("lb-home-rail");
         rail.set_width_request((380.0 * metrics.scale) as i32);
         let (mw, mh) = leanback::view::monitor_size(&display).unwrap_or((1920, 1080));
         let margins = leanback::host::layout::margins(mw, mh);
@@ -3852,6 +3840,7 @@ fn main() -> gtk::glib::ExitCode {
         overlay.add_overlay(choice_view.widget());
         let cache_widget = cache_widget::CacheWidget::new();
         overlay.add_overlay(cache_widget.widget());
+        home_view::install(metrics.scale);
         let big_clock = clock_view::ClockView::new();
         overlay.add_overlay(big_clock.widget());
         let navbar = nav_view::NavBar::new();
