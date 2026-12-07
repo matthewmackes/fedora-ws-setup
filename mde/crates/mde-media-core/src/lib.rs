@@ -4,6 +4,7 @@ pub mod arr;
 pub mod cache;
 pub mod cachejobs;
 pub mod tvmaze;
+pub mod tmdb;
 pub mod hlsrec;
 pub mod hlsring;
 pub mod metastore;

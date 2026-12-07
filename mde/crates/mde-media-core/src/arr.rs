@@ -56,6 +56,9 @@ pub struct Config {
     pub movie_root: Option<String>,
     #[serde(default)]
     pub quality_profile_id: Option<u32>,
+    /// TMDB v3 API key for the Movies page's Discover banner (see `tmdb.rs`).
+    #[serde(default)]
+    pub tmdb_api_key: Option<String>,
 }
 
 pub fn config_path() -> PathBuf {
@@ -132,6 +135,10 @@ pub fn get(kind: Kind, svc: &Service, path: &str) -> Request {
 
 pub fn post(kind: Kind, svc: &Service, path: &str, body: Value) -> Request {
     Request { method: "POST", url: format!("{}{}{path}", base(&svc.url), kind.api()), body: Some(body) }
+}
+
+pub fn delete(kind: Kind, svc: &Service, path: &str) -> Request {
+    Request { method: "DELETE", url: format!("{}{}{path}", base(&svc.url), kind.api()), body: None }
 }
 
 /// A Sonarr/Radarr command (`EpisodeSearch`, `SeriesSearch`, `RefreshSeries`, `MissingEpisodeSearch`, `MoviesSearch`, ...).
@@ -395,6 +402,39 @@ pub fn parse_wanted_films(movies_json: &str, queue_json: &str) -> Vec<WantedFilm
         .unwrap_or_default();
     out.sort_by(|a, b| a.rank.cmp(&b.rank).then_with(|| a.title.cmp(&b.title)));
     out
+}
+
+/// Where Radarr stands on one film (Discover banner badges).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FilmState {
+    pub movie_id: u64,
+    pub has_file: bool,
+    /// Download progress while the film is in the queue.
+    pub percent: Option<u8>,
+}
+
+/// Radarr's `/movie` and `/queue` as a map from TMDB id to where that film stands. Pure.
+pub fn parse_film_states(movies_json: &str, queue_json: &str) -> HashMap<String, FilmState> {
+    let v: Value = serde_json::from_str(movies_json).unwrap_or(Value::Null);
+    let queue = parse_queue(queue_json);
+    v.as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|m| {
+                    let id = m["id"].as_u64()?;
+                    let tmdb = m["tmdbId"].as_u64().filter(|t| *t > 0)?.to_string();
+                    let percent = queue.iter().find(|q| q.movie_id == Some(id)).map(|q| q.percent);
+                    Some((tmdb, FilmState { movie_id: id, has_file: m["hasFile"].as_bool().unwrap_or(false), percent }))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The queue entry ids that belong to a film (to remove them when a request is cancelled). Pure.
+pub fn queue_ids_for(queue_json: &str, movie_id: u64) -> Vec<u64> {
+    let v: Value = serde_json::from_str(queue_json).unwrap_or(Value::Null);
+    v["records"].as_array().or_else(|| v.as_array()).map(|a| a.iter().filter(|r| r["movieId"].as_u64() == Some(movie_id)).filter_map(|r| r["id"].as_u64()).collect()).unwrap_or_default()
 }
 
 // ------------------------------------------------------------------------------------------------ Prowlarr updates (popup) ---
@@ -1084,6 +1124,28 @@ impl Client {
         })())
     }
 
+    /// Every film Radarr knows, by TMDB id, with its file and download state. Err when Radarr cannot be reached.
+    pub fn film_states(&self) -> Result<HashMap<String, FilmState>> {
+        let r = self.config.radarr.as_ref().context("Radarr is not set up")?;
+        let movies = self.call(Kind::Radarr, &get(Kind::Radarr, r, "/movie"))?;
+        let queue = self.call(Kind::Radarr, &get(Kind::Radarr, r, "/queue?pageSize=200")).unwrap_or_default();
+        Ok(parse_film_states(&movies, &queue))
+    }
+
+    /// Cancel a request: take the film's downloads out of the queue and the client, then remove the film from Radarr (no files are deleted).
+    pub fn cancel_movie(&self, tmdb: &str) -> Result<String> {
+        let r = self.config.radarr.as_ref().context("Radarr is not set up")?;
+        let Some(id) = parse_first_id(&self.call(Kind::Radarr, &get(Kind::Radarr, r, &format!("/movie?tmdbId={tmdb}")))?) else {
+            return Ok("Radarr does not have it".into());
+        };
+        let queue = self.call(Kind::Radarr, &get(Kind::Radarr, r, "/queue?pageSize=200")).unwrap_or_default();
+        for q in queue_ids_for(&queue, id) {
+            self.call(Kind::Radarr, &delete(Kind::Radarr, r, &format!("/queue/{q}?removeFromClient=true&blocklist=false")))?;
+        }
+        self.call(Kind::Radarr, &delete(Kind::Radarr, r, &format!("/movie/{id}?deleteFiles=false&addImportExclusion=false")))?;
+        Ok("Request cancelled".into())
+    }
+
     /// Request a film (Q20): search it when Radarr has it, add it (and search) when it does not.
     pub fn request_movie(&self, tmdb: &str) -> Result<String> {
         let r = self.config.radarr.as_ref().context("Radarr is not set up")?;
@@ -1126,6 +1188,19 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn film_states_map_tmdb_ids_to_file_and_progress_and_queue_ids_find_the_downloads() {
+        let movies = r#"[{"id":1,"tmdbId":10,"hasFile":true},{"id":2,"tmdbId":20,"hasFile":false},{"id":3,"tmdbId":0}]"#;
+        let queue = r#"{"records":[{"id":99,"movieId":2,"size":100.0,"sizeleft":75.0}]}"#;
+        let m = parse_film_states(movies, queue);
+        assert_eq!(m.len(), 2);
+        assert_eq!(m["10"], FilmState { movie_id: 1, has_file: true, percent: None });
+        assert_eq!(m["20"].percent, Some(25));
+        assert_eq!(queue_ids_for(queue, 2), vec![99]);
+        assert!(queue_ids_for(queue, 1).is_empty());
+        assert_eq!(delete(Kind::Radarr, &Service { url: "http://s:7878/".into(), api_key: "k".into() }, "/movie/2").method, "DELETE");
+    }
 
     fn svc() -> Service {
         Service { url: "http://srv:8989/".into(), api_key: "k".into() }

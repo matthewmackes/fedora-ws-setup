@@ -4,7 +4,8 @@
 
 use crate::jf::{Movie, MovieList, PlaySpec};
 use leanback::action::Action;
-use leanback::screen::{Card, CardSection, Effect, Legend, Route, Screen};
+use crate::discover::{self, Standing};
+use leanback::screen::{Banner, BannerTile, Card, CardSection, Effect, Legend, Route, Screen};
 use std::cell::{Cell, RefCell};
 use std::sync::{Arc, Mutex};
 
@@ -17,11 +18,15 @@ pub struct MovieScreen {
     restored: Cell<bool>,
     started: Cell<bool>,
     list: Arc<Mutex<MovieList>>,
+    /// The Discover page before the first film: on it, and whether the cursor is on a poster (the banner stops drifting) and which.
+    on_discover: Cell<bool>,
+    engaged: Cell<bool>,
+    tile: Cell<usize>,
 }
 
 impl MovieScreen {
     pub fn new() -> Self {
-        Self { index: Cell::new(0), focus_id: RefCell::new(None), restored: Cell::new(false), started: Cell::new(false), list: Arc::new(Mutex::new(MovieList::default())) }
+        Self { index: Cell::new(0), focus_id: RefCell::new(None), restored: Cell::new(false), started: Cell::new(false), list: Arc::new(Mutex::new(MovieList::default())), on_discover: Cell::new(false), engaged: Cell::new(false), tile: Cell::new(0) }
     }
 
     fn ensure_loaded(&self) {
@@ -30,6 +35,126 @@ impl MovieScreen {
         }
         let list = self.list.clone();
         std::thread::spawn(move || crate::jf::load_movies(&list));
+    }
+
+    #[cfg(test)]
+    fn discover_nav_check(&mut self) {
+        assert!(!self.on_discover.get());
+        self.handle(Action::Left, 0);
+        assert!(self.on_discover.get(), "Left at film 1 opens Discover");
+        assert!(self.card().unwrap().banner.is_some());
+        assert!(self.captures_back() == false, "not browsing yet, so Back leaves");
+        self.handle(Action::Right, 0);
+        assert!(!self.on_discover.get() && self.index.get() == 0, "Right returns to the first film");
+        self.handle(Action::Left, 0);
+        self.handle(Action::Previous, 0);
+        assert!(!self.on_discover.get() && self.index.get() == 1, "Previous goes to the last film");
+    }
+
+    fn enter_discover(&self) {
+        discover::start_load();
+        self.on_discover.set(true);
+        self.engaged.set(false);
+    }
+
+    /// Leave Discover for the first (or the last) film of the library.
+    fn leave_discover(&self, last: bool) {
+        self.on_discover.set(false);
+        self.engaged.set(false);
+        let n = self.count();
+        self.go(if last { n.saturating_sub(1) } else { 0 });
+    }
+
+    fn handle_discover(&self, action: Action) -> Vec<Effect> {
+        discover::start_load();
+        discover::poll_if_due();
+        let entries = discover::entries();
+        let n = entries.len();
+        let engaged = self.engaged.get() && n > 0;
+        let at = self.tile.get().min(n.saturating_sub(1));
+        let film = entries.get(at).cloned();
+        match action {
+            Action::Previous => self.leave_discover(true),
+            Action::Next => self.leave_discover(false),
+            Action::Left if !engaged => self.leave_discover(true),
+            Action::Right if !engaged => self.leave_discover(false),
+            Action::Left => self.tile.set((at + n - 1) % n),
+            Action::Right => self.tile.set((at + 1) % n),
+            Action::Up | Action::Back if engaged => self.engaged.set(false),
+            Action::Ok | Action::Down | Action::Play | Action::PlayPause if !engaged => {
+                if n > 0 {
+                    self.engaged.set(true);
+                }
+            }
+            Action::Ok | Action::Play | Action::PlayPause => {
+                if let Some(e) = film {
+                    return vec![Effect::Open(leanback::app::AppId::Video, Route::Other(format!("{}{}", super::film_screen::ROUTE_PREFIX, e.film.tmdb)))];
+                }
+            }
+            Action::Green if engaged => {
+                if let Some(e) = film {
+                    return vec![Effect::Toast(match (e.standing, discover::radarr_ok()) {
+                        (_, false) => "Radarr is offline".to_string(),
+                        (Standing::Requested(_), _) => format!("{} is already requested", e.film.title),
+                        (Standing::Free, true) => {
+                            discover::grab(&e.film.tmdb);
+                            format!("Asking Radarr for {}\u{2026}", e.film.title)
+                        }
+                    })];
+                }
+            }
+            Action::Red if engaged => {
+                if let Some(e) = film {
+                    return vec![Effect::Toast(match (e.standing, discover::radarr_ok()) {
+                        (_, false) => "Radarr is offline".to_string(),
+                        (Standing::Free, _) => "That one is not requested".to_string(),
+                        (Standing::Requested(_), true) => {
+                            discover::cancel(&e.film.tmdb);
+                            format!("Cancelling {}\u{2026}", e.film.title)
+                        }
+                    })];
+                }
+            }
+            _ => {}
+        }
+        vec![]
+    }
+
+    fn discover_card(&self) -> Card {
+        discover::start_load();
+        discover::poll_if_due();
+        let entries = discover::entries();
+        let n = entries.len();
+        let engaged = self.engaged.get() && n > 0;
+        let at = self.tile.get().min(n.saturating_sub(1));
+        let tiles = entries
+            .iter()
+            .map(|e| BannerTile { title: e.film.title.clone(), subtitle: e.film.year.map(|y| y.to_string()).unwrap_or_default(), art_url: e.film.poster.clone(), badge: e.standing.badge() })
+            .collect();
+        let mut card = Card {
+            kicker: if n > 0 { format!("DISCOVER  \u{b7}  {n} ENGLISH FILMS OUT ON DIGITAL OR DISC") } else { "DISCOVER".into() },
+            title: format!("Discover {}", discover::year()),
+            banner: Some(Banner { tiles, focus: engaged.then_some(at) }),
+            ..Default::default()
+        };
+        let offline = if discover::radarr_ok() { "" } else { "Radarr is offline: Grab is off.  " };
+        if n == 0 {
+            card.status = discover::problem().unwrap_or_else(|| if discover::loading() { "Loading this year's films\u{2026}".into() } else { "Nothing new to show".into() });
+            card.keys = vec!["\u{25C0} \u{25B6}  Your films".into(), "Back  Home".into()];
+            return card;
+        }
+        if let (true, Some(e)) = (engaged, entries.get(at)) {
+            let f = &e.film;
+            card.subtitle = [Some(f.title.clone()), f.year.map(|y| y.to_string()), (f.rating > 0.0).then(|| format!("\u{2605} {:.1}", f.rating)), (!f.release.is_empty()).then(|| format!("out {}", f.release))].into_iter().flatten().collect::<Vec<_>>().join("  \u{b7}  ");
+            card.body = if f.overview.trim().is_empty() { "No description.".into() } else { f.overview.clone() };
+            let standing = e.standing.badge();
+            card.status = format!("{offline}{}", if standing.is_empty() { discover::note().unwrap_or_default() } else { standing });
+            card.keys = vec!["OK  Details".into(), if e.standing == Standing::Free { "Green  Grab with Radarr".into() } else { "Red  Cancel request".into() }, "\u{25C0} \u{25B6}  Move".into(), "Up  Keep drifting".into(), "Back  Stop browsing".into()];
+        } else {
+            card.status = format!("{offline}Press OK to stop the banner and pick a film.");
+            card.keys = vec!["OK  Browse".into(), "\u{25C0} \u{25B6}  Your films".into(), "Back  Home".into()];
+        }
+        card
     }
 
     /// The films so far and how many there will be.
@@ -222,7 +347,7 @@ fn movie_keys(m: &Movie) -> Vec<String> {
     if m.collection.is_some() {
         keys.push("Info  Next in collection".into());
     }
-    keys.push("\u{25C0} \u{25B6}  Previous / next film".into());
+    keys.push("\u{25C0} \u{25B6}  Previous / next film (Discover before the first)".into());
     keys.push("\u{25B2} \u{25BC}  Ten films".into());
     keys.push("Page \u{25B2}\u{25BC}  A to Z".into());
     keys.push("Back  Home".into());
@@ -237,6 +362,9 @@ impl Screen for MovieScreen {
     fn handle(&mut self, action: Action, _now_ms: u64) -> Vec<Effect> {
         self.ensure_loaded();
         self.settle();
+        if self.on_discover.get() {
+            return self.handle_discover(action);
+        }
         match action {
             Action::PageDown | Action::PageUp => {
                 let to = self.list.lock().ok().and_then(|g| letter_jump(&g.movies, self.index.get(), action == Action::PageDown));
@@ -263,6 +391,11 @@ impl Screen for MovieScreen {
                     Some(m) => vec![Effect::Toast(format!("Finding the trailer for {}\u{2026}", m.title)), Effect::Custom(format!("trailer\u{1e}{}\u{1e}{}\u{1e}{}", m.title, m.year.map(|y| y.to_string()).unwrap_or_default(), if m.source.is_empty() && m.pending.is_none() { m.id.as_str() } else { "" }))],
                     None => vec![],
                 }
+            }
+            // Left from the first film is the Discover page.
+            Action::Left | Action::Previous if self.index.get() == 0 => {
+                self.enter_discover();
+                vec![]
             }
             Action::Left | Action::Previous => {
                 self.step(-1);
@@ -322,6 +455,15 @@ impl Screen for MovieScreen {
     }
 
     fn legend(&self) -> Legend {
+        if self.on_discover.get() {
+            let e = discover::entries();
+            let cur = e.get(self.tile.get().min(e.len().saturating_sub(1)));
+            return match (self.engaged.get(), cur) {
+                (true, Some(e)) if e.standing == Standing::Free => Legend { green: Some("Grab".into()), ..Default::default() },
+                (true, Some(_)) => Legend { red: Some("Cancel request".into()), ..Default::default() },
+                _ => Legend::default(),
+            };
+        }
         let film = self.list.lock().ok().and_then(|g| g.movies.get(self.index.get()).cloned());
         let Some(m) = film else { return Legend::default() };
         Legend {
@@ -332,9 +474,16 @@ impl Screen for MovieScreen {
         }
     }
 
+    fn captures_back(&self) -> bool {
+        self.on_discover.get() && self.engaged.get()
+    }
+
     fn card(&self) -> Option<Card> {
         self.ensure_loaded();
         self.settle();
+        if self.on_discover.get() {
+            return Some(self.discover_card());
+        }
         let g = self.list.lock().ok()?;
         if g.movies.is_empty() {
             let status = g.error.clone().unwrap_or_else(|| "Loading your films\u{2026}".into());
@@ -504,5 +653,14 @@ mod tests {
         assert_eq!(row.rows.len(), 4, "three films and a line for the rest");
         assert!(row.rows[3].0.contains("1 more"));
         assert!(on_its_way(&list, 1).is_none(), "a wanted film's own page does not repeat it");
+    }
+
+    #[test]
+    fn left_from_the_first_film_is_the_discover_page_and_right_comes_back() {
+        let mut s = MovieScreen::new();
+        s.started.set(true);
+        s.restored.set(true);
+        s.list.lock().unwrap().movies = vec![film(), Movie { id: "m2".into(), title: "B".into(), ..Default::default() }];
+        s.discover_nav_check();
     }
 }

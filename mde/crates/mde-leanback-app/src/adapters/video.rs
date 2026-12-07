@@ -470,6 +470,9 @@ impl LeanbackApp for VideoApp {
             Route::Other(s) if s.starts_with(super::series_screen::ROUTE_PREFIX) => {
                 Box::new(super::series_screen::SeriesScreen::new(route.clone(), &s[super::series_screen::ROUTE_PREFIX.len()..]))
             }
+            Route::Other(s) if s.starts_with(super::film_screen::ROUTE_PREFIX) => {
+                Box::new(super::film_screen::FilmScreen::new(route.clone(), &s[super::film_screen::ROUTE_PREFIX.len()..]))
+            }
             Route::Other(s) if s.starts_with(super::request_screen::ROUTE_PREFIX) => {
                 Box::new(super::request_screen::RequestScreen::new(route.clone(), &s[super::request_screen::ROUTE_PREFIX.len()..]))
             }

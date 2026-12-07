@@ -179,6 +179,26 @@ pub struct Card {
     pub mark: crate::status::CardStatus,
     /// The picture is a portrait poster (2:3), not a square cover: it is drawn tall.
     pub portrait: bool,
+    /// A scrolling banner of posters (the Movies Discover page): the card is drawn as that page instead of the usual layout.
+    pub banner: Option<Banner>,
+}
+
+/// One poster on a [`Banner`].
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct BannerTile {
+    pub title: String,
+    pub subtitle: String,
+    pub art_url: Option<String>,
+    /// "Downloading 42%", "Requested", or empty.
+    pub badge: String,
+}
+
+/// A row of posters that drifts by itself until a tile is focused.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Banner {
+    pub tiles: Vec<BannerTile>,
+    /// The tile with the cursor; `None` lets the banner scroll.
+    pub focus: Option<usize>,
 }
 
 /// One tile on a hosted shelf.

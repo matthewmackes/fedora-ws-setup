@@ -30,6 +30,7 @@ mod cache_widget;
 mod nzbget_widget;
 mod prowlarr_widget;
 mod hero;
+mod discover;
 mod hints;
 mod clock_view;
 mod home_view;

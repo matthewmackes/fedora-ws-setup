@@ -412,6 +412,7 @@ impl Screen for HostedPodcasts {
             next,
             mark,
             portrait: false,
+            banner: None,
         })
     }
 }
