@@ -32,6 +32,40 @@ fn backdrop(url: Option<&str>) -> gtk::Picture {
     pic
 }
 
+/// The hero's backdrop, a little larger than the screen and drifting slowly (Ken Burns, Q19): about 0.6 px a second at 15 frames a second, then
+/// it holds still. It stops by itself when the page is repainted.
+fn drifting_backdrop(url: Option<&str>) -> gtk::Widget {
+    let pic = gtk::Picture::new();
+    pic.set_content_fit(gtk::ContentFit::Cover);
+    pic.set_can_shrink(false);
+    pic.set_size_request(2100, 1180);
+    pic.set_halign(gtk::Align::Start);
+    pic.set_valign(gtk::Align::Start);
+    super::load_art(url, &pic);
+    let sw = gtk::ScrolledWindow::new();
+    sw.set_policy(gtk::PolicyType::External, gtk::PolicyType::External);
+    sw.set_hexpand(true);
+    sw.set_vexpand(true);
+    sw.set_can_target(false);
+    sw.set_child(Some(&pic));
+    let weak = sw.downgrade();
+    let start = std::time::Instant::now();
+    gtk::glib::timeout_add_local(std::time::Duration::from_millis(66), move || {
+        let Some(sw) = weak.upgrade() else { return gtk::glib::ControlFlow::Break };
+        if sw.root().is_none() {
+            return gtk::glib::ControlFlow::Break;
+        }
+        let t = start.elapsed().as_secs_f64();
+        if t > 150.0 {
+            return gtk::glib::ControlFlow::Break;
+        }
+        sw.hadjustment().set_value(t * 0.6);
+        sw.vadjustment().set_value(t * 0.3);
+        gtk::glib::ControlFlow::Continue
+    });
+    sw.upcast()
+}
+
 fn keys_line(keys: &[String]) -> gtk::Label {
     let markup: Vec<String> = keys
         .iter()
@@ -59,7 +93,7 @@ fn hero(p: &SeriesPage) -> gtk::Widget {
     root.set_hexpand(true);
     root.set_vexpand(true);
     root.add_css_class("lb-series-base");
-    root.set_child(Some(&backdrop(p.info.backdrop.as_deref())));
+    root.set_child(Some(&drifting_backdrop(p.info.backdrop.as_deref())));
     let scrim = gtk::Box::new(gtk::Orientation::Vertical, 0);
     scrim.add_css_class("lb-series-scrim");
     root.add_overlay(&scrim);
