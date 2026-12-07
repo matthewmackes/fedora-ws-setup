@@ -856,7 +856,8 @@ fn pluto_episode_live() {
     }
     let series: Vec<_> = vod_titles().into_iter().filter(|t| t.kind == nv::vod::Kind::Series && t.source == nv::vod::PLUTO).collect();
     assert!(!series.is_empty(), "no saved Pluto catalogue on this machine");
-    for show in series.iter().take(3) {
+    let want = std::env::var("PLUTO_SHOW").ok();
+    for show in series.iter().filter(|t| want.as_deref().map_or(true, |w| t.title.contains(w))).take(3) {
         let eps = show_episodes(&format!("{}:{}", nv::vod::PLUTO, show.id)).expect("episodes");
         let first = &eps[0];
         let ready = vod_ready(nv::vod::PLUTO, &first.id);

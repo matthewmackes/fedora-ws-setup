@@ -270,7 +270,16 @@ impl Player {
 
     /// Live channels need `playbin3`, files need legacy `playbin`: swap when the kind changes.
     fn ensure_engine(&self) {
-        let want_v3 = self.is_live();
+        self.ensure_engine_for(self.is_live());
+    }
+
+    /// Pluto's on-demand streams are HLS with separate audio and encrypted segments: the legacy demuxer in `playbin` fails on them
+    /// ("Couldn't retrieve key for decryption") and the episode never starts, so they use `playbin3` like the live channels do.
+    pub fn wants_playbin3(uri: &str) -> bool {
+        uri.contains(".pluto.tv/")
+    }
+
+    fn ensure_engine_for(&self, want_v3: bool) {
         if want_v3 != self.is_legacy() {
             return;
         }
@@ -606,7 +615,7 @@ impl Player {
         self.stop_all();
         self.live_hold.store(false, std::sync::atomic::Ordering::Relaxed);
         self.split_active.store(false, std::sync::atomic::Ordering::Relaxed);
-        self.ensure_engine();
+        self.ensure_engine_for(self.is_live() || Self::wants_playbin3(uri));
         self.pb().set_property("uri", uri);
         self.apply_volume();
     }
@@ -1298,5 +1307,12 @@ mod tests {
         let names = p.element_names();
         eprintln!("pipeline: {names:?} hw={}", p.hw_decode());
         assert!(names.iter().any(|n| n.contains("dec") || n.contains("h264")), "{names:?}");
+    }
+
+    #[test]
+    fn only_pluto_streams_ask_for_the_newer_engine() {
+        assert!(Player::wants_playbin3("https://cfd-v4-service-channel-stitcher-use1-1.prd.pluto.tv/v2/stitch/hls/episode/abc/master.m3u8"));
+        assert!(!Player::wants_playbin3("http://172.20.0.2:8096/Videos/1/master.m3u8"));
+        assert!(!Player::wants_playbin3("file:///tmp/a.mkv"));
     }
 }
