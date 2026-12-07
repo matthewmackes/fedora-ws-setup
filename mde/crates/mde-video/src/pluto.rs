@@ -139,7 +139,10 @@ impl Session {
     }
 
     /// The HLS master playlist for an on-demand title, from the path its catalogue entry gives (`/stitch/hls/episode/<id>/master.m3u8`).
+    /// It must go through the `/v2` stitcher like live channels: the bare path is the old stitcher, which now answers every title with
+    /// Pluto's takedown slate ("this device is not supported") instead of the episode (W1300, seen 2026-12-06).
     pub fn vod_stream_url(&self, path: &str) -> String {
+        let path = if path.starts_with("/v2/") { path.to_string() } else { format!("/v2{path}") };
         format!("{}{path}?{}&jwt={}&masterJWTPassthrough=true", self.stitcher, self.params, self.token)
     }
 
@@ -550,6 +553,13 @@ mod tests {
         let u = s.stream_url("c1");
         assert!(u.starts_with("https://stitch.example/v2/stitch/hls/channel/c1/master.m3u8?appName=web"), "{u}");
         assert!(u.contains("serverSideAds=true") && u.ends_with("&jwt=TOK.EN.SECRET&masterJWTPassthrough=true"), "{u}");
+    })();
+        (|| {
+        let s = parse_boot(BOOT_JSON, 0).unwrap();
+        let u = s.vod_stream_url("/stitch/hls/episode/e1/master.m3u8");
+        assert!(u.starts_with("https://stitch.example/v2/stitch/hls/episode/e1/master.m3u8?appName=web"), "on-demand goes through the v2 stitcher: {u}");
+        assert!(u.ends_with("&jwt=TOK.EN.SECRET&masterJWTPassthrough=true"), "{u}");
+        assert!(s.vod_stream_url("/v2/stitch/hls/episode/e1/master.m3u8").contains("/v2/stitch/") && !s.vod_stream_url("/v2/x").contains("/v2/v2/"), "never doubled");
     })();
         (|| {
         let s = parse_boot(BOOT_JSON, 1000).unwrap();

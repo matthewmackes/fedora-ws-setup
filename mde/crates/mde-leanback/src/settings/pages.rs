@@ -85,6 +85,17 @@ pub struct State {
     pub yt_max_age_days: i32,
     /// Shared default media server label for Accounts / Apps (Video and Music).
     pub default_server: Option<String>,
+    // Media management (Sonarr, Radarr, Prowlarr, NZBGet on the media server; EPIC-SERIES W1327)
+    /// Set up on this box (`~/.config/mde/arr.json` has a service).
+    pub media_configured: bool,
+    /// One line per service: (name, "OK · v4.0 · 2 in queue" / "Not reachable ...").
+    pub media_services: Vec<(String, String)>,
+    /// The server itself (label, value): disks, load, OS and container updates, failed services. Empty when no report is known.
+    pub media_host: Vec<(String, String)>,
+    /// Downloads paused in NZBGet.
+    pub media_paused: bool,
+    /// Where the lines came from, e.g. `Checked 14:05`; empty before the first check.
+    pub media_checked: String,
 }
 
 impl Default for State {
@@ -131,6 +142,11 @@ impl Default for State {
             yt_writes: false,
             yt_max_age_days: 90,
             default_server: None,
+            media_configured: false,
+            media_services: Vec::new(),
+            media_host: Vec::new(),
+            media_paused: false,
+            media_checked: String::new(),
             ip: None,
             gateway: None,
             dns: None,
@@ -311,6 +327,31 @@ pub fn caching(s: &State) -> Vec<Row> {
     rows
 }
 
+/// Back End Stack: health of Jellyfin, Airsonic, Sonarr, Radarr, Prowlarr and NZBGet and the few things any box may do to them (Q24: every box manages the stack
+/// through the services' own APIs). Row ids are `media.*`; the app runs them (`settings:run:media.<what>`).
+pub fn media(s: &State) -> Vec<Row> {
+    if !s.media_configured {
+        return vec![
+            info("media.status", "Status", "Not set up on this TV"),
+            info("media.how", "Setup", "Run the Back End Stack installer on the server, then copy its client config to this TV (arr.json)."),
+        ];
+    }
+    let mut rows = vec![info("media.status", "Status", if s.media_checked.is_empty() { "Checking\u{2026}" } else { &s.media_checked })];
+    for (label, value) in &s.media_host {
+        rows.push(info(&format!("media.host.{}", label.to_lowercase().replace(' ', "_").replace('/', "root")), label, value));
+    }
+    for (name, line) in &s.media_services {
+        rows.push(info(&format!("media.svc.{}", name.to_lowercase()), name, line));
+    }
+    rows.push(action("media.search_missing", "Search for all missing shows and films"));
+    rows.push(action("media.pause", if s.media_paused { "Resume downloads" } else { "Pause downloads" }));
+    rows.push(action("media.refresh", "Check now"));
+    for name in ["Sonarr", "Radarr", "Prowlarr"] {
+        rows.push(destructive(&format!("media.restart.{}", name.to_lowercase()), &format!("Restart {name}\u{2026}")));
+    }
+    rows
+}
+
 pub fn privacy(s: &State) -> Vec<Row> {
     vec![
         // Turning remote access ON needs the PIN (Q30). A toggle row cannot require it for on only, so both ways do.
@@ -335,6 +376,7 @@ pub fn build(s: &State) -> Vec<Section> {
         Section { page: Page::Apps, rows: apps(s) },
         Section { page: Page::Storage, rows: storage(s) },
         Section { page: Page::Caching, rows: caching(s) },
+        Section { page: Page::Media, rows: media(s) },
         Section { page: Page::Privacy, rows: privacy(s) },
     ]
 }

@@ -1,0 +1,11 @@
+#!/bin/sh
+# Answers any request with the last collected status document; reads nothing from the request, writes nothing.
+f=/var/lib/mde-backend-status/status.json
+while IFS= read -r line; do [ "$line" = "$(printf '\r')" ] && break; [ -z "$line" ] && break; done
+if [ -s "$f" ]; then
+  len=$(wc -c < "$f")
+  printf 'HTTP/1.0 200 OK\r\nContent-Type: application/json\r\nCache-Control: no-store\r\nContent-Length: %s\r\nConnection: close\r\n\r\n' "$len"
+  cat "$f"
+else
+  printf 'HTTP/1.0 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n'
+fi

@@ -1,0 +1,28 @@
+# Part of the arr pod (see arr.pod). Image from linuxserver.io; config persists on the host; updated by podman-auto-update.
+[Unit]
+Description=MDE media management: prowlarr
+After=network-online.target
+Wants=network-online.target
+
+[Container]
+ContainerName=prowlarr
+Image=lscr.io/linuxserver/prowlarr:latest
+Pod=arr.pod
+AutoUpdate=registry
+Environment=PUID=@PUID@
+Environment=PGID=@PGID@
+Environment=TZ=@TZ@
+Environment=UMASK=002
+Volume=@CONFIG_ROOT@/prowlarr:/config:Z
+# Prowlarr only talks to indexers and the other apps: no media access.
+HealthCmd=curl -fsS http://localhost:9696/ping -o /dev/null
+HealthInterval=60s
+HealthRetries=3
+HealthOnFailure=kill
+
+[Service]
+Restart=always
+TimeoutStartSec=300
+
+[Install]
+WantedBy=multi-user.target default.target

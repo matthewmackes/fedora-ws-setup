@@ -1,0 +1,10 @@
+[Unit]
+Description=Back End Stack status (read-only JSON for Leanback clients, LAN port 8099)
+
+[Socket]
+ListenStream=8099
+Accept=yes
+MaxConnections=20
+
+[Install]
+WantedBy=sockets.target

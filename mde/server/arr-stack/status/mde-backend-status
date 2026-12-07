@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Read-only health and update report for the Back End Stack host (EPIC-SERIES W1327). Prints one JSON document on stdout:
+# disks, memory, load, pending OS updates, reboot needed, failed units, and each container's state and image-update availability.
+# Writes nothing except package-manager metadata (dnf's own cache). Run by mde-backend-status.timer; served by mde-backend-status.socket.
+set -u
+export LC_ALL=C
+j() { python3 -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$1"; }
+
+disks="[]"
+disks="$(df -P -B1 -x tmpfs -x devtmpfs -x overlay -x squashfs 2>/dev/null | awk 'NR>1{printf "%s{\"mount\":\"%s\",\"size\":%s,\"used\":%s,\"avail\":%s}", s, $6, $2, $3, $4; s=","}' | sed 's/^/[/; s/$/]/')"
+read -r l1 l5 _ < /proc/loadavg
+mem_total=$(awk '/MemTotal/{print $2*1024}' /proc/meminfo); mem_avail=$(awk '/MemAvailable/{print $2*1024}' /proc/meminfo)
+cores=$(nproc)
+up=$(awk '{print int($1)}' /proc/uptime)
+. /etc/os-release
+
+# OS updates: dnf check-update exits 100 when there are some; count package lines, and those with a security advisory.
+upd_json='{"checked":false}'
+if command -v dnf >/dev/null; then
+  out="$(dnf -q check-update 2>/dev/null; echo "rc=$?")"
+  rc="${out##*rc=}"
+  if [ "$rc" = 100 ] || [ "$rc" = 0 ]; then
+    n=$(printf '%s\n' "$out" | grep -cE '^[A-Za-z0-9_.+-]+\.[a-z0-9_]+ +[^ ]+ +[^ ]+')
+    sec=$(dnf -q updateinfo list security 2>/dev/null | awk '/\/Sec\./{print $NF}' | sort -u | wc -l)
+    upd_json="{\"checked\":true,\"count\":$n,\"security\":${sec:-0}}"
+  fi
+fi
+reboot=false
+if command -v needs-restarting >/dev/null; then needs-restarting -r >/dev/null 2>&1 || reboot=true; fi
+failed=$(systemctl --failed --no-legend --plain 2>/dev/null | awk '{print $1}' | head -10 | python3 -c 'import json,sys; print(json.dumps([l.strip() for l in sys.stdin if l.strip()]))')
+
+# Containers and whether a newer image exists for the ones set to auto-update (dry run: pulls nothing, changes nothing).
+ctrs="[]"
+if command -v podman >/dev/null; then
+  upd="$(podman auto-update --dry-run --format '{{.Container}}|{{.Updated}}' 2>/dev/null || true)"
+  ctrs="$(podman ps -a --format '{{.Names}}|{{.Image}}|{{.Status}}' | while IFS='|' read -r n i s; do
+    u=$(printf '%s\n' "$upd" | awk -F'|' -v n="$n" 'index($1,n){print $2; exit}')
+    printf '{"name":%s,"image":%s,"status":%s,"update":%s}\n' "$(j "$n")" "$(j "$i")" "$(j "$s")" "$([ "$u" = pending ] && echo true || echo false)"
+  done | paste -sd, | sed 's/^/[/; s/$/]/')"
+  [ "$ctrs" = "[]" ] || true
+fi
+cat <<JSON
+{"version":1,"time":$(date +%s),"host":$(j "$(hostname)"),"os":$(j "$PRETTY_NAME"),"uptime_s":$up,"cores":$cores,
+ "load1":$l1,"load5":$l5,"mem_total":$mem_total,"mem_avail":$mem_avail,"disks":${disks:-[]},
+ "updates":$upd_json,"reboot_needed":$reboot,"failed_units":$failed,"containers":${ctrs:-[]}}
+JSON

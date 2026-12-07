@@ -30,6 +30,7 @@ mod hints;
 mod clock_view;
 mod home_view;
 mod cachework;
+mod mediamgmt;
 mod sync;
 mod yt_guide;
 mod mpris_host;
@@ -2374,6 +2375,15 @@ impl Ui {
                         }
                     } else if let Some(what) = key.strip_prefix("power:") {
                         self.run_power(what);
+                    } else if let Some(what) = key.strip_prefix("settings:run:media.") {
+                        let (what, done) = (what.to_string(), self.finished.clone());
+                        self.say("Working\u{2026}");
+                        std::thread::spawn(move || {
+                            let msg = mediamgmt::settings_action(&what);
+                            if let Ok(mut q) = done.lock() {
+                                q.push(format!("Video: {msg}"));
+                            }
+                        });
                     } else if let Some(what) = key.strip_prefix("settings:run:caching.") {
                         let msg = cachework::settings_action(what);
                         self.say(&msg);
@@ -3667,6 +3677,7 @@ fn main() -> gtk::glib::ExitCode {
     // The films on the household's server, so the Streaming guide can say which programmes you already have.
     jf::start_local_index();
     jf::start_vod_catalogs();
+    mediamgmt::start();
     nv::lb::guide_src::set_local_matcher(Box::new(|title, _minutes| jf::local_copy(title, None).is_some()));
     // `mde-leanback --fetch-wallpaper`: fetch today's Bing picture now (support / first boot), print what it got.
     if std::env::args().any(|a| a == "--fetch-wallpaper") {
@@ -4164,6 +4175,34 @@ fn main() -> gtk::glib::ExitCode {
             warmring::idle_check();
             if ui3.tv.borrow().top().route() == Route::Settings && ui3.tv.borrow_mut().refresh_caching() {
                 ui3.render();
+            }
+            {
+                // The server's disk, update and service problems reach Home as notices whatever page is open; they clear when the
+                // next check no longer reports them.
+                let m = mediamgmt::snapshot();
+                let now = ui3.now_ms();
+                let mut notes = ui3.notes.borrow_mut();
+                for key in ["backend-disk", "backend-updates", "backend-images", "backend-failed"] {
+                    match m.notices.iter().find(|n| n.0 == key) {
+                        Some((k, kind, text)) => {
+                            let kind = match *kind {
+                                "disk" => leanback::notify::Kind::DiskFull,
+                                "update" => leanback::notify::Kind::Update,
+                                _ => leanback::notify::Kind::Info,
+                            };
+                            notes.post(k, kind, text, now);
+                        }
+                        None => {
+                            notes.resolve(key);
+                        }
+                    }
+                }
+            }
+            if ui3.tv.borrow().top().route() == Route::Settings {
+                let m = mediamgmt::snapshot();
+                if ui3.tv.borrow_mut().refresh_media(m.configured, m.host, m.services, m.paused, m.checked) {
+                    ui3.render();
+                }
             }
             ui3.check_theme();
             ui3.marquee_step.set(ui3.marquee_step.get().wrapping_add(1));

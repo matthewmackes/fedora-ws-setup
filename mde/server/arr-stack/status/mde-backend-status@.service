@@ -1,0 +1,9 @@
+[Unit]
+Description=Serve Back End Stack status to one client
+
+[Service]
+ExecStart=/usr/local/bin/mde-backend-status-serve
+StandardInput=socket
+StandardOutput=socket
+TimeoutStopSec=5
+RuntimeMaxSec=10

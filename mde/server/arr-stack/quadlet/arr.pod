@@ -1,0 +1,14 @@
+# MDE media management pod (EPIC-SERIES W1320): Sonarr, Radarr, Prowlarr and NZBGet share this pod's network,
+# so they reach each other on localhost. Only these four ports are published to the LAN.
+[Unit]
+Description=MDE media management pod (Sonarr, Radarr, Prowlarr, NZBGet)
+
+[Pod]
+PodName=arr
+PublishPort=8989:8989
+PublishPort=7878:7878
+PublishPort=9696:9696
+PublishPort=6789:6789
+
+[Install]
+WantedBy=multi-user.target default.target

@@ -4069,3 +4069,8 @@ Owner trigger 2026-12-02: YouTube under Video was broken/poor and had never open
 ## Owner check 2026-12-06
 
 Owner at the living-room TV confirmed "looks good" for: Settings pages (real values replace the old placeholder lines), Remap buttons, Music polish (lists, Now Playing, Options, toast), the Bluetooth screen opening with "No Bluetooth adapter found". Not checked: real pairing, YouTube likes against a live account, the nightly pre-cache run.
+## Series Hero (W1300–W1349), opened 2026-12-06 — see `EPIC-SERIES.md`
+
+TV shows in Leanback: series hero page, full episode list with missing episodes greyed (Jellyfin virtual episodes), Sonarr/Radarr/
+Prowlarr/NZBGet on the media server managed from every box's Settings. 25 owner decisions and the audit live in the epic.
+W1300 (Pluto on-demand played the takedown slate: VOD now goes through the `/v2` stitcher) done 2026-12-06.

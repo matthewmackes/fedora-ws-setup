@@ -5,7 +5,7 @@
 use crate::screen::Route;
 
 /// The left rail of Settings, in order (Q13, Q14).
-pub const CATEGORIES: [&str; 10] = ["Network & Internet", "Display", "Sound", "Accounts & Servers", "System", "Remotes & Accessories", "Apps", "Storage", "Caching", "Privacy & Security"];
+pub const CATEGORIES: [&str; 11] = ["Network & Internet", "Display", "Sound", "Accounts & Servers", "System", "Remotes & Accessories", "Apps", "Storage", "Caching", "Back End Stack", "Privacy & Security"];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Page {
@@ -22,11 +22,12 @@ pub enum Page {
     Apps,
     Storage,
     Caching,
+    Media,
     Privacy,
 }
 
 impl Page {
-    pub const ALL: [Page; 14] = [Page::Network, Page::Display, Page::Sound, Page::Accounts, Page::System, Page::Update, Page::About, Page::Diagnostics, Page::Remotes, Page::Phones, Page::Apps, Page::Storage, Page::Caching, Page::Privacy];
+    pub const ALL: [Page; 15] = [Page::Network, Page::Display, Page::Sound, Page::Accounts, Page::System, Page::Update, Page::About, Page::Diagnostics, Page::Remotes, Page::Phones, Page::Apps, Page::Storage, Page::Caching, Page::Media, Page::Privacy];
 
     pub fn id(self) -> &'static str {
         match self {
@@ -43,6 +44,7 @@ impl Page {
             Page::Apps => "apps",
             Page::Storage => "storage",
             Page::Caching => "caching",
+            Page::Media => "media",
             Page::Privacy => "privacy",
         }
     }
@@ -62,6 +64,7 @@ impl Page {
             Page::Apps => "Apps",
             Page::Storage => "Storage",
             Page::Caching => "Caching",
+            Page::Media => "Back End Stack",
             Page::Privacy => "Privacy & Security",
         }
     }
@@ -78,7 +81,8 @@ impl Page {
             Page::Apps => CATEGORIES[6],
             Page::Storage => CATEGORIES[7],
             Page::Caching => CATEGORIES[8],
-            Page::Privacy => CATEGORIES[9],
+            Page::Media => CATEGORIES[9],
+            Page::Privacy => CATEGORIES[10],
         }
     }
 

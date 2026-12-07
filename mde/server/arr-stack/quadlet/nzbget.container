@@ -1,0 +1,28 @@
+# Part of the arr pod (see arr.pod). Image from linuxserver.io; config persists on the host; updated by podman-auto-update.
+[Unit]
+Description=MDE media management: nzbget
+After=network-online.target
+Wants=network-online.target
+
+[Container]
+ContainerName=nzbget
+Image=lscr.io/linuxserver/nzbget:latest
+Pod=arr.pod
+AutoUpdate=registry
+Environment=PUID=@PUID@
+Environment=PGID=@PGID@
+Environment=TZ=@TZ@
+Environment=UMASK=002
+Volume=@CONFIG_ROOT@/nzbget:/config:Z
+Volume=@DATA_ROOT@:/data:@DATA_LABEL@
+HealthCmd=curl -fsS http://localhost:6789/ -o /dev/null
+HealthInterval=60s
+HealthRetries=3
+HealthOnFailure=kill
+
+[Service]
+Restart=always
+TimeoutStartSec=300
+
+[Install]
+WantedBy=multi-user.target default.target

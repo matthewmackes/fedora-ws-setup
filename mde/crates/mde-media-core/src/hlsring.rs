@@ -268,7 +268,7 @@ mod tests {
     fn a_ring_serves_its_playlist_and_segments_over_the_local_server_once_two_are_held() {
         let dir = std::env::temp_dir().join(format!("mde-ring-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let ring = Ring(Arc::new(Inner { dir: dir.clone(), stop: AtomicBool::new(true), held: Mutex::new(VecDeque::new()), target_secs: Mutex::new(6.0) }));
+        let ring = Ring(Arc::new(Inner { dir: dir.clone(), stop: AtomicBool::new(true), held: Mutex::new(VecDeque::new()), target_secs: Mutex::new(6.0), meta: Mutex::new(Meta::default()) }));
         assert!(ring.playlist().is_none() && !ring.ready());
         for seq in [10u64, 11] {
             std::fs::write(dir.join(format!("{seq}.ts")), vec![seq as u8; 100]).unwrap();

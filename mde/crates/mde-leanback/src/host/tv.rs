@@ -208,6 +208,18 @@ impl Tv {
         true
     }
 
+    /// Give the Media management page a fresh health check (the app polls the services off the UI thread). Focus stays put.
+    pub fn refresh_media(&mut self, configured: bool, host: Vec<(String, String)>, services: Vec<(String, String)>, paused: bool, checked: String) -> bool {
+        let (Some(shell), Some(state)) = (self.settings.clone(), self.settings_state.as_mut()) else { return false };
+        if state.media_configured == configured && state.media_host == host && state.media_services == services && state.media_paused == paused && state.media_checked == checked {
+            return false;
+        }
+        (state.media_configured, state.media_host, state.media_services, state.media_paused, state.media_checked) = (configured, host, services, paused, checked);
+        let rows = pages::media(state);
+        shell.borrow_mut().set_rows(crate::settings::Page::Media, rows);
+        self.nav.top().route() == Route::Settings
+    }
+
     /// What to draw when Settings is on top.
     pub fn settings_view(&self) -> Option<crate::host::settings_view::View> {
         self.settings_view_from(0, crate::host::settings_view::VISIBLE_ROWS)
@@ -2378,7 +2390,7 @@ mod tests {
         assert!(tv.handle(Action::Ok, 0).is_empty());
         assert_eq!(tv.top().route(), Route::Settings);
         let v = tv.settings_view().expect("the view is available while Settings is open");
-        assert_eq!(v.categories.len(), 10);
+        assert_eq!(v.categories.len(), 11);
         assert!(!v.in_rows);
         // Asking again never stacks a second Settings screen.
         tv.handle(Action::Back, 1);

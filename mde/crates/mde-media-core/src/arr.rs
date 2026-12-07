@@ -1,0 +1,841 @@
+//! Media management (EPIC-SERIES W1325): a small client for the household's Sonarr, Radarr, Prowlarr and NZBGet, which run
+//! together in one Podman pod on the media server (`mde/server/arr-stack`). Every Leanback box talks to their APIs directly
+//! (Q24), so any box can see health, the download queue, and ask for an episode or a film.
+//!
+//! Split for testing: request builders and reply parsers are pure; [`Client`] only moves bytes. Nothing here runs on the UI
+//! thread. API keys live in `~/.config/mde/arr.json` (mode 0600), never in the repo.
+
+use anyhow::{bail, Context, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+// ------------------------------------------------------------------------------------------------------------ config ---
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Service {
+    /// Base address, e.g. `http://172.20.0.2:8989` (no trailing slash needed).
+    pub url: String,
+    #[serde(default)]
+    pub api_key: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NzbGet {
+    pub url: String,
+    #[serde(default)]
+    pub user: String,
+    #[serde(default)]
+    pub password: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Config {
+    #[serde(default)]
+    pub sonarr: Option<Service>,
+    #[serde(default)]
+    pub radarr: Option<Service>,
+    #[serde(default)]
+    pub prowlarr: Option<Service>,
+    #[serde(default)]
+    pub nzbget: Option<NzbGet>,
+    /// The other two members of the Back End Stack: only their address is needed to watch them (read-only, no login).
+    #[serde(default)]
+    pub jellyfin: Option<Service>,
+    #[serde(default)]
+    pub airsonic: Option<Service>,
+    /// The read-only health/update report the server publishes (`mde/server/arr-stack/status`, port 8099).
+    #[serde(default)]
+    pub status: Option<Service>,
+    /// Where new shows/films go and in which quality, as the server's install script set them up.
+    #[serde(default)]
+    pub tv_root: Option<String>,
+    #[serde(default)]
+    pub movie_root: Option<String>,
+    #[serde(default)]
+    pub quality_profile_id: Option<u32>,
+}
+
+pub fn config_path() -> PathBuf {
+    dirs::config_dir().unwrap_or_else(|| PathBuf::from(".")).join("mde/arr.json")
+}
+
+impl Config {
+    /// A missing or unreadable file is "not set up", never an error.
+    pub fn load(path: &Path) -> Config {
+        std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    }
+
+    /// Written 0600: the file holds API keys.
+    pub fn save(&self, path: &Path) -> Result<()> {
+        if let Some(d) = path.parent() {
+            std::fs::create_dir_all(d)?;
+        }
+        let tmp = path.with_extension("json.tmp");
+        std::fs::write(&tmp, serde_json::to_vec_pretty(self)?)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600))?;
+        }
+        std::fs::rename(&tmp, path)?;
+        Ok(())
+    }
+
+    /// Any member of the Back End Stack is known to this box.
+    pub fn is_set_up(&self) -> bool {
+        self.sonarr.is_some() || self.radarr.is_some() || self.prowlarr.is_some() || self.nzbget.is_some() || self.jellyfin.is_some() || self.airsonic.is_some() || self.status.is_some()
+    }
+}
+
+// ----------------------------------------------------------------------------------------------------------- requests ---
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Sonarr,
+    Radarr,
+    Prowlarr,
+}
+
+impl Kind {
+    pub fn label(self) -> &'static str {
+        match self {
+            Kind::Sonarr => "Sonarr",
+            Kind::Radarr => "Radarr",
+            Kind::Prowlarr => "Prowlarr",
+        }
+    }
+    fn api(self) -> &'static str {
+        match self {
+            Kind::Prowlarr => "/api/v1",
+            _ => "/api/v3",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Request {
+    pub method: &'static str,
+    pub url: String,
+    pub body: Option<Value>,
+}
+
+fn base(url: &str) -> &str {
+    url.trim_end_matches('/')
+}
+
+pub fn get(kind: Kind, svc: &Service, path: &str) -> Request {
+    Request { method: "GET", url: format!("{}{}{path}", base(&svc.url), kind.api()), body: None }
+}
+
+pub fn post(kind: Kind, svc: &Service, path: &str, body: Value) -> Request {
+    Request { method: "POST", url: format!("{}{}{path}", base(&svc.url), kind.api()), body: Some(body) }
+}
+
+/// A Sonarr/Radarr command (`EpisodeSearch`, `SeriesSearch`, `RefreshSeries`, `MissingEpisodeSearch`, `MoviesSearch`, ...).
+pub fn command(kind: Kind, svc: &Service, name: &str, extra: Value) -> Request {
+    let mut body = json!({ "name": name });
+    if let (Some(b), Some(e)) = (body.as_object_mut(), extra.as_object()) {
+        b.extend(e.clone());
+    }
+    post(kind, svc, "/command", body)
+}
+
+// ------------------------------------------------------------------------------------------------------------ replies ---
+
+/// One service's line on the Settings page.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Health {
+    pub name: String,
+    pub up: bool,
+    pub version: String,
+    /// Warnings and errors the service reports about itself (indexer down, disk full, ...).
+    pub issues: Vec<String>,
+    pub detail: String,
+}
+
+impl Health {
+    pub fn line(&self) -> String {
+        if !self.up {
+            return if self.detail.is_empty() { "Not reachable".into() } else { format!("Not reachable \u{b7} {}", self.detail) };
+        }
+        let mut parts = vec![if self.issues.is_empty() { "OK".to_string() } else { format!("{} issue{}", self.issues.len(), if self.issues.len() == 1 { "" } else { "s" }) }];
+        if !self.version.is_empty() {
+            parts.push(format!("v{}", self.version));
+        }
+        if !self.detail.is_empty() {
+            parts.push(self.detail.clone());
+        }
+        parts.join(" \u{b7} ")
+    }
+}
+
+pub fn parse_version(status_json: &str) -> String {
+    serde_json::from_str::<Value>(status_json).ok().and_then(|v| v["version"].as_str().map(str::to_string)).unwrap_or_default()
+}
+
+/// `/health`: warnings and errors only (notices are noise on a TV).
+pub fn parse_health(json: &str) -> Vec<String> {
+    let v: Value = serde_json::from_str(json).unwrap_or(Value::Null);
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter(|h| matches!(h["type"].as_str(), Some("warning") | Some("error")))
+        .filter_map(|h| h["message"].as_str().map(str::to_string))
+        .collect()
+}
+
+/// One download in the Sonarr/Radarr queue.
+#[derive(Debug, Clone, PartialEq)]
+pub struct QueueItem {
+    pub title: String,
+    pub episode_id: Option<u64>,
+    pub movie_id: Option<u64>,
+    pub percent: u8,
+    pub status: String,
+}
+
+pub fn parse_queue(json: &str) -> Vec<QueueItem> {
+    let v: Value = serde_json::from_str(json).unwrap_or(Value::Null);
+    let records = v["records"].as_array().or_else(|| v.as_array()).cloned().unwrap_or_default();
+    records
+        .iter()
+        .map(|r| {
+            let size = r["size"].as_f64().unwrap_or(0.0);
+            let left = r["sizeleft"].as_f64().unwrap_or(0.0);
+            let percent = if size > 0.0 { (((size - left) / size) * 100.0).clamp(0.0, 100.0) as u8 } else { 0 };
+            QueueItem {
+                title: r["title"].as_str().unwrap_or("").to_string(),
+                episode_id: r["episodeId"].as_u64(),
+                movie_id: r["movieId"].as_u64(),
+                percent,
+                status: r["trackedDownloadState"].as_str().or(r["status"].as_str()).unwrap_or("").to_string(),
+            }
+        })
+        .collect()
+}
+
+/// What a greyed (not on the server) episode row says in its chip (Q13).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum EpisodeState {
+    /// Sonarr does not know the show, or does not want this episode.
+    NotInLibrary,
+    /// Monitored, aired, no file yet.
+    Wanted,
+    /// In the download queue.
+    Downloading(u8),
+    /// Airs later (`YYYY-MM-DD`).
+    Upcoming(String),
+    /// Sonarr has the file (Jellyfin has not picked it up yet).
+    Ready,
+}
+
+impl EpisodeState {
+    pub fn chip(&self) -> String {
+        match self {
+            EpisodeState::NotInLibrary => "Not in library".into(),
+            EpisodeState::Wanted => "Wanted".into(),
+            EpisodeState::Downloading(p) => format!("Downloading {p}%"),
+            EpisodeState::Upcoming(d) => format!("Airs {d}"),
+            EpisodeState::Ready => "Arriving".into(),
+        }
+    }
+}
+
+/// A Sonarr episode, keyed by season and number.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SonarrEpisode {
+    pub id: u64,
+    pub season: u32,
+    pub number: u32,
+    pub monitored: bool,
+    pub has_file: bool,
+    /// `YYYY-MM-DD`, empty when unknown.
+    pub air_date: String,
+}
+
+pub fn parse_episodes(json: &str) -> Vec<SonarrEpisode> {
+    let v: Value = serde_json::from_str(json).unwrap_or(Value::Null);
+    v.as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|e| {
+            Some(SonarrEpisode {
+                id: e["id"].as_u64()?,
+                season: e["seasonNumber"].as_u64()? as u32,
+                number: e["episodeNumber"].as_u64()? as u32,
+                monitored: e["monitored"].as_bool().unwrap_or(false),
+                has_file: e["hasFile"].as_bool().unwrap_or(false),
+                air_date: e["airDate"].as_str().unwrap_or("").to_string(),
+            })
+        })
+        .collect()
+}
+
+/// The chip for every Sonarr episode of a show. `today` is `YYYY-MM-DD` (string order is date order).
+pub fn episode_states(episodes: &[SonarrEpisode], queue: &[QueueItem], today: &str) -> HashMap<(u32, u32), (u64, EpisodeState)> {
+    let downloading: HashMap<u64, u8> = queue.iter().filter_map(|q| Some((q.episode_id?, q.percent))).collect();
+    episodes
+        .iter()
+        .map(|e| {
+            let state = if e.has_file {
+                EpisodeState::Ready
+            } else if let Some(p) = downloading.get(&e.id) {
+                EpisodeState::Downloading(*p)
+            } else if !e.air_date.is_empty() && e.air_date.as_str() > today {
+                EpisodeState::Upcoming(e.air_date.clone())
+            } else if e.monitored {
+                EpisodeState::Wanted
+            } else {
+                EpisodeState::NotInLibrary
+            };
+            ((e.season, e.number), (e.id, state))
+        })
+        .collect()
+}
+
+/// The Sonarr series id for a TVDB id, from `/series?tvdbId=`.
+pub fn parse_first_id(json: &str) -> Option<u64> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    v.as_array().and_then(|a| a.first()).and_then(|s| s["id"].as_u64())
+}
+
+/// The body that adds a looked-up show to Sonarr, monitored, searching for what is missing (hero "Queue an update", Q7).
+pub fn add_series_body(lookup: &Value, root: &str, quality_profile_id: u32) -> Value {
+    let mut b = lookup.clone();
+    if let Some(o) = b.as_object_mut() {
+        o.insert("rootFolderPath".into(), json!(root));
+        o.insert("qualityProfileId".into(), json!(quality_profile_id));
+        o.insert("languageProfileId".into(), json!(1));
+        o.insert("monitored".into(), json!(true));
+        o.insert("seasonFolder".into(), json!(true));
+        o.insert("addOptions".into(), json!({ "monitor": "all", "searchForMissingEpisodes": true }));
+    }
+    b
+}
+
+/// The body that adds a looked-up film to Radarr and searches for it (Q20).
+pub fn add_movie_body(lookup: &Value, root: &str, quality_profile_id: u32) -> Value {
+    let mut b = lookup.clone();
+    if let Some(o) = b.as_object_mut() {
+        o.insert("rootFolderPath".into(), json!(root));
+        o.insert("qualityProfileId".into(), json!(quality_profile_id));
+        o.insert("monitored".into(), json!(true));
+        o.insert("minimumAvailability".into(), json!("released"));
+        o.insert("addOptions".into(), json!({ "searchForMovie": true }));
+    }
+    b
+}
+
+// ------------------------------------------------------------------------------------- Jellyfin and Airsonic (watch only) ---
+
+/// Jellyfin's `/System/Info/Public` (no login): the version. `None` when the reply is not Jellyfin's.
+pub fn parse_jellyfin_public(json: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    v["Version"].as_str().map(str::to_string)
+}
+
+/// Airsonic's `/rest/ping.view` without credentials still answers as a Subsonic server (a "wrong credentials" failure is a sign of
+/// life, and nothing is read or written): the API version it speaks, or `None` when the reply is not Subsonic's.
+pub fn parse_subsonic_ping(json: &str) -> Option<String> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    let r = v.get("subsonic-response")?;
+    Some(r["serverVersion"].as_str().or(r["version"].as_str()).unwrap_or("").to_string())
+}
+
+// ------------------------------------------------------------------------------------------- server health and updates ---
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Disk {
+    pub mount: String,
+    pub size: u64,
+    pub avail: u64,
+}
+
+impl Disk {
+    pub fn used_pct(&self) -> u32 {
+        if self.size == 0 { 0 } else { (100 - (self.avail as f64 / self.size as f64 * 100.0).round() as i64).clamp(0, 100) as u32 }
+    }
+}
+
+/// What the server's status report says (see `mde-backend-status`).
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct HostStatus {
+    pub host: String,
+    pub os: String,
+    pub uptime_days: u64,
+    pub load1: f64,
+    pub cores: u32,
+    pub mem_used_pct: u32,
+    pub disks: Vec<Disk>,
+    /// `None` when the server could not check.
+    pub updates: Option<u32>,
+    pub reboot_needed: bool,
+    pub failed_units: Vec<String>,
+    /// Containers with a newer image waiting.
+    pub image_updates: Vec<String>,
+    /// Report age in seconds when it was read.
+    pub age_s: u64,
+}
+
+pub fn parse_host_status(json: &str, now: i64) -> Option<HostStatus> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    v["host"].as_str()?;
+    let total = v["mem_total"].as_f64().unwrap_or(0.0);
+    let avail = v["mem_avail"].as_f64().unwrap_or(0.0);
+    Some(HostStatus {
+        host: v["host"].as_str().unwrap_or("").to_string(),
+        os: v["os"].as_str().unwrap_or("").to_string(),
+        uptime_days: v["uptime_s"].as_u64().unwrap_or(0) / 86_400,
+        load1: v["load1"].as_f64().unwrap_or(0.0),
+        cores: v["cores"].as_u64().unwrap_or(1).max(1) as u32,
+        mem_used_pct: if total > 0.0 { (100.0 - avail / total * 100.0).round().clamp(0.0, 100.0) as u32 } else { 0 },
+        disks: v["disks"].as_array().into_iter().flatten().map(|d| Disk { mount: d["mount"].as_str().unwrap_or("").to_string(), size: d["size"].as_u64().unwrap_or(0), avail: d["avail"].as_u64().unwrap_or(0) }).filter(|d| d.size > 0 && d.mount != "/boot").collect(),
+        updates: v["updates"]["checked"].as_bool().filter(|c| *c).and_then(|_| v["updates"]["count"].as_u64()).map(|n| n as u32),
+        reboot_needed: v["reboot_needed"].as_bool().unwrap_or(false),
+        failed_units: v["failed_units"].as_array().into_iter().flatten().filter_map(|u| u.as_str().map(str::to_string)).collect(),
+        image_updates: v["containers"].as_array().into_iter().flatten().filter(|c| c["update"].as_bool() == Some(true)).filter_map(|c| c["name"].as_str().map(str::to_string)).collect(),
+        age_s: (now - v["time"].as_i64().unwrap_or(now)).max(0) as u64,
+    })
+}
+
+fn gb(b: u64) -> String {
+    let g = b as f64 / 1_073_741_824.0;
+    if g >= 1024.0 { format!("{:.1} TB", g / 1024.0) } else { format!("{g:.0} GB") }
+}
+
+impl HostStatus {
+    /// The tightest disk (highest percent used).
+    pub fn fullest(&self) -> Option<&Disk> {
+        self.disks.iter().max_by_key(|d| d.used_pct())
+    }
+
+    /// Rows for Settings: (label, value).
+    pub fn lines(&self) -> Vec<(String, String)> {
+        let mut out = vec![("Server".to_string(), format!("{} \u{b7} up {} days", self.host, self.uptime_days))];
+        out.push(("System".into(), format!("{} \u{b7} load {:.1} on {} cores \u{b7} memory {}%", self.os, self.load1, self.cores, self.mem_used_pct)));
+        for d in &self.disks {
+            let warn = if d.used_pct() >= 90 { " \u{b7} nearly full" } else { "" };
+            out.push((format!("Disk {}", d.mount), format!("{}% used \u{b7} {} free of {}{warn}", d.used_pct(), gb(d.avail), gb(d.size))));
+        }
+        out.push(("OS updates".into(), match self.updates {
+            Some(0) => "Up to date".into(),
+            Some(n) => format!("{n} packages waiting{}", if self.reboot_needed { " \u{b7} restart needed" } else { "" }),
+            None => "Could not check".into(),
+        }));
+        if self.reboot_needed && self.updates == Some(0) {
+            out.push(("Restart".into(), "The server needs a restart".into()));
+        }
+        out.push(("Container updates".into(), if self.image_updates.is_empty() { "None waiting".into() } else { format!("{} waiting: {}", self.image_updates.len(), self.image_updates.join(", ")) }));
+        if !self.failed_units.is_empty() {
+            out.push(("Failed services".into(), self.failed_units.join(", ")));
+        }
+        if self.age_s > 3600 {
+            out.push(("Report".into(), format!("{} hours old", self.age_s / 3600)));
+        }
+        out
+    }
+
+    /// Things worth a notice on Home: (key, kind-name, text). Kind names are `disk`, `update`, `info`.
+    pub fn notices(&self) -> Vec<(&'static str, &'static str, String)> {
+        let mut n = Vec::new();
+        if let Some(d) = self.fullest().filter(|d| d.used_pct() >= 90) {
+            n.push(("backend-disk", "disk", format!("Server disk {} is {}% full", d.mount, d.used_pct())));
+        }
+        if let Some(c) = self.updates.filter(|c| *c > 0) {
+            n.push(("backend-updates", "update", format!("Server: {c} updates waiting{}", if self.reboot_needed { ", restart needed" } else { "" })));
+        }
+        if !self.image_updates.is_empty() {
+            n.push(("backend-images", "update", format!("Server: new versions of {}", self.image_updates.join(", "))));
+        }
+        if !self.failed_units.is_empty() {
+            n.push(("backend-failed", "info", format!("Server: {} failed service{}", self.failed_units.len(), if self.failed_units.len() == 1 { "" } else { "s" })));
+        }
+        n
+    }
+}
+
+// ------------------------------------------------------------------------------------------------------------ NZBGet ---
+
+pub fn nzbget_rpc(n: &NzbGet, method: &str, params: Value) -> Request {
+    Request { method: "POST", url: format!("{}/jsonrpc", base(&n.url)), body: Some(json!({ "method": method, "params": params, "id": 1 })) }
+}
+
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct NzbStatus {
+    pub paused: bool,
+    pub rate_kbs: u64,
+    pub remaining_mb: u64,
+    pub free_disk_mb: u64,
+}
+
+pub fn parse_nzb_status(json: &str) -> Option<NzbStatus> {
+    let v: Value = serde_json::from_str(json).ok()?;
+    let r = &v["result"];
+    r.is_object().then(|| NzbStatus {
+        paused: r["DownloadPaused"].as_bool().unwrap_or(false),
+        rate_kbs: r["DownloadRate"].as_u64().unwrap_or(0) / 1024,
+        remaining_mb: r["RemainingSizeMB"].as_u64().unwrap_or(0),
+        free_disk_mb: r["FreeDiskSpaceMB"].as_u64().unwrap_or(0),
+    })
+}
+
+impl NzbStatus {
+    pub fn line(&self) -> String {
+        let state = if self.paused {
+            "Paused".to_string()
+        } else if self.rate_kbs > 0 {
+            format!("{:.1} MB/s", self.rate_kbs as f64 / 1024.0)
+        } else {
+            "Idle".into()
+        };
+        let mut parts = vec![state];
+        if self.remaining_mb > 0 {
+            parts.push(format!("{} left", mb(self.remaining_mb)));
+        }
+        if self.free_disk_mb > 0 {
+            parts.push(format!("{} free", mb(self.free_disk_mb)));
+        }
+        parts.join(" \u{b7} ")
+    }
+}
+
+fn mb(n: u64) -> String {
+    if n >= 1024 {
+        format!("{:.1} GB", n as f64 / 1024.0)
+    } else {
+        format!("{n} MB")
+    }
+}
+
+// ------------------------------------------------------------------------------------------------------------ client ---
+
+/// Moves bytes for the builders above. Blocking: call it off the UI thread.
+pub struct Client {
+    pub config: Config,
+    agent: ureq::Agent,
+}
+
+impl Client {
+    pub fn new(config: Config) -> Self {
+        Self { config, agent: ureq::AgentBuilder::new().timeout(Duration::from_secs(8)).build() }
+    }
+
+    fn send(&self, r: &Request, api_key: Option<&str>, basic: Option<(&str, &str)>) -> Result<String> {
+        let mut req = self.agent.request(r.method, &r.url).set("Accept", "application/json");
+        if let Some(k) = api_key {
+            req = req.set("X-Api-Key", k);
+        }
+        if let Some((u, p)) = basic {
+            use base64::Engine;
+            req = req.set("Authorization", &format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(format!("{u}:{p}"))));
+        }
+        // ureq errors can carry the URL; report status or kind only (keys never travel in URLs here, but stay tidy).
+        let res = match &r.body {
+            Some(b) => req.send_json(b.clone()),
+            None => req.call(),
+        };
+        match res {
+            Ok(resp) => resp.into_string().context("reading the reply"),
+            Err(ureq::Error::Status(code, _)) => bail!("answered HTTP {code}"),
+            Err(e) => bail!("not reachable ({})", e.kind()),
+        }
+    }
+
+    fn svc(&self, kind: Kind) -> Option<&Service> {
+        match kind {
+            Kind::Sonarr => self.config.sonarr.as_ref(),
+            Kind::Radarr => self.config.radarr.as_ref(),
+            Kind::Prowlarr => self.config.prowlarr.as_ref(),
+        }
+    }
+
+    pub fn call(&self, kind: Kind, r: &Request) -> Result<String> {
+        let svc = self.svc(kind).with_context(|| format!("{} is not set up", kind.label()))?;
+        self.send(r, Some(&svc.api_key), None)
+    }
+
+    pub fn nzb(&self, method: &str, params: Value) -> Result<String> {
+        let n = self.config.nzbget.as_ref().context("NZBGet is not set up")?;
+        self.send(&nzbget_rpc(n, method, params), None, Some((&n.user, &n.password)))
+    }
+
+    /// Health of one *arr service; `detail` carries the queue size for Sonarr/Radarr.
+    pub fn health(&self, kind: Kind) -> Option<Health> {
+        let svc = self.svc(kind)?;
+        let mut h = Health { name: kind.label().into(), ..Default::default() };
+        match self.call(kind, &get(kind, svc, "/system/status")) {
+            Ok(s) => {
+                h.up = true;
+                h.version = parse_version(&s);
+                h.issues = self.call(kind, &get(kind, svc, "/health")).map(|j| parse_health(&j)).unwrap_or_default();
+                if kind != Kind::Prowlarr {
+                    let n = self.call(kind, &get(kind, svc, "/queue?pageSize=200")).map(|j| parse_queue(&j).len()).unwrap_or(0);
+                    if n > 0 {
+                        h.detail = format!("{n} in queue");
+                    }
+                }
+            }
+            Err(e) => h.detail = format!("{e:#}"),
+        }
+        Some(h)
+    }
+
+    /// Jellyfin and Airsonic are watched, never changed from here (they hold the household's library, play counts and queue).
+    pub fn jellyfin_health(&self) -> Option<Health> {
+        let svc = self.config.jellyfin.as_ref()?;
+        let mut h = Health { name: "Jellyfin".into(), ..Default::default() };
+        let r = Request { method: "GET", url: format!("{}/System/Info/Public", base(&svc.url)), body: None };
+        match self.send(&r, None, None) {
+            Ok(j) => match parse_jellyfin_public(&j) {
+                Some(v) => (h.up, h.version) = (true, v),
+                None => h.detail = "unexpected reply".into(),
+            },
+            Err(e) => h.detail = format!("{e:#}"),
+        }
+        Some(h)
+    }
+
+    pub fn airsonic_health(&self) -> Option<Health> {
+        let svc = self.config.airsonic.as_ref()?;
+        let mut h = Health { name: "Airsonic".into(), ..Default::default() };
+        let r = Request { method: "GET", url: format!("{}/rest/ping.view?v=1.15.0&c=mde-health&f=json", base(&svc.url)), body: None };
+        match self.send(&r, None, None) {
+            Ok(j) => match parse_subsonic_ping(&j) {
+                Some(v) => (h.up, h.version) = (true, v),
+                None => h.detail = "unexpected reply".into(),
+            },
+            Err(e) => h.detail = format!("{e:#}"),
+        }
+        Some(h)
+    }
+
+    /// The server's own health and update report; `None` when this box has no status address.
+    pub fn host_status(&self) -> Option<Result<HostStatus>> {
+        let svc = self.config.status.as_ref()?;
+        let r = Request { method: "GET", url: format!("{}/", base(&svc.url)), body: None };
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+        Some(self.send(&r, None, None).and_then(|j| parse_host_status(&j, now).context("unexpected reply")))
+    }
+
+    pub fn nzb_health(&self) -> Option<Health> {
+        self.config.nzbget.as_ref()?;
+        let mut h = Health { name: "NZBGet".into(), ..Default::default() };
+        match self.nzb("status", json!([])) {
+            Ok(j) => match parse_nzb_status(&j) {
+                Some(s) => {
+                    h.up = true;
+                    h.detail = s.line();
+                    h.version = self.nzb("version", json!([])).ok().and_then(|v| serde_json::from_str::<Value>(&v).ok()).and_then(|v| v["result"].as_str().map(str::to_string)).unwrap_or_default();
+                }
+                None => h.detail = "unexpected reply".into(),
+            },
+            Err(e) => h.detail = format!("{e:#}"),
+        }
+        Some(h)
+    }
+
+    /// Every configured service, in the order the Settings page lists them.
+    pub fn all_health(&self) -> Vec<Health> {
+        [self.jellyfin_health(), self.airsonic_health(), self.health(Kind::Sonarr), self.health(Kind::Radarr), self.health(Kind::Prowlarr), self.nzb_health()].into_iter().flatten().collect()
+    }
+
+    pub fn nzb_status(&self) -> Option<NzbStatus> {
+        self.nzb("status", json!([])).ok().and_then(|j| parse_nzb_status(&j))
+    }
+
+    pub fn set_downloads_paused(&self, paused: bool) -> Result<()> {
+        self.nzb(if paused { "pausedownload" } else { "resumedownload" }, json!([])).map(|_| ())
+    }
+
+    /// Search everything monitored and missing, on both Sonarr and Radarr (whichever are set up).
+    pub fn search_all_missing(&self) -> Result<String> {
+        let mut done = Vec::new();
+        if let Some(s) = &self.config.sonarr {
+            self.call(Kind::Sonarr, &command(Kind::Sonarr, s, "MissingEpisodeSearch", json!({})))?;
+            done.push("shows");
+        }
+        if let Some(r) = &self.config.radarr {
+            self.call(Kind::Radarr, &command(Kind::Radarr, r, "MissingMoviesSearch", json!({})))?;
+            done.push("films");
+        }
+        if done.is_empty() {
+            bail!("Media management is not set up");
+        }
+        Ok(format!("Searching for missing {}", done.join(" and ")))
+    }
+
+    pub fn restart(&self, kind: Kind) -> Result<()> {
+        let svc = self.svc(kind).with_context(|| format!("{} is not set up", kind.label()))?;
+        self.call(kind, &post(kind, svc, "/system/restart", json!({}))).map(|_| ())
+    }
+
+    /// Sonarr's id for a show, from its TVDB id; `None` when Sonarr does not have it.
+    pub fn sonarr_series(&self, tvdb: &str) -> Result<Option<u64>> {
+        let s = self.config.sonarr.as_ref().context("Sonarr is not set up")?;
+        Ok(parse_first_id(&self.call(Kind::Sonarr, &get(Kind::Sonarr, s, &format!("/series?tvdbId={tvdb}")))?))
+    }
+
+    /// The chip for every episode of a show Sonarr has; empty when Sonarr does not have the show.
+    pub fn show_states(&self, tvdb: &str, today: &str) -> Result<HashMap<(u32, u32), (u64, EpisodeState)>> {
+        let s = self.config.sonarr.as_ref().context("Sonarr is not set up")?;
+        let Some(id) = self.sonarr_series(tvdb)? else { return Ok(HashMap::new()) };
+        let eps = parse_episodes(&self.call(Kind::Sonarr, &get(Kind::Sonarr, s, &format!("/episode?seriesId={id}")))?);
+        let queue = parse_queue(&self.call(Kind::Sonarr, &get(Kind::Sonarr, s, &format!("/queue?pageSize=200&seriesId={id}")))?);
+        Ok(episode_states(&eps, &queue, today))
+    }
+
+    /// Hero "Queue an update" (Q7): refresh and search a show Sonarr has, or add it (monitored, search missing) when it does not.
+    pub fn queue_show(&self, tvdb: &str) -> Result<String> {
+        let s = self.config.sonarr.as_ref().context("Sonarr is not set up")?;
+        if let Some(id) = self.sonarr_series(tvdb)? {
+            self.call(Kind::Sonarr, &command(Kind::Sonarr, s, "RefreshSeries", json!({ "seriesId": id })))?;
+            self.call(Kind::Sonarr, &command(Kind::Sonarr, s, "SeriesSearch", json!({ "seriesId": id })))?;
+            return Ok("Sonarr is refreshing the show and searching for missing episodes".into());
+        }
+        let found: Value = serde_json::from_str(&self.call(Kind::Sonarr, &get(Kind::Sonarr, s, &format!("/series/lookup?term=tvdb%3A{tvdb}")))?)?;
+        let show = found.as_array().and_then(|a| a.first()).cloned().context("Sonarr could not find that show")?;
+        let root = self.config.tv_root.clone().context("No TV folder set for Sonarr")?;
+        self.call(Kind::Sonarr, &post(Kind::Sonarr, s, "/series", add_series_body(&show, &root, self.config.quality_profile_id.unwrap_or(1))))?;
+        Ok("Added to Sonarr; searching for every episode".into())
+    }
+
+    /// Row action on a missing episode (Q15): search for that one episode.
+    pub fn search_episode(&self, episode_id: u64) -> Result<()> {
+        let s = self.config.sonarr.as_ref().context("Sonarr is not set up")?;
+        self.call(Kind::Sonarr, &command(Kind::Sonarr, s, "EpisodeSearch", json!({ "episodeIds": [episode_id] }))).map(|_| ())
+    }
+
+    /// Request a film (Q20): search it when Radarr has it, add it (and search) when it does not.
+    pub fn request_movie(&self, tmdb: &str) -> Result<String> {
+        let r = self.config.radarr.as_ref().context("Radarr is not set up")?;
+        if let Some(id) = parse_first_id(&self.call(Kind::Radarr, &get(Kind::Radarr, r, &format!("/movie?tmdbId={tmdb}")))?) {
+            self.call(Kind::Radarr, &command(Kind::Radarr, r, "MoviesSearch", json!({ "movieIds": [id] })))?;
+            return Ok("Radarr is searching for it".into());
+        }
+        let film: Value = serde_json::from_str(&self.call(Kind::Radarr, &get(Kind::Radarr, r, &format!("/movie/lookup/tmdb?tmdbId={tmdb}")))?)?;
+        if !film.is_object() {
+            bail!("Radarr could not find that film");
+        }
+        let root = self.config.movie_root.clone().context("No film folder set for Radarr")?;
+        self.call(Kind::Radarr, &post(Kind::Radarr, r, "/movie", add_movie_body(&film, &root, self.config.quality_profile_id.unwrap_or(1))))?;
+        Ok("Requested in Radarr".into())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn svc() -> Service {
+        Service { url: "http://srv:8989/".into(), api_key: "k".into() }
+    }
+
+    #[test]
+    fn requests_use_the_right_api_version_and_commands_carry_their_arguments() {
+        assert_eq!(get(Kind::Sonarr, &svc(), "/health").url, "http://srv:8989/api/v3/health");
+        assert_eq!(get(Kind::Prowlarr, &svc(), "/health").url, "http://srv:8989/api/v1/health");
+        let c = command(Kind::Sonarr, &svc(), "EpisodeSearch", json!({ "episodeIds": [7] }));
+        assert_eq!((c.method, c.url.as_str()), ("POST", "http://srv:8989/api/v3/command"));
+        assert_eq!(c.body.unwrap(), json!({ "name": "EpisodeSearch", "episodeIds": [7] }));
+        let n = nzbget_rpc(&NzbGet { url: "http://srv:6789".into(), ..Default::default() }, "status", json!([]));
+        assert_eq!(n.url, "http://srv:6789/jsonrpc");
+        assert_eq!(n.body.unwrap()["method"], "status");
+    }
+
+    #[test]
+    fn health_keeps_warnings_and_errors_and_the_line_reads_well() {
+        let issues = parse_health(r#"[{"type":"notice","message":"n"},{"type":"warning","message":"Indexer down"},{"type":"error","message":"Disk full"}]"#);
+        assert_eq!(issues, ["Indexer down", "Disk full"]);
+        assert_eq!(parse_version(r#"{"version":"4.0.11.2680"}"#), "4.0.11.2680");
+        let h = Health { name: "Sonarr".into(), up: true, version: "4.0".into(), issues: vec![], detail: "2 in queue".into() };
+        assert_eq!(h.line(), "OK \u{b7} v4.0 \u{b7} 2 in queue");
+        let bad = Health { up: true, issues: vec!["a".into()], ..Default::default() };
+        assert_eq!(bad.line(), "1 issue");
+        assert_eq!(Health { detail: "not reachable (Dns)".into(), ..Default::default() }.line(), "Not reachable \u{b7} not reachable (Dns)");
+    }
+
+    #[test]
+    fn episode_chips_follow_file_queue_air_date_and_monitoring_in_that_order() {
+        let eps = parse_episodes(
+            r#"[{"id":1,"seasonNumber":1,"episodeNumber":1,"monitored":true,"hasFile":true,"airDate":"2020-01-01"},
+                {"id":2,"seasonNumber":1,"episodeNumber":2,"monitored":true,"hasFile":false,"airDate":"2020-01-08"},
+                {"id":3,"seasonNumber":1,"episodeNumber":3,"monitored":true,"hasFile":false,"airDate":"2020-01-15"},
+                {"id":4,"seasonNumber":2,"episodeNumber":1,"monitored":true,"hasFile":false,"airDate":"2027-03-01"},
+                {"id":5,"seasonNumber":0,"episodeNumber":1,"monitored":false,"hasFile":false,"airDate":""}]"#,
+        );
+        let q = parse_queue(r#"{"records":[{"title":"Show.S01E02","episodeId":2,"size":1000,"sizeleft":580,"trackedDownloadState":"downloading"}]}"#);
+        assert_eq!(q[0].percent, 42);
+        let s = episode_states(&eps, &q, "2026-12-06");
+        assert_eq!(s[&(1, 1)].1, EpisodeState::Ready);
+        assert_eq!(s[&(1, 2)].1.chip(), "Downloading 42%");
+        assert_eq!(s[&(1, 3)].1, EpisodeState::Wanted);
+        assert_eq!(s[&(2, 1)].1.chip(), "Airs 2027-03-01");
+        assert_eq!(s[&(0, 1)], (5, EpisodeState::NotInLibrary));
+    }
+
+    #[test]
+    fn add_bodies_set_folder_quality_monitoring_and_search() {
+        let b = add_series_body(&json!({ "title": "Show", "tvdbId": 9 }), "/data/media/tv", 4);
+        assert_eq!((b["title"].as_str(), b["rootFolderPath"].as_str(), b["qualityProfileId"].as_u64()), (Some("Show"), Some("/data/media/tv"), Some(4)));
+        assert_eq!(b["addOptions"]["searchForMissingEpisodes"], true);
+        let m = add_movie_body(&json!({ "title": "Film" }), "/data/media/movies", 1);
+        assert_eq!(m["addOptions"]["searchForMovie"], true);
+        assert_eq!(parse_first_id(r#"[{"id":12}]"#), Some(12));
+        assert_eq!(parse_first_id("[]"), None);
+    }
+
+    #[test]
+    fn nzbget_status_reads_speed_remaining_and_pause() {
+        let s = parse_nzb_status(r#"{"result":{"DownloadPaused":false,"DownloadRate":5242880,"RemainingSizeMB":3072,"FreeDiskSpaceMB":512000}}"#).unwrap();
+        assert_eq!(s.line(), "5.0 MB/s \u{b7} 3.0 GB left \u{b7} 500.0 GB free");
+        assert_eq!(parse_nzb_status(r#"{"result":{"DownloadPaused":true}}"#).unwrap().line(), "Paused");
+        assert!(parse_nzb_status("{}").is_none());
+    }
+
+    #[test]
+    fn jellyfin_and_airsonic_are_recognised_by_their_replies_and_count_as_set_up() {
+        assert_eq!(parse_jellyfin_public(r#"{"ServerName":"x","Version":"10.10.3"}"#).as_deref(), Some("10.10.3"));
+        assert_eq!(parse_jellyfin_public("<html>"), None);
+        assert_eq!(parse_subsonic_ping(r#"{"subsonic-response":{"status":"failed","version":"1.15.0","error":{"code":40}}}"#).as_deref(), Some("1.15.0"));
+        assert_eq!(parse_subsonic_ping(r#"{"other":1}"#), None);
+        assert!(Config { jellyfin: Some(svc()), ..Default::default() }.is_set_up());
+    }
+
+    #[test]
+    fn server_status_reads_into_rows_and_notices() {
+        let j = r#"{"time":1000,"host":"fileserver","os":"Rocky Linux 8.10","uptime_s":259200,"cores":4,"load1":0.86,"mem_total":8000,"mem_avail":2000,
+          "disks":[{"mount":"/","size":100,"used":94,"avail":6},{"mount":"/boot","size":10,"used":4,"avail":6},{"mount":"/STORAGE1B","size":1000,"used":780,"avail":220}],
+          "updates":{"checked":true,"count":295},"reboot_needed":true,"failed_units":["x.service"],"containers":[{"name":"jellyfin","update":true},{"name":"a","update":false}]}"#;
+        let h = parse_host_status(j, 8200).unwrap();
+        assert_eq!((h.uptime_days, h.mem_used_pct, h.disks.len(), h.age_s), (3, 75, 2, 7200), "/boot is left out");
+        assert_eq!(h.fullest().unwrap().used_pct(), 94);
+        let l = h.lines();
+        assert!(l.iter().any(|(k, v)| k == "OS updates" && v == "295 packages waiting \u{b7} restart needed"));
+        assert!(l.iter().any(|(k, v)| k == "Disk /" && v.contains("94% used") && v.contains("nearly full")));
+        assert!(l.iter().any(|(k, v)| k == "Container updates" && v == "1 waiting: jellyfin"));
+        let keys: Vec<_> = h.notices().iter().map(|n| n.0).collect();
+        assert_eq!(keys, ["backend-disk", "backend-updates", "backend-images", "backend-failed"]);
+        assert!(parse_host_status("{}", 0).is_none());
+        let ok = parse_host_status(r#"{"host":"h","updates":{"checked":true,"count":0},"disks":[]}"#, 0).unwrap();
+        assert!(ok.lines().iter().any(|(_, v)| v == "Up to date") && ok.notices().is_empty());
+    }
+
+    #[test]
+    fn config_is_saved_private_and_a_missing_file_is_not_set_up() {
+        let d = std::env::temp_dir().join(format!("arr-test-{}", std::process::id()));
+        let p = d.join("arr.json");
+        assert!(!Config::load(&p).is_set_up());
+        let c = Config { sonarr: Some(svc()), ..Default::default() };
+        c.save(&p).unwrap();
+        assert_eq!(Config::load(&p), c);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(std::fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0o600);
+        }
+        std::fs::remove_dir_all(&d).ok();
+    }
+}

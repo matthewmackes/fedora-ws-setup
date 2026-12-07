@@ -1,0 +1,7 @@
+[Unit]
+Description=Collect Back End Stack health and update status (read-only)
+
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'mkdir -p /var/lib/mde-backend-status && /usr/local/bin/mde-backend-status > /var/lib/mde-backend-status/status.json.new && mv /var/lib/mde-backend-status/status.json.new /var/lib/mde-backend-status/status.json'
+Nice=10
