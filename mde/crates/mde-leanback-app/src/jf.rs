@@ -53,7 +53,11 @@ pub fn subtitle(item: &Item) -> String {
             };
             [se, item.series_name.clone().unwrap_or_default()].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(" \u{b7} ")
         }
-        ItemKind::Series => item.child_count.map(|n| format!("{n} seasons")).unwrap_or_default(),
+        ItemKind::Series => {
+            let seasons = item.child_count.map(|n| format!("{n} season{}", if n == 1 { "" } else { "s" }));
+            let new = item.unplayed.filter(|n| *n > 0).map(|n| format!("{n} unwatched"));
+            [seasons, new].into_iter().flatten().collect::<Vec<_>>().join(" \u{b7} ")
+        }
         _ => {
             let year = item.year.map(|y| y.to_string()).unwrap_or_default();
             let len = item.runtime_secs.filter(|s| *s > 0).map(|s| format!("{} min", s / 60)).unwrap_or_default();
@@ -310,12 +314,9 @@ pub fn tv_shelves() -> Result<Vec<Shelf>, String> {
     if let Some(l) = &lib {
         shelves.extend(shelf("Recently added", &be, &be.latest(l, 24).unwrap_or_default(), true));
     }
-    let q = ItemQuery { parent_id: lib, kinds: vec![ItemKind::Series], sort_by: Some("SortName".into()), limit: 120, ..Default::default() };
-    shelves.extend(shelf("All shows", &be, &be.items(&q).map(|p| p.items).unwrap_or_default(), false));
-    let streaming = streaming_shows();
-    if !streaming.is_empty() {
-        shelves.push(Shelf { title: "Pluto shows".into(), cards: streaming, focus: None });
-    }
+    let q = ItemQuery { parent_id: lib, kinds: vec![ItemKind::Series], sort_by: Some("SortName".into()), limit: 3000, ..Default::default() };
+    shelves.extend(shelf("All shows A\u{2013}Z", &be, &be.items(&q).map(|p| p.items).unwrap_or_default(), false));
+    shelves.extend(streaming_shelves());
     if shelves.is_empty() {
         return Err("No TV shows on the server yet.".into());
     }
@@ -400,6 +401,24 @@ pub fn report(r: &Ready, position_secs: u64, what: Report) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pluto_series_are_grouped_by_genre_biggest_first_a_to_z_and_capped() {
+        let vt = |id: &str, title: &str, genre: Option<&str>| nv::vod::VodTitle { source: "Pluto".into(), id: id.into(), kind: nv::vod::Kind::Series, title: title.into(), year: None, overview: String::new(), runtime_min: 0, rating: None, genre: genre.map(str::to_string), art: None, stream: String::new() };
+        let shelves = group_by_genre(vec![vt("1", "Zed", Some("Comedy")), vt("2", "Alpha", Some("Comedy")), vt("3", "Beta", Some("Drama")), vt("4", "Gamma", None), vt("5", "Delta", Some("Comedy"))], 2, 2);
+        assert_eq!(shelves.len(), 2, "capped at two shelves");
+        assert_eq!(shelves[0].title, "Free on Pluto \u{b7} Comedy");
+        assert_eq!(shelves[0].cards.iter().map(|c| c.title.as_str()).collect::<Vec<_>>(), ["Alpha", "Delta"], "A to Z, capped at two");
+        assert_eq!(shelves[1].title, "Free on Pluto \u{b7} Drama", "ties go alphabetically");
+    }
+
+    #[test]
+    fn a_show_tile_says_how_many_seasons_and_how_many_episodes_are_unwatched() {
+        let s = |c, u| subtitle(&Item { kind: ItemKind::Series, child_count: c, unplayed: u, ..Default::default() });
+        assert_eq!(s(Some(1), None), "1 season");
+        assert_eq!(s(Some(4), Some(5)), "4 seasons \u{b7} 5 unwatched");
+        assert_eq!(s(Some(4), Some(0)), "4 seasons");
+    }
 
     #[test]
     fn a_movie_reads_year_and_length_and_an_episode_reads_season_episode_and_show() {
@@ -833,6 +852,33 @@ pub fn show_episodes(spec: &str) -> Result<Vec<Episode>, String> {
         }
         other => Err(format!("Cannot list episodes from {other}")),
     }
+}
+
+/// Pluto's series as shelves by genre (the biggest genres first, A to Z inside each, capped) instead of one flat shelf of thousands.
+pub fn streaming_shelves() -> Vec<Shelf> {
+    group_by_genre(vod_titles().into_iter().filter(|t| t.kind == nv::vod::Kind::Series).collect(), 8, 40)
+}
+
+pub fn group_by_genre(shows: Vec<nv::vod::VodTitle>, max_shelves: usize, per_shelf: usize) -> Vec<Shelf> {
+    let mut groups: std::collections::BTreeMap<String, Vec<nv::vod::VodTitle>> = std::collections::BTreeMap::new();
+    for t in shows {
+        groups.entry(t.genre.clone().filter(|g| !g.trim().is_empty()).unwrap_or_else(|| "More".into())).or_default().push(t);
+    }
+    let mut groups: Vec<(String, Vec<nv::vod::VodTitle>)> = groups.into_iter().collect();
+    groups.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then(a.0.cmp(&b.0)));
+    groups
+        .into_iter()
+        .take(max_shelves)
+        .map(|(genre, mut list)| {
+            list.sort_by_key(|t| t.title.to_lowercase());
+            let cards = list
+                .iter()
+                .take(per_shelf)
+                .map(|t| ShelfCard { title: t.title.clone(), subtitle: t.source.clone(), art_url: t.art.clone(), play: Some(format!("show:{}", show_spec(&t.source, &t.id))), status: CardStatus::None })
+                .collect();
+            Shelf { title: format!("Free on Pluto \u{b7} {genre}"), cards, focus: None }
+        })
+        .collect()
 }
 
 /// The streaming shows for the TV page's shelf: Pluto's series, A to Z.

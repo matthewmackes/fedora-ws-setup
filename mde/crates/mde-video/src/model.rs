@@ -170,6 +170,9 @@ pub struct Item {
     /// Added to the library (unix seconds), 0 = unknown.
     pub added: i64,
     pub child_count: Option<u32>,
+    /// Episodes not yet watched (a show's `UnplayedItemCount`).
+    #[serde(default)]
+    pub unplayed: Option<u32>,
     /// A live stream (YouTube Live): plays in live mode.
     pub live: bool,
     /// Scrubbing preview sheets the server generated for this video, if any.

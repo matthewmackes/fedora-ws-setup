@@ -152,6 +152,7 @@ pub fn item_from_json(v: &Value, backend_id: &str) -> Item {
             .unwrap_or_default(),
         added: parse_added(v),
         child_count: number("ChildCount"),
+        unplayed: ud.get("UnplayedItemCount").and_then(|x| x.as_u64()).map(|n| n as u32),
         live: false,
         trickplay: crate::trickplay::parse(v),
     }

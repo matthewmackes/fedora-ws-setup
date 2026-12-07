@@ -81,19 +81,19 @@ after a read-only survey of how they run today.
 
 | W | Stage | Item | Status |
 |---|---|---|---|
-| W1300 | 1 | Pluto VOD through the `/v2` stitcher (A1) | **done 2026-12-06** — test added; playbin3 decodes the real episode. Needs a deploy to the TV box and an on-screen check. |
-| W1301 | 1 | Pluto episodes keep watched/resume locally (A5) so "next to watch" works for Pluto shows | todo |
-| W1305 | 2 | Backend: episodes incl. missing (`IsMissing`, `LocationType`, `PremiereDate`), series detail (status, end date, studios, people, logo/backdrop tags) | todo |
-| W1306 | 2 | Headless `SeriesScreen` model in `mde-leanback` (hero ⇄ list modes, season tabs, focus rules Q9–Q16), unit-tested | todo |
-| W1307 | 2 | GTK view: full-bleed hero, Ken Burns pan, collapse animation, episode rows (thumb, synopsis, runtime/air date, watched/progress, grey/upcoming styles) | todo |
-| W1308 | 2 | Row and hero actions: smart Play, Play from start, Mark series/season/episode watched, Info overlay | todo |
-| W1309 | 2 | End-of-episode return / autoplay-next skipping missing (Q16) | todo |
-| W1310 | 2 | Replace `EpisodeScreen` carousel; remove legacy `lb.rs` Shows path if unused (A7) | todo |
-| W1315 | 3 | TV page shelves (Q17), uncapped A–Z with letter jump, Pluto by genre, poster + unwatched badge (Q18) | todo |
-| W1320 | 4 | Server survey (read-only), then Podman Quadlet units: Sonarr, Radarr, Prowlarr, NZBGet; root folders = Jellyfin paths; Prowlarr → Sonarr/Radarr; NZBGet as download client | todo — needs owner creds for NZB indexer + lookup services |
-| W1321 | 4 | Firewall/ports on the server; health checks; restart on boot verified | todo |
-| W1325 | 5 | `arr` client crate (Sonarr/Radarr/Prowlarr/NZBGet APIs), LAN discovery, key hand-over during pairing | todo |
-| W1326 | 5 | Missing-row Sonarr state chips + "Search this episode" + hero "Queue an update" (Q7, Q13, Q15) | todo |
-| W1327 | 5 | **done (first cut)** Settings › Back End Stack page (live health, 6 services; actions) — `mde-media-core/src/arr.rs`, `mde-leanback-app/src/mediamgmt.rs`, `server/arr-stack/`. Was: Settings › Media servers panel: health, versions, queue, disk, last errors, per service; any box can trigger restart-safe actions | todo |
-| W1330 | 6 | Movie hero + "Request in Radarr"; search-to-request for shows and movies (Q20) | todo |
-| W1335 | 6 | On-screen checks (screenshots of every state, Pluto-only playback) and a key soak on the TV box | todo |
+| W1300 | 1 | Pluto VOD through the `/v2` stitcher (A1) | **done** 2026-12-06; test added; real episode decoded headless. Needs a deploy to the TV box and an on-screen check. |
+| W1301 | 1 | Pluto episodes keep watched/resume locally (A5) | todo |
+| W1305 | 2 | Full episode list incl. missing | **done, changed source**: Jellyfin 10.10 has no missing-episode feature (checked: server is 10.10.5), so the list comes from TVmaze (`mde-media-core/src/tvmaze.rs`), Jellyfin supplies which exist. Supersedes Q2's "Jellyfin missing eps". |
+| W1306 | 2 | Headless series model (hero/list, tabs, focus rules) | **done** `mde-leanback/src/series.rs`, 8 tests |
+| W1307 | 2 | GTK view: hero, list, greyed/upcoming rows | **done** `series_view.rs`, seen in rendered PNGs. **Not done:** Ken Burns pan (GTK has no cheap animation; would cost CPU on the T480), per-row thumbnails were not checked against real artwork. |
+| W1308 | 2 | Row and hero actions | **done**: smart Play, From the start, Mark all watched, Watched toggle, Mark season (Menu), Info toast, Sonarr search (Blue) and Update (hero button). Untested against live Jellyfin writes (rule: no writes to the shared server in tests). |
+| W1309 | 2 | End-of-episode return / autoplay-next skipping missing (Q16) | **todo** (playback end still uses the old path) |
+| W1310 | 2 | Replace `EpisodeScreen` carousel | **done** (routed to `SeriesScreen`); old file and legacy `lb.rs` Shows path left in place (A7 unchanged) |
+| W1315 | 3 | TV page shelves | **partly done**: uncapped All shows A–Z, Pluto by genre (8 shelves x 40), unwatched count in the tile subtitle. **Not done:** letter jump, "New episodes" shelf, corner badge on the poster (the count is text in the subtitle). |
+| W1320 | 4 | Back End Stack pod on 172.20.0.2 | **done 2026-12-06**: pod `arr` (Sonarr, Radarr, Prowlarr, NZBGet) running, config in `/STORAGE1B/arr-config`, root folders = Jellyfin's, NZBGet as download client, Prowlarr synced. **Waiting on owner:** Usenet provider login (NZBGet) and indexers (Prowlarr). |
+| W1321 | 4 | Ports / health / restart on boot | **done** (firewalld is off on the server; units enabled; podman-auto-update timer on). Reboot test not run. |
+| W1325 | 5 | `arr` client crate, config hand-over | **done** `mde-media-core/src/arr.rs`; config file written on this box |
+| W1326 | 5 | Sonarr chips, search episode, hero update | **done** (see W1308) |
+| W1327 | 5 | Settings > Back End Stack | **done** incl. server disk/OS-update/container-update status and Home notices |
+| W1330 | 6 | Movie hero + Request in Radarr; search-to-request | **todo** |
+| W1335 | 6 | On-screen checks on the TV box + key soak | **todo** (series page seen only as rendered fixtures on the dev machine) |
