@@ -378,7 +378,7 @@ impl Screen for HostedYouTube {
     }
 }
 
-struct HostedSearch(SearchScreen);
+struct HostedSearch(SearchScreen, Option<(String, std::sync::mpsc::Receiver<Vec<Tile>>)>);
 impl HostedSearch {
     /// Shows and films Sonarr/Radarr can fetch that the library does not have (only where this TV is set up for them).
     fn request_tiles(q: &str) -> Vec<Tile> {
@@ -449,11 +449,16 @@ impl Screen for HostedSearch {
         for e in fx {
             if let Effect::Custom(s) = &e {
                 if let Some(q) = s.strip_prefix("search:") {
-                    let mut tiles = Self::search_local(q);
-                    tiles.extend(Self::request_tiles(q));
-                    let n = tiles.len();
-                    self.0.set_results(tiles);
-                    out.push(Effect::Toast(if n == 0 { format!("No titles match \u{201C}{q}\u{201D}") } else { format!("{n} found") }));
+                    // The lookups (library, YouTube, Sonarr, Radarr) take seconds: run them off the UI thread and pick the answer up in `tick`.
+                    let (tx, rx) = std::sync::mpsc::channel();
+                    let query = q.to_string();
+                    std::thread::spawn(move || {
+                        let mut tiles = Self::search_local(&query);
+                        tiles.extend(Self::request_tiles(&query));
+                        let _ = tx.send(tiles);
+                    });
+                    self.1 = Some((q.to_string(), rx));
+                    out.push(Effect::Toast("Searching\u{2026}".into()));
                     continue;
                 }
                 if s.starts_with("changed:") {
@@ -465,6 +470,17 @@ impl Screen for HostedSearch {
                 }
             }
             out.push(e);
+        }
+        out
+    }
+    fn tick(&mut self, now_ms: u64) -> Vec<Effect> {
+        let mut out = self.0.tick(now_ms);
+        let done = self.1.as_ref().and_then(|(q, rx)| rx.try_recv().ok().map(|t| (q.clone(), t)));
+        if let Some((q, tiles)) = done {
+            self.1 = None;
+            let n = tiles.len();
+            self.0.set_results(tiles);
+            out.push(Effect::Toast(if n == 0 { format!("No titles match \u{201C}{q}\u{201D}") } else { format!("{n} found") }));
         }
         out
     }
@@ -589,7 +605,7 @@ impl LeanbackApp for VideoApp {
             Route::LiveGuide => crate::live::open_live_guide(),
             // YouTube is a channel guide: the subscriptions are the channels and their posts are the programming.
             Route::YouTubeGuide => crate::yt_guide::open(),
-            Route::Search => Box::new(HostedSearch(SearchScreen::new(Box::new(|_q| Vec::new()), self.allow_external))),
+            Route::Search => Box::new(HostedSearch(SearchScreen::new(Box::new(|_q| Vec::new()), self.allow_external), None)),
             Route::Playback => Box::new(HostedPlayback(PlaybackScreen::new(Context::Live))),
             Route::Other(s) if s.starts_with("youtube:watch:") => {
                 Box::new(HostedPlayback(PlaybackScreen::new(Context::Feed)))

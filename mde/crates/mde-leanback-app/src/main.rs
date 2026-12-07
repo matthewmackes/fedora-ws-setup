@@ -3064,7 +3064,8 @@ impl Ui {
         }
         let disk = self.disk_seen.borrow().1;
         let route = self.tv.borrow().top().route();
-        let over_video = route == Route::Playback || self.ad_cover.get().is_some();
+        // Popups stay off full-screen video and off a request page, where they would cover the summary.
+        let over_video = route == Route::Playback || self.ad_cover.get().is_some() || matches!(&route, Route::Other(r) if r.starts_with(adapters::request_screen::ROUTE_PREFIX));
         let called = self.cache_called.replace(false);
         self.cache_widget.update(now, over_video, called, &cachework::snapshot(), disk);
         // Prowlarr's popup shares the corner and waits while the Ring Cache one is up.

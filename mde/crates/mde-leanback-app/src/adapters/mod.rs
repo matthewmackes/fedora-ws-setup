@@ -2,7 +2,7 @@
 
 mod album_screen;
 mod episode_screen;
-mod request_screen;
+pub(crate) mod request_screen;
 mod series_screen;
 mod jf_screen;
 mod movie_screen;
