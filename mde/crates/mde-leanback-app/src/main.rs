@@ -9,6 +9,7 @@
 mod adapters;
 mod bufcover;
 mod card_view;
+mod series_view;
 mod choice_view;
 mod bt_view;
 mod commercials;
@@ -1269,7 +1270,8 @@ impl Ui {
         }
         // Back to the normal layout (the screensaver hid and moved things). Radio is a full-screen card: no rail beside it.
         let card = tv.top().card();
-        let on_radio = matches!(tv.top().route(), Route::Other(ref k) if k.contains("radio")) || card.is_some();
+        let series = tv.top().series_page();
+        let on_radio = matches!(tv.top().route(), Route::Other(ref k) if k.contains("radio")) || card.is_some() || series.is_some();
         self.rail.set_visible(!on_radio);
         self.radio_full.set(on_radio);
         self.clock.set_visible(true);
@@ -1278,6 +1280,16 @@ impl Ui {
         self.panel.set_valign(gtk::Align::Fill);
         self.panel.set_margin_start(self.margins.gap);
         self.panel.set_margin_top(self.margins.panel_top);
+        if series.is_some() {
+            // The series page is full-bleed: its backdrop runs to the edges.
+            self.panel.set_margin_start(0);
+            self.panel.set_margin_top(0);
+            self.panel.set_margin_end(0);
+            self.panel.set_margin_bottom(0);
+        } else {
+            self.panel.set_margin_end(self.margins.edge_x);
+            self.panel.set_margin_bottom(0);
+        }
         // The remote tester: every key and what the TV understood by it.
         // Remap buttons: choose what a button should do, then press it.
         if let Some((heading, sentence, lines, focus)) = tv.remap_view() {
@@ -1663,7 +1675,9 @@ impl Ui {
                 h.add_css_class("lb-title");
                 self.panel.append(&h);
             }
-            if let Some(card) = card.as_ref() {
+            if let Some(page) = series.as_ref() {
+                series_view::paint(&self.panel, page);
+            } else if let Some(card) = card.as_ref() {
                 card_view::paint(&self.panel, card);
             } else if let Some(shelves) = tv.top().shelves() {
                 if on_radio {

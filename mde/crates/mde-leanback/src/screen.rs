@@ -133,6 +133,11 @@ pub trait Screen {
     fn card(&self) -> Option<Card> {
         None
     }
+
+    /// The series page (hero, or episode list under season tabs) instead of a card or shelves.
+    fn series_page(&self) -> Option<crate::series::SeriesPage> {
+        None
+    }
 }
 
 /// A titled list on a card: chapters, the next episodes, a cast list. A row is its text and whether it is the current one.

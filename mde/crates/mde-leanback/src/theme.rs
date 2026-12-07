@@ -164,6 +164,23 @@ window.lb-window, .lb-root {{ background: {bg}; color: {text}; font-family: {FON
 .lb-tuner-kicker-now {{ font-size: {small}px; font-weight: 700; letter-spacing: 0.18em; color: {ACCENT}; }}
 .lb-tuner-plate {{ background: #1f4b7a; border-radius: 22px; border: 3px solid transparent; }}
 .lb-tuner-now {{ border-color: {ACCENT}; }}
+.lb-series-base {{ background: #0b0d10; }}
+.lb-series-trough {{ background: alpha(white, 0.22); border-radius: 4px; }}
+.lb-series-fill {{ background: {ACCENT}; border-radius: 4px; }}
+.lb-series-scrim {{ background: linear-gradient(to right, rgba(8,10,13,0.97) 0%, rgba(8,10,13,0.86) 38%, rgba(8,10,13,0.25) 78%, rgba(8,10,13,0.05) 100%); }}
+.lb-series-scrim-list {{ background: rgba(8,10,13,0.90); }}
+.lb-series-title {{ font-size: 54px; font-weight: 800; color: white; }}
+.lb-series-meta {{ font-size: {f}px; font-weight: 700; color: {ACCENT}; }}
+.lb-series-btn {{ background: rgba(8,10,13,0.96); color: white; font-weight: 700; padding: 12px 26px; border-radius: 16px; border: 2px solid alpha(white, 0.30); }}
+.lb-series-btn-focus {{ background: {ACCENT}; color: #14161a; border-color: {ACCENT}; }}
+.lb-series-tab {{ color: alpha(white, 0.55); font-weight: 700; padding: 6px 18px; border-radius: 12px; border: 2px solid transparent; }}
+.lb-series-tab-on {{ color: white; border-color: {ACCENT}; }}
+.lb-series-row {{ background: rgba(8,10,13,0.96); border-radius: 16px; border: 2px solid alpha(white, 0.18); padding: 8px 14px; }}
+.lb-series-row-focus {{ border-color: {ACCENT}; background: rgba(40,28,10,0.96); }}
+.lb-series-row-title {{ color: white; font-weight: 700; }}
+.lb-series-chip {{ color: alpha(white, 0.75); font-weight: 700; font-size: {small}px; border: 2px solid alpha(white, 0.35); border-radius: 10px; padding: 2px 10px; }}
+.lb-series-chip-up {{ color: {ACCENT}; border-color: {ACCENT}; }}
+.lb-series-thumb {{ background: alpha(white, 0.08); border-radius: 10px; }}
 .lb-tuner-side {{ opacity: 0.78; }}
 .lb-tuner-mark {{ font-size: 72px; font-weight: 700; color: white; }}
 .lb-tuner-bug {{ font-family: {TECH}; font-size: {small}px; font-weight: 700; color: white; background: alpha(black, 0.55); border-radius: 8px; padding: 2px 8px; margin: 12px; }}

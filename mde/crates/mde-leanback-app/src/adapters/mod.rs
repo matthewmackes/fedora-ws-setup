@@ -2,6 +2,7 @@
 
 mod album_screen;
 mod episode_screen;
+mod series_screen;
 mod jf_screen;
 mod movie_screen;
 mod music;

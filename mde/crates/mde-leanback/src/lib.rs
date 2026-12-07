@@ -16,6 +16,7 @@
 //! * [`testkit`]: the W845 harness that drives screens with `Action` scripts.
 
 pub mod action;
+pub mod series;
 pub mod app;
 /// Set-top appliance host (Home, Settings, power/network flows). Formerly `mde-tv`.
 pub mod host;
