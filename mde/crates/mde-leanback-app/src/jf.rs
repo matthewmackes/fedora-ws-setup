@@ -82,6 +82,7 @@ fn card(be: &JellyfinVideo, item: &Item, show_status: bool) -> ShelfCard {
         art_url: art(be, item),
         play: Some(if item.kind == ItemKind::Series { format!("show:{}", show_spec("Jellyfin", &item.id)) } else { format!("{PLAY_PREFIX}{}", item.id) }),
         status: status(item, show_status),
+        badge: (item.kind == ItemKind::Series).then_some(item.unplayed).flatten().filter(|n| *n > 0).map(|n| n.to_string()),
     }
 }
 
@@ -1002,7 +1003,7 @@ pub fn group_by_genre(shows: Vec<nv::vod::VodTitle>, max_shelves: usize, per_she
             let cards = list
                 .iter()
                 .take(per_shelf)
-                .map(|t| ShelfCard { title: t.title.clone(), subtitle: t.source.clone(), art_url: t.art.clone(), play: Some(format!("show:{}", show_spec(&t.source, &t.id))), status: CardStatus::None })
+                .map(|t| ShelfCard { title: t.title.clone(), subtitle: t.source.clone(), art_url: t.art.clone(), play: Some(format!("show:{}", show_spec(&t.source, &t.id))), status: CardStatus::None, badge: None })
                 .collect();
             Shelf { title: format!("Free on Pluto \u{b7} {genre}"), cards, focus: None }
         })
@@ -1016,6 +1017,6 @@ pub fn streaming_shows() -> Vec<ShelfCard> {
     shows
         .into_iter()
         .take(240)
-        .map(|t| ShelfCard { title: t.title.clone(), subtitle: format!("{} \u{b7} {}", t.source, t.genre.clone().unwrap_or_else(|| "Series".into())), art_url: t.art.clone(), play: Some(format!("show:{}", show_spec(&t.source, &t.id))), status: CardStatus::None })
+        .map(|t| ShelfCard { title: t.title.clone(), subtitle: format!("{} \u{b7} {}", t.source, t.genre.clone().unwrap_or_else(|| "Series".into())), art_url: t.art.clone(), play: Some(format!("show:{}", show_spec(&t.source, &t.id))), status: CardStatus::None, badge: None })
         .collect()
 }

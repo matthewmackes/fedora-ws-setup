@@ -378,7 +378,7 @@ impl Screen for HostedYouTube {
     }
 }
 
-struct HostedSearch(SearchScreen);
+struct HostedSearch(SearchScreen, Option<String>);
 impl HostedSearch {
     /// Shows and films Sonarr/Radarr can fetch that the library does not have (only where this TV is set up for them).
     fn request_tiles(q: &str) -> Vec<Tile> {
@@ -470,7 +470,16 @@ impl Screen for HostedSearch {
                     continue;
                 }
                 if let Some(rest) = s.strip_prefix("open:arr|") {
-                    out.push(Effect::Toast(Self::request(rest)));
+                    // First OK shows what it is; the same OK again asks Sonarr/Radarr, so a stray press adds nothing.
+                    if self.1.as_deref() == Some(rest) {
+                        self.1 = None;
+                        out.push(Effect::Toast(Self::request(rest)));
+                    } else {
+                        let what = if rest.starts_with("movie:") { "film" } else { "show" };
+                        let blurb = self.0.groups().iter().flat_map(|g| g.tiles.iter()).find(|t| t.backend_id == "arr" && rest == t.id).map(|t| format!("{}: {}", t.title, t.summary.chars().take(120).collect::<String>())).unwrap_or_default();
+                        self.1 = Some(rest.to_string());
+                        out.push(Effect::Toast(format!("{blurb}  \u{2014} press OK again to request this {what}")));
+                    }
                     continue;
                 }
             }
@@ -596,7 +605,7 @@ impl LeanbackApp for VideoApp {
             Route::LiveGuide => crate::live::open_live_guide(),
             // YouTube is a channel guide: the subscriptions are the channels and their posts are the programming.
             Route::YouTubeGuide => crate::yt_guide::open(),
-            Route::Search => Box::new(HostedSearch(SearchScreen::new(Box::new(|_q| Vec::new()), self.allow_external))),
+            Route::Search => Box::new(HostedSearch(SearchScreen::new(Box::new(|_q| Vec::new()), self.allow_external), None)),
             Route::Playback => Box::new(HostedPlayback(PlaybackScreen::new(Context::Live))),
             Route::Other(s) if s.starts_with("youtube:watch:") => {
                 Box::new(HostedPlayback(PlaybackScreen::new(Context::Feed)))

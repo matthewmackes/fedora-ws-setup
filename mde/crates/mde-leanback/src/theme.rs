@@ -123,6 +123,7 @@ window.lb-window, .lb-root {{ background: {bg}; color: {text}; font-family: {FON
 .lb-scanner-panel {{ background: alpha(black, 0.88); color: {text}; padding: {pad2}px {gap}px; border-radius: {rad}px; font-size: {small}px; }}
 .lb-alert-banner {{ background: #c4121a; color: white; padding: {pad}px {gap2}px; border-radius: {rad}px; font-size: {title2}px; font-weight: 700; }}
 .lb-badge {{ background: alpha(white, 0.16); border-radius: {rad_s}px; padding: 0 {pad}px; font-size: {small}px; }}
+.lb-count-badge {{ background: #ff9a1f; color: #111; font-weight: 800; border-radius: 999px; padding: 2px 12px; font-size: {small}px; }}
 .lb-badge-live {{ background: {RED}; color: white; font-weight: 700; }}
 /* --- guide block (W850-W856): Timeline, Shelf, focus panel, mini guide --- */
 .lb-guide-header {{ font-family: {MONO}; font-size: {gsmall}px; color: alpha({text}, {dim}); min-height: {grow}px; }}

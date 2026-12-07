@@ -191,6 +191,8 @@ pub struct ShelfCard {
     pub play: Option<String>,
     /// New / In Progress / Watched, drawn as a badge, a bar and (for Watched) dimmed art.
     pub status: crate::status::CardStatus,
+    /// A count drawn in the poster's top-right corner (a show's unwatched episodes).
+    pub badge: Option<String>,
 }
 
 /// A horizontal row of cards. `focus` is the card index when this row holds the cursor.

@@ -409,6 +409,7 @@ fn paint_shelves(panel: &gtk::Box, shelves: &[leanback::screen::Shelf], wide: bo
                     chip.append(&t);
                 }
                 over.add_overlay(&chip);
+                add_count_badge(&over, card.badge.as_deref());
                 if card.status == leanback::status::CardStatus::Watched {
                     pic.set_opacity(0.55);
                 }
@@ -426,6 +427,11 @@ fn paint_shelves(panel: &gtk::Box, shelves: &[leanback::screen::Shelf], wide: bo
                 bar.set_size_request(w, 6);
                 bar.set_halign(gtk::Align::Start);
                 tile.append(&bar);
+            } else if card.badge.is_some() {
+                let over = gtk::Overlay::new();
+                over.set_child(Some(&pic));
+                add_count_badge(&over, card.badge.as_deref());
+                tile.append(&over);
             } else {
                 tile.append(&pic);
             }
@@ -438,6 +444,19 @@ fn paint_shelves(panel: &gtk::Box, shelves: &[leanback::screen::Shelf], wide: bo
             row.append(&tile);
         }
         panel.append(&row);
+    }
+}
+
+/// The amber unwatched-count pill in a poster's top-right corner.
+fn add_count_badge(over: &gtk::Overlay, badge: Option<&str>) {
+    if let Some(text) = badge {
+        let l = gtk::Label::new(Some(text));
+        l.add_css_class("lb-count-badge");
+        l.set_halign(gtk::Align::End);
+        l.set_valign(gtk::Align::Start);
+        l.set_margin_end(8);
+        l.set_margin_top(8);
+        over.add_overlay(&l);
     }
 }
 
