@@ -636,6 +636,28 @@ pub fn report(r: &Ready, position_secs: u64, what: Report) {
 
 #[cfg(test)]
 mod tests {
+
+    /// Read-only look at the real server with this machine's saved sign-in: `cargo test -p mde-leanback-app live_movies -- --ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn live_movies_read_only() {
+        let Ok(be) = backend() else {
+            eprintln!("skipped: no saved Jellyfin sign-in on this machine");
+            return;
+        };
+        let list = Mutex::new(MovieList::default());
+        fetch_movies(&list);
+        let sets = collections_of(&be);
+        let g = list.lock().unwrap();
+        let local: Vec<&Movie> = g.movies.iter().filter(|m| m.source.is_empty()).collect();
+        eprintln!("films on the server: {} (continuing {}), with format badges: {}, in a collection: {} ({} collections)", local.len(), local.iter().filter(|m| m.continuing).count(), local.iter().filter(|m| !m.badges.is_empty()).count(), local.iter().filter(|m| sets.contains_key(&m.id)).count(), sets.values().map(|c| &c.id).collect::<std::collections::HashSet<_>>().len());
+        if let Some(m) = local.iter().find(|m| !m.badges.is_empty()) {
+            eprintln!("sample badges: {} -> {:?}", m.title, m.badges);
+        }
+        let with_trailer = local.iter().take(40).filter(|m| be.local_trailers(&m.id).map(|t| !t.is_empty()).unwrap_or(false)).count();
+        eprintln!("of the first 40 films, with a stored trailer: {with_trailer}");
+    }
+
     use super::*;
 
     #[test]
