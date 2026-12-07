@@ -184,7 +184,7 @@ pub const NOT_CONNECTED_YET: &[&str] = &[
     // actions and counts that open nothing yet
     "display.mode", "sound.eq", "accounts.add",
     "remotes.phones", "remotes.phone_pair", "storage.smart", "storage.usb", "storage.shares", "storage.format",
-    "apps.mqtt", "system.channel",
+    "system.channel",
     // wired: sound.bluetooth and remotes.bluetooth (the Bluetooth screen), storage.fill (the share of the disk the cache may use), system.reset, privacy.ports, accounts.find/pick_default/remove, apps.default_server,
     // apps.yt_add_channel/import_takeout, sound.night, privacy.webremote, storage.clear_auto
 ];

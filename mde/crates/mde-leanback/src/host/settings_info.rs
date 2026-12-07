@@ -73,7 +73,6 @@ pub fn reason(id: &str) -> &'static str {
         "accounts.add" => "Use Find servers on your network",
         "storage.smart" => "Choose Keep offline on an album, film or episode",
         "storage.format" => "Format drives on a computer: this box never erases a disk",
-        "apps.mqtt" => "Needs your Home Assistant (MQTT) broker address",
         "remotes.phone_pair" => "Open KDE Connect on the phone and pair from there",
         "system.channel" => "Stable",
         _ => "Not available on this box",
