@@ -2287,11 +2287,7 @@ impl Ui {
                         let done = self.finished.clone();
                         std::thread::spawn(move || {
                             let msg = match jf::ready(&id) {
-                                Ok(r) => format!(
-                                    "JFPLAY:{}",
-                                    serde_json::json!({"item_id": r.item_id, "url": r.url, "title": r.title, "subtitle": r.subtitle, "overview": r.overview, "art": r.art,
-                                        "resume": r.resume_secs, "runtime": r.runtime_secs, "session": r.play_session_id, "source": r.media_source_id, "source_name": r.source_name, "reports": r.reports})
-                                ),
+                                Ok(r) => r.to_message(),
                                 Err(e) => format!("Video: {e}"),
                             };
                             if let Ok(mut q) = done.lock() {
@@ -2306,11 +2302,7 @@ impl Ui {
                         let done = self.finished.clone();
                         std::thread::spawn(move || {
                             let msg = match jf::vod_ready(&source, &id) {
-                                Ok(r) => format!(
-                                    "JFPLAY:{}",
-                                    serde_json::json!({"item_id": r.item_id, "url": r.url, "title": r.title, "subtitle": r.subtitle, "overview": r.overview, "art": r.art,
-                                        "resume": r.resume_secs, "runtime": r.runtime_secs, "session": r.play_session_id, "source": r.media_source_id, "source_name": r.source_name, "reports": r.reports})
-                                ),
+                                Ok(r) => r.to_message(),
                                 Err(e) => format!("Video: {e}"),
                             };
                             if let Ok(mut q) = done.lock() {

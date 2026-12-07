@@ -906,6 +906,14 @@ mod pluto_next_tests {
     use super::*;
 
     #[test]
+    fn the_play_message_carries_the_series_marker_so_the_next_episode_can_follow() {
+        let r = Ready { item_id: "e1".into(), url: "u".into(), title: "t".into(), subtitle: String::new(), overview: String::new(), art: None, resume_secs: 0, runtime_secs: 60, play_session_id: String::new(), media_source_id: String::new(), source_name: "Pluto".into(), reports: false, series: Some("Pluto:s|1|1".into()) };
+        let msg = r.to_message();
+        let v: serde_json::Value = serde_json::from_str(msg.strip_prefix("JFPLAY:").unwrap()).unwrap();
+        assert_eq!(v["series"], "Pluto:s|1|1");
+    }
+
+    #[test]
     fn a_pluto_episode_rolls_into_the_next_one_of_its_show_only() {
         {
             let mut g = PLUTO_POS.lock().unwrap();
