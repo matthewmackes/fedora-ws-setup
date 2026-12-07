@@ -378,7 +378,7 @@ impl Screen for HostedYouTube {
     }
 }
 
-struct HostedSearch(SearchScreen, Option<String>);
+struct HostedSearch(SearchScreen);
 impl HostedSearch {
     /// Shows and films Sonarr/Radarr can fetch that the library does not have (only where this TV is set up for them).
     fn request_tiles(q: &str) -> Vec<Tile> {
@@ -407,16 +407,6 @@ impl HostedSearch {
             .collect()
     }
 
-    /// OK on a request tile: ask Radarr or Sonarr (they search at once; the result lands in the library when it downloads).
-    fn request(what: &str) -> String {
-        let client = mde_media_core::arr::Client::new(mde_media_core::arr::Config::load(&mde_media_core::arr::config_path()));
-        let res = match what.split_once(':') {
-            Some(("movie", id)) => client.request_movie(id),
-            Some(("show", id)) => client.queue_show(id),
-            _ => return "Nothing to request".into(),
-        };
-        res.unwrap_or_else(|e| format!("Request failed: {e:#}"))
-    }
 
     fn search_local(q: &str) -> Vec<Tile> {
         let needle = q.trim().to_lowercase();
@@ -470,16 +460,7 @@ impl Screen for HostedSearch {
                     continue;
                 }
                 if let Some(rest) = s.strip_prefix("open:arr|") {
-                    // First OK shows what it is; the same OK again asks Sonarr/Radarr, so a stray press adds nothing.
-                    if self.1.as_deref() == Some(rest) {
-                        self.1 = None;
-                        out.push(Effect::Toast(Self::request(rest)));
-                    } else {
-                        let what = if rest.starts_with("movie:") { "film" } else { "show" };
-                        let blurb = self.0.groups().iter().flat_map(|g| g.tiles.iter()).find(|t| t.backend_id == "arr" && rest == t.id).map(|t| format!("{}: {}", t.title, t.summary.chars().take(120).collect::<String>())).unwrap_or_default();
-                        self.1 = Some(rest.to_string());
-                        out.push(Effect::Toast(format!("{blurb}  \u{2014} press OK again to request this {what}")));
-                    }
+                    out.push(Effect::Open(leanback::app::AppId::Video, Route::Other(format!("{}{rest}", super::request_screen::ROUTE_PREFIX))));
                     continue;
                 }
             }
@@ -599,13 +580,16 @@ impl LeanbackApp for VideoApp {
             Route::Other(s) if s.starts_with(super::episode_screen::ROUTE_PREFIX) => {
                 Box::new(super::series_screen::SeriesScreen::new(route.clone(), &s[super::episode_screen::ROUTE_PREFIX.len()..]))
             }
+            Route::Other(s) if s.starts_with(super::request_screen::ROUTE_PREFIX) => {
+                Box::new(super::request_screen::RequestScreen::new(route.clone(), &s[super::request_screen::ROUTE_PREFIX.len()..]))
+            }
             Route::Bookmarks => {
                 Box::new(HostedBrowse(BrowseScreen::new(route.clone(), browse_tiles_for(route), 5)))
             }
             Route::LiveGuide => crate::live::open_live_guide(),
             // YouTube is a channel guide: the subscriptions are the channels and their posts are the programming.
             Route::YouTubeGuide => crate::yt_guide::open(),
-            Route::Search => Box::new(HostedSearch(SearchScreen::new(Box::new(|_q| Vec::new()), self.allow_external), None)),
+            Route::Search => Box::new(HostedSearch(SearchScreen::new(Box::new(|_q| Vec::new()), self.allow_external))),
             Route::Playback => Box::new(HostedPlayback(PlaybackScreen::new(Context::Live))),
             Route::Other(s) if s.starts_with("youtube:watch:") => {
                 Box::new(HostedPlayback(PlaybackScreen::new(Context::Feed)))
