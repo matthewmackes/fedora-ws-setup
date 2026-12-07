@@ -783,6 +783,12 @@ impl HostMedia {
     }
 
     /// The video that was playing reached its end (true once per end).
+    /// The video reached its end and `take_video_eos` has not been called yet (a peek: it leaves the flag as it is).
+    pub fn video_ended(&self) -> bool {
+        self.drain_video_buffer();
+        self.video_eos.get()
+    }
+
     pub fn take_video_eos(&self) -> bool {
         self.drain_video_buffer();
         self.video_eos.replace(false)
@@ -1223,7 +1229,7 @@ mod tests {
 }
 
 /// One line in `~/.local/state/mde/stall.log` each time the watchdog steps in, so a stall that happens when nobody is watching can still be explained.
-fn log_stall(what: &str) {
+pub fn log_stall(what: &str) {
     use std::io::Write;
     let home = std::env::var("HOME").unwrap_or_default();
     let dir = format!("{home}/.local/state/mde");

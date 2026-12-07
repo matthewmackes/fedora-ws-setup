@@ -1000,6 +1000,7 @@ impl Ui {
             return;
         }
         let Some((channel, video)) = self.yt_now.borrow().clone() else {
+            media::log_stall(&format!("video ended: jf_now={:?} autoplay_next={}", self.jf_now.borrow().as_ref().map(|r| (r.title.clone(), r.series.clone())), nv::settings::Settings::load().autoplay_next));
             // A film or episode (or anything else) that reached its end with nothing after it: it is over, so the pill goes.
             if let Some(r) = self.jf_now.borrow_mut().take() {
                 let at = r.runtime_secs.max(self.jf_last_pos.get());
@@ -2853,6 +2854,11 @@ impl Ui {
     fn jf_tick(&self) {
         let Some(r) = self.jf_now.borrow().clone() else { return };
         let watching = self.media.has_playback() && self.tv.borrow().top().route() == Route::Playback && !self.classic.get() && self.yt_now.borrow().is_none();
+        // The picture just reached its end: leave the record for `on_video_end`, which reports it and rolls into the next episode. Clearing
+        // it here first (playback stops being "active" at the end) left nothing to follow.
+        if !watching && self.media.video_ended() {
+            return;
+        }
         if !watching {
             *self.jf_now.borrow_mut() = None;
             self.jf_resume.set(None);
