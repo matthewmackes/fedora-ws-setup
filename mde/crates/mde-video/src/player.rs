@@ -45,6 +45,8 @@ pub struct Player {
     buffering: std::sync::atomic::AtomicBool,
     /// Live stream: the buffer never reports a steady 100%, so it is not held for every dip, only when it is nearly empty.
     live: std::sync::atomic::AtomicBool,
+    /// The buffer of this stream never reports a steady 100% (Pluto's adaptive HLS, live or on demand): hold it only when nearly dry.
+    patient_buffer: std::sync::atomic::AtomicBool,
     /// A live stream is held (paused) because its buffer ran nearly dry; it resumes once the buffer is comfortably full again.
     live_hold: std::sync::atomic::AtomicBool,
     /// The user's volume and the buffering fade are kept apart: the element volume is always
@@ -217,7 +219,7 @@ impl Player {
         gst::init().context("gstreamer init")?;
         prefer_hw_decoders();
         let (playbin, dynamics) = Self::make_playbin(false, false, &video_sink, &audio_sink)?;
-        Ok(Self { playbin: playbin.into(), dynamics: dynamics.into(), sinks: (video_sink, audio_sink), split: Default::default(), split_active: Default::default(), buffers: Default::default(), buffering: Default::default(), live: Default::default(), live_hold: Default::default(), user_volume: parking_lot::Mutex::new(1.0), fade_gain: parking_lot::Mutex::new(1.0), video_only: Default::default() })
+        Ok(Self { playbin: playbin.into(), dynamics: dynamics.into(), sinks: (video_sink, audio_sink), split: Default::default(), split_active: Default::default(), buffers: Default::default(), buffering: Default::default(), live: Default::default(), patient_buffer: Default::default(), live_hold: Default::default(), user_volume: parking_lot::Mutex::new(1.0), fade_gain: parking_lot::Mutex::new(1.0), video_only: Default::default() })
     }
 
     /// Build a playbin wired to the sinks and the audio filter. Legacy `playbin` cannot play HLS channels that
@@ -615,6 +617,7 @@ impl Player {
         self.stop_all();
         self.live_hold.store(false, std::sync::atomic::Ordering::Relaxed);
         self.split_active.store(false, std::sync::atomic::Ordering::Relaxed);
+        self.patient_buffer.store(Self::wants_playbin3(uri), std::sync::atomic::Ordering::Relaxed);
         self.ensure_engine_for(self.is_live() || Self::wants_playbin3(uri));
         self.pb().set_property("uri", uri);
         self.apply_volume();
@@ -907,8 +910,9 @@ impl Player {
                     let root = self.root();
                     if root.current_state() != gst::State::Null {
                         let holding = self.live_hold.load(std::sync::atomic::Ordering::Relaxed);
-                        if let Some(pause) = hold_decision(self.is_live(), p, holding) {
-                            self.live_hold.store(pause && self.is_live(), std::sync::atomic::Ordering::Relaxed);
+                        let patient = self.is_live() || self.patient_buffer.load(std::sync::atomic::Ordering::Relaxed);
+                        if let Some(pause) = hold_decision(patient, p, holding) {
+                            self.live_hold.store(pause && patient, std::sync::atomic::Ordering::Relaxed);
                             let _ = root.set_state(if pause { gst::State::Paused } else { gst::State::Playing });
                         }
                     }

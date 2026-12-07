@@ -3056,6 +3056,10 @@ impl Ui {
     fn update_cache_widget(&self) {
         let now = self.now_ms();
         cachework::set_playing(self.media.has_playback());
+        // A picture that is playing is attended: the screensaver must not cover it after ten quiet minutes. (Video only: music keeps its ambient
+        // screen, and a pause by the viewer is not playing, so a long pause still gets the screensaver.)
+        let video = self.media.now_playing_chip().is_some_and(|(app, _)| app == AppId::Video);
+        self.idle.borrow_mut().set_playing(video && !self.media.is_user_paused());
         let (at, _) = *self.disk_seen.borrow();
         if at == 0 || now.saturating_sub(at) > 10_000 {
             *self.disk_seen.borrow_mut() = (now.max(1), cachework::disk_figures());
