@@ -166,13 +166,13 @@ pub fn paint(panel: &gtk::Box, c: &Card) {
 
 // ---------------------------------------------------------------------------------------------------- Discover page ---
 
-const TILE_W: i32 = 168;
-const POSTER_H: i32 = 252;
+const TILE_W: i32 = 200;
+const POSTER_H: i32 = 300;
 const TILE_GAP: i32 = 14;
 /// A tile's height: the poster, two caption lines and the gap below.
 const ROW_H: f64 = (POSTER_H + 54 + TILE_GAP) as f64;
-const COLS: usize = 9;
-/// The banner window: about 40 % of a 1080-line screen.
+const COLS: usize = 8;
+/// The least the banner window is; it takes all the height the page has left.
 const VIEW_H: i32 = 430;
 const SPEED: f64 = 28.0; // pixels a second, upward
 /// Where the drift has got to; it outlives the widget so the movement never restarts.
@@ -262,7 +262,8 @@ fn marquee(b: &leanback::screen::Banner) -> gtk::ScrolledWindow {
     sw.set_policy(gtk::PolicyType::Never, gtk::PolicyType::External);
     sw.set_size_request(-1, VIEW_H);
     sw.set_min_content_height(VIEW_H);
-    sw.set_max_content_height(VIEW_H);
+    sw.set_vexpand(true);
+    sw.set_hexpand(true);
     sw.set_child(Some(&grid));
     sw.set_can_focus(false);
     let start = POS.lock().map(|g| *g).unwrap_or(0.0);
@@ -277,7 +278,7 @@ fn marquee(b: &leanback::screen::Banner) -> gtk::ScrolledWindow {
         let adj = w.vadjustment();
         let Ok(mut pos) = POS.lock() else { return gtk::glib::ControlFlow::Continue };
         match focus {
-            Some(i) => *pos = ((i / COLS) as f64 * ROW_H - (VIEW_H as f64 - ROW_H) / 2.0).rem_euclid(loop_h),
+            Some(i) => *pos = ((i / COLS) as f64 * ROW_H - (adj.page_size() - ROW_H) / 2.0).rem_euclid(loop_h),
             None => *pos = (*pos + dt * SPEED).rem_euclid(loop_h),
         }
         if (adj.value() - *pos).abs() > 0.4 {
@@ -304,6 +305,7 @@ fn paint_discover(panel: &gtk::Box, c: &Card, b: &leanback::screen::Banner) {
         let frame = gtk::Box::new(gtk::Orientation::Vertical, 0);
         frame.add_css_class("lb-hero");
         frame.set_margin_end(24);
+        frame.set_vexpand(true);
         frame.append(&marquee(b));
         page.append(&frame);
     }
@@ -319,9 +321,6 @@ fn paint_discover(panel: &gtk::Box, c: &Card, b: &leanback::screen::Banner) {
         notes.add_css_class("lb-serif");
         page.append(&notes);
     }
-    let spacer = gtk::Box::new(gtk::Orientation::Vertical, 0);
-    spacer.set_vexpand(true);
-    page.append(&spacer);
     page.append(&foot(c));
     panel.append(&page);
 }

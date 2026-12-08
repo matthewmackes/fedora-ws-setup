@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 
 const JUMP: usize = 10;
 /// Posters per row of the Discover banner (the same grid `card_view` draws).
-const COLS: usize = 9;
+const COLS: usize = 8;
 
 pub struct MovieScreen {
     index: Cell<usize>,
