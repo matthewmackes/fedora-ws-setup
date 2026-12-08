@@ -166,97 +166,126 @@ pub fn paint(panel: &gtk::Box, c: &Card) {
 
 // ---------------------------------------------------------------------------------------------------- Discover page ---
 
-const TILE_W: i32 = 190;
-const TILE_GAP: i32 = 18;
-const SPEED: f64 = 40.0; // pixels a second
-static POS: std::sync::Mutex<(f64, bool)> = std::sync::Mutex::new((0.0, false));
+const TILE_W: i32 = 168;
+const POSTER_H: i32 = 252;
+const TILE_GAP: i32 = 14;
+/// A tile's height: the poster, two caption lines and the gap below.
+const ROW_H: f64 = (POSTER_H + 54 + TILE_GAP) as f64;
+const COLS: usize = 9;
+/// The banner window: about 40 % of a 1080-line screen.
+const VIEW_H: i32 = 430;
+const SPEED: f64 = 28.0; // pixels a second, upward
+/// Where the drift has got to; it outlives the widget so the movement never restarts.
+static POS: std::sync::Mutex<f64> = std::sync::Mutex::new(0.0);
 
-/// The banner's loop: every tile twice, so the row can run on for ever. `value` is where the row is; `pos` and `paused` outlive the widget
-/// (the page is redrawn about twice a second), so the drift never restarts.
+thread_local! {
+    /// The banner widget and what it was built from. The page is redrawn twice a second; rebuilding the banner each time made it jump,
+    /// so while the tiles and the focus are the same the very same widget is put back.
+    static KEPT: std::cell::RefCell<Option<(String, gtk::ScrolledWindow)>> = const { std::cell::RefCell::new(None) };
+}
+
+fn banner_signature(b: &leanback::screen::Banner) -> String {
+    let mut s = format!("{:?}|", b.focus);
+    for t in &b.tiles {
+        s.push_str(&t.title);
+        s.push('\u{1f}');
+        s.push_str(&t.badge);
+        s.push('\u{1e}');
+    }
+    s
+}
+
+fn tile_widget(t: &leanback::screen::BannerTile, focused: bool) -> gtk::Box {
+    let tile = gtk::Box::new(gtk::Orientation::Vertical, 2);
+    tile.set_size_request(TILE_W, -1);
+    tile.set_margin_bottom(TILE_GAP);
+    let plate = gtk::Overlay::new();
+    plate.set_size_request(TILE_W, POSTER_H);
+    plate.set_overflow(gtk::Overflow::Hidden);
+    plate.add_css_class("lb-tuner-plate");
+    if focused {
+        plate.add_css_class("lb-hero-focus");
+    }
+    let mark = gtk::Label::builder().label(super::tuner_mark(&t.title)).halign(gtk::Align::Center).valign(gtk::Align::Center).build();
+    mark.add_css_class("lb-tuner-mark");
+    plate.set_child(Some(&mark));
+    if t.art_url.as_deref().is_some_and(|u| !u.is_empty()) {
+        let pic = gtk::Picture::new();
+        pic.set_size_request(TILE_W, POSTER_H);
+        pic.set_content_fit(gtk::ContentFit::Cover);
+        pic.set_can_shrink(true);
+        super::load_art(t.art_url.as_deref(), &pic);
+        plate.add_overlay(&pic);
+    }
+    if !t.badge.is_empty() {
+        let l = gtk::Label::new(Some(&t.badge));
+        l.add_css_class("lb-count-badge");
+        l.set_halign(gtk::Align::End);
+        l.set_valign(gtk::Align::Start);
+        l.set_margin_end(6);
+        l.set_margin_top(6);
+        plate.add_overlay(&l);
+    }
+    tile.append(&plate);
+    let chars = TILE_W / 11;
+    let name = gtk::Label::builder().label(&t.title).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).max_width_chars(chars).width_chars(chars).build();
+    tile.append(&name);
+    let sub = gtk::Label::builder().label(&t.subtitle).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).max_width_chars(chars).width_chars(chars).build();
+    sub.add_css_class("lb-dim");
+    tile.append(&sub);
+    tile
+}
+
+/// The banner: a grid of posters that drifts UP, round and round (the page is navigated left and right, so the banner moves the other
+/// way). The grid is laid out twice over so the loop has no seam. A focused poster holds still, its row in the middle of the window.
 fn marquee(b: &leanback::screen::Banner) -> gtk::ScrolledWindow {
+    let sig = banner_signature(b);
+    if let Some(w) = KEPT.with(|k| k.borrow().as_ref().filter(|(s, _)| *s == sig).map(|(_, w)| w.clone())) {
+        if let Some(p) = w.parent().and_then(|p| p.downcast::<gtk::Box>().ok()) {
+            p.remove(&w);
+        }
+        return w;
+    }
     let n = b.tiles.len();
-    let row = gtk::Box::new(gtk::Orientation::Horizontal, TILE_GAP);
-    for copy in 0..2 {
-        for (i, t) in b.tiles.iter().enumerate() {
-            let tile = gtk::Box::new(gtk::Orientation::Vertical, 4);
-            tile.set_size_request(TILE_W, -1);
-            let plate = gtk::Overlay::new();
-            plate.set_size_request(TILE_W, TILE_W * 3 / 2);
-            plate.set_overflow(gtk::Overflow::Hidden);
-            plate.add_css_class("lb-tuner-plate");
-            if b.focus == Some(i) && copy == 0 {
-                plate.add_css_class("lb-hero-focus");
+    let rows = n.div_ceil(COLS).max(1);
+    let grid = gtk::Grid::new();
+    grid.set_column_spacing(TILE_GAP as u32);
+    for r in 0..rows * 2 {
+        for c in 0..COLS {
+            let i = (r * COLS + c) % n.max(1);
+            if let Some(t) = b.tiles.get(i) {
+                grid.attach(&tile_widget(t, b.focus == Some(i) && r < rows), c as i32, r as i32, 1, 1);
             }
-            let mark = gtk::Label::builder().label(super::tuner_mark(&t.title)).halign(gtk::Align::Center).valign(gtk::Align::Center).build();
-            mark.add_css_class("lb-tuner-mark");
-            plate.set_child(Some(&mark));
-            if t.art_url.as_deref().is_some_and(|u| !u.is_empty()) {
-                let pic = gtk::Picture::new();
-                pic.set_size_request(TILE_W, TILE_W * 3 / 2);
-                pic.set_content_fit(gtk::ContentFit::Cover);
-                pic.set_can_shrink(true);
-                super::load_art(t.art_url.as_deref(), &pic);
-                plate.add_overlay(&pic);
-            }
-            if !t.badge.is_empty() {
-                let l = gtk::Label::new(Some(&t.badge));
-                l.add_css_class("lb-count-badge");
-                l.set_halign(gtk::Align::End);
-                l.set_valign(gtk::Align::Start);
-                l.set_margin_end(8);
-                l.set_margin_top(8);
-                plate.add_overlay(&l);
-            }
-            tile.append(&plate);
-            let chars = (TILE_W / 11) as i32;
-            let name = gtk::Label::builder().label(&t.title).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).max_width_chars(chars).width_chars(chars).build();
-            tile.append(&name);
-            let sub = gtk::Label::builder().label(&t.subtitle).xalign(0.0).ellipsize(gtk::pango::EllipsizeMode::End).max_width_chars(chars).width_chars(chars).build();
-            sub.add_css_class("lb-dim");
-            tile.append(&sub);
-            row.append(&tile);
         }
     }
     let sw = gtk::ScrolledWindow::new();
-    sw.set_policy(gtk::PolicyType::External, gtk::PolicyType::Never);
-    sw.set_child(Some(&row));
+    sw.set_policy(gtk::PolicyType::Never, gtk::PolicyType::External);
+    sw.set_size_request(-1, VIEW_H);
+    sw.set_min_content_height(VIEW_H);
+    sw.set_max_content_height(VIEW_H);
+    sw.set_child(Some(&grid));
     sw.set_can_focus(false);
-    let loop_w = (n as i32 * (TILE_W + TILE_GAP)) as f64;
+    let start = POS.lock().map(|g| *g).unwrap_or(0.0);
+    sw.set_vadjustment(Some(&gtk::Adjustment::new(start, 0.0, 100000.0, 1.0, 10.0, VIEW_H as f64)));
+    let loop_h = rows as f64 * ROW_H;
     let focus = b.focus;
-    if let Ok(mut g) = POS.lock() {
-        g.1 = focus.is_some();
-    }
     let last = std::cell::Cell::new(0i64);
     sw.add_tick_callback(move |w, clock| {
         let now = clock.frame_time();
         let dt = if last.get() == 0 { 0.0 } else { (now - last.get()) as f64 / 1e6 };
         last.set(now);
-        let adj = w.hadjustment();
-        if loop_w <= 0.0 {
-            return gtk::glib::ControlFlow::Continue;
+        let adj = w.vadjustment();
+        let Ok(mut pos) = POS.lock() else { return gtk::glib::ControlFlow::Continue };
+        match focus {
+            Some(i) => *pos = ((i / COLS) as f64 * ROW_H - (VIEW_H as f64 - ROW_H) / 2.0).rem_euclid(loop_h),
+            None => *pos = (*pos + dt * SPEED).rem_euclid(loop_h),
         }
-        let value = match focus {
-            // A focused tile holds still, in the middle of the screen.
-            Some(i) => {
-                let target = i as f64 * (TILE_W + TILE_GAP) as f64 - (adj.page_size() - TILE_W as f64) / 2.0;
-                if let Ok(mut g) = POS.lock() {
-                    g.0 = target.rem_euclid(loop_w);
-                }
-                target.rem_euclid(loop_w)
-            }
-            None => {
-                let Ok(mut g) = POS.lock() else { return gtk::glib::ControlFlow::Continue };
-                g.0 = (g.0 + dt * SPEED).rem_euclid(loop_w);
-                g.0
-            }
-        };
-        adj.set_value(value);
+        if (adj.value() - *pos).abs() > 0.4 {
+            adj.set_value(*pos);
+        }
         gtk::glib::ControlFlow::Continue
     });
-    // Start where the last copy of this widget stopped.
-    let start = POS.lock().map(|g| g.0).unwrap_or(0.0);
-    let adj = sw.hadjustment();
-    gtk::glib::idle_add_local_once(move || adj.set_value(start));
+    KEPT.with(|k| *k.borrow_mut() = Some((sig, sw.clone())));
     sw
 }
 

@@ -10,6 +10,8 @@ use std::cell::{Cell, RefCell};
 use std::sync::{Arc, Mutex};
 
 const JUMP: usize = 10;
+/// Posters per row of the Discover banner (the same grid `card_view` draws).
+const COLS: usize = 9;
 
 pub struct MovieScreen {
     index: Cell<usize>,
@@ -80,6 +82,9 @@ impl MovieScreen {
             Action::Right if !engaged => self.leave_discover(false),
             Action::Left => self.tile.set((at + n - 1) % n),
             Action::Right => self.tile.set((at + 1) % n),
+            // The banner is a grid that drifts up: Up and Down step a row; Up from the top row (or Back) lets it drift again.
+            Action::Up if engaged && at >= COLS => self.tile.set(at - COLS),
+            Action::Down if engaged => self.tile.set((at + COLS).min(n - 1)),
             Action::Up | Action::Back if engaged => self.engaged.set(false),
             Action::Ok | Action::Down | Action::Play | Action::PlayPause if !engaged => {
                 if n > 0 {
@@ -149,7 +154,7 @@ impl MovieScreen {
             card.body = if f.overview.trim().is_empty() { "No description.".into() } else { f.overview.clone() };
             let standing = e.standing.badge();
             card.status = format!("{offline}{}", if standing.is_empty() { discover::note().unwrap_or_default() } else { standing });
-            card.keys = vec!["OK  Details".into(), if e.standing == Standing::Free { "Green  Grab with Radarr".into() } else { "Red  Cancel request".into() }, "\u{25C0} \u{25B6}  Move".into(), "Up  Keep drifting".into(), "Back  Stop browsing".into()];
+            card.keys = vec!["OK  Details".into(), if e.standing == Standing::Free { "Green  Grab with Radarr".into() } else { "Red  Cancel request".into() }, "\u{25C0} \u{25B6} \u{25B2} \u{25BC}  Move".into(), "Back  Keep drifting".into()];
         } else {
             card.status = format!("{offline}Press OK to stop the banner and pick a film.");
             card.keys = vec!["OK  Browse".into(), "\u{25C0} \u{25B6}  Your films".into(), "Back  Home".into()];
