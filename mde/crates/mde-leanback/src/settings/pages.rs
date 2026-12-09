@@ -38,6 +38,7 @@ pub struct State {
     pub sample_rate_index: usize,
     pub volume_cap_pct: i32,
     pub night_mode: bool,
+    pub nature_breaks: bool,
     pub bit_perfect: bool,
     // Accounts & Servers
     pub servers: Vec<String>,
@@ -121,6 +122,7 @@ impl Default for State {
             sample_rate_index: 0,
             volume_cap_pct: 90,
             night_mode: false,
+            nature_breaks: true,
             bit_perfect: false,
             servers: Vec::new(),
             version: "2026.0".into(),
@@ -212,6 +214,7 @@ pub fn display(s: &State) -> Vec<Row> {
     vec![
         action("display.mode", "Resolution and refresh rate\u{2026}"),
         Row::new("display.look", "Text size and contrast", RowKind::Choice { options: ["Normal", "Large text", "High contrast", "Large text and high contrast"].iter().map(|o| o.to_string()).collect(), selected: s.look_index.min(3) }),
+        toggle("display.nature", "Nature clips between videos", s.nature_breaks),
         toggle("display.wallpaper", "Wallpaper (Bing image of the day)", s.wallpaper),
         toggle("display.hdr", "HDR", s.hdr),
         toggle("display.afr", "Match frame rate to video", s.frame_rate_matching),
@@ -262,6 +265,8 @@ pub fn system(s: &State) -> Vec<Row> {
         (None, None) => "Not checked yet".to_string(),
     };
     let mut rows = vec![
+        action("system.search", "Search\u{2026}"),
+        action("system.power", "Power\u{2026}"),
         info("system.version", "MDE Leanback", &s.version),
         info("system.update", "Updates", &update),
         action("system.check", "Check for updates now"),
@@ -271,7 +276,8 @@ pub fn system(s: &State) -> Vec<Row> {
         rows.insert(0, action("system.finish_setup", "Finish setup (takes 'Set up this TV' off Home)"));
     }
     if s.update_available.is_some() {
-        rows.push(action("system.install", "Install the update and restart"));
+        // Installing and rebooting is never one stray press: it asks for the admin PIN (when one is set) like every destructive row.
+        rows.push(destructive("system.install", "Install the update and restart\u{2026}"));
     }
     rows.push(Row::new("system.channel", "Update channel", RowKind::Choice { selected: s.channel_index.min(s.channels.len().saturating_sub(1)), options: s.channels.clone() }));
     rows.push(Row::new("system.hostname", "Name of this TV", RowKind::Text { value: s.hostname.clone(), secret: false }));
@@ -366,6 +372,22 @@ pub fn media(s: &State) -> Vec<Row> {
     for (name, line) in &s.media_services {
         rows.push(info(&format!("media.svc.{}", name.to_lowercase()), name, line));
     }
+    // Maintenance (W1481): one group, greyed (not removed) while a run is active; Cancel only appears then.
+    rows.push(Row::new("media.h.maintenance", "MAINTENANCE", RowKind::Heading));
+    let running = s.media_host.iter().any(|(k, v)| k == "Maintenance" && (v.starts_with("Running") || v.contains("restarting")));
+    for (id, label) in [
+        ("media.maint.containers", "Update the services\u{2026}"),
+        ("media.maint.full", "Update the server and restart it\u{2026}"),
+        ("media.maint.restart", "Restart every service\u{2026}"),
+        ("media.maint.reboot", "Restart the server\u{2026}"),
+    ] {
+        let r = destructive(id, label);
+        rows.push(if running { r.disabled() } else { r });
+    }
+    if running {
+        rows.push(destructive("media.maint.cancel", "Stop the maintenance run"));
+    }
+    rows.push(Row::new("media.h.downloads", "DOWNLOADS AND SERVICES", RowKind::Heading));
     rows.push(action("media.search_missing", "Search for all missing shows and films"));
     rows.push(action("media.pause", if s.media_paused { "Resume downloads" } else { "Pause downloads" }));
     rows.push(action("media.refresh", "Check now"));

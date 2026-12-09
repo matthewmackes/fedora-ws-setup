@@ -39,8 +39,14 @@ if command -v podman >/dev/null; then
   done | paste -sd, | sed 's/^/[/; s/$/]/')"
   [ "$ctrs" = "[]" ] || true
 fi
+maint=null
+[ -s /var/lib/mde-backend/maint.json ] && maint="$(python3 -c 'import json;d=json.load(open("/var/lib/mde-backend/maint.json"));o={k:d.get(k) for k in ("id","plan","phase","step","result","started","ended","containers","error","notice","downtime_s","dry_run")}; o["log"]=d.get("log",[])[-6:]; print(json.dumps(o))' 2>/dev/null || echo null)"
+hist='[]'
+[ -s /var/lib/mde-backend/history.jsonl ] && hist="$(tail -n 10 /var/lib/mde-backend/history.jsonl | python3 -c 'import json,sys; print(json.dumps([{k:d.get(k) for k in ("plan","started","ended","result","error","downtime_s")} for d in (json.loads(l) for l in sys.stdin if l.strip())]))' 2>/dev/null || echo '[]')"
+boot_id="$(cat /proc/sys/kernel/random/boot_id)"
+kernel="$(uname -r)"
 cat <<JSON
 {"version":1,"time":$(date +%s),"host":$(j "$(hostname)"),"os":$(j "$PRETTY_NAME"),"uptime_s":$up,"cores":$cores,
  "load1":$l1,"load5":$l5,"mem_total":$mem_total,"mem_avail":$mem_avail,"disks":${disks:-[]},
- "updates":$upd_json,"reboot_needed":$reboot,"failed_units":$failed,"containers":${ctrs:-[]}}
+ "updates":$upd_json,"reboot_needed":$reboot,"failed_units":$failed,"containers":${ctrs:-[]},"boot_id":"$boot_id","kernel":"$kernel","maint":$maint,"history":$hist}
 JSON

@@ -561,3 +561,6 @@ Answers (all recommended options unless noted): **First screen:** "Television li
 | Owner TV acceptance | blocked on deploy + owner | W1229 |
 
 **Handoff for the next model:** Transition polish + Y1 deploy done. Continue from **W1217** (LIVE row). Colour-key human pass is W1215/W1229. Deploy: release → scp → `/usr/bin/neighbourhood-video` → reboot .21 → e2e / `scripts/transition-smoke.py`.
+
+### Fixed keys (2026-12-08)
+The **Menu** key always opens Settings (not remappable; guides, the keyboard, PIN entry, playback, the TV-show page and the Power prompt keep it for themselves; restricted profiles ignore it). Home no longer lists Settings, Power or Search: Back on Home asks about Power, the Search key opens Search, and Settings > System has Search… and Power… rows.

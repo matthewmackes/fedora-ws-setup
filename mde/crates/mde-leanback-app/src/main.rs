@@ -12,7 +12,7 @@ mod card_view;
 mod series_view;
 mod choice_view;
 mod bt_view;
-mod commercials;
+mod breaks;
 mod cue;
 mod icons;
 mod jf;
@@ -30,6 +30,8 @@ mod cache_widget;
 mod nzbget_widget;
 mod prowlarr_widget;
 mod hero;
+mod home_updates;
+mod settings_look;
 mod discover;
 mod hints;
 mod clock_view;
@@ -106,27 +108,11 @@ fn hosted_apps(restricted: bool) -> Vec<Box<dyn LeanbackApp>> {
     ]
 }
 
-/// Expected settop Home rail (Round 3 Q5–7 / W1141 minus Photos; host adds Settings + Power).
-fn panel_heading(tv: &Tv) -> String {
-    match tv.top().route() {
-        Route::YouTubeGuide => "YouTube".into(),
-        Route::Search => "Search".into(),
-        Route::LiveGuide => "Live TV".into(),
-        Route::Movies => "Movies".into(),
-        Route::Shows => "TV".into(),
-        Route::Playback => "Playback".into(),
-        Route::MusicHome => "Music".into(),
-        Route::Other(ref k) if k.starts_with("youtube:") => "YouTube".into(),
-        Route::Other(ref k) if k.contains("radio") => "Radio".into(),
-        Route::Other(ref k) if k.contains("podcast") => "Podcasts".into(),
-        Route::Other(ref k) if k.contains("wny") || k == "cameras" => "WNY Now".into(),
-        _ => tv.active().label().to_string(),
-    }
-}
+/// Height of the band at the top of Home that the big clock fills (at 1080 p).
+const HOME_CLOCK_BAND: f32 = 330.0;
 
 fn expected_rail() -> &'static [&'static str] {
     &[
-        "Search",
         "Movies",
         "TV",
         "Live TV",
@@ -135,8 +121,6 @@ fn expected_rail() -> &'static [&'static str] {
         "Radio",
         "Podcasts",
         "WNY Now",
-        "Settings",
-        "Power",
     ]
 }
 
@@ -178,6 +162,8 @@ struct Ui {
     clock: gtk::Label,
     /// The big Home clock (lower right, left of the PIP when it is open).
     big_clock: clock_view::ClockView,
+    /// The centre column of Home under the clock: system events, what is new on the server, the Hero's new series.
+    updates: Rc<home_updates::HomeUpdates>,
     /// Unread-notification count beside the clock (W1147).
     badge: gtk::Label,
     started: Instant,
@@ -211,6 +197,8 @@ struct Ui {
     margins: leanback::host::layout::Margins,
     /// How many list rows fit on this screen.
     visible_rows: usize,
+    /// Rows of the Home rail that fit on screen.
+    home_rows: usize,
     /// Rows of the dense Settings list.
     settings_rows: usize,
     wallpaper: gtk::Picture,
@@ -290,7 +278,7 @@ struct Ui {
     /// Videos skipped in a row because they would not load.
     yt_skips: Cell<u8>,
     /// What is still to play in the current break (ident, bumper, ads, ... or the outro), and whether the outro has been queued.
-    break_queue: RefCell<std::collections::VecDeque<commercials::Item>>,
+    break_queue: RefCell<std::collections::VecDeque<breaks::Item>>,
     break_outro: Cell<bool>,
     /// A Live TV stream waiting for the channel-change stinger and ident to finish.
     live_pending: RefCell<Option<String>>,
@@ -315,12 +303,14 @@ struct Ui {
     /// The disk figures, read at most every ten seconds: (when, total, free, cached).
     disk_seen: RefCell<(u64, Option<(u64, u64, u64)>)>,
     mini: nav_view::MiniPlayer,
+    /// The pages' container: it gives up the right third while the player column shows.
+    page_root: gtk::Box,
     /// The page the playing queue was started from (to return to it from the mini player).
     music_page: RefCell<Option<String>>,
     /// MBO Classic is tuned: what is left of the stretch, and the clip on now (for the bar).
     classic: Cell<bool>,
-    classic_queue: RefCell<std::collections::VecDeque<commercials::Item>>,
-    classic_now: RefCell<Option<commercials::Item>>,
+    classic_queue: RefCell<std::collections::VecDeque<breaks::Item>>,
+    classic_now: RefCell<Option<breaks::Item>>,
     /// The playback bar: when it is open, its view and the next-up lookup (cached per video).
     bar: RefCell<leanback::playbar::BarState>,
     bar_view: playbar_view::PlayBarView,
@@ -811,14 +801,14 @@ impl Ui {
     fn next_classic(&self) -> bool {
         for _ in 0..3 {
             if self.classic_queue.borrow().is_empty() {
-                let (ad_dir, tr_dir) = (commercials::dir(), commercials::transitions_dir());
-                let plan = commercials::plan_classic(&ad_dir, &commercials::library_in(&ad_dir), &tr_dir, &commercials::transitions_in(&tr_dir), commercials::seed_now());
+                let (nat_dir, tr_dir) = (breaks::nature_dir(), breaks::transitions_dir());
+                let plan = breaks::plan_channel(&tr_dir, &breaks::transitions_in(&tr_dir), &nat_dir, &breaks::nature_in(&nat_dir), breaks::seed_now());
                 *self.classic_queue.borrow_mut() = plan.into();
             }
             let item = self.classic_queue.borrow_mut().pop_front();
             let Some(item) = item else { return false };
             if self.media.play_video(&format!("file://{}", item.path.display()), false).is_ok() {
-                self.media.announce(&item.title, "MBO Classic Commercials");
+                self.media.announce(&item.title, "MBO Nature");
                 *self.classic_now.borrow_mut() = Some(item);
                 return true;
             }
@@ -827,8 +817,8 @@ impl Ui {
     }
 
     /// Play one clip of a break; false when it could not be played.
-    fn play_break_item(&self, item: &commercials::Item) -> bool {
-        // What the viewer asked for keeps its name on the Now Playing chip through the stinger, the ident and the commercials.
+    fn play_break_item(&self, item: &breaks::Item) -> bool {
+        // What the viewer asked for keeps its name on the Now Playing chip through the ident and the nature clip.
         let (title, subtitle) = self.media.chip_lines();
         if self.media.play_video(&format!("file://{}", item.path.display()), false).is_err() {
             return false;
@@ -838,8 +828,8 @@ impl Ui {
         }
         self.ad_cover.set(Some(self.now_ms()));
         let line = match item.kind {
-            commercials::Kind::Commercial => format!("{} \u{2014} your video is loading", item.title),
-            _ => item.title.clone(),
+            breaks::Kind::Nature => "Your video is loading".to_string(),
+            breaks::Kind::Ident => item.title.clone(),
         };
         self.say(&line);
         true
@@ -873,28 +863,16 @@ impl Ui {
         let queue = self.finished.clone();
         // Already resolved (the next video was prefetched, or this one was played before): start at once, no wait to cover.
         if let Some(msg) = media::youtube_ready_message(id) {
-            // Between videos: a stinger marks the change, then the video.
-            let tr_dir = commercials::transitions_dir();
-            let tr = commercials::transitions_in(&tr_dir);
-            let stinger = commercials::pick_transition(&tr_dir, &tr, commercials::Kind::Stinger, commercials::seed_now());
-            if let Some(st) = stinger {
-                if self.play_break_item(&st) {
-                    self.break_outro.set(true);
-                    *self.yt_pending.borrow_mut() = msg.strip_prefix("YTJSON:").map(str::to_string);
-                    if self.yt_pending.borrow().is_some() {
-                        return;
-                    }
-                }
-            }
+            // Nothing to wait for, so no clip: a clip is only there to cover loading.
             if let Ok(mut q) = queue.lock() {
                 q.push(msg);
             }
             return;
         }
-        // Not ready: a break covers the wait while the video is resolved: ident, bumper, a commercial, an interstitial, a commercial.
+        // Not ready: a break covers the wait while the video is resolved: the ident, then a nature clip.
         {
-            let (ad_dir, tr_dir) = (commercials::dir(), commercials::transitions_dir());
-            let plan = commercials::plan_intro(&ad_dir, &commercials::library_in(&ad_dir), &tr_dir, &commercials::transitions_in(&tr_dir), commercials::seed_now());
+            let (nat_dir, tr_dir) = (breaks::nature_dir(), breaks::transitions_dir());
+            let plan = if breaks::enabled() { breaks::plan_break(&tr_dir, &breaks::transitions_in(&tr_dir), &nat_dir, &breaks::nature_in(&nat_dir), breaks::seed_now()) } else { Vec::new() };
             *self.break_queue.borrow_mut() = plan.into();
             if !self.next_break_item() {
                 self.say("Loading YouTube\u{2026}");
@@ -946,7 +924,7 @@ impl Ui {
     }
 
     /// The video would not load (a stream that has not started, removed, blocked): move on to the next on its channel so the viewer
-    /// is never left on commercials. After a few failures in a row, stop and say so.
+    /// is never left on nature clips. After a few failures in a row, stop and say so.
     fn youtube_failed(&self, why: &str) {
         let current = self.yt_now.borrow().clone();
         let Some((channel, video)) = current else { return };
@@ -1008,26 +986,14 @@ impl Ui {
             let pending = self.yt_pending.borrow_mut().take();
             match pending {
                 Some(body) => {
-                    // The video is ready: a bumper back, an eyecatch and a stinger lead into it, once.
-                    if !self.break_outro.get() {
-                        self.break_outro.set(true);
-                        let tr_dir = commercials::transitions_dir();
-                        let outro = commercials::plan_outro(&tr_dir, &commercials::transitions_in(&tr_dir), commercials::seed_now());
-                        if !outro.is_empty() {
-                            *self.break_queue.borrow_mut() = outro.into();
-                            *self.yt_pending.borrow_mut() = Some(body.clone());
-                            if self.next_break_item() {
-                                return;
-                            }
-                            *self.yt_pending.borrow_mut() = None;
-                        }
-                    }
+                    // The video is ready: it starts the moment the current clip ends.
+                    self.break_outro.set(true);
                     self.start_youtube(&body);
                 }
                 None => {
-                    // Still loading: another commercial.
-                    if let Some((ad, path)) = commercials::pick() {
-                        let item = commercials::Item { kind: commercials::Kind::Commercial, title: ad.title, path };
+                    // Still loading: another nature clip.
+                    let nat_dir = breaks::nature_dir();
+                    if let Some(item) = breaks::pick_nature(&nat_dir, &breaks::nature_in(&nat_dir), breaks::seed_now()) {
                         self.play_break_item(&item);
                     }
                 }
@@ -1148,21 +1114,21 @@ impl Ui {
             self.classic_queue.borrow_mut().clear();
             if !self.next_classic() {
                 self.classic.set(false);
-                return Err("The commercials library is empty".into());
+                return Err("The nature library is empty".into());
             }
             self.video_pic.set_visible(true);
             if self.tv.borrow().top().route() != Route::Playback {
                 let fx = self.tv.borrow_mut().open_app_route(AppId::Video, Route::Playback);
                 self.run_effects(fx);
             }
-            return Ok("MBO Classic Commercials".into());
+            return Ok("MBO Nature".into());
         }
-        // A channel change is marked with a stinger and the station ident before the picture (Skip cuts it short).
-        let (tr_dir, seed) = (commercials::transitions_dir(), commercials::seed_now());
-        let tr = commercials::transitions_in(&tr_dir);
-        // A favourite starts at once: no stinger and no ident in front of the picture.
+        // A channel change is marked with the station ident before the picture (Skip cuts it short).
+        let (tr_dir, seed) = (breaks::transitions_dir(), breaks::seed_now());
+        let tr = breaks::transitions_in(&tr_dir);
+        // A favourite starts at once: no ident in front of the picture.
         let favourite = live::load_favourites().iter().any(|f| f == channel_id);
-        let intro: Vec<commercials::Item> = if favourite { Vec::new() } else { [commercials::Kind::Stinger, commercials::Kind::Ident].iter().enumerate().filter_map(|(i, k)| commercials::pick_transition(&tr_dir, &tr, *k, seed + i as u64)).collect() };
+        let intro: Vec<breaks::Item> = if favourite || !breaks::enabled() { Vec::new() } else { breaks::plan_channel_change(&tr_dir, &tr, seed) };
         self.break_queue.borrow_mut().clear();
         *self.live_pending.borrow_mut() = None;
         self.break_outro.set(true);
@@ -1630,31 +1596,59 @@ impl Ui {
             title.add_css_class("lb-title");
             self.rail.append(&title);
             for (i, c) in v.categories.iter().enumerate() {
-                // While inside the rows the category stays marked, but it is the row that holds the focus.
-                self.rail.append(&row(c, i == v.category && !v.in_rows));
+                // Inside the rows the category keeps an amber bar (not the full highlight): the row holds the focus.
+                let r = row(c, i == v.category && !v.in_rows);
+                r.add_css_class("lb-set-cat");
+                if i == v.category && v.in_rows {
+                    r.add_css_class("lb-set-cat-current");
+                }
+                self.rail.append(&r);
             }
             clear(&self.panel);
-            self.panel.set_spacing(4);
-            let h = gtk::Label::builder().label(v.categories.get(v.category).map(String::as_str).unwrap_or("")).xalign(0.0).build();
-            h.add_css_class("lb-heading");
-            self.panel.append(&h);
+            // One slate panel for the rows and, beside it in the dark tone, the help pane for the focused row.
+            let sc = self.metrics.scale as f64;
+            let both = gtk::Box::new(gtk::Orientation::Horizontal, (24.0 * sc) as i32);
+            let card = gtk::Box::new(gtk::Orientation::Vertical, 4);
+            card.add_css_class("lb-set-panel");
+            // One width for every page: it used to follow the longest value (875 px on System, 790 on Back End Stack).
+            card.set_hexpand(false);
+            // While the player column holds the right third, the rows get the room left and the help pane steps aside.
+            let col = self.mini.widget().is_visible();
+            card.set_width_request(((if col { 740.0 } else { 840.0 }) * self.metrics.scale as f64) as i32);
+            card.set_valign(gtk::Align::Start);
+            let cat_name = v.categories.get(v.category).map(String::as_str).unwrap_or("");
+            let h = gtk::Label::builder().label(cat_name).xalign(0.0).build();
+            h.add_css_class("lb-set-title");
+            card.append(&h);
+            let rule = gtk::Box::new(gtk::Orientation::Vertical, 0);
+            rule.add_css_class("lb-set-rule");
+            rule.set_halign(gtk::Align::Start);
+            card.append(&rule);
             // Scroll by the least that keeps the focused row on screen; say when there is more above or below.
             self.scroll_start.set(v.shown.0);
             if v.more_above {
                 let m = gtk::Label::builder().label("\u{25B2} more").xalign(0.0).build();
                 m.add_css_class("lb-dim");
-                self.panel.append(&m);
+                card.append(&m);
             }
             for (i, (label, value)) in v.rows.iter().enumerate().skip(v.shown.0).take(v.shown.1 - v.shown.0) {
-                let r = row2(label, value, v.in_rows && i == v.row);
-                r.add_css_class("lb-compact");
-                self.panel.append(&r);
+                let shape = v.shapes.get(i).copied().unwrap_or(leanback::host::settings_view::Shape::Info);
+                card.append(&settings_look::row(label, shape, value, v.in_rows && i == v.row, i));
             }
             if v.more_below {
                 let m = gtk::Label::builder().label("\u{25BC} more").xalign(0.0).build();
                 m.add_css_class("lb-dim");
-                self.panel.append(&m);
+                card.append(&m);
             }
+            both.append(&card);
+            let (title, what, keys) = match (v.in_rows, v.rows.get(v.row), v.helps.get(v.row)) {
+                (true, Some((label, _)), Some((what, keys))) => (label.clone(), what.clone(), keys.clone()),
+                _ => (cat_name.to_string(), String::new(), "Right or OK opens it. Channel up / down changes category.".to_string()),
+            };
+            if !col {
+                both.append(&settings_look::help_pane(sc, &title, &what, &keys));
+            }
+            self.panel.append(&both);
             self.update_clock();
             return;
         }
@@ -1752,12 +1746,7 @@ impl Ui {
                 self.update_clock();
                 return;
             }
-            let app = panel_heading(&tv);
-            if !on_radio {
-                let h = gtk::Label::builder().label(&app).xalign(0.0).build();
-                h.add_css_class("lb-title");
-                self.panel.append(&h);
-            }
+            // No application title above the page: the clock sits at the top centre instead.
             if let Some(page) = series.as_ref() {
                 series_view::paint(&self.panel, page);
             } else if let Some(card) = card.as_ref() {
@@ -1856,20 +1845,22 @@ impl Ui {
         let on_prompt = tv.top().route() == Route::Other(leanback::leave::ROUTE_KEY.into());
         let focus = tv.top().focused().unwrap_or(0) as usize;
         clear(&self.rail);
-        let title = gtk::Label::builder().label(identity::NAME).xalign(0.0).build();
+        // W1386: the name given to this TV, not the product name (the product name while it is still unnamed).
+        let brand = identity::brand_line(&std::fs::read_to_string("/etc/hostname").unwrap_or_default());
+        let title = gtk::Label::builder().label(brand.as_str()).xalign(0.0).build();
         title.add_css_class("lb-brand");
         self.rail.append(&title);
         // The Power prompt is full width like every other screen: no rail beside it.
         self.rail.set_visible(!on_prompt);
         // Only one thing holds the focus: not the rail while the viewer is inside the video shelf either.
         let in_shelf = tv.shelf_view().is_some_and(|(_, f)| f.is_some());
-        let rail_focus = if on_prompt || in_shelf { None } else { Some(focus) };
+        let rail_focus = if on_prompt || in_shelf || self.updates.has_focus() { None } else { Some(focus) };
         // Full Round 3 rail is longer than the screen: scroll so the focused row stays visible (W1141).
         let labels = tv.home_labels();
         let (start, end) = if on_prompt {
             (0, labels.len())
         } else {
-            let (s, e) = leanback::host::settings_view::window(labels.len(), focus, self.scroll_start.get(), self.visible_rows);
+            let (s, e) = leanback::host::settings_view::window(labels.len(), focus, self.scroll_start.get(), self.home_rows);
             self.scroll_start.set(s);
             (s, e)
         };
@@ -1921,19 +1912,33 @@ impl Ui {
             hint.add_css_class("lb-dim");
             self.panel.append(&hint);
         } else {
+            // No application title here: the focused entry is already marked in the rail, and the clock owns the top.
             let name = labels.get(focus).cloned().unwrap_or_default();
-            let h = gtk::Label::builder().label(home_view::title(&name)).xalign(0.0).build();
-            h.add_css_class("lb-title");
-            self.panel.append(&h);
             if !home_view::blurb(&name).is_empty() {
-                let rule = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-                rule.add_css_class("lb-home-title-rule");
-                rule.set_halign(gtk::Align::Start);
-                self.panel.append(&rule);
-                self.panel.append(&home_view::blurb_label(&name));
-                self.panel.append(&home_view::hint_label(&name));
+                // The updates fill the area above; the key hint sits at the bottom of the panel, under them.
+                let spacer = gtk::Box::new(gtk::Orientation::Vertical, 0);
+                spacer.set_vexpand(true);
+                self.panel.append(&spacer);
+                // Only the first-run welcome keeps its line.
+                if name == "Set up this TV" {
+                    self.panel.append(&home_view::blurb_label(&name));
+                }
+                if self.updates.has_focus() {
+                    self.panel.append(&home_view::updates_hint_label());
+                } else {
+                    self.panel.append(&home_view::hint_label(&name));
+                }
             }
             // (No YouTube list here: the open field to the right belongs to the clock. YouTube's own screen has the feed.)
+        }
+        // While the center card has the focus the rail dims and the wallpaper lifts a little.
+        let center = self.updates.has_focus();
+        if center {
+            self.rail.add_css_class("lb-rail-dim");
+            self.scrim.add_css_class("lb-lifted");
+        } else {
+            self.rail.remove_css_class("lb-rail-dim");
+            self.scrim.remove_css_class("lb-lifted");
         }
         self.refresh_now_playing_chip();
         self.refresh_badge();
@@ -1943,7 +1948,9 @@ impl Ui {
     fn refresh_badge(&self) {
         match self.notes.borrow().badge() {
             Some(text) => {
-                self.badge.set_text(&text);
+                // Say what is new: the unread notices (the Info key lists them).
+                let word = if text == "1" { "notice" } else { "notices" };
+                self.badge.set_text(&format!("{text} new {word}  \u{b7}  Info"));
                 self.badge.set_visible(true);
             }
             None => self.badge.set_visible(false),
@@ -1956,7 +1963,8 @@ impl Ui {
                 let chip = leanback::chip::Chip::new(app, &np);
                 let mark = if np.playing { "▶" } else { "❚❚" };
                 self.chip.set_text(&format!("{mark}  {}", chip.text));
-                self.chip.set_visible(!chip.text.is_empty() && !self.radio_full.get());
+                // The mini player already names what plays: the amber pill steps aside while it shows.
+                self.chip.set_visible(!chip.text.is_empty() && !self.radio_full.get() && !self.mini.widget().is_visible());
                 if self.chip_focused.get() {
                     self.chip.add_css_class("lb-focused");
                 } else {
@@ -2032,16 +2040,13 @@ impl Ui {
         }
         let gap = self.margins.gap as f32;
         let left = if self.rail.is_visible() { self.rail.compute_bounds(&reference).map(|b| b.x() + b.width())? + gap } else { self.margins.edge_x as f32 };
-        // A fixed top edge with room for the title, a two-line description and the key hint: measuring the panel moved the
-        // clock with every entry (and the panel is rebuilt each refresh, so its fresh labels measured as empty: it jumped).
-        let top = self.margins.panel_top as f32 + (250.0 * self.metrics.scale) as f32;
-        let bottom = self.status.parent().and_then(|strip| strip.compute_bounds(&reference)).map(|b| b.y() - gap / 2.0).unwrap_or(h as f32 - gap);
-        let mut right = w as f32 - self.margins.edge_x as f32;
-        if self.mini.widget().is_visible() {
-            if let Some(b) = self.mini.widget().compute_bounds(&reference) {
-                right = right.min(b.x() - gap / 2.0);
-            }
-        }
+        // The clock takes the place the application title used to have: the top of the panel, with the entry's description and
+        // key hint underneath it (a fixed band, so the clock never moves as the focus does).
+        let top = self.margins.panel_top as f32;
+        let strip_top = self.status.parent().and_then(|strip| strip.compute_bounds(&reference)).map(|b| b.y() - gap / 2.0).unwrap_or(h as f32 - gap);
+        let bottom = (top + HOME_CLOCK_BAND * self.metrics.scale as f32).min(strip_top);
+        // The right-hand column belongs to the mini player and the fly-ins, whether or not they are showing.
+        let right = w as f32 - self.margins.edge_x as f32 - (nav_view::MINI_W as f32 * self.metrics.scale as f32) - gap;
         let (fw, fh) = (right - left, bottom - top);
         (fw > 0.0 && fh > 0.0).then(|| (left.round() as i32, top.round() as i32, fw.round() as i32, fh.round() as i32))
     }
@@ -2054,9 +2059,42 @@ impl Ui {
             (tv.depth() == 1 && tv.top().route() == Route::Home, self.idle.borrow().state(self.now_ms()) == leanback::idle::IdleState::Screensaver)
         };
         // One clock everywhere: huge on Home, a small one in the corner on every other screen.
-        self.big_clock.update(home && !saver, self.mini.widget().is_visible(), self.mini.widget().width(), f, &now);
-        if home && !saver {
-            self.big_clock.place(self.home_open_field());
+        // Home has no clock any more: the updates take the whole open area. (The corner clock stays off Home too, below.)
+        self.big_clock.update(false, false, 0, f, &now);
+        // The updates: one large card at a time, changing every four seconds (held still while the viewer has the focus on it).
+        static HERO_ONCE: std::sync::Once = std::sync::Once::new();
+        HERO_ONCE.call_once(hero::start_load);
+        let updates_on = home && !saver && self.notes_open.get().is_none();
+        self.updates.set_visible(updates_on);
+        if !updates_on && self.updates.has_focus() {
+            self.updates.set_focus(false, self.now_ms());
+            self.rail.remove_css_class("lb-rail-dim");
+            self.scrim.remove_css_class("lb-lifted");
+        }
+        if updates_on {
+            // With nothing playing the card takes the whole area; while the mini player shows, the card stops short of its column
+            // so the player never covers the headline or the story.
+            self.updates.set_wide(!self.mini.widget().is_visible());
+            let (recent, resume) = home_updates::library_cards();
+            let mut slides = home_updates::build_slides(self.notes.borrow().list(), &resume, &recent, &hero::shows(), &home_updates::wny_now(), chrono::Local::now().date_naive(), chrono::Local::now().timestamp());
+            // The service pop-ins live on Home as orange cards, after the notices.
+            let mg = mediamgmt::snapshot();
+            let sv = home_updates::Services {
+                cache: cachework::snapshot().iter().filter(|j| !j.state.finished() && !matches!(j.state, mde_media_core::cachejobs::State::Paused)).map(|j| (j.title.clone(), if let Some(t) = j.bytes_total.filter(|t| *t > 0) { (j.bytes_done * 100 / t).min(100) as u8 } else { 0 }, if j.speed_bps > 0 { crate::nzbget_widget::speed_text(j.speed_bps) } else { String::new() })).collect(),
+                cache_failed: cachework::snapshot().iter().filter(|j| matches!(j.state, mde_media_core::cachejobs::State::Failed(_))).count(),
+                prowlarr: mediamgmt::prowlarr(),
+                nzb: mediamgmt::nzbget(),
+                health: mg.services.clone(),
+                host: mg.host.clone(),
+            };
+            let cards = self.updates.services(self.now_ms(), &sv);
+            let at = slides.iter().take_while(|s| s.open == home_updates::Open::Settings && s.frame != home_updates::Frame::Marquee && s.tag != "NEW ON YOUR SERVER").count();
+            for (i, c) in cards.into_iter().enumerate() {
+                slides.insert(at + i, c);
+            }
+            self.updates.set_slides(slides);
+            let reduced = gtk::Settings::default().map(|s| !s.is_gtk_enable_animations()).unwrap_or(false);
+            self.updates.tick(self.now_ms(), reduced);
         }
         let weekday = now.format("%a").map(|s| s.to_string()).unwrap_or_default();
         let month = now.format("%b").map(|s| s.to_string()).unwrap_or_default();
@@ -2553,6 +2591,10 @@ impl Ui {
                         match act {
                             // A power row in Settings opens the confirming prompt: nothing powers the TV off on one press.
                             Do::Power(_) => self.tv.borrow_mut().ask_power(),
+                            Do::Search => {
+                                let fx = self.tv.borrow_mut().open_app_route(AppId::Video, Route::Search);
+                                self.run_effects(fx);
+                            }
                             Do::NotConnected(msg) => self.say(&msg),
                             Do::AskPin => {
                                 self.tv.borrow_mut().ask_pin();
@@ -2842,6 +2884,59 @@ impl Ui {
         false
     }
 
+    /// The Home updates (the large card). Right from the rail puts the focus on the card; there Left and Right step through the
+    /// updates (the first Left goes back to the rail), OK opens the one shown, Back returns to the rail.
+    fn updates_key(&self, action: leanback::Action) -> bool {
+        use leanback::action::Action;
+        let on_home = {
+            let tv = self.tv.borrow();
+            tv.depth() == 1 && tv.top().route() == Route::Home
+        };
+        if !on_home || self.notes_open.get().is_some() || self.chip_menu.get().is_some() {
+            return false;
+        }
+        let now = self.now_ms();
+        if !self.updates.has_focus() {
+            if action == Action::Right && self.updates.len() > 0 && self.updates.widget().is_visible() {
+                self.updates.set_focus(true, now);
+                return true;
+            }
+            return false;
+        }
+        match action {
+            Action::Right => self.updates.step(1, now),
+            Action::Left if self.updates.at_first() => self.updates.set_focus(false, now),
+            Action::Left => self.updates.step(-1, now),
+            Action::Back => self.updates.set_focus(false, now),
+            Action::Ok => {
+                if let Some(s) = self.updates.current() {
+                    self.updates.set_focus(false, now);
+                    let fx = match s.open {
+                        home_updates::Open::Nothing => vec![],
+                        home_updates::Open::Settings => {
+                            if !s.settings_row.is_empty() {
+                                self.tv.borrow_mut().focus_settings_row(s.settings_row);
+                            }
+                            self.tv.borrow_mut().open_app_route(AppId::Home, Route::Other(leanback::host::tv::ROUTE_SETTINGS.into()))
+                        }
+                        home_updates::Open::Wny => self.tv.borrow_mut().open_app_route(AppId::Wny, Route::Other("wny.root".into())),
+                        home_updates::Open::Request(tvdb) => vec![Effect::Open(AppId::Video, Route::Other(format!("{}show:{tvdb}", adapters::request_screen::ROUTE_PREFIX)))],
+                        home_updates::Open::Play(id, title) => vec![Effect::Toast(format!("Loading {title}\u{2026}")), Effect::Custom(format!("jfplay\u{1e}{id}\u{1e}{title}"))],
+                        home_updates::Open::Show(spec, title) => vec![Effect::Open(AppId::Video, Route::Other(format!("{}{spec}\u{1f}{title}", adapters::series_screen::ROUTE_PREFIX)))],
+                    };
+                    self.run_effects(fx);
+                }
+            }
+            // Up and Down wake the rail (the focus goes back to it) and move there.
+            Action::Up | Action::Down => {
+                self.updates.set_focus(false, now);
+                return false;
+            }
+            _ => return false,
+        }
+        true
+    }
+
     /// Now Playing chip (W1143). Up from the top of Home focuses it. OK opens the player. A long press opens Pause / Stop / Stay here.
     fn chip_key(&self, action: leanback::Action) -> bool {
         use leanback::action::Action;
@@ -2875,7 +2970,7 @@ impl Ui {
             let tv = self.tv.borrow();
             tv.depth() == 1 && tv.top().route() == Route::Home
         };
-        if !on_home || self.media.now_playing_chip().is_none() {
+        if !on_home || self.media.now_playing_chip().is_none() || self.mini.widget().is_visible() {
             self.chip_focused.set(false);
             return false;
         }
@@ -2916,10 +3011,10 @@ impl Ui {
 
     /// Start a movie or episode from the video server, from where it was left.
     fn start_jf(&self, r: jf::Ready) {
-        // A new title is marked with a stinger and the ident first (Skip cuts it short), as on a channel change.
-        let (tr_dir, seed) = (commercials::transitions_dir(), commercials::seed_now());
-        let tr = commercials::transitions_in(&tr_dir);
-        let intro: Vec<commercials::Item> = [commercials::Kind::Stinger, commercials::Kind::Ident].iter().enumerate().filter_map(|(i, k)| commercials::pick_transition(&tr_dir, &tr, *k, seed + i as u64)).collect();
+        // A clip covers the load: while it plays the start of the stream is fetched in the background (warm-up), so the film starts
+        // with the server awake and the first megabytes already on the wire's far side cache. Skip cuts it short.
+        let (tr_dir, nat_dir, seed) = (breaks::transitions_dir(), breaks::nature_dir(), breaks::seed_now());
+        let intro: Vec<breaks::Item> = if breaks::enabled() { breaks::plan_break(&tr_dir, &breaks::transitions_in(&tr_dir), &nat_dir, &breaks::nature_in(&nat_dir), seed) } else { Vec::new() };
         self.classic.set(false);
         *self.yt_now.borrow_mut() = None;
         *self.music_now.borrow_mut() = None;
@@ -2928,6 +3023,7 @@ impl Ui {
         if !intro.is_empty() {
             *self.break_queue.borrow_mut() = intro.into();
             *self.jf_pending.borrow_mut() = Some(r.clone());
+            breaks::warm_up(&r.url);
             if self.next_break_item() {
                 self.video_pic.set_visible(true);
                 self.media.announce(&r.title, &r.subtitle);
@@ -2975,7 +3071,9 @@ impl Ui {
     /// where it stopped, so the server keeps the resume point and marks a finished film watched.
     fn jf_tick(&self) {
         let Some(r) = self.jf_now.borrow().clone() else { return };
-        let watching = self.media.has_playback() && self.tv.borrow().top().route() == Route::Playback && !self.classic.get() && self.yt_now.borrow().is_none();
+        // Back from the player leaves the film playing (in the corner column): it is still being watched, so its record and the
+        // progress reports carry on. Only stopping it, or something else taking over, ends it.
+        let watching = self.media.has_playback() && self.media.active_is_video() && !self.classic.get() && self.yt_now.borrow().is_none();
         // The picture just reached its end: leave the record for `on_video_end`, which reports it and rolls into the next episode. Clearing
         // it here first (playback stops being "active" at the end) left nothing to follow.
         if !watching && self.media.video_ended() {
@@ -3187,7 +3285,8 @@ impl Ui {
         let disk = self.disk_seen.borrow().1;
         let route = self.tv.borrow().top().route();
         // Popups stay off full-screen video and off a request page, where they would cover the summary.
-        let over_video = route == Route::Playback || self.ad_cover.get().is_some() || matches!(&route, Route::Other(r) if r.starts_with(adapters::request_screen::ROUTE_PREFIX));
+        let on_home = route == Route::Home && self.tv.borrow().depth() == 1;
+        let over_video = on_home || route == Route::Playback || self.ad_cover.get().is_some() || matches!(&route, Route::Other(r) if r.starts_with(adapters::request_screen::ROUTE_PREFIX));
         let called = self.cache_called.replace(false);
         self.cache_widget.update(now, over_video, called, &cachework::snapshot(), disk);
         // Prowlarr's popup shares the corner and waits while the Ring Cache one is up.
@@ -3204,12 +3303,26 @@ impl Ui {
         self.return_to_player()
     }
 
+    /// Back on Home itself (nothing left to go back to) while media plays: open that player. False elsewhere.
+    fn back_opens_player(&self) -> bool {
+        let at_home_root = self.tv.borrow().top().route() == Route::Home && self.tv.borrow().depth() == 1;
+        // A question owns Back while it shows (the notifications are handled earlier).
+        if !at_home_root || self.choice.borrow().is_some() {
+            return false;
+        }
+        self.open_player()
+    }
+
     /// Open the full player for what is playing, from any screen but Home and the player itself. False when there is nothing to return to.
     fn return_to_player(&self) -> bool {
         let route = self.tv.borrow().top().route();
         if route == Route::Home || route == Route::Playback {
             return false;
         }
+        self.open_player()
+    }
+
+    fn open_player(&self) -> bool {
         if self.media.active_is_video() {
             let fx = self.tv.borrow_mut().open_app_route(AppId::Video, Route::Playback);
             self.run_effects(fx);
@@ -3246,7 +3359,9 @@ impl Ui {
         self.navbar.update(state);
         // The player's own bar carries these controls: the row steps aside while it is open.
         let on_home = route == Route::Home && depth == 1;
-        self.navbar.set_visible(!on_home && !(on_player && self.bar_view.widget().is_visible()));
+        let keys_visible = !on_home && !(on_player && self.bar_view.widget().is_visible());
+        self.navbar.set_visible(keys_visible);
+        self.mini.set_above_keys(keys_visible);
         // One back pill, lower left, on every screen (on the player only while its bar is up; never over the screensaver).
         let saver = self.idle.borrow().state(self.now_ms()) == leanback::idle::IdleState::Screensaver;
         self.home_back.update(depth, !saver && !(on_player && !self.bar_view.widget().is_visible()));
@@ -3258,15 +3373,21 @@ impl Ui {
             *self.live_pending.borrow_mut() = None;
             *self.jf_pending.borrow_mut() = None;
             self.media.stop_active();
-            self.mini.hide();
+            self.mini_hide();
             return;
         }
         // The mini player: something plays and its own screen is not showing (and nothing is covering the picture).
         let covered = self.ad_cover.get().is_some() || self.choice.borrow().is_some();
         // The guides show their own live picture: a second one in the corner would only cover them.
         let in_guide = matches!(route, Route::LiveGuide | Route::YouTubeGuide);
-        if !has || on_player || covered || in_guide {
-            self.mini.hide();
+        // The Radio page is the station's own player (art, title, what is playing): a second box on top of it would repeat it.
+        let on_radio_page = matches!(route, Route::Other(ref k) if k.contains("radio")) && self.media.live_radio();
+        // An audio app (Music, Digital Radio, Podcasts) is open while audio plays: its own screens show what is playing, so the corner
+        // box would only repeat it. A video keeps its picture-in-picture.
+        let in_audio_app = matches!(route, Route::MusicHome | Route::NowPlaying) || matches!(&route, Route::Other(k) if k.starts_with("music") || k.contains("radio") || k.contains("podcast"));
+        let music_app_owns = in_audio_app && !self.media.active_is_video();
+        if !has || on_player || covered || in_guide || saver || on_radio_page || music_app_owns || self.media.video_dead() {
+            self.mini_hide();
             return;
         }
         let video = self.media.active_is_video();
@@ -3275,7 +3396,27 @@ impl Ui {
         if title.trim().is_empty() {
             title = self.tv.borrow().now_playing().map(|(_, n)| n.title).filter(|t| !t.trim().is_empty()).unwrap_or_else(|| if video { "Video".into() } else { "Now playing".into() });
         }
-        let mut info = nav_view::MiniInfo { title, subtitle, video, playing: !self.media.is_user_paused(), can_previous: state.previous, can_next: state.next, ..Default::default() };
+        let radio = self.media.live_radio() && !video;
+        let podcast = !video && !music && !radio && podcasts::status().is_some();
+        let placeholder = if radio { icons::Icon::Radio } else if podcast { icons::Icon::Microphone } else { icons::Icon::Music };
+        let mut info = nav_view::MiniInfo {
+            title,
+            subtitle,
+            video,
+            placeholder,
+            playing: !self.media.is_user_paused(),
+            can_previous: state.previous,
+            can_next: state.next,
+            can_return: route != Route::Home,
+            ..Default::default()
+        };
+        if podcast {
+            info.art_url = podcasts::art();
+        }
+        if radio {
+            // The station's logo, once one has been found (the placeholder icon until then).
+            info.art_url = mde_media_core::stationart::lookup(&info.title);
+        }
         if let Some(d) = duration.filter(|d| *d > 0.0) {
             info.fraction = (position / d) as f32;
         }
@@ -3286,10 +3427,70 @@ impl Ui {
                 info.art_url = s.art.clone();
             }
         }
+        // The column's information is what the full player bar knows: source, channel, programme or episode, synopsis, what is next.
+        let pi = if video { Some(self.play_info()) } else if music { Some(self.music_info()) } else { None };
+        info.live = self.media.is_live();
+        if let Some(p) = pi {
+            if !p.title.trim().is_empty() {
+                info.title = p.title.clone();
+            }
+            if !p.subtitle.trim().is_empty() {
+                info.subtitle = p.subtitle.clone();
+            }
+            info.live = p.live && !p.scheduled || (p.live && p.scheduled);
+            info.source = p.source.clone();
+            info.channel = p.channel.clone();
+            info.aired = p.aired.clone();
+            info.description = p.description.clone();
+            info.next = p.next.as_ref().map(|n| n.title.clone()).unwrap_or_default();
+            info.note = p.local_note.clone().unwrap_or_default();
+            if info.art_url.is_none() && !video {
+                info.art_url = p.art_url.clone();
+            }
+            if let Some(d) = p.duration.filter(|d| *d > 0.0) {
+                info.fraction = p.fraction();
+                info.time_text = format!("{} / {}  \u{b7}  {} left", nav_view::clock_text(p.position), nav_view::clock_text(d), nav_view::clock_text((d - p.position).max(0.0)));
+            } else if p.live {
+                info.time_text = match p.behind_live.filter(|b| *b > 5.0) {
+                    Some(b) => format!("Live  \u{b7}  {} behind", nav_view::clock_text(b)),
+                    None => "Live".into(),
+                };
+            }
+        } else if radio {
+            info.source = "Digital Radio".into();
+            info.time_text = "Live".into();
+            if let Some(t) = self.media.stream_title().filter(|t| !t.trim().is_empty()) {
+                info.description = format!("Now playing: {t}");
+            }
+        } else if podcast {
+            info.source = "Podcast".into();
+        }
+        if let Some(r) = self.jf_now.borrow().as_ref().filter(|_| video) {
+            if let Some(f) = jf::facts_cached(&r.item_id) {
+                info.facts = [f.line.clone(), f.tech.clone()].into_iter().filter(|s| !s.is_empty()).collect();
+                info.credits = f.credits.clone();
+            }
+        }
+        if info.time_text.is_empty() {
+            if let Some(d) = duration.filter(|d| *d > 0.0) {
+                info.time_text = format!("{} / {}  \u{b7}  {} left", nav_view::clock_text(position), nav_view::clock_text(d), nav_view::clock_text((d - position).max(0.0)));
+            }
+        }
+        // Pages reflow into the left two thirds while the column is up.
+        self.page_root.set_margin_end((nav_view::MINI_W as f64 * self.metrics.scale).round() as i32);
         if video {
             self.mini.set_video_paintable(self.media.video_paintable().as_ref());
+            self.mini.set_spectrum(None);
+        } else {
+            self.mini.set_spectrum(self.media.spectrum_tap(true));
         }
         self.mini.update(&info);
+    }
+
+    fn mini_hide(&self) {
+        self.mini.hide();
+        self.media.spectrum_tap(false);
+        self.page_root.set_margin_end(0);
     }
 
     /// Show or hide the question.
@@ -3455,19 +3656,15 @@ impl Ui {
         }
         if self.classic.get() {
             i.source = nv::mbo::TAG.into();
-            i.channel = format!("{}  MBO Classic Commercials", nv::mbo::NUMBER);
+            i.channel = format!("{}  MBO Nature", nv::mbo::NUMBER);
             if let Some(item) = self.classic_now.borrow().as_ref() {
                 i.title = item.title.clone();
                 i.subtitle = match item.kind {
-                    commercials::Kind::Commercial => "Commercial".into(),
-                    commercials::Kind::Ident => "Station ident".into(),
-                    commercials::Kind::Bumper => "Bumper".into(),
-                    commercials::Kind::Interstitial => "Interstitial".into(),
-                    commercials::Kind::Eyecatch => "Eyecatch".into(),
-                    commercials::Kind::Stinger => "Stinger".into(),
+                    breaks::Kind::Ident => "Station ident".into(),
+                    breaks::Kind::Nature => "Nature".into(),
                 };
             }
-            i.description = "Vintage commercials from the Prelinger Archives, with MBO idents, bumpers and interstitials.".into();
+            i.description = "Hi-def nature footage (public domain and CC0) with a music bed, and the MBO station ident.".into();
             return i;
         }
         if let Some((channel, video)) = yt {
@@ -3515,6 +3712,10 @@ impl Ui {
                     i.scheduled = true;
                     i.position = (now - p.start) as f64;
                     i.duration = Some((p.end - p.start) as f64);
+                }
+                if let Some(n) = g.next_programme(now) {
+                    let at = chrono::DateTime::from_timestamp(n.start, 0).map(|d| d.with_timezone(&chrono::Local).format("%H:%M").to_string()).unwrap_or_default();
+                    i.next = Some(NextUp { title: format!("{at}  {}", n.title), art_url: None });
                 }
             }
         }
@@ -3645,11 +3846,20 @@ impl Ui {
             self.render();
             return;
         }
+        if self.updates_key(action) {
+            self.render();
+            return;
+        }
         if self.chip_key(action) {
             self.render();
             return;
         }
         if self.playbar_key(action) {
+            self.render();
+            return;
+        }
+        // Back at the very top of Home, with something playing, is the last stop before the player (not the power menu).
+        if action == leanback::Action::Back && self.media.has_playback() && self.back_opens_player() {
             self.render();
             return;
         }
@@ -3955,7 +4165,6 @@ fn main() -> gtk::glib::ExitCode {
         strip.append(&chip);
         strip.append(&credit);
         strip.append(&badge);
-        strip.append(&clock);
         let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
         // A page taller than the screen (a film's card, long shelves) is clipped inside its own area instead of pushing
         // the bottom strip (back pill, status, clock) off the screen. No scrollbar, no scrolling to follow focus.
@@ -3990,6 +4199,13 @@ fn main() -> gtk::glib::ExitCode {
         overlay.set_child(Some(&wallpaper));
         overlay.add_overlay(&scrim);
         overlay.add_overlay(&root);
+        // The small clock sits at the top centre, where the application title used to be.
+        clock.set_halign(gtk::Align::Center);
+        clock.set_valign(gtk::Align::Start);
+        clock.set_xalign(0.5);
+        clock.set_margin_top(margins.edge_y);
+        clock.set_can_target(false);
+        overlay.add_overlay(&clock);
         // Guide corner preview floats over the safe area; full-screen video sits above everything when tuned.
         overlay.add_overlay(&video_pic);
         let buf = bufcover::BufCover::new();
@@ -4012,13 +4228,25 @@ fn main() -> gtk::glib::ExitCode {
         let nzbget_widget = nzbget_widget::NzbgetWidget::new();
         overlay.add_overlay(nzbget_widget.widget());
         home_view::install(metrics.scale);
+        settings_look::install(metrics.scale);
         let big_clock = clock_view::ClockView::new();
         overlay.add_overlay(big_clock.widget());
-        let navbar = nav_view::NavBar::new();
+        // Three columns on Home: the rail, this feed (under the clock), and the right-hand column the mini player and the
+        // fly-ins keep for themselves.
+        let updates = {
+            let sc = metrics.scale as f64;
+            let start = margins.edge_x + (380.0 * sc) as i32 + margins.gap;
+            let end = margins.edge_x + (nav_view::MINI_W as f64 * sc) as i32 + margins.gap;
+            // From the top edge down to above the hint line and the bottom strip.
+            home_updates::HomeUpdates::new(sc, start, end, margins.edge_x, margins.edge_y, (150.0 * sc) as i32)
+        };
+        home_updates::install(metrics.scale);
+        overlay.add_overlay(updates.widget());
+        let navbar = nav_view::NavBar::new(metrics.scale as f64, margins.edge_x);
         overlay.add_overlay(navbar.widget());
         let bt_view = bt_view::BtView::new();
         overlay.add_overlay(bt_view.widget());
-        let mini = nav_view::MiniPlayer::new();
+        let mini = nav_view::MiniPlayer::new(metrics.scale as f64, margins.edge_x);
         overlay.add_overlay(mini.widget());
         win.set_child(Some(&overlay));
         let scrim_css = gtk::CssProvider::new();
@@ -4041,6 +4269,7 @@ fn main() -> gtk::glib::ExitCode {
             chip,
             clock,
             big_clock,
+            updates,
             badge,
             started: Instant::now(),
             profile,
@@ -4063,6 +4292,7 @@ fn main() -> gtk::glib::ExitCode {
             monitor: leanback::view::monitor_size(&display),
             margins,
             visible_rows: leanback::host::layout::visible_rows(mh),
+            home_rows: leanback::host::layout::home_rail_rows(mh),
             settings_rows: leanback::host::layout::settings_rows(mh),
             wallpaper,
             scrim,
@@ -4128,6 +4358,7 @@ fn main() -> gtk::glib::ExitCode {
             cache_called: Cell::new(false),
             disk_seen: RefCell::new((0, None)),
             mini,
+            page_root: root.clone(),
             music_page: RefCell::new(None),
             classic: Cell::new(false),
             classic_queue: RefCell::new(Default::default()),
@@ -4300,7 +4531,7 @@ fn main() -> gtk::glib::ExitCode {
                         })
                         .collect();
                     if shuffle {
-                        let mut x = commercials::seed_now() | 1;
+                        let mut x = breaks::seed_now() | 1;
                         for i in (1..songs.len()).rev() {
                             x ^= x << 13;
                             x ^= x >> 7;
@@ -4391,7 +4622,7 @@ fn main() -> gtk::glib::ExitCode {
                 let m = mediamgmt::snapshot();
                 let now = ui3.now_ms();
                 let mut notes = ui3.notes.borrow_mut();
-                for key in ["backend-disk", "backend-updates", "backend-images", "backend-failed"] {
+                for key in ["backend-disk", "backend-updates", "backend-images", "backend-failed", "maint-running", "maint-reboot", "maint-failed", "maint-done"] {
                     match m.notices.iter().find(|n| n.0 == key) {
                         Some((k, kind, text)) => {
                             let kind = match *kind {

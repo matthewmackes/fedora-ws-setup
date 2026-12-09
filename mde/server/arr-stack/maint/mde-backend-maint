@@ -1,0 +1,295 @@
+#!/usr/bin/env python3
+"""Back End Stack maintenance run (EPIC W1460-W1483). Runs on the server, as root, under mde-backend-maint@<plan>.service.
+
+  mde-backend-maint preflight            read-only checklist as JSON
+  mde-backend-maint run <plan> [--dry-run] [--security-only]
+  mde-backend-maint resume               continue after the reboot (boot oneshot)
+  mde-backend-maint cancel               ask a running run to stop at the next safe point
+  mde-backend-maint rollback [--dry-run] put the pod's services back on the images recorded before the last run
+
+Plans: containers (update images, restart) | full (OS + images + reboot) | restart (no updates) | reboot (reboot only).
+Every step is written to the journal (MDE_MAINT_DIR/maint.json) so TVs can watch it and a reboot cannot lose the thread.
+--dry-run logs every step and changes nothing (W1482)."""
+import json, os, shutil, subprocess, sys, time, urllib.request, fcntl
+
+DIR = os.environ.get("MDE_MAINT_DIR", "/var/lib/mde-backend")
+JOURNAL, LOCK, CANCEL, HIST = (os.path.join(DIR, n) for n in ("maint.json", "maint.lock", "maint.cancel", "history.jsonl"))
+SNAP = os.path.join(DIR, "snapshots")
+PHASES = ["preflight", "snapshot", "drain", "stop", "update", "reboot", "boot", "start", "verify"]
+# Stop order; start order is the reverse. (name, health url or None)
+STACK = [("nzbget", "http://127.0.0.1:6789/"), ("sonarr", "http://127.0.0.1:8989/ping"), ("radarr", "http://127.0.0.1:7878/ping"),
+         ("prowlarr", "http://127.0.0.1:9696/ping"), ("AIRSONIC", "http://127.0.0.1:4040/rest/ping.view"), ("jellyfin-V8", "http://127.0.0.1:8096/System/Ping")]
+MIN_FREE = {"/": 2 << 30, "/STORAGE1B": 20 << 30}
+st = {}
+dry = False
+
+def now(): return int(time.time())
+
+def save():
+    os.makedirs(DIR, exist_ok=True)
+    tmp = JOURNAL + ".tmp"
+    with open(tmp, "w") as f: json.dump(st, f)
+    os.replace(tmp, JOURNAL)
+
+def log(msg):
+    st.setdefault("log", []).append(f"{time.strftime('%H:%M:%S')} {msg}")
+    st["log"] = st["log"][-60:]; save()
+
+def phase(name, step=""):
+    st["phase"], st["step"] = name, step; log(f"== {name} {step}".strip())
+
+def sh(cmd, check=True, timeout=1800):
+    """Runs a mutating command; in dry-run only says it would."""
+    if dry: log(f"[dry] {cmd}"); return ""
+    r = subprocess.run(cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True, timeout=timeout)
+    if check and r.returncode: raise RuntimeError(f"{cmd}: {(r.stderr or r.stdout).strip()[-300:]}")
+    return r.stdout
+
+def ro(cmd):
+    r = subprocess.run(cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True); return r.returncode, r.stdout.strip()
+
+def cstate(name, state, extra=""):
+    st.setdefault("containers", {})[name] = {"state": state, "t": now(), "note": extra}; save()
+
+def present():
+    rc, out = ro("podman ps -a --format '{{.Names}}'")
+    names = set(out.split()) if rc == 0 else set()
+    return [(n, u) for n, u in STACK if any(n in x for x in names)] if names else ([] if not dry else STACK)
+
+def unit_cmd(n, verb):
+    """Pod members go through their systemd unit (so systemd's view stays true); Jellyfin and Airsonic are plain podman containers."""
+    if n.lower() in ("sonarr", "radarr", "prowlarr", "nzbget"):
+        return f"systemctl {verb} container-{n.lower()}.service 2>/dev/null || podman {verb} {('-t 60 ' if verb == 'stop' else '')}{n}"
+    if verb == "start":
+        # Own scope: a plain `podman start` leaves the container's conmon in this run's cgroup, and systemd kills it when the run's unit ends,
+        # orphaning the container (found 2026-12-08).
+        return f"systemd-run --scope --quiet --slice=system.slice --unit=mde-ctr-{n}-{now()} podman start {n}"
+    return f"podman {verb} {('-t 60 ' if verb == 'stop' else '')}{n}"
+
+def cancelled():
+    return os.path.exists(CANCEL)
+
+def checkpoint(allowed_until="update"):
+    if cancelled() and PHASES.index(st["phase"]) <= PHASES.index(allowed_until):
+        os.remove(CANCEL); raise Cancelled()
+
+class Cancelled(Exception): pass
+
+# ---- W1462 preflight ----
+def preflight():
+    items = []
+    def add(key, label, level, detail): items.append({"key": key, "label": label, "level": level, "detail": detail})
+    for m, need in MIN_FREE.items():
+        if os.path.exists(m):
+            free = shutil.disk_usage(m).free
+            add("disk" + m, f"Disk free on {m}", "ok" if free >= need else "red", f"{free >> 30} GiB (need {need >> 30})")
+    rc, out = ro("systemctl --failed --no-legend --plain | awk '{print $1}'")
+    failed = [x for x in out.split() if x]
+    add("failed", "Failed units", "ok" if not failed else "amber", ", ".join(failed) or "none")
+    try:
+        s = json.load(urllib.request.urlopen("http://127.0.0.1:8096/Sessions", timeout=3))
+        n = sum(1 for x in s if x.get("NowPlayingItem"))
+        add("streams", "Active Jellyfin streams", "ok" if not n else "amber", f"{n} playing")
+    except Exception:
+        add("streams", "Active Jellyfin streams", "ok", "could not check (needs no key in this build)")
+    rc, out = ro("needs-restarting -r >/dev/null 2>&1; echo $?")
+    add("reboot", "Reboot needed already", "ok", "yes" if out.endswith("1") else "no")
+    try:
+        last = json.loads(open(JOURNAL).read())
+        if last.get("result") == "running": add("lock", "Another run", "red", "a run is in progress")
+        elif last.get("result") == "failed": add("last", "Last run", "amber", "failed: " + str(last.get("error", ""))[:80])
+    except Exception: pass
+    return {"items": items, "blocked": any(i["level"] == "red" for i in items), "time": now()}
+
+# ---- W1464 snapshot ----
+def snapshot():
+    phase("snapshot")
+    d = os.path.join(SNAP, time.strftime("%Y%m%d-%H%M%S")); st["snapshot"] = d
+    digests = {}
+    rc, out = ro("podman ps -a --format '{{.Names}}|{{.ImageID}}|{{.Image}}'")
+    for l in out.splitlines():
+        n, i, img = (l.split("|") + ["", ""])[:3]; digests[n] = {"id": i, "image": img}
+    st["digests_before"] = digests
+    sh(f"mkdir -p {d}")
+    if os.path.isdir("/STORAGE1B/arr-config"): sh(f"cp -a /STORAGE1B/arr-config {d}/arr-config")
+    # Jellyfin: databases and settings only (metadata/images are 7 GB and rebuildable). Airsonic: its data volume's db and settings, size-guarded.
+    sh(f"mkdir -p {d}/jellyfin && cp -a /STORAGE1B/jellyfin/data/*.db* /STORAGE1B/jellyfin/config {d}/jellyfin/ 2>/dev/null; true", check=False)
+    rc, vol = ro("podman inspect AIRSONIC --format '{{range .Mounts}}{{if eq .Destination \"/airsonic/data\"}}{{.Source}}{{end}}{{end}}'")
+    if vol and os.path.isdir(vol):
+        sh(f"[ $(du -sm {vol} | cut -f1) -lt 2048 ] && cp -a {vol} {d}/airsonic-data || true", check=False)
+    sh(f"[ $(du -sm /STORAGE1B/subsonic | cut -f1) -lt 2048 ] && cp -a /STORAGE1B/subsonic {d}/subsonic || true", check=False)
+    if not dry: open(os.path.join(d, "digests.json"), "w").write(json.dumps(digests))
+    if not dry and os.path.isdir(SNAP):  # keep last 3
+        for old in sorted(os.listdir(SNAP))[:-3]: shutil.rmtree(os.path.join(SNAP, old), ignore_errors=True)
+    log(f"snapshot {d}")
+
+# ---- NZBGet pause/resume through its own JSON-RPC (login read from its config; nothing is printed or journaled) ----
+def nzb(method):
+    try:
+        conf = dict(l.strip().split("=", 1) for l in open("/STORAGE1B/arr-config/nzbget/nzbget.conf") if "=" in l and not l.startswith("#"))
+        import base64
+        req = urllib.request.Request("http://127.0.0.1:6789/jsonrpc", data=json.dumps({"method": method, "params": [], "id": 1}).encode(),
+                                     headers={"Content-Type": "application/json", "Authorization": "Basic " + base64.b64encode(("%s:%s" % (conf.get("ControlUsername", ""), conf.get("ControlPassword", ""))).encode()).decode()})
+        return json.load(urllib.request.urlopen(req, timeout=8)).get("result")
+    except Exception as e:
+        log("NZBGet %s skipped: %s" % (method, type(e).__name__)); return None
+
+# ---- W1465 drain ----
+def drain():
+    phase("drain")
+    st["notice"] = "Server maintenance starting"; save()
+    if dry: log("[dry] NZBGet pausedownload"); return
+    # Remember whether downloads were already paused, so a run never resumes what the owner paused.
+    st["nzb_was_paused"] = bool((nzb("status") or {}).get("DownloadPaused"))
+    if not st["nzb_was_paused"]: nzb("pausedownload")
+    for _ in range(24):  # let post-processing in flight finish (up to two minutes)
+        if not (nzb("status") or {}).get("PostJobCount"): break
+        time.sleep(5)
+
+# ---- W1466 ordered stop ----
+def stop():
+    phase("stop")
+    for n, _ in present():
+        checkpoint(); phase("stop", n); cstate(n, "stopping")
+        sh(unit_cmd(n, "stop"), check=False)
+        rc, out = ro(f"podman inspect -f '{{{{.State.ExitCode}}}}' {n}")
+        cstate(n, "stopped", f"exit {out}")
+    sh("systemctl stop pod-arr.service || podman pod stop arr", check=False)
+
+# ---- W1467 update ----
+def update(plan, security_only):
+    phase("update")
+    st["no_return"] = True
+    try:
+        if plan == "full":
+            phase("update", "OS packages")
+            sh("dnf -y upgrade --security" if security_only else "dnf -y upgrade", timeout=3600)
+            st["packages"] = ro("rpm -qa --last | head -40")[1].splitlines()
+        if plan in ("full", "containers"):
+            phase("update", "container images"); sh("podman auto-update", check=False, timeout=3600)
+    except Exception as e:
+        st["error"] = f"update failed: {e}"; log(st["error"]); start(); raise Failed(st["error"])
+
+class Failed(Exception): pass
+
+def needs_reboot(plan):
+    if plan == "reboot": return True
+    if plan != "full": return False
+    return ro("needs-restarting -r >/dev/null 2>&1; echo $?")[1].endswith("1")
+
+# ---- W1469 ordered start + health gates ----
+def healthy(url, timeout):
+    end = time.time() + timeout
+    while time.time() < end:
+        try:
+            urllib.request.urlopen(url, timeout=3); return True
+        except urllib.error.HTTPError as e:
+            if e.code in (200, 204, 401, 403): return True
+        except Exception: pass
+        time.sleep(3)
+    return False
+
+def start():
+    phase("start")
+    sh("systemctl start pod-arr.service || podman pod start arr", check=False)
+    if not dry: time.sleep(5)
+    for n, url in reversed(STACK):  # not present(): stopping pod-arr.service removes the pod members, so they are absent until started
+        phase("start", n); cstate(n, "starting")
+        sh(unit_cmd(n, "start"), check=False)
+        ok = dry or not url or healthy(url, 180)
+        if not ok:  # one automatic retry
+            sh(unit_cmd(n, "stop") + "; " + unit_cmd(n, "start"), check=False); ok = healthy(url, 120)
+        cstate(n, "up" if ok else "down", "" if ok else "no health answer")
+    if not dry and not st.get("nzb_was_paused") and st.get("containers", {}).get("nzbget", {}).get("state") == "up": nzb("resumedownload")
+    # Stopping containers leaves their podman healthcheck timers as failed transient units (<64-hex id>-<n>.service); they are noise, not faults.
+    sh("systemctl reset-failed '[0-9a-f]*-[0-9a-f]*.service' 2>/dev/null; true", check=False)
+
+# ---- W1470 verify ----
+def verify():
+    phase("verify")
+    rc, out = ro("systemctl --failed --no-legend --plain | awk '{print $1}'")
+    bad = [n for n, c in st.get("containers", {}).items() if c["state"] != "up"] if not dry else []
+    st["failed_units_after"] = out.split()
+    if bad: raise Failed("not healthy: " + ", ".join(bad) + " (roll back an image with: podman tag <old id> <image>; configs are in " + st.get("snapshot", "?") + ")")
+
+# ---- driver ----
+def finish(result, err=""):
+    st.update(result=result, ended=now(), phase="done" if result == "done" else st.get("phase"))
+    if err: st["error"] = err
+    if st.get("started"): st["downtime_s"] = st["ended"] - st["started"]
+    save()
+    if not dry: open(HIST, "a").write(json.dumps({k: st.get(k) for k in ("id", "plan", "started", "ended", "result", "error", "packages", "downtime_s")}) + "\n")
+
+def run(plan, security_only=False, resume=False):
+    global st
+    os.makedirs(DIR, exist_ok=True)
+    lock = open(LOCK, "w")
+    try: fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError: print("a run is already in progress", file=sys.stderr); return 3
+    if resume:
+        st = json.load(open(JOURNAL))
+        if st.get("result") != "running" or st.get("phase") != "reboot": return 0
+        st["boot_id"] = open("/proc/sys/kernel/random/boot_id").read().strip(); phase("boot"); log("server is back")
+    else:
+        pf = preflight()
+        st = {"id": f"{now()}", "plan": plan, "result": "running", "started": now(), "dry_run": dry, "phases": PHASES, "log": [], "containers": {}, "preflight": pf,
+              "boot_id": open("/proc/sys/kernel/random/boot_id").read().strip() if os.path.exists("/proc/sys/kernel/random/boot_id") else ""}
+        if pf["blocked"] and not dry: finish("failed", "preflight blocked the run"); return 2
+        phase("preflight"); save()
+    try:
+        if not resume:
+            if plan != "reboot": snapshot()
+            checkpoint(); drain()
+            checkpoint(); stop() if plan != "reboot" else None
+            if plan in ("full", "containers"): checkpoint(); update(plan, security_only)
+            if needs_reboot(plan):
+                phase("reboot"); log("rebooting"); st["no_return"] = True; save()
+                sh("systemctl reboot"); 
+                if not dry: return 0   # resume runs from the boot oneshot
+        start(); verify(); finish("done")
+    except Cancelled:
+        log("cancelled before the update began; restarting the stack"); start(); finish("cancelled")
+    except Failed as e: finish("failed", str(e)); return 1
+    except Exception as e: finish("failed", str(e)); return 1
+    return 0
+
+# ---- W1470 rollback ----
+def rollback():
+    """Put the pod's services (Sonarr, Radarr, Prowlarr, NZBGet) back on the images they ran before the last run: re-tag the recorded image ids
+    to their names and restart each through its unit. Jellyfin and Airsonic are plain podman containers created from their image, so they
+    cannot be rolled back by a restart: they are reported, not touched. Configs are never restored automatically (see the snapshot folder)."""
+    global st
+    st = json.load(open(JOURNAL))
+    before = st.get("digests_before") or {}
+    if not before: print("no recorded images in the last run's journal", file=sys.stderr); return 2
+    st["result"], st["rollback"] = "running", []
+    phase("rollback")
+    for n, info in sorted(before.items()):
+        if n.lower() not in ("sonarr", "radarr", "prowlarr", "nzbget"):
+            if not n.endswith("-infra"): st["rollback"].append("%s: not rolled back (plain podman container; recreate it by hand from the old image id %s)" % (n, info.get("id", "?")[:12]))
+            continue
+        img, iid = info.get("image", ""), info.get("id", "")
+        if not img or not iid: continue
+        sh("podman tag %s %s" % (iid, img))
+        sh(unit_cmd(n, "stop"), check=False); sh(unit_cmd(n, "start"), check=False)
+        st["rollback"].append("%s: back on image %s" % (n, iid[:12]))
+        log(st["rollback"][-1])
+    for line in st["rollback"]: log(line)
+    st["result"] = "done"; st["ended"] = now(); save()
+    return 0
+
+def main(a):
+    global dry
+    if not a: print(__doc__); return 64
+    if "--dry-run" in a: dry = True; a.remove("--dry-run")
+    sec = "--security-only" in a
+    if sec: a.remove("--security-only")
+    c = a[0]
+    if c == "preflight": print(json.dumps(preflight())); return 0
+    if c == "cancel": open(CANCEL, "w").close(); return 0
+    if c == "resume": return run("", resume=True)
+    if c == "rollback": return rollback()
+    if c == "run" and len(a) > 1 and a[1] in ("containers", "full", "restart", "reboot"): return run(a[1], sec)
+    print(__doc__); return 64
+
+if __name__ == "__main__": sys.exit(main(sys.argv[1:]))

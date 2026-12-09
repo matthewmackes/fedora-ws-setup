@@ -1,0 +1,48 @@
+#!/usr/bin/env python3
+"""Tiny authenticated control port for the maintenance run (W1472): socket-activated, one request per connection, Python 3.6.
+  POST /maint/start/<containers|full|restart|reboot>    start a run (409 if one is running)
+  POST /maint/cancel                                    ask the running run to stop at the next safe point
+  GET  /maint/preflight                                 the read-only checklist
+Every request must carry the shared token in X-Api-Key (/etc/mde-backend/maint.token). Nothing else is accepted: no command text ever
+reaches a shell."""
+import hmac, json, os, subprocess, sys
+
+PLANS = ("containers", "full", "restart", "reboot")
+TOKEN = open("/etc/mde-backend/maint.token").read().strip() if os.path.exists("/etc/mde-backend/maint.token") else ""
+
+def reply(code, body):
+    text = json.dumps(body)
+    sys.stdout.write("HTTP/1.0 %d X\r\nContent-Type: application/json\r\nCache-Control: no-store\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s" % (code, len(text), text))
+    sys.stdout.flush()
+
+def running():
+    try:
+        return json.load(open("/var/lib/mde-backend/maint.json")).get("result") == "running"
+    except Exception:
+        return False
+
+def main():
+    line = sys.stdin.readline().split()
+    headers = {}
+    for h in sys.stdin:
+        h = h.strip()
+        if not h: break
+        if ":" in h:
+            k, v = h.split(":", 1); headers[k.strip().lower()] = v.strip()
+    if len(line) < 2: return reply(400, {"error": "bad request"})
+    method, path = line[0], line[1].split("?")[0]
+    if not TOKEN or not hmac.compare_digest(headers.get("x-api-key", ""), TOKEN): return reply(401, {"error": "token"})
+    parts = [p for p in path.split("/") if p]
+    if method == "GET" and parts == ["maint", "preflight"]:
+        out = subprocess.run(["/usr/local/bin/mde-backend-maint", "preflight"], stdout=subprocess.PIPE, universal_newlines=True, timeout=30).stdout
+        return reply(200, json.loads(out or "{}"))
+    if method == "POST" and len(parts) == 3 and parts[:2] == ["maint", "start"] and parts[2] in PLANS:
+        if running(): return reply(409, {"error": "a run is already in progress"})
+        subprocess.run(["systemctl", "start", "--no-block", "mde-backend-maint@%s.service" % parts[2]])
+        return reply(202, {"started": parts[2]})
+    if method == "POST" and parts == ["maint", "cancel"]:
+        subprocess.run(["/usr/local/bin/mde-backend-maint", "cancel"])
+        return reply(202, {"cancel": "asked"})
+    return reply(404, {"error": "unknown"})
+
+main()

@@ -1189,6 +1189,15 @@ impl Tv {
         }
     }
 
+    /// True when the screen on top does not use the Menu key itself, so the key may open Settings.
+    fn menu_opens_settings(&self) -> bool {
+        match self.nav.top().route() {
+            Route::Settings | Route::Keyboard | Route::Playback | Route::LiveGuide | Route::YouTubeGuide | Route::Shows => false,
+            Route::Other(k) => !(k == crate::leave::ROUTE_KEY || k == crate::settings::pin_entry::ROUTE || k == crate::host::safemode::ROUTE_KEY || k.starts_with("settings:") || k.starts_with("tv.")),
+            _ => true,
+        }
+    }
+
     pub fn active(&self) -> AppId {
         self.active
     }
@@ -1223,6 +1232,11 @@ impl Tv {
     }
 
     /// Open a hosted app route (used for tune:/deep links from the window layer).
+    /// A Home card names the Settings row that deals with it (e.g. "storage.fill"): the next time Settings opens the focus is there.
+    pub fn focus_settings_row(&mut self, row: &str) {
+        self.want_focus = Some(row.to_string());
+    }
+
     pub fn open_app_route(&mut self, app: AppId, route: Route) -> Vec<Effect> {
         self.resolve(vec![Effect::Open(app, route)])
     }
@@ -1238,6 +1252,16 @@ impl Tv {
         if self.appliance && action == Action::Back && self.nav.depth() == 1 && !self.nav.top().captures_back() {
             self.open_leave_prompt();
             return Vec::new();
+        }
+        // The Menu key always opens Settings (a fixed key; it is not in the Remap list). Screens that use it themselves keep it:
+        // typing, PIN, playback, the guides (Info gives them Options too), the TV-show page, Settings itself, the Power prompt.
+        if action == Action::Menu && !self.restricted && self.menu_opens_settings() {
+            self.open_settings();
+            return Vec::new();
+        }
+        // The Search key opens Search from Home (the rail no longer has a Search entry).
+        if action == Action::Search && self.nav.depth() == 1 && self.nav.top().route() == Route::Home {
+            return self.resolve(vec![Effect::Open(AppId::Video, Route::Search)]);
         }
         // Safe mode cannot be left with Home either, even with Diagnostics open above it.
         if action == Action::Home && self.nav.routes().contains(&Route::Other(crate::host::safemode::ROUTE_KEY.into())) {

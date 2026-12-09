@@ -21,7 +21,7 @@ out="$(bash -c '
 
 # 2. Required pieces are present.
 pk="$(bash -c 'source "'"$ROOT"'/install/lib/mde-common.sh"; source "'"$ROOT"'/install/lib/settop.sh"; settop_all_pkgs')"
-for p in libwayland-server intel-media-driver libcec v4l-utils pipewire wireplumber bluez firewalld openssh-server btrfs-progs snapper plymouth-plugin-script seatd greetd; do
+for p in ffmpeg nodejs yt-dlp libwayland-server intel-media-driver libcec v4l-utils pipewire wireplumber bluez firewalld openssh-server btrfs-progs snapper plymouth-plugin-script seatd greetd; do
   grep -qx "$p" <<<"$pk" && ok "list has $p" || bad "list missing $p"
 done
 

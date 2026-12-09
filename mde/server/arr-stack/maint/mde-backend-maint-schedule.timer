@@ -1,0 +1,9 @@
+[Unit]
+Description=Hourly check for a scheduled Back End Stack maintenance window
+
+[Timer]
+OnCalendar=hourly
+Persistent=false
+
+[Install]
+WantedBy=timers.target

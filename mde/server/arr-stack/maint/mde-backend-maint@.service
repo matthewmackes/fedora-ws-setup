@@ -1,0 +1,12 @@
+[Unit]
+Description=Back End Stack maintenance run (%i)
+After=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/mde-backend-maint run %i
+TimeoutStartSec=2h
+# A failed run is reported through the journal (maint.json); do not also leave the unit in the failed list.
+SuccessExitStatus=1 2 3
+# Never kill what the run started (belt and braces beside the per-container scopes).
+KillMode=process

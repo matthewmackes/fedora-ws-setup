@@ -36,6 +36,19 @@ pub fn visible_rows(height: i32) -> usize {
     ((room / pitch).floor() as i64).clamp(4, 14) as usize
 }
 
+/// How many Home rail rows fit on a screen `height` px high: the rail rows are tighter than list rows (52 px plus a 4 px gap), and the
+/// brand title, the four group dividers and the Back pill below are counted, so all eleven entries fit on a 1080p TV.
+pub fn home_rail_rows(height: i32) -> usize {
+    let scale = (height as f64 / 1080.0).clamp(0.6, 3.0);
+    let m = margins(1920, height);
+    let pitch = 56.0 * scale;
+    let brand = 90.0 * scale;
+    let dividers = 4.0 * 21.0 * scale;
+    let footer = 80.0 * scale + m.strip_bottom as f64;
+    let room = height as f64 - m.edge_y as f64 - brand - dividers - footer;
+    ((room / pitch).floor() as i64).clamp(4, 14) as usize
+}
+
 /// Rows of the dense Settings list: a compact row (58 % of a normal one) with a 4 px gap, in the same room as [`visible_rows`].
 pub fn settings_rows(height: i32) -> usize {
     let scale = (height as f64 / 1080.0).clamp(0.6, 3.0);
@@ -51,6 +64,13 @@ pub fn settings_rows(height: i32) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn all_eleven_home_entries_fit_on_a_1080p_tv() {
+        assert!(home_rail_rows(1080) >= 11);
+        assert!(home_rail_rows(2160) >= 11, "4K scales the same way");
+        assert!(home_rail_rows(540) >= 4);
+    }
 
     #[test]
     fn margins_keep_content_inside_five_percent_and_scale_with_the_screen() {

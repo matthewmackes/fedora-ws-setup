@@ -115,6 +115,21 @@ impl ModelPanel {
         Self::build(true)
     }
 
+    /// Just the hologram, `width` x `height` pixels, with no text beside it: for a card that carries its own words (Home's
+    /// aircraft update). Use [`ModelPanel::show`] as usual; the caption and logos are kept but not drawn.
+    pub fn new_art(width: i32, height: i32) -> Rc<Self> {
+        let this = Self::build(true);
+        if let Some(text) = this.widget.last_child() {
+            this.widget.remove(&text);
+        }
+        this.area.set_size_request(width, height);
+        this.widget.set_margin_end(0);
+        this.widget.set_margin_bottom(0);
+        this.widget.set_halign(gtk::Align::Center);
+        this.widget.set_valign(gtk::Align::Center);
+        this
+    }
+
     fn build(compact: bool) -> Rc<Self> {
         let widget = gtk::Box::new(if compact { gtk::Orientation::Horizontal } else { gtk::Orientation::Vertical }, if compact { 12 } else { 2 });
         if !compact {
@@ -266,7 +281,7 @@ impl ModelPanel {
 
     /// Show the model for `ac` (the aircraft in focus), or nothing when its type has no model.
     pub fn show(self: &Rc<Self>, ac: &Focus) {
-        let choice = ac.kind.as_deref().and_then(catalog::model_for);
+        let choice = ac.kind.as_deref().and_then(catalog::model_or_stand_in);
         let Some(choice) = choice else {
             self.hide();
             return;

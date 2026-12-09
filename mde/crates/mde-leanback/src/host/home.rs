@@ -193,12 +193,10 @@ pub fn build_with(restricted: bool, appliance: bool, first_boot: bool) -> Tv {
 
 /// Build Home using an already-configured [`Host`] (in-process apps via [`host_with`]).
 pub fn build_with_host(host: Host, restricted: bool, appliance: bool, first_boot: bool) -> Tv {
+    // Home shows content only. Settings is the Menu key (and Search and Power are rows in Settings > System); Back on Home asks about
+    // Power, and the Search key opens Search. So the apps' own "Search" entry is left off the rail.
     let mut entries = host.rail(restricted);
-    // A restricted profile gets no Settings (R7).
-    if !restricted {
-        entries.push(settings_entry());
-    }
-    entries.push(power_entry());
+    entries.retain(|e| e.id != "search");
     // A restricted profile never gets the setup entry (it cannot open Settings).
     let first_boot = first_boot && !restricted;
     if first_boot {
@@ -233,12 +231,30 @@ mod tests {
     }
 
     #[test]
-    fn home_lists_video_music_and_power_in_that_order() {
+    fn home_lists_only_the_apps() {
         let tv = build(false, true);
-        assert_eq!(tv.rail().iter().map(|e| e.label.as_str()).collect::<Vec<_>>(), ["Video", "Music"], "Settings and Power are added by Home, not by an app");
+        assert_eq!(tv.rail().iter().map(|e| e.label.as_str()).collect::<Vec<_>>(), ["Video", "Music"]);
         assert_eq!(tv.top().focused(), Some(0));
-        assert_eq!(tv.home_labels(), ["Video", "Music", "Settings", "Power"], "the view shows the whole rail including Settings and Power");
-        assert_eq!(build(true, true).home_labels(), ["Video", "Music", "Power"], "a restricted profile has no Settings");
+        assert_eq!(tv.home_labels(), ["Video", "Music"], "Settings, Power and Search are not on the rail: Menu, Back and the Search key reach them");
+        assert_eq!(build(true, true).home_labels(), ["Video", "Music"]);
+    }
+
+    #[test]
+    fn menu_opens_settings_from_home_but_a_restricted_profile_ignores_it() {
+        let mut tv = build(false, true);
+        tv.handle(Action::Menu, 0);
+        assert_eq!(tv.top().route(), Route::Settings);
+        let mut r = build(true, true);
+        r.set_restricted(true);
+        r.handle(Action::Menu, 0);
+        assert_eq!(r.top().route(), Route::Home);
+    }
+
+    #[test]
+    fn the_search_key_opens_search_from_home() {
+        let mut tv = build(false, true);
+        let fx = tv.handle(Action::Search, 0);
+        assert!(!fx.is_empty(), "the key is taken: Search opens");
     }
 
     #[test]
@@ -281,7 +297,7 @@ mod tests {
     #[test]
     fn on_first_boot_home_starts_on_set_up_this_tv_which_opens_settings_and_the_video_shelf_still_works() {
         let mut tv = build_with(false, true, true);
-        assert_eq!(tv.home_labels(), ["Video", "Music", "Settings", "Power", "Set up this TV"]);
+        assert_eq!(tv.home_labels(), ["Video", "Music", "Set up this TV"]);
         assert!(tv.first_boot());
         assert_eq!(tv.top().focused(), Some(0), "lands on the first entry; Set up is the quiet last one");
         go_to_setup(&mut tv);
@@ -301,8 +317,8 @@ mod tests {
         assert!(tv.handle(Action::Right, 3).is_empty());
         assert_eq!(tv.shelf_view().unwrap().1, Some(0));
         // Restricted profiles and a finished setup have no such entry.
-        assert_eq!(build_with(true, true, true).home_labels(), ["Video", "Music", "Power"]);
-        assert_eq!(build_with(false, true, false).home_labels(), ["Video", "Music", "Settings", "Power"]);
+        assert_eq!(build_with(true, true, true).home_labels(), ["Video", "Music"]);
+        assert_eq!(build_with(false, true, false).home_labels(), ["Video", "Music"]);
     }
 
     #[test]
@@ -346,7 +362,7 @@ mod tests {
         let fx = tv.resolve_for_test(fx);
         assert_eq!(fx, vec![Effect::Toast("Setup finished".into())]);
         assert!(marker.is_file() && !tv.first_boot());
-        assert_eq!(tv.home_labels(), ["Video", "Music", "Settings", "Power"]);
+        assert_eq!(tv.home_labels(), ["Video", "Music"]);
         // Factory reset puts Set up this TV back and clears the marker.
         let _ = std::fs::write(&marker, "1");
         let fx = tv.resolve_for_test(vec![Effect::Custom("settings:run:system.reset".into())]);
@@ -375,10 +391,7 @@ mod tests {
     #[test]
     fn power_opens_the_prompt_and_sleep_comes_out_as_a_power_effect() {
         let mut tv = build(false, true);
-        for _ in 0..3 {
-            tv.handle(Action::Down, 0);
-        }
-        assert!(tv.handle(Action::Ok, 1).is_empty());
+        tv.handle(Action::Back, 1);
         assert_eq!(tv.top().route(), Route::Other("tv.leave".into()));
         for _ in 0..3 {
             tv.handle(Action::Up, 2); // the prompt opens on "Stay here"; Sleep is three Ups away

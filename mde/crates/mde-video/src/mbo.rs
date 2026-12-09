@@ -1,4 +1,4 @@
-//! The MBO (Mackes Box Office) house channel for the Live TV guide: classic commercials and transitions, back to back, all day.
+//! The MBO (Mackes Box Office) house channel for the Live TV guide: nature footage and the station ident, back to back, all day.
 //! It is a channel like the others in the guide; the stream is the local library, so there is nothing to fetch.
 
 use crate::fastchannels::Snapshot;
@@ -21,10 +21,10 @@ pub fn snapshot(now: i64) -> Snapshot {
     let mut snap = Snapshot::default();
     snap.channels.push(Channel {
         id: ID.into(),
-        name: "MBO Classic Commercials".into(),
+        name: "MBO Nature".into(),
         number: NUMBER,
         slug: STREAM.into(),
-        summary: "Vintage commercials, idents and bumpers, all day.".into(),
+        summary: "Hi-def nature footage with a music bed, all day.".into(),
         category_ids: vec![],
         logo_url: None,
         featured: false,
@@ -32,8 +32,8 @@ pub fn snapshot(now: i64) -> Snapshot {
     });
     let blocks = (0..50)
         .map(|i| Program {
-            title: "Classic Commercials".into(),
-            description: "A run of vintage commercials from the Prelinger Archives with MBO idents, bumpers and interstitials.".into(),
+            title: "Nature".into(),
+            description: "A run of public-domain hi-def nature footage with a music bed and the MBO ident.".into(),
             start: start + i * BLOCK_SECS,
             stop: start + (i + 1) * BLOCK_SECS,
             ..Default::default()

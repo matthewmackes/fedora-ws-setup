@@ -26,6 +26,9 @@ icons! {
     Video => "video",
     Playlist => "vs-playlist",
     Broadcast => "rss",
+    Tv => "tv",
+    Streaming => "airplay",
+    Bell => "notification",
     Youtube => "logo--youtube",
     Music => "vs-music",
     Radio => "radio",
@@ -79,11 +82,11 @@ pub fn for_label(label: &str) -> Option<Icon> {
     Some(match l.as_str() {
         "search" => Icon::Search,
         "movies" | "video" => Icon::Video,
-        "tv" => Icon::Playlist,
-        "live tv" | "live" => Icon::Broadcast,
+        "tv" => Icon::Tv,
+        "live tv" | "live" | "streaming" => Icon::Streaming,
         "youtube" => Icon::Youtube,
         "music" => Icon::Music,
-        "radio" => Icon::Radio,
+        "radio" | "digital radio" => Icon::Radio,
         "podcasts" => Icon::Microphone,
         "wny now" | "weather" => Icon::Weather,
         "settings" => Icon::Settings,
@@ -170,7 +173,8 @@ mod tests {
     fn rail_labels_map_to_their_icons_and_unknown_ones_have_none() {
         assert_eq!(for_label("Movies"), Some(Icon::Video));
         assert_eq!(for_label("  YouTube "), Some(Icon::Youtube));
-        assert_eq!(for_label("Live TV"), Some(Icon::Broadcast));
+        assert_eq!(for_label("Live TV"), Some(Icon::Streaming));
+        assert_eq!(for_label("TV"), Some(Icon::Tv));
         assert_eq!(for_label("Podcasts"), Some(Icon::Microphone));
         assert_eq!(for_label("Something else"), None);
         use leanback::status::CardStatus as S;

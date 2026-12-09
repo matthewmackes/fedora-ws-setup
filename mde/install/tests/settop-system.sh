@@ -165,6 +165,14 @@ grep -q '^ReadWritePaths=/var/lib/mde-media$' "$mu" && grep -q '^ProtectSystem=s
 if SETTOP_USER='x"); evil(' run settop_install_mediacache >/dev/null 2>&1; then bad "an unsafe user name went into the mediacache unit"; else ok "an unsafe user name is refused for the mediacache unit"; fi
 grep -q 'mde-mediacached' <<<"$(bash -c 'source "'"$ROOT"'/install/lib/mde-common.sh"; source "'"$ROOT"'/install/lib/settop.sh"; echo "${SETTOP_BINS_APPS[*]}"')" && ok "the daemon is among the installed binaries" || bad "daemon not in the binary list"
 
+# --- between-media clips: nature library tools and the first-boot service
+run settop_install_nature >/dev/null
+nu="$T/root/usr/lib/systemd/system/mde-nature-fetch.service"
+[[ -x "$T/root/usr/bin/mde-fetch-nature" && -x "$T/root/usr/bin/mde-make-idents" ]] && ok "nature fetch and ident tools installed" || bad "nature tools missing"
+grep -q '^ConditionPathExists=!/var/lib/mde-media/nature/index.json$' "$nu" && ok "the nature service runs only until a library exists" || bad "nature service not conditional"
+[[ -L "$T/root/etc/systemd/system/multi-user.target.wants/mde-nature-fetch.service" ]] && ok "nature service enabled" || bad "nature service not enabled"
+[[ -f "$T/root/etc/mde-tv/nature.env" ]] && ok "optional key file seeded" || bad "nature.env missing"
+
 # --- remote receivers' hidraw access (the colour buttons of some receivers arrive only as raw HID reports)
 run settop_install_udev >/dev/null
 ur="$T/root/etc/udev/rules.d/70-mde-tv-remote.rules"

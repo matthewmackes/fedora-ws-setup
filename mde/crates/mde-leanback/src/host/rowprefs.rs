@@ -20,6 +20,7 @@ pub fn fill_state(state: &mut State, p: &Prefs) {
     state.yt_per_channel = p.extra.get("yt_per_channel").and_then(|v| v.as_u64()).unwrap_or(15) as i32;
     state.yt_max_age_days = p.extra.get("yt_max_age_days").and_then(|v| v.as_u64()).unwrap_or(90) as i32;
     state.yt_writes = p.extra.get("yt_writes").and_then(|v| v.as_bool()).unwrap_or(false);
+    state.nature_breaks = nature_breaks_on(p);
     state.night_mode = p.extra.get("night_mode").and_then(|v| v.as_bool()).unwrap_or(false);
     state.web_remote = web_remote_on(p);
     let c = cec_prefs(p);
@@ -30,6 +31,11 @@ pub fn fill_state(state: &mut State, p: &Prefs) {
 pub fn cec_prefs(p: &Prefs) -> crate::cec::Prefs {
     let get = |k: &str| p.extra.get(k).and_then(|v| v.as_bool()).unwrap_or(true);
     crate::cec::Prefs { tv_power: get("cec_tv_power"), active_source: get("cec_active_source"), system_volume: get("cec_system_volume") }
+}
+
+/// Nature clips between media: on unless the owner switched them off.
+pub fn nature_breaks_on(p: &Prefs) -> bool {
+    p.extra.get("nature_breaks").and_then(|v| v.as_bool()).unwrap_or(true)
 }
 
 pub fn web_remote_on(p: &Prefs) -> bool {
@@ -94,6 +100,12 @@ pub fn apply_row(row_id: &str, slider: Option<i32>, p: &mut Prefs) -> bool {
             let on = v != 0;
             let changed = p.extra.get(&key).and_then(|b| b.as_bool()).unwrap_or(true) != on;
             p.extra.insert(key, serde_json::Value::Bool(on));
+            changed
+        }
+        ("display.nature", Some(v)) => {
+            let on = v != 0;
+            let changed = nature_breaks_on(p) != on;
+            p.extra.insert("nature_breaks".into(), serde_json::Value::Bool(on));
             changed
         }
         ("sound.night", Some(v)) => {

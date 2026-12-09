@@ -309,6 +309,7 @@ mde_install() {
     settop_install_binaries
     settop_install_kdeconnect
     settop_install_mediacache
+    settop_install_nature
     settop_install_udev
     settop_install_polkit
     mde_install_data_files

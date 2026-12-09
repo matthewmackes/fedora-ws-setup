@@ -53,10 +53,12 @@ pub fn snapshot(tv: &Tv, status: &str) -> Value {
         "depth": tv.depth(),
         "focus": focus,
         "rail": tv.home_labels(),
+        "rail_display": tv.home_labels().iter().map(|l| crate::host::home::rail_display(l)).collect::<Vec<_>>(),
         "status": status,
     });
     if screen == "home" {
         v["focused_label"] = json!(focus.and_then(|i| tv.home_labels().get(i).cloned()));
+        v["focused_display"] = json!(focus.and_then(|i| tv.home_labels().get(i).map(|l| crate::host::home::rail_display(l).to_string())));
     }
     if let Some((lines, focus)) = tv.shelf_view() {
         v["shelf"] = json!({ "items": lines, "focus": focus });
@@ -99,7 +101,7 @@ mod tests {
         let tv = home::build(false, true);
         let v = snapshot(&tv, "");
         assert_eq!(v["screen"], "home");
-        assert_eq!(v["rail"], json!(["Video", "Music", "Settings", "Power"]));
+        assert_eq!(v["rail"], json!(["Video", "Music"]));
         assert_eq!(v["focused_label"], "Video");
         assert!(v.get("settings").is_none());
     }
@@ -136,8 +138,7 @@ mod tests {
         let mut tv = home::build(false, true);
         tv.handle(Action::Down, 0);
         assert_eq!(snapshot(&tv, "")["focused_label"], "Music");
-        tv.handle(Action::Down, 1);
-        tv.handle(Action::Ok, 2);
+        tv.handle(Action::Menu, 2); // the fixed Settings key
         let v = snapshot(&tv, "");
         assert_eq!(v["screen"], "settings");
         assert_eq!(v["settings"]["category"], "Network & Internet");
@@ -151,9 +152,7 @@ mod tests {
     #[test]
     fn the_keyboard_and_the_pin_screen_are_named_not_reported_as_home() {
         let mut tv = home::build(false, true);
-        tv.handle(Action::Down, 0);
-        tv.handle(Action::Down, 1);
-        tv.handle(Action::Ok, 2); // Settings
+        tv.handle(Action::Menu, 2); // Settings
         assert_eq!(snapshot(&tv, "")["screen"], "settings");
         let mut with_kbd = tv;
         with_kbd.test_open_keyboard("system.hostname");
@@ -166,9 +165,7 @@ mod tests {
     #[test]
     fn settings_state_carries_each_rows_value_next_to_its_label() {
         let mut tv = home::build(false, true);
-        tv.handle(Action::Down, 0);
-        tv.handle(Action::Down, 1);
-        tv.handle(Action::Ok, 2);
+        tv.handle(Action::Menu, 2);
         let v = snapshot(&tv, "");
         let (rows, values) = (v["settings"]["rows"].as_array().unwrap(), v["settings"]["values"].as_array().unwrap());
         assert_eq!(rows.len(), values.len());

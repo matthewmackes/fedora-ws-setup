@@ -14,6 +14,7 @@ path = "src/main.rs"
 dirs = { workspace = true }
 mde-leanback = { path = "../mde-leanback", features = ["gtk"] }
 mde-video = { path = "../mde-video" }
+mde-aircraft3d = { path = "../mde-aircraft3d", features = ["gtk", "net"] }
 mde-music = { path = "../mde-music" }
 mde-media-core = { path = "../mde-media-core" }
 serde = { workspace = true }

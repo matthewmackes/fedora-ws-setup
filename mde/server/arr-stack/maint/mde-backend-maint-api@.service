@@ -1,0 +1,8 @@
+[Unit]
+Description=Maintenance control request
+
+[Service]
+ExecStart=/usr/local/bin/mde-backend-maint-api
+StandardInput=socket
+StandardOutput=socket
+RuntimeMaxSec=40

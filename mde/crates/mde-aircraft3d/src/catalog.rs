@@ -112,6 +112,24 @@ pub fn model_for(icao_type: &str) -> Option<Choice> {
     }
 }
 
+/// A stand-in for a type with no model of its own and no family: business jets (Gulfstream, Challenger, Falcon, Learjet, Hawker,
+/// the light jets) draw as the Citation, said plainly in the note. Nothing else is guessed: an unknown airliner still gets no model.
+/// Used by the Home card and the panel after [`model_for`] finds nothing (W1437).
+pub fn stand_in_for(icao_type: &str) -> Option<Choice> {
+    let t = icao_type.trim().to_ascii_uppercase();
+    let jet = ["GLF", "GL5", "GL6", "GL7", "GLEX", "CL30", "CL35", "CL60", "CL64", "FA", "F900", "F2TH", "LJ", "E50P", "E55P", "H25", "HDJT", "PRM1", "SF50", "EA50", "BE40", "C25", "C68", "C75", "WW24", "ASTR", "G150", "G280"];
+    if t.len() >= 3 && jet.iter().any(|p| t.starts_with(p)) {
+        Some(Choice { model: "citation", exact: false, note: format!("Stand-in business-jet model, not this exact type: {}", display_name("citation")) })
+    } else {
+        None
+    }
+}
+
+/// The model for a type, or failing that a business-jet stand-in.
+pub fn model_or_stand_in(icao_type: &str) -> Option<Choice> {
+    model_for(icao_type).or_else(|| stand_in_for(icao_type))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -129,6 +147,18 @@ mod tests {
         assert_eq!(model_for("C172").unwrap().note, "Nearest light-aircraft model: Piper PA-28");
         assert_eq!(model_for("EC45").unwrap().model, "heli");
         assert!(model_for("C550").unwrap().exact && !model_for("C56X").unwrap().exact);
+    }
+
+    #[test]
+    fn business_jets_without_a_model_get_the_citation_stand_in_and_say_so() {
+        for t in ["GLF6", "glf4", "CL60", "F2TH", "LJ45", "E55P", "H25B"] {
+            let c = model_or_stand_in(t).unwrap_or_else(|| panic!("{t}"));
+            assert_eq!((c.model, c.exact), ("citation", false), "{t}");
+            assert!(c.note.starts_with("Stand-in"), "{t}");
+        }
+        assert_eq!(model_or_stand_in("A320").unwrap().model, "a320", "a real model always wins");
+        assert_eq!(model_or_stand_in("MD82"), None, "an unknown airliner is still not drawn");
+        assert_eq!(model_or_stand_in(""), None);
     }
 
     #[test]

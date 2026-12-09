@@ -1,6 +1,6 @@
 # MDE remaining worklist
 
-Last updated: 2026-11-28 (**W830–W899** Lean Back remote-first UI epic; elevated **W700–W799** Neighbourhood Video epic after code audit; **W650–W699** immersive imagery + motion epic; W600–W649 EQ and Music W520–W599 active).
+Last updated: 2026-12-08 (**W1460–W1483** Back End Stack maintenance lifecycle epic (design, not built); **W1450–W1459** Home audit with the mini player open; **W830–W899** Lean Back remote-first UI epic; elevated **W700–W799** Neighbourhood Video epic after code audit; **W650–W699** immersive imagery + motion epic; W600–W649 EQ and Music W520–W599 active).
 
 Status key: `todo` · `verify` (needs VT1 human pass) · `deferred` (v1.1+) · `skip` (won’t do; audit trail)
 
@@ -1573,7 +1573,7 @@ Opened **2026-11-26** from locked UX / YTM / Repair / Performer / visual-system 
 #### W579 — Epic exit gate
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | skip — owner 2026-12-08: Leanback work only; this is desktop work (was: todo) |
 | **Do** | All phases green; dual-prefix install; seat smoke using Acceptance checks below |
 | **Accept** | Checklist complete; epic marked done in this file |
 
@@ -2149,49 +2149,49 @@ Neighbourhood Music Stage chrome in **W530–W535** and the Sound flyout in **W5
 #### W640 — Seat: Library through EQ
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | skip — owner 2026-12-08: Leanback work only; this is desktop work (was: todo) |
 | **Accept** | Local/JF/Subsonic tracks play; curve audible; bypass works |
 
 #### W641 — Seat: YTM through EQ
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | skip — owner 2026-12-08: Leanback work only; this is desktop work (was: todo) |
 | **Accept** | YTM resolve+play through insert; kind morph Library↔YTM OK |
 
 #### W642 — Seat: Radio + Podcasts through EQ
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | skip — owner 2026-12-08: Leanback work only; this is desktop work (was: todo) |
 | **Accept** | Radio station step + podcast resume OK; kind curves distinct |
 
 #### W643 — Seat: Match sketch + file
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | skip — owner 2026-12-08: Leanback work only; this is desktop work (was: todo) |
 | **Accept** | Sketch/match produces usable bands |
 
 #### W644 — Seat: Advanced dynamic/spectral
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | skip — owner 2026-12-08: Leanback work only; this is desktop work (was: todo) |
 | **Accept** | Master switch gates correctly; with switch on, a dynamic band audibly reacts |
 
 #### W645 — Seat: A11y smoke
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | skip — owner 2026-12-08: Leanback work only; this is desktop work (was: todo) |
 | **Accept** | Keyboard path edits a band; band table + note name entry works |
 
 #### W646 — Seat: GL + fallback
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | skip — owner 2026-12-08: Leanback work only; this is desktop work (was: todo) |
 | **Accept** | GL path works on this machine; fallback if forced still usable |
 
 #### W647 — Dual-prefix install after EQ cut
 | | |
 |---|---|
-| **Status** | todo — user prefix matches the release artifact; system prefix still needs a sudo password |
+| **Status** | skip — owner 2026-12-08: Leanback work only; this is desktop work (was: todo — user prefix matches the release artifact; system prefix still n) |
 | **Do** | Release build → `/usr/bin` and `~/.local/bin`; kill stale windows |
 | **Accept** | md5 match both prefixes |
 
@@ -2206,7 +2206,7 @@ Neighbourhood Music Stage chrome in **W530–W535** and the Sound flyout in **W5
 #### W649 — Epic exit
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | skip — owner 2026-12-08: Leanback work only; this is desktop work (was: todo) |
 | **Locked** | Q25 |
 | **Do** | W600–W648 done/verify/skip-rationale; Music epic EQ-related items marked superseded; oracle CI green; seat checks W640–W647 green |
 | **Accept** | Close epic in WORKLIST |
@@ -2250,7 +2250,7 @@ Opened **2026-11-27** from the request that *all parts of the app* use more imme
 #### W651 — Fanart.tv full asset set (P0)
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | skip — owner decision 2026-12-08: the immersive imagery epic is not wanted |
 | **Today** | `fanart_for_mbid` returns only thumb + one background. |
 | **Do** | Parse `artistbackground` (all), `artistthumb`, `hdmusiclogo`/`musiclogo`, `musicbanner`, album `albumcover`, `cdart`. Sort by likes. Surface key onboarding (link + Test button) in Tools; honor rate limits with backoff; never block UI. |
 | **Accept** | With a key, one artist exposes multiple backdrops + logo + banner; without it, nothing errors. |
@@ -2258,7 +2258,7 @@ Opened **2026-11-27** from the request that *all parts of the app* use more imme
 #### W652 — Album art gallery (HD + extras) (P1)
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | skip — owner decision 2026-12-08: the immersive imagery epic is not wanted |
 | **Today** | Album art is a single front cover. |
 | **Do** | Cover Art Archive: front 1200+, back, booklet, medium/disc images via the release JSON; iTunes 2000px fallback; Fanart `cdart`/`albumcover`. Return `AlbumImages { front, back, booklet[], disc }`. |
 | **Accept** | Album page can show front, back, booklet pages and disc art when available. |
@@ -2300,7 +2300,7 @@ Opened **2026-11-27** from the request that *all parts of the app* use more imme
 #### W657 — Placeholder bleed (P1)
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | skip — owner decision 2026-12-08: the immersive imagery epic is not wanted |
 | **Today** | Missing art is a letter tile (W526), which is empty at hero size. |
 | **Do** | Artist-hash gradient + large monogram + title typography for bleed surfaces; never a wrong or stock photo. |
 | **Accept** | A bleed surface with no image still looks designed. |
@@ -2326,7 +2326,7 @@ Opened **2026-11-27** from the request that *all parts of the app* use more imme
 #### W660 — Stage backdrop + Gallery tab (P0)
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | skip — owner decision 2026-12-08: the immersive imagery epic is not wanted |
 | **Today** | Stage is a centered cover on flat colour. |
 | **Do** | Behind the cover: blurred artist backdrop with slow crossfade through backdrops during the song. Artwork tab gains Gallery (artist photos, album front/back/booklet, disc). Full-screen Gallery mode (F11 / button) slideshow with caption and attribution. |
 | **Accept** | Stage reads as an artist scene; Gallery mode works full screen. |
@@ -2334,7 +2334,7 @@ Opened **2026-11-27** from the request that *all parts of the app* use more imme
 #### W661 — Player bar + mini-player ambience (P1)
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | skip — owner decision 2026-12-08: the immersive imagery epic is not wanted |
 | **Today** | Bar is small thumbnail + controls. |
 | **Do** | Soft blurred-art tint behind the bar, larger thumbnail on hover, artist portrait chip; mini-player becomes a cover-bleed card with overlaid controls. |
 | **Accept** | Bar and mini-player visibly pick up the playing artist's imagery without hurting contrast. |
@@ -2342,7 +2342,7 @@ Opened **2026-11-27** from the request that *all parts of the app* use more imme
 #### W662 — Album page: secondary layers (P1)
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | skip — owner decision 2026-12-08: the immersive imagery epic is not wanted |
 | **Today** | W520 uses the front cover only. |
 | **Do** | Behind the cover bleed add the artist backdrop at low opacity as texture; toggle Front / Back / Booklet / Disc; 'More from this artist' strip with portraits. |
 | **Accept** | Album page shows depth and the extra art from W652. |
@@ -2350,7 +2350,7 @@ Opened **2026-11-27** from the request that *all parts of the app* use more imme
 #### W663 — Performer page upgrade (P1)
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | skip — owner decision 2026-12-08: the immersive imagery epic is not wanted |
 | **Today** | One background or cover. |
 | **Do** | Backdrop slideshow, logo, banner, photo strip (Commons/Fanart), band-member portraits where Wikidata gives them. |
 | **Accept** | Performer page is the richest imagery surface in the app. |
@@ -2358,7 +2358,7 @@ Opened **2026-11-27** from the request that *all parts of the app* use more imme
 #### W664 — Search: top-result hero + portraits (P1)
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | skip — owner decision 2026-12-08: the immersive imagery epic is not wanted |
 | **Today** | Search rows are 72px with thumbnails. |
 | **Do** | Top-result card with backdrop/portrait; artist rows round with real photos; consistent art on song/album rows; skeleton art while loading. |
 | **Accept** | Search for an artist's name leads with their photo. |
@@ -2374,7 +2374,7 @@ Opened **2026-11-27** from the request that *all parts of the app* use more imme
 #### W666 — Shelves, Discover & YTM (P2)
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | skip — owner decision 2026-12-08: the immersive imagery epic is not wanted |
 | **Today** | Discover/YTM shelves use whatever thumbnail the API returned. |
 | **Do** | Circular artist shelves with portraits; 'Because you like X' shelf with backdrop header; YTM artists resolved through W650 so they match server artists. |
 | **Accept** | Every shelf item has coherent, quality-gated art. |
@@ -2382,7 +2382,7 @@ Opened **2026-11-27** from the request that *all parts of the app* use more imme
 #### W667 — Playlists, Liked Songs & Acquisitions (P2)
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | skip — owner decision 2026-12-08: the immersive imagery epic is not wanted |
 | **Today** | Plain headers. |
 | **Do** | Playlist/Liked/Acquisitions headers use a 2×2/3×3 mosaic or backdrop from the top artists; rows show art. |
 | **Accept** | These pages have a visual header like albums. |
@@ -2390,7 +2390,7 @@ Opened **2026-11-27** from the request that *all parts of the app* use more imme
 #### W668 — Radio & Podcasts imagery (P2)
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | skip — owner decision 2026-12-08: the immersive imagery epic is not wanted |
 | **Today** | Station and show pages are lists. |
 | **Do** | Station logos/tiles and a backdrop for the playing station; podcast show page with art bleed + episode art; Apple/PodcastIndex art quality-gated. |
 | **Accept** | Radio and Podcasts match the rest of the app. |
@@ -2398,7 +2398,7 @@ Opened **2026-11-27** from the request that *all parts of the app* use more imme
 #### W669 — Out-of-app art: MPRIS, notifications, cast (P1)
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | skip — owner decision 2026-12-08: the immersive imagery epic is not wanted |
 | **Today** | Desktop integrations use small covers. |
 | **Do** | MPRIS `mpris:artUrl` HD local file, notification image, cast metadata image, lock-screen widget art; refreshed when better art arrives. |
 | **Accept** | Media keys widget, notification and Cast show the HD cover. |
@@ -2408,7 +2408,7 @@ Opened **2026-11-27** from the request that *all parts of the app* use more imme
 #### W670 — Appearance & sources settings (P0)
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | skip — owner decision 2026-12-08: the immersive imagery epic is not wanted |
 | **Today** | Only a Fanart key field exists. |
 | **Do** | Tools → Appearance: Immersive imagery Full / Reduced / Off; per-source toggles (Fanart, Deezer, Wikimedia, TheAudioDB); Fanart/AudioDB key fields with Test; motion on/off; cache size + Clear. **Privacy note:** enabling a source sends artist/album names to that third party. |
 | **Accept** | User can turn imagery depth and every network source on or off; defaults documented. |
@@ -2416,7 +2416,7 @@ Opened **2026-11-27** from the request that *all parts of the app* use more imme
 #### W671 — Motion & performance budget (P1)
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | skip — owner decision 2026-12-08: the immersive imagery epic is not wanted |
 | **Today** | Risk of jank with large images. |
 | **Do** | Crossfade ≤400 ms; Ken-Burns off on battery/reduced-motion; decode on worker; texture memory cap; frame-time check while scrolling Library; fall back to still image under load. |
 | **Accept** | Scrolling Library and changing tracks stays smooth on this seat. |
@@ -2424,7 +2424,7 @@ Opened **2026-11-27** from the request that *all parts of the app* use more imme
 #### W672 — Attribution & licensing (P2)
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | skip — owner decision 2026-12-08: the immersive imagery epic is not wanted |
 | **Today** | Commons/Fanart images have terms. |
 | **Do** | Caption/tooltip with source and licence in Gallery and performer page; Credits tab lists sources; respect Commons attribution for CC-BY-SA. |
 | **Accept** | Every non-server image is attributable from the UI. |
@@ -2432,7 +2432,7 @@ Opened **2026-11-27** from the request that *all parts of the app* use more imme
 #### W673 — Tests (P1)
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | skip — owner decision 2026-12-08: the immersive imagery epic is not wanted |
 | **Today** | Resolver is network-bound. |
 | **Do** | Fixture-driven unit tests for each source parser, resolver chain order, quality gate, match safety, cache TTL; headless widget test for BleedBackdrop crossfade state. |
 | **Accept** | `cargo test --release -p mde-music` covers all of the above offline. |
@@ -2440,7 +2440,7 @@ Opened **2026-11-27** from the request that *all parts of the app* use more imme
 #### W674 — Epic exit gate (P0)
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | skip — owner decision 2026-12-08: the immersive imagery epic is not wanted |
 | **Today** | — |
 | **Do** | Screenshot each surface on this seat (Home, Artist, Album, Performer, Stage, Gallery, Search, Library, bar/mini, Radio, Podcast); no-key and with-key runs; dual-prefix install (`md5sum` release = `~/.local/bin` = `/usr/bin`). |
 | **Accept** | All W650–W673 `done`/`verify`; screenshots archived; epic marked done. |
@@ -2504,7 +2504,7 @@ Opened **2026-11-27** from the request that *all parts of the app* use more imme
 #### W679 — Shared-art morph page transitions (P1)
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | skip — owner decision 2026-12-08: the immersive imagery epic is not wanted |
 | **Today** | Pages swap instantly |
 | **Do** | Clicked cover/portrait expands into the next page's backdrop on the canvas; crossfade fallback when the canvas is unavailable; back reverses |
 | **Accept** | Home → Artist → Album → Stage feels continuous |
@@ -2540,14 +2540,14 @@ Opened **2026-11-27** from the request that *all parts of the app* use more imme
 #### W684 — Video loop backdrops everywhere with auto-degrade (P1)
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | skip — owner decision 2026-12-08: the immersive imagery epic is not wanted |
 | **Do** | Muted looping video wherever a legal source exists (YTM video path, Apple motion art if reachable); pause when unfocused, on battery or when frames drop; fall back to still + drift; never autoplays audio |
 | **Accept** | Video plays on art pages, stops cleanly under strain, resumes automatically |
 
 #### W685 — wgpu canvas host (art layers + transitions) (P0)
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | skip — owner decision 2026-12-08: the immersive imagery epic is not wanted |
 | **Today** | `wgpu` is in the lockfile; no canvas in `mde-music`; Vulkan available (Intel HD 620) |
 | **Do** | Time-boxed spike: wgpu renders to a texture shown in a GTK widget (`GtkGLArea` or `gdk::Texture` upload). If it holds 30 fps on this seat, build the canvas for backdrops, parallax and transitions; keep the GTK-only still/crossfade path as the fallback. Native GTK for lists, text, controls |
 | **Accept** | Canvas holds ≥30 fps on this seat; app still shows art if the canvas fails to init |
@@ -2555,28 +2555,28 @@ Opened **2026-11-27** from the request that *all parts of the app* use more imme
 #### W686 — Infinite artwork wall (P2)
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | skip — owner decision 2026-12-08: the immersive imagery epic is not wanted |
 | **Do** | Zoomable, drifting mosaic of covers/portraits on the canvas; click opens the item; lazy tiles from cache |
 | **Accept** | Wall scrolls/zooms smoothly with a large library |
 
 #### W687 — 3D Cover Flow carousel (P2)
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | skip — owner decision 2026-12-08: the immersive imagery epic is not wanted |
 | **Do** | Albums on a tilted arc with depth blur on the canvas; flick/arrow keys to browse; click to open |
 | **Accept** | Smooth carousel over the whole album set |
 
 #### W688 — Photo-wall artist grid (P1)
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | skip — owner decision 2026-12-08: the immersive imagery epic is not wanted |
 | **Do** | Edge-to-edge artist portrait grid with hover backdrop reveal (shares W665) |
 | **Accept** | Artists view is a wall of photographs |
 
 #### W689 — Phase ship gates (P0)
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | skip — owner decision 2026-12-08: the immersive imagery epic is not wanted |
 | **Do** | After each phase (sources → backdrops → motion → canvas): offline tests, screenshots of each affected page, then install to `~/.local/bin` and `/usr/bin` with matching md5 |
 | **Accept** | Four shipped phases with screenshots archived |
 
@@ -3373,7 +3373,7 @@ Opened **2026-11-28** from the request to build a "Video Neighbourhood Applicati
 #### W795 — Exit checklist (P0; "core" subset gates v1-core)
 | | |
 |---|---|
-| **Status** | todo |
+| **Status** | skip — owner 2026-12-08: Leanback work only; this is desktop work (was: todo) |
 | **Depends** | all items in the relevant tier |
 | **Do / Accept** | **Core subset:** (1) `cargo test -p mde-media-core -p mde-music -p mde-video` green; (2) `NV_LIVE_JELLYFIN` live suite green on the W705 fixture (auth, browse, PlaybackInfo, direct + transcode playback start, progress report, watched, subtitles); (3) `scripts/smoke.sh` extended with `neighbourhood-video --selftest` (pipeline with test sources, profile build, D-Bus places query with fallback); (4) VT1 human pass: pick server → Home → play → seek → subtitle → resume after restart. **Full:** core subset plus (5) W737 perf numbers recorded in its row; (6) VT1 pass of PiP, cast (DLNA + Jellyfin Sessions), TV mode with keyboard, downloads offline, kid user restrictions; (7) `/usr/bin` synced via `install-bins.sh`; (8) README and `REQUIRES.txt` complete. |
 
@@ -3438,7 +3438,7 @@ Opened **2026-11-28** from a 25-question interview. Builds on W773/W774 (yt-dlp 
 | W811 | Cast to a TV via its YouTube app (Lounge pairing) | verify — 2026-11-28. Native YouTube casting, no relay: launch the TV's YouTube app over CASTV2 (`cast::youtube`), read its screen id from YouTube's own `mdx` channel, pair through YouTube's Lounge service (`ytlounge.rs`) and send `setPlaylist` / pause / play / seekTo / stopVideo; autoplay-next is turned off; stopping closes the TV's app. Facts found by running it: the lounge token goes in the query string (the header form is rejected), the event stream must be read incrementally (it never ends), and a TV may be mid-way through its own autoplayed video, so state only counts once the TV reports OUR video id. **Live-verified on two real TVs ("Basement" Vizio, "Family Room TV") with the user's approval:** PLAYING with the right duration (52.2 s), paused, seek to 30 s landed at 30.2 s, resumed, stopped and the app closed, on both. Player cast button routes YouTube videos here; the button click-through itself was not run. Not built: Pluto channels, volume |
 | W812 | Downloads | verify — 2026-11-28, partial. `ytdownload.rs`: downloads exactly the streams the player would choose (hardware-decodable, SDR) and joins them into one MP4 via yt-dlp + ffmpeg, with progress, cancel (partial files kept), and safe, bounded file names. **Live:** a real video became one MP4 with video and audio (ffprobe-checked), progress reached 100%. **UI added 2026-11-28:** the player's tracks menu has "Download this video" for YouTube videos (saved under the downloads folder in `YouTube/`, progress toasts every 25 %, a notification when done); not run end to end from the button here, and still not connected to the storage cap/eviction |
 | W813 | yt-dlp upkeep: breakage detection and one-click user-level update | verify — 2026-11-28. `ytupkeep.rs`: finds the latest yt-dlp release asset for this CPU, verifies the release's published SHA-256 before anything becomes executable, installs user-level (no root) into the app's data dir, which `ytdlp::set_local_dir` prefers over the system copy. **Live (temp dir only):** downloaded the real latest release (2026.11.23, newer than the installed 2026.10.21), checksum verified, ran it. UI: an "Update now" toast the moment YouTube breaks yt-dlp, and Settings → YouTube → "Check and update". The click-through of the update in the GUI was not run (it would install into your data dir) |
-| W814 | Exit checklist | todo — 2026-11-28. Blocked on the open W800–W813 rows being verified in the running app (they are `verify` after headless tests only) |
+| W814 | Exit checklist | skip — owner 2026-12-08: not wanted |
 
 ---
 
@@ -3681,7 +3681,7 @@ Opened **2026-11-28** from a 25-question interview. Code lives in `mde-video/src
 | ID | Item | Status |
 |----|------|--------|
 | W910 | **Source verification, one by one** (feed shape, terms, key need, rate limit, a real response): 511NY (needs a free developer key and access request), NYS Mesonet camera images (station list is on the state GIS service), Peace Bridge authority cameras, Fort Niagara lighthouse cam, Holiday Valley and Kissing Bridge, other official or network cameras found in discovery; record each outcome here | partial — 2026-11-28. **Verified so far (real responses):** NWS conditions, alerts and the NOAA radar image (keyless, working, parsers built); CBP border wait times for Peace, Rainbow and Whirlpool bridges (keyless RSS, parser built); NYS Mesonet station list through the state GIS service (`nysgeohub.ny.gov/.../Weather/NYS_Mesonet/MapServer/0/query`, keyless, 15 stations in the area: Buffalo, East Aurora, Brant, Fredonia, Batavia, Warsaw, Medina, Burt, Delevan and others). **Blocked, with the reason:** 511NY traffic cameras need a developer key and a signed access request (no keyless route found); Mesonet camera *images* have no published image URL (the layer only links the MesoNow web app; reverse-engineering an undocumented app endpoint is not done); NITTEC licenses no automated use (link-out only, W918); Broadcastify has no public API (link-out, W915). **Not yet probed:** Peace Bridge authority cameras, Fort Niagara lighthouse webcam, Holiday Valley and Kissing Bridge cameras (web pages found; stream or image URLs not yet identified), FAA WeatherCams. **Needs the user:** a 511NY developer key (free), and the API section of 511NY's documentation pasted in (its documentation pages are script-rendered and could not be read by the fetch tools, so the response field names are unknown and are not guessed); the connector is not written until then |
-| W911 | Camera catalogue: bundled list with coordinates, live refresh from the verified sources, kept entry when a source is down, health hiding (uses W907) | todo |
+| W911 | Camera catalogue: bundled list with coordinates, live refresh from the verified sources, kept entry when a source is down, health hiding (uses W907) | skip — owner decision 2026-12-08: cameras epic skipped (was: todo) |
 | W912 | Map view (GTK): water outline, rings, clusters and pins, radar overlay under the pins, alert shading by county, per-camera conditions badges, focus ring | partial — 2026-11-28. `ui/cameras.rs` `MapView` (GTK/cairo): water outline, Niagara River, 10/25/50-mile rings, clusters with counts, pins coloured by kind, red focus ring, radar layer under the pins; `neighbourhood-video --demo-cameras` runs it with sample cameras and the keyboard (arrows, OK, Page Up/Down, Blue) and was screenshot-checked. Not done: alert shading by county, per-camera conditions badges, feed and border pins, real cameras, the desktop tab and Lean Back section |
 | W913 | Camera viewer: still that refreshes, or a stream, one at a time, with the bottom info bar (name, source, distance, conditions, border wait where relevant) | verify — 2026-11-28. `still.rs` (tested against a local server: a picture with its ETag, a cheap 304, an error page refused by magic bytes not content type, http errors in plain words, bodies over 4 MB refused, only http(s) fetched; 7 tests) plus the viewer: OK on a camera pin opens its picture over the map with name, source, distance and "updated <time>", refreshing at the camera's own interval (never under 2 s), one camera at a time, Back closes it, three failures in a row show "Not responding: <reason>. Still trying.", an undecodable picture says so. Screenshot-checked with sample cameras served from a local test server (`--demo-cameras --tab --viewer`). Found and fixed on the way: ureq returns 304 as a normal response; the viewer sat on "Loading…" forever when the tab was dropped (a demo-only lifetime issue). Not done: live video streams (shown as "not connected yet"), the bottom info bar with conditions, Channel Up/Down while viewing, real cameras |
 | W914 | Weather layers: radar fetch and cache, conditions badges, alerts, lake-effect/snowfall layer | partial — 2026-11-28. Live NOAA radar and Buffalo's current conditions (KBUF 46°F, Cloudy, from the nearest NWS station) draw in the demo; `live.rs` fetches CBP waits, NWS stations, conditions and alerts (live tests passed: 0 WNY alerts at the time). Not done: radar refresh every 5 min, per-camera conditions badges, alert shading, lake-effect/snowfall layer |
@@ -3692,8 +3692,8 @@ Opened **2026-11-28** from a 25-question interview. Code lives in `mde-video/src
 | W919 | Settings: 511NY key (on-screen keyboard or phone entry), Broadcastify account, extra layers on/off | verify — 2026-11-28. `config.rs`: the 511NY key and an optional Broadcastify account in `~/.config/neighbourhood-video/cameras.json`, owner-only (0600) via temp file and rename, blank is no key, damaged files ignored, secrets masked (5 tests). **Desktop entry done:** an "Add your 511NY key…" button on the Cameras tab opens a dialog with a private entry (peek icon), Save / Remove key / Cancel, the stored key shown only masked; screenshot-checked. Not done: on-screen keyboard / phone entry for Lean Back, the Broadcastify account fields, the key actually being used (the 511NY connector waits on the API docs) |
 | W920 | Extra real-time layers, each verified first: lake/buoy/water level (NOAA), ice cover, snowfall (NWS/NOHRSC), satellite loop (NOAA GOES), lightning, FAA airport delays and METAR, road conditions and Thruway advisories, NFTA live transit, USGS river gauges, power outages, sun/moon (computed), air quality (AirNow key), earthquakes (USGS) | partial — 2026-11-28. `cameras/layers.rs`, keyless, live-verified: **Lake Erie** level, water temperature and wind (NOAA CO-OPS Buffalo station), **airport weather** (METAR for KBUF/KIAG/KDKK with flight category), **USGS river gauges** (Buffalo Creek, Cayuga Creek), **earthquakes** (USGS), **sunrise/sunset and moon phase** (computed offline, day length checked at both solstices, moon checked against a known full moon). 11 tests. **Blocked, with reasons:** FAA airport delays (the service returns 403 to this app's HTTP client while curl gets 200; the parser is built and tested but the feed is not used, and the client is not disguised to get past the filter); air quality (AirNow needs a key); road conditions and Thruway advisories (511NY key); lightning (no clean official keyless feed); power outages (utility maps, terms not cleared); NFTA live transit (no real-time feed found). **On screen (2026-11-29):** the Conditions panel (Red key) shows the lake, airports with coloured flight categories, river gauges, earthquakes and sun/moon with the age of the readings. **Not yet done:** ice cover and snowfall layers, GOES satellite loop |
 | W921 | Placement: the Cameras tab in the desktop UI and the Lean Back menu (per Q25) | verify — 2026-11-28. **Both placements done.** Desktop: a Cameras tab beside Home | Live | YouTube (`ui/home.rs`). Lean Back: a "Cameras" entry in the left menu after YouTube (`lb/home.rs`; hidden for restricted profiles like Live and YouTube, R7), which opens the same map screen and view (`ui/lb.rs` `View::Cameras`, one shared screen so the live layers start once); OK on a border pin shows its live wait as a toast. Menu and R7 tests pass; the tab was screenshot-checked. Not done: the Lean Back map seen on a TV | Live | YouTube (`ui/home.rs`, shown only to profiles that may see external sources), built by `cameras::build_tab`; it shows the live map (radar, aircraft, weather, border pins), contacts the weather and aircraft services only once opened and pauses while hidden, shows NO cameras until real sources are connected and says so plainly. Screenshot-checked (`--demo-cameras --tab`). Not done: the Lean Back menu section |
-| W922 | Tests: input-flow tests per screen, rule tests R-C1–R-C5, source fixtures, T480 frame-time benchmark for the map with radar | todo |
-| W923 | Docs and exit checklist | todo |
+| W922 | Tests: input-flow tests per screen, rule tests R-C1–R-C5, source fixtures, T480 frame-time benchmark for the map with radar | skip — owner decision 2026-12-08: cameras epic skipped (was: todo) |
+| W923 | Docs and exit checklist | skip — owner decision 2026-12-08: cameras epic skipped (was: todo) |
 | W924 | **Aircraft layer (live ADS-B)**: `aircraft.rs` parses both feeds' shared JSON, keeps the 50-mile area, dead-reckons positions, tracks planes and drops stale ones, altitude/FL labels with climb/descent arrows, emergency squawks; `ui/cameras.rs` draws Font Awesome's plane glyph rotated to the heading (the glyph points east: heading minus 90°) with outlined callsign and altitude, between the radar and the pins. | verify — 2026-11-28. 10 tests plus a live test (real flights over WNY: types, operators, altitudes); screenshot-checked live in `--demo-cameras` (plane icons with callsign and altitude, gliding). Not done: selecting a plane for its details, the BUF airport arrivals/departures board, trails, hiding overlapping labels |
 
 ## Epic: Chyron — news and alert ticker (W930–W939)
@@ -4019,8 +4019,8 @@ Owner trigger 2026-12-02: YouTube under Video was broken/poor and had never open
 | W1214 | Y1 | GTK YouTube view: landscape 16:9 cards, NEW / Watched badges, progress bar, row strips, focus ring room, header title/sub — *Compiles; windowed or box look* | done — 2026-12-02 verified on MDE-TV-LIVINGROOM: fake-remote opened YouTube screen (process stayed up, no panic); card OK reached Playing. ‖ earlier: verify — unit tests / local build green |
 | W1215 | Y1 | Wire colour-key Effects: Red Watch later, Yellow mark watched/unwatched (local), Green → Search, Blue → first channel row; refresh rows without losing focus — *Effect handlers + toast* | verify — 2026-12-02. Handlers wired; Red pressed on the box during screen nav without crash. Full colour-key toast/list checks still for a human remote pass (W1229) |
 | W1216 | Y1 | Deploy neighbourhood-video (release) to MDE-TV-LIVINGROOM and confirm YouTube opens a video from a card — *Box: rail → YouTube → OK → Playing* | done — 2026-12-02. Deployed `dc4acd95…` to `/usr/bin/neighbourhood-video`, rebooted .21. Verified: `--open-youtube` → Playing; leanback menu → YouTube → card OK → Playing (C-SPAN feed item); appliance e2e 21/21 |
-| W1217 | Y2 | LIVE row on top with red badge (owner decision) — *Live subscriptions surface above New* | verify — 2026-12-06 audit: BUILT. `Entry.live` is set by a live probe (`ytfeed.rs`), `yt_screen::plan` puts a LIVE row on top and removes those videos from New (unit test `a_live_broadcast_gets_its_own_row_on_top…`). Not yet seen on the box ‖ earlier: feed `Entry` has no live flag yet; need yt-dlp/RSS signal or a separate live probe before planning the row |
-| W1218 | Y2 | Channel avatars beside channel row titles (thumbnails already on cards) — *Avatar art on channel rows* | verify — 2026-12-06 audit: BUILT. `ytavatar.rs` fetches a few missing avatars per feed refresh (public channel page, no cookies); `PlannedRow.channel_id` lets the view load them. Not yet seen on the box ‖ earlier: Takeout/account may lack avatars; decide fetch (channel page / yt-dlp) and cache path |
+| W1217 | Y2 | LIVE row on top with red badge (owner decision) — *Live subscriptions surface above New* | verify — 2026-12-06 audit: BUILT. `Entry.live` is set by a live probe (`ytfeed.rs`), `yt_screen::plan` puts a LIVE row on top and removes those videos from New (unit test `a_live_broadcast_gets_its_own_row_on_top…`). Not yet seen on the box ‖ earlier: feed `Entry` has no live flag yet; need yt-dlp/RSS signal or a separate live probe before planning the row  ‖ seen on .21 2026-12-08: LIVE badge row on top and channel avatars both show |
+| W1218 | Y2 | Channel avatars beside channel row titles (thumbnails already on cards) — *Avatar art on channel rows* | verify — 2026-12-06 audit: BUILT. `ytavatar.rs` fetches a few missing avatars per feed refresh (public channel page, no cookies); `PlannedRow.channel_id` lets the view load them. Not yet seen on the box ‖ earlier: Takeout/account may lack avatars; decide fetch (channel page / yt-dlp) and cache path  ‖ seen on .21 2026-12-08: LIVE badge row on top and channel avatars both show |
 | W1219 | Y2 | Settings row: subscription feed depth / age (owner-set) — *Prefs + refresh honour the limit* | verify — 2026-12-06 audit: BUILT. Settings > Apps has "YouTube videos per channel" (3-15) and "YouTube feed age" (7-365 days); `ytfeed::feed_depth_from_prefs` + `limit_per_channel` honour them on refresh. Not yet seen on the box ‖ earlier: hard caps in yt_screen |
 | W1220 | Y2 | Search: all of YouTube with subscriptions first (Green from YouTube screen) — *Ordering test + rail Search* | partial — 2026-12-02. Green already `Effect::Push(Route::Search)`; Search exists but is not yet proven to rank subscription hits first for YouTube queries |
 | W1221 | Y2 | More menu on a card: Watch later, Mark watched/unwatched, Go to channel — *Menu model + OK* | verify — 2026-12-06 audit: BUILT. Red = Watch later, Yellow = mark watched, Menu/Info = go to that card's channel row (`goto_focused_channel`). Not yet seen on the box ‖ earlier: colour keys cover the first two; Go to channel (jump/focus that channel’s row) not built |
@@ -4029,7 +4029,7 @@ Owner trigger 2026-12-02: YouTube under Video was broken/poor and had never open
 | W1224 | Y2 | Sync from TV: add a channel + re-import Takeout on demand — *Settings actions* | partial — Takeout import CLI exists (`neighbourhood-video --import-takeout`); in-TV add-channel / re-import UI not built |
 | W1225 | Y2 | Overnight pre-cache of next few unwatched on favourite channels — *Uses mediacache / yt download* | partial — 2026-12-06. Owner decided: favourites = most watched. BUILT: a local play counter (`ytwatchcount.rs`, recorded when a YouTube video starts), `favourite_channels` (most played first) and `precache_plan` (newest unwatched, unkept, non-Short, non-live videos of those channels; capped), 3 tests. Runner BUILT: `neighbourhood-video --precache-yt` (`ytprecache.rs`) fetches the plan once and exits: top 5 channels, 2 videos each, at most 6 videos, folder capped at 5 GiB, into <downloads>/YouTube/Overnight, never twice; no feed yet gives a plain message (checked with a throwaway profile). NOT BUILT: the timer that runs it nightly (nothing runs it by itself; add a systemd user timer when wanted) and a real download has not been run ‖ earlier: blocked on favourites definition |
 | W1226 | Y2 | After-video cancellable countdown to next on same channel — *Overlay + cancel* | done — 2026-12-02. `yt_autonext` (5 s): EOS stops the ended stream, shows "Next: … Starting in Ns · OK now · Back cancels"; OK starts now; Back leaves; Lean Back `lb_autonext_action` owns the remote while armed. Deployed with transition polish |
-| W1227 | Y3 | Box e2e: YouTube screen rows + one colour key + open video (extend `e2e-box.py` or a focused script) — *Script green on .21* | todo — depends on W1216 |
+| W1227 | Y3 | Box e2e: YouTube screen rows + one colour key + open video (extend `e2e-box.py` or a focused script) — *Script green on .21* | done — 2026-12-08 (owner allowed OK on the YouTube screen only): `scripts/e2e-youtube.py` run on .21, 12/12 green: Home → YouTube → OK opens the screen → Red twice (Watch later on/off) → OK on the focused card (player opens, or the app says why not, e.g. a live event not begun, and stays on the guide) → Back to Home → no crash lines. Never presses Back at Home (that opens the Leave prompt) |
 | W1228 | Y3 | Retire or demote W858 shelf as the YouTube entry (keep code until Y1 verify) — *Rail only opens yt_screen* | done — 2026-12-02. Removed `push_shelf`; rail uses `push_youtube` only (`View::Shelf` arms remain for any leftover nav depth) |
 | W1229 | Y3 | Owner TV acceptance of the YouTube screen look and keys — *Owner says it is good / names fixes* | blocked — needs W1216 on the TV and owner at the display |
 | W1232 | Y1 | Leave player / switch title left audio faded from the buffering cover — *After Back or next title, user volume plays at full fade_gain* | done — 2026-12-02. `stop_all` + leave + begin + hidden-page tick restore `fade_gain` to 1.0; leave cancels the cover. Verified on .21 (`transition-smoke.py`: volume 1.0 after Back; second title reaches Playing) |
@@ -4087,9 +4087,186 @@ Facts: .21 (ThinkPad T480) has `/usr/bin/cec-client` but **no `/dev/cec*`**, so 
 | W1351 | **Detect + report**: adapter present/absent, TV make and power state, HDMI port, CEC version, active source. Shown as info rows | partial — 2026-12-07: adapter row (`/dev/cec*` or Pulse-Eight USB) done; TV make, power state, active source still open |
 | W1352 | **Settings > Display & Sound rows** (saved in prefs, read by the runner): TV power sync (wake/sleep the TV with the box), switch TV input to this box, send volume to TV/receiver (system audio), pass the TV remote through, Back/Exit key choice. Plus "Test: turn TV on / standby / switch input" actions | partial — 2026-12-07: TV power, switch input and volume rows + the three test actions are in Settings (Display, Sound) and saved; pass-through and Back/Exit choice open |
 | W1353 | **Wake and sleep hooks**: `on_wake` at start and on resume; `on_sleep` before suspend, power-off and idle screensaver-to-standby (optional delay); the TV staying on when the box restarts | partial — 2026-12-07: wake on start, standby before sleep/power off (not restart) done; wake on resume from suspend and idle-to-standby open |
-| W1354 | **Remote passthrough**: CEC user-control codes (Select, arrows, Exit, Play/Pause/Stop, FF/Rew, Skip, 0-9, colour keys, Channel +/-, Menu, Info) → `Action`s, in Home, Settings, players; same keymap and remap as evdev (`remap.rs`) | todo |
-| W1355 | **System audio / volume**: volume keys go to the TV or AVR via CEC when it answers and the box is not set to bit-perfect; show the OSD volume from the CEC reply; mute follows | todo |
-| W1356 | **Active-source tracking**: when the TV switches away, pause playback (setting); when it switches back, resume; Now Playing chip does not claim the screen while inactive | todo |
-| W1357 | **Standby follows the TV**: TV off by its remote → box screensaver/sleep (setting, default off) | todo |
-| W1358 | **Deploy + hardware check on .21 with a real adapter**; document the adapter in the README and `REQUIRES.txt`; remove W763's CEC note | todo — blocked on adapter |
-| W1359 | Tests: parser fixtures from real `cec-client` output, runner restart, no-adapter no-op, every row changes what the runner sends | todo |
+| W1354 | **Remote passthrough**: CEC user-control codes (Select, arrows, Exit, Play/Pause/Stop, FF/Rew, Skip, 0-9, colour keys, Channel +/-, Menu, Info) → `Action`s, in Home, Settings, players; same keymap and remap as evdev (`remap.rs`) | deferred — owner 2026-12-08: no more CEC for now; the parser and listener written that day were removed again |
+| W1355 | **System audio / volume**: volume keys go to the TV or AVR via CEC when it answers and the box is not set to bit-perfect; show the OSD volume from the CEC reply; mute follows | deferred — owner 2026-12-08: no more CEC for now |
+| W1356 | **Active-source tracking**: when the TV switches away, pause playback (setting); when it switches back, resume; Now Playing chip does not claim the screen while inactive | deferred — owner 2026-12-08: no more CEC for now; the parser and listener written that day were removed again |
+| W1357 | **Standby follows the TV**: TV off by its remote → box screensaver/sleep (setting, default off) | deferred — owner 2026-12-08: no more CEC for now; the parser and listener written that day were removed again |
+| W1358 | **Deploy + hardware check on .21 with a real adapter**; document the adapter in the README and `REQUIRES.txt`; remove W763's CEC note | deferred — owner 2026-12-08: no more CEC for now |
+| W1359 | Tests: parser fixtures from real `cec-client` output, runner restart, no-adapter no-op, every row changes what the runner sends | deferred — owner 2026-12-08: no more CEC for now; the parser and listener written that day were removed again |
+
+## Home page audit (W1370–W1389), opened 2026-12-08
+
+Audit of the Home screen on .21 (app screenshot 15:15, focus on Movies, feed showing "New series to add"). Rules for every item:
+approved panel look (`leanback-ui-look`, EPIC-PLAYBAR.md), tests without a window for wording/layout functions, before/after app
+screenshots on .21 (`kill -USR1`), and in remote-driven checks only look-and-move keys on Home (never OK on a library item).
+
+| ID | Item | Status |
+|----|------|--------|
+| W1370 | **Feed cards are cut at the scroller's edge.** The drifting feed (`home_feed.rs`) hard-clips cards at the top and bottom: the screenshot shows "The Tupac Tapes…" title sliced by the top edge. Add a top and bottom fade (gradient overlay or CSS mask, ~48 px at 1080p) over the `ScrolledWindow`, and make the rests at top and bottom land on a card boundary | done — 2026-12-08: gradient fades over the feed's top and bottom edges (subtle against the dark cards); rests still start at the top |
+| W1371 | **Past premieres still say "Premieres".** On 8 Dec the feed reads "Premieres Nov 27 · Netflix" and "Premieres Nov 26 · Citytv". One wording function in `hero.rs` used by `hero::shelf()` and `home_feed.rs:173`: future → "Premieres Dec 12", today → "Premieres today", past → "Premiered Nov 27"; add the year when it is not this year. Tests with a fixed today | done — 2026-12-08: `hero::premiere_text/premiere_line` (future, today, past, year when not this one), 5 tests |
+| W1372 | **Section headers scroll away.** Once "NEW SERIES TO ADD" has drifted off, cards have no context (they look like recommendations to open, but nothing in the feed takes focus). Keep the current section's header pinned above the scroller, set from which section is at the top | done — 2026-12-08: pinned header chip shows the section the top card is in once its own header scrolls away; seen on .21 |
+| W1373 | **Poster sizes and text alignment differ per card.** Same section, poster widths differ (~120 vs ~110 px in the screenshot); "New on your server" uses 90 px and series 110 px. One poster size for the feed, `hexpand(false)` on the picture, fixed 2:3 frame; the text block top-aligned so a 2-line title doesn't move the layout | done — 2026-12-08: one 100 px poster for every card, top-aligned text |
+| W1374 | **"OK opens" floats on its own.** With the entry title and line removed (main.rs ~1906), the lone hint sits between the clock and the feed and reads as if it belonged to the feed cards. Make it name the target ("OK opens Movies", using `rail_display`) via `home_view::hint`; update its tests | done — 2026-12-08: hint reads "OK opens Movies" (display name), tests; seen on .21 |
+| W1375 | **Unlabelled "3" bubble, lower right.** It is the unread notifications badge (`refresh_badge`, main.rs ~1927); nothing says so or how to open it (Info). Give it a bell icon and a key hint ("3 new · Info") in the approved look, placed as the code comment says: by the clock | partial — 2026-12-08: badge now reads "N new · Info"; no bell icon (the badge is a text label; bell SVG is bundled as `Icon::Bell`). Not seen on .21: no unread notices at the time |
+| W1376 | **"Back" on Home is not back.** At depth 1 `back_words` shows "Back", but Back on Home opens Sleep / Restart / Power off. On Home show the Power icon and "Power" (or hide the pill); update `the_back_pill_says_where_back_goes` | done — 2026-12-08: the pill says Power with the power icon on Home; seen on .21 |
+| W1377 | **Rail icons that mislead.** TV uses the list icon (`Icon::Playlist`) and Streaming the RSS icon (`Icon::Broadcast` → `rss`), which reads as Podcasts/Wi-Fi. In `icons::for_label` use a television icon for TV and a live/antenna icon for Streaming from the Carbon set (check the SVGs exist in Mackes-Carbon first); adjust `icons.rs` tests | done — 2026-12-08: TV uses the Carbon monitor, Streaming the airplay icon; seen on .21 |
+| W1378 | **Search and Power hidden under "▼ more".** 11 entries don't fit the 1080p window, so Search and Power need scrolling and the cue takes a row. Tighten row pitch and divider margins so all 11 fit at 1080p (keep the window/`more` logic for smaller screens or extra entries); check against the Back pill's position | done — 2026-12-08: `layout::home_rail_rows` + 52 px rows; all 11 entries fit at 1080p, no "more"; seen on .21 |
+| W1379 | **Selftest rail order is out of date.** `expected_rail()` in main.rs lists Search first, but `rail_rank` puts it last (host/home.rs:149, test at :439), so `mde-leanback --selftest` should report `ok:false`. Run it to confirm, then fix `expected_rail()` to the ranked order | done — 2026-12-08: confirmed `ok:false` first, fixed `expected_rail()`, selftest now `ok:true` |
+| W1380 | **State file names differ from the screen.** `mde-leanback-state.json` (host/state.rs) lists "Live TV"/"Radio" while Home shows "Streaming"/"Digital Radio", and `focused_label` mixes the two. Add a `rail_display` list (keep `rail` for scripts) so screenshots and remote-driven tests can match on what is shown | done — 2026-12-08: state file adds `rail_display` and `focused_display` |
+| W1381 | **Feed cards off the approved look and low contrast over bright wallpaper.** `.lb-feed-card` is rgba(8,10,13,0.80), 14 px radius, 0.10 edge; summary text at 0.62 white is weak over the snow wallpaper. Use the approved panel (0.96, 16 px, light 2 px edge) and raise dim text to ~0.75 | done — 2026-12-08: feed cards use the approved panel (0.96, 16 px, 2 px edge), dim text 0.75 |
+| W1382 | **SYSTEM "All quiet" card always first.** The feed always opens with a SYSTEM header and "All quiet. Nothing needs your attention." Leave the section out when there are no notices (the badge already covers unread ones) | done — 2026-12-08: SYSTEM section left out when there are no notices; seen on .21 |
+| W1383 | **Feed drifts even with reduced motion.** `home_feed.rs`'s tick callback ignores `motion::Motion::is_reduced()`. With reduced motion: no drift; step one card every ~8 s instead (or stay still) | done — 2026-12-08: feed stays still with GTK animations off (not exercised on the box) |
+| W1384 | **Right third of Home is empty when nothing plays.** The feed's end margin always reserves `MINI_W` for the mini player. When the mini player and fly-ins are hidden, centre the clock+feed block in the free width (or widen the feed), switched at rest so the drift doesn't jump | done — 2026-12-08: feed takes the mini player's column when it is hidden; seen on .21 |
+| W1385 | **No "Continue watching" on Home.** W1100 asked for a what-is-playing / continue panel on Home; the feed has System, New on your server and New series only. Add a read-only "Pick up where you left off" section from Jellyfin resume items (read only: no writes, nothing focusable) | partial — 2026-12-08: "Pick up where you left off" section from Jellyfin resume (read only, `jf::resume_cards`); no section showed on .21 (no resume items, or Jellyfin returned none) so not seen |
+| W1386 | **Brand line says "MDE Leanback", not this TV.** Setup asks to "give this TV a name"; Home could show that name (e.g. "Living Room") with the product name as fallback, matching the "wordmark on the status strip only" rule in EPIC-MDE-TV.md | done — 2026-12-08: Home's top-left now shows the name given to the TV (hostname `MDE-TV-LIVINGROOM` reads "Livingroom"); product name while unnamed; unit-tested, seen on .21 |
+| W1387 | **Release build, deploy to .21, verify.** Release build, scp, atomic `mv` into `/usr/bin`, `systemctl reboot` (standing rule); app screenshots before/after on Home with focus on Movies, Search and Settings; `--selftest` passes; `cargo test -p mde-leanback -p mde-leanback-app` green | done — 2026-12-08: release build, installed on .21 (old kept as `.pre-home-audit`), rebooted; `cargo test -p mde-leanback -p mde-leanback-app` green; screenshots before and after |
+
+## Home rail slimmed (W1390–W1399), 2026-12-08
+
+Owner: take Settings, Power and Search off Home; Power and Search go into Settings; Settings gets a fixed remote key (Menu, every screen).
+
+| ID | Item | Status |
+|----|------|--------|
+| W1390 | Rail: no Settings, Power or Search entries (Setup stays on first boot) | done — 2026-12-08 |
+| W1391 | Menu key always opens Settings (fixed, off the Remap list; guides, keyboard, PIN, playback, TV-show page, power prompt keep it; restricted profile ignores it) | done — 2026-12-08 |
+| W1392 | Settings > System: "Power…" row opens the Power prompt | done — 2026-12-08 |
+| W1393 | Settings > System: "Search…" row; the Search key opens Search from Home | done — 2026-12-08 |
+| W1394 | Home hint reads "OK opens X · Menu for Settings" | done — 2026-12-08 |
+| W1395 | Rail sizing and group dividers re-checked with 8 entries | done — 2026-12-08: seen on .21, rail balanced with two dividers |
+| W1396 | Docs: fixed-key note in EPIC-MDE-TV.md | done — 2026-12-08 |
+| W1397 | Tests: rail, Menu, Search key, new rows | done — 2026-12-08 |
+| W1398 | Release build, deploy to .21, verify by screenshot and state file | done — 2026-12-08: installed (old kept as `.pre-rail-slim`), rebooted; 8-entry rail and hint seen; a Menu keypress (virtual uinput device) opened Settings (state file `screen: settings`). The new Search… and Power… rows are covered by tests, not seen on screen |
+| W1399 | Worklist statuses | done — 2026-12-08 |
+
+
+## Settings audit and two-tone look (W1400–W1411), 2026-12-08
+
+Audit findings (screenshot of Settings on .21 before): one flat #0b0d10 surface for rail and rows, no panel edge; every row looked the same, so a switch, a submenu and a read-only fact could not be told apart; values were plain dim text; no row guides the eye across to the value; the right third of the screen was empty; going to the next category took Back, Down, Right. Owner answers: dark rail + lighter slate panel, real control shapes, zebra-tinted rows, a help pane, fewer presses.
+
+| ID | Item | Status |
+|----|------|--------|
+| W1400 | Two tones: page and category list dark (#0b0d10), rows on one raised slate panel (#1a2029, 16 px radius, light edge), help pane dark with a slate edge | done — 2026-12-08, seen on .21 |
+| W1401 | Control shapes: switch pill for on/off, ‹ value › for choosers and sliders, › for actions, field for text, quiet text for facts, red for destructive (`settings_look.rs`, `Shape`) | done — 2026-12-08 (switch and chooser rows not yet seen on screen; System and Back End Stack pages seen) |
+| W1402 | Zebra tint on alternate rows | done — 2026-12-08 |
+| W1403 | Help pane for the focused row: name, its hint, PIN/availability note, what the keys do | done — 2026-12-08 |
+| W1404 | Fewer presses: Channel up/down (and Page up/down on rows that do not use them) change category from inside the rows; current category keeps an amber bar while in the rows | done — 2026-12-08, 1 test |
+| W1405 | Panel width changes with the longest value (875 px on System, 790 px on Back End Stack); fix the card to one width | done — 2026-12-08: the Settings card is one width (840 px at 1080p) on every page; seen on .21. Found and fixed with it: a long key line pushed the help pane and the notices pill off the right edge; the line now wraps |
+| W1406 | Rows have no hints yet: most `Row.hint` values are empty so the pane only says what the keys do. Write a one-line hint for every row | done — 2026-12-08: every row has a one-line hint (`settings_view::hint_for_id`, a test lists every row the pages build); seen on .21 ("Look for servers on your network.") |
+| W1407 | A media mini-player box sits lower right on Settings even with nothing playing (seen in the screenshots) | skip — 2026-12-08: not a stale widget. It is the five-icon navigation row (previous, play/pause, next, with Back and Home), which `EPIC-PLAYBAR.md` (decided 2026-12-05) says is "always all five, greyed out when unavailable"; seen greyed on Settings in the .21 screenshots with nothing playing |
+| W1408 | Sub-headed groups on long pages (System, Back End Stack) | partly — 2026-12-08 (owner asked for it): `RowKind::Heading` rows (amber caps, not focusable, skipped by Up/Down/entry), used on Back End Stack (MAINTENANCE, DOWNLOADS AND SERVICES); System page not regrouped; tested, not yet photographed (the fake remote drops keys) |
+| W1409 | Settings search row and "Recent" group | skip — owner 2026-12-08: of the three "not chosen yet" settings ideas only W1408 and W1410 were chosen |
+| W1410 | Show a "changed" mark and one-press Undo | partly — 2026-12-08 (owner asked for it): a row that differs from how this screen first saw it shows an amber-dot ●; Red undoes it (asks for the PIN first if the row needs one and the gate has locked); tested, not yet seen on the box; hint text for Red not added |
+| W1411 | Deploy to .21 and verify | done — 2026-12-08: installed (old kept as `.pre-settings-look`), rebooted; tests green |
+
+## Home updates carousel (W1420–W1432), 2026-12-08
+
+Owner: remove the clock from Home, give the updates the whole area up to the top edge, one large update at a time for 4 seconds; "Artwork Heavy". Answers: no time anywhere on Home; full content area; slide left; poster + title + line + summary; counter "3 / 12"; notices first, then the rest, plus every WNY Now event (weather alerts, news, aircraft, border waits, conditions); Left/Right steps (holds still), OK opens; an "All quiet" card when empty.
+
+| ID | Item | Status |
+|----|------|--------|
+| W1420 | Big clock off Home (the corner clock was already off Home) | done — 2026-12-08, seen on .21 |
+| W1421 | `home_updates.rs`: one large artwork-led card (dimmed art wash over the whole card, large poster, big title, amber line, summary), from the top edge to above the hint line; replaces the drifting feed (`home_feed.rs` removed) | done — 2026-12-08, seen on .21 |
+| W1422 | 4-second timer, slide-left (instant with reduced motion), counter pill "n / N", holds still while focused | done — 2026-12-08, 6 tests; slide and counter seen on .21 |
+| W1423 | Order: notices, WNY weather alerts, resume, new on server, new series, WNY news, aircraft, border waits, conditions; "All quiet" card when nothing | done — 2026-12-08, tested; library, series and counter seen on .21 |
+| W1424 | WNY Now data in the background every 10 min (`live::alerts`, `conditions`, `border_waits`, `aircraft::fetch`, `chyron_feed::fetch_news`; nearest station cached) | done — 2026-12-08; WNY slides not yet seen on screen |
+| W1425 | Focus: Right from the rail puts the focus on the card (amber ring, rail unmarked, hint changes); Left/Right step; first Left and Back return; Up/Down ignored | done — 2026-12-08, seen on .21 |
+| W1426 | OK opens the update: library item plays, show opens its episode page, notices open Settings, WNY items open WNY Now, new series open the TV page | done — 2026-12-08, built but NOT pressed on the box (shared server rule) |
+| W1427 | Notices could open the exact Settings page that fixes them (deep link by kind) | done — 2026-12-08: a notice card carries its Settings row (update → install, disk → keep-up-to, server → find a server); OK opens Settings with the focus there; unit-tested, deployed, OK not pressed on the box |
+| W1428 | New series OK should open the Sonarr add flow directly instead of the TV page | done — 2026-12-08: new series OK opens the Sonarr request page (`arr:request:show:<tvdb>`, same page Search uses); deployed, OK there adds a series so it was not pressed |
+| W1429 | Cards without a picture show a large kind icon tile; give WNY cards real art (radar still, aircraft photo) | done — 2026-12-08: the kind icon tile was already the no-picture fallback (seen: "Living the Dream"); weather alert and "Buffalo now" cards now use the live NOAA radar picture as art; aircraft photos not added (the wireframe is the art); radar not yet seen (no WNY card in the frames taken) |
+| W1430 | Key hint sits under the card at the bottom; check it on a 720p and 4K screen | skip — owner 2026-12-08: no other display is planned |
+| W1431 | Deploy and verify on .21 | done — 2026-12-08: installed twice (old kept as `.pre-updates-carousel`, `.pre-updates-art`), rebooted, tests green |
+
+## Home updates: magazine news and aircraft wireframes (W1433–W1438), 2026-12-08
+
+| ID | Item | Status |
+|----|------|--------|
+| W1433 | News cards as a magazine page: masthead (source, age) over a hairline, large IBM Plex Serif headline, short rule, italic serif deck, kicker, faint oversized source initial; text only, no art | done — 2026-12-08, seen on .21 (WIVB card) |
+| W1434 | Aircraft cards play the spinning wireframe (`aircraft3d::panel::ModelPanel::new_art`, one panel moved from card to card, real heading and climb, carrier colour, red for emergency); up to 6 aircraft | done — 2026-12-08, seen on .21 (E170, CRJ900, B752, B38M); icon shows only when the type has no model (GLF6) |
+| W1435 | Plain aircraft names from the model catalog ("Embraer E170") instead of the type code | done — 2026-12-08 |
+| W1436 | Magazine deck trimmed to four lines so it clears the card edge | done — 2026-12-08 (not re-photographed) |
+| W1437 | Wireframe for types with no model (GLF6 etc.): a generic silhouette instead of the broadcast icon | done — 2026-12-08: `catalog::stand_in_for` draws business jets with no model (GLF*, CL*, FA*, F2TH, LJ*, E55P, H25B…) as the Citation, with a note saying it is a stand-in; unknown airliners still get no model; 1 new test; not yet seen on a GLF6 |
+| W1438 | Remote-driven tests must send one key at a time and watch the screen name: a burst of 24 Right presses reached Settings, where Right changes choices and runs actions (it called `update-apply` twice; nothing changed: same binary, no new packages, no reboot). Find why a burst of Right left Home, and make Settings rows ask before running package or update actions on a bare Right | verify — 2026-12-08: code check: a bare Right/Left cannot run an action row (new test), and "Install the update and restart" is now PIN-gated like other destructive rows; why a burst of Right left Home is NOT found (the card steps and wraps and never leaves Home in the code read); needs a one-key-at-a-time re-test on the box |
+
+## Home: dimmed rail, framed card, service cards (W1440–W1446), 2026-12-08
+
+| ID | Item | Status |
+|----|------|--------|
+| W1440 | Rail dims to 25% while the centre card has focus; Left, Back, Up, Down wake it (150 ms fade) | done — seen on .21 |
+| W1441 | Wallpaper scrim eases off (about +25%) while the card has focus; card stays solid | done — seen on .21 |
+| W1442 | Card frame: slate grey `#4a525c` always on; focus = thicker, brighter frame | done — seen on .21 |
+| W1443 | Frame colours: severe/extreme alert and aircraft emergency red, moderate amber, minor blue, disk full / server offline red, update amber, border closure amber; new media in 24 h gets marquee chasing lights | done — unit-tested; only grey and focus seen on .21 (no live alert at the time) |
+| W1444 | Severe/extreme alert or emergency jumps in once and holds 12 s | done — unit-tested |
+| W1445 | Ring Cache, Prowlarr, NZBGet, Sonarr/Radarr and Server (load, disk, updates) become orange cards after the notices, only while busy, held 8 s; corner pop-ins hidden on Home, kept elsewhere | done — unit-tested; not seen on .21 (nothing busy) |
+| W1446 | Pod updates / pod health rows are not in the server report the box reads, so the Server card only covers OS updates, disks and reachability | done — 2026-12-08: the report already carried container updates; now it also gives container health ("Containers: all 6 running and healthy" or which need attention), a Home notice for unhealthy ones, and the Server card shows for sick pods or waiting container updates; 2 tests; no sick pod on the box now so the card was not seen |
+
+## Home audit with the mini player open (W1450–W1459), 2026-12-08
+
+Audited from the app's own screenshot on .21 (Podcasts selected, Fresh Air playing, WIVB magazine card showing). Looked only; nothing changed on the box.
+
+| ID | Item | Status |
+|----|------|--------|
+| W1450 | Mini player (PIP) sits on top of the centre card: it hides the end of the headline ("protoc…") and the right half of every deck line. Shrink the card (or reflow its text) while the PIP shows, or move the PIP out of the card's area | done — 2026-12-08: card narrows to clear the mini player column while it shows, full width otherwise; built and deployed, NOT yet seen with the PIP open (nothing was playing after the reboot; starting playback would touch the shared server) |
+| W1451 | What's playing is shown twice: PIP and the amber bottom pill carry the same title, and the pill is the loudest thing on screen. Hide the pill while the PIP is open (or the other way round) | done — 2026-12-08: amber pill hides (and cannot take focus) while the mini player shows; not seen with playback |
+| W1452 | Magazine deck still cut off mid-sentence with no "…" or more hint; the three-line headline leaves too little room. Ellipsis on the last line and/or smaller headline for long titles (follows W1436) | done — 2026-12-08: headlines over 60 characters step down to 64 px so the deck keeps its room; the deck cut seen in the audit was the PIP covering it, it already ended with a full stop; not seen on a long WIVB headline |
+| W1453 | The faint oversized source initial (W1433) shows through the headline and around the PIP and reads as a drawing fault. Keep it clear of the headline and the PIP, or drop it while the PIP shows | done — 2026-12-08: watermark smaller (400 px), fainter (4 %) and pushed into the lower-right corner, clear of the headline; not seen on a news card |
+| W1454 | Magazine card breaks the approved look (serif, blue accent rule, blue letter-spaced masthead) instead of the dark panel + amber pattern in `leanback-ui-look`. Owner to decide: keep the magazine style or bring it to amber | done — 2026-12-08: masthead and short rule are amber like the approved look; the serif headline and deck stay (magazine style, owner can veto) |
+| W1455 | "32 / 42" counter pill overlaps the card's top-right frame corner; move it inside the frame. Nothing says what it counts | done — checked: the pill sits inside the frame (about 17 px from the right edge) in the screenshot; no change needed. "n / N" stays unlabelled |
+| W1456 | "3 new · Info" pill: say what is new (episodes, updates, alerts) | done — 2026-12-08: reads "2 new notices · Info", seen on .21 |
+| W1457 | Rail labels and icons: "Streaming" (Live TV) uses a cast icon; "Digital Radio" is long next to one-word entries; YouTube icon is filled while the others are outlines; WNY Now uses a weather icon | done — 2026-12-08: Streaming icon is now an outline (`airplay.svg`), seen on .21. Left as the owner named them: "Digital Radio" and "Streaming" labels, filled YouTube brand mark, weather icon for WNY Now |
+| W1458 | Power button and the "OK opens … · Menu for Settings" hint are dim; the hint sits in the strip next to the PIP | done — 2026-12-08: Power pill and key hint at full brightness, seen on .21 |
+| W1459 | Re-check Home on .21 after the fixes, with the PIP open and closed (SIGUSR1 screenshot) | verify — deployed 2026-12-08 (old binary kept as `/usr/bin/mde-leanback.pre-home-audit`), Home photographed without playback; still to photograph with the mini player open and on a magazine news card |
+
+## Epic: Back End Stack maintenance lifecycle (W1460–W1489), opened 2026-12-08
+
+Turn Settings › Back End Stack from a health readout into a guided, watched maintenance run: OS + image update, orderly stop of every container, reboot, boot, ordered start-up and reconnection, with the TV showing each phase live. Design only; nothing built or deployed.
+
+**Ground rules.** The run is executed on the server by its own unit (the TV only asks for it and watches), so it finishes even if the TV sleeps, loses Wi‑Fi or reboots. Jellyfin and Airsonic hold the household's library, play counts and Airsonic queue: today the TV never restarts them (`backend-stack-server`, `test-on-shared-server-read-first`). Owner decided 2026-12-08 (W1461): **all services, Jellyfin and Airsonic included, may be restarted, updated and upgraded**; the run covers the whole stack, with the W1464 snapshot taken first. Every new screen uses the approved Leanback look (dark panel, amber Carbon icons). All destructive starts need the admin PIN.
+
+| ID | Item | Status |
+|----|------|--------|
+| W1460 | **Server orchestrator** `mde-backend-maint` (script + `mde-backend-maint@.service`, root, in `mde/server/arr-stack/`): phases `preflight → snapshot → drain → stop → update → reboot → boot → start → verify → done/failed`; one run at a time (lock file); writes a JSON journal `/var/lib/mde-backend/maint.json` (run id, phase, step, per-container state, started/ended, log tail, error) after every step; resumes from the journal after the reboot via a boot-time oneshot | verify — built, installed on the server, two real `restart` runs; `containers`/`full` plans, dnf upgrade and reboot+resume still unexercised |
+| W1461 | **Owner decision:** may a maintenance run stop/start `jellyfin-V8` and Airsonic? | done — 2026-12-08: owner: "All services can be restarted, updated, upgraded". Whole stack in scope; snapshot first (W1464) |
+| W1462 | **Preflight** (read-only, shown as a checklist before Start): disk free on `/` and `/STORAGE1B` (min thresholds), pending OS updates / security count, image updates pending, `needs-restarting -r`, failed units, active streams (Jellyfin `/Sessions`, Airsonic now-playing), NZBGet queue active, last run result. Red items block Start; amber ones need a second confirm | verify — built — `mde-backend-maint preflight` (disk, failed units, Jellyfin streams, reboot, last run); run locally, NOT installed. Active-stream check needs a Jellyfin key (not wired); NZBGet queue check not done |
+| W1463 | **Plan screen**: before Start, list exactly what will happen (N packages incl. kernel? yes/no, which images pull, which containers stop in what order, reboot yes/no, estimated downtime from the last run). Choices: *Update only containers*, *Update OS + containers + reboot*, *Restart stack (no updates)*, *Reboot server only*. PIN gate | partly — 2026-12-08: no separate plan screen; the Back End Stack page now has 'Service update' and 'Server update' rows saying what each would do right now (new images, how many services restart, packages waiting, may-restart, estimated downtime from the last finished run); built, tested, seen on .21 (labels then shortened; final look not photographed). Preflight checklist (disk, streams) is not shown on the TV |
+| W1464 | **Snapshot/save-state**: copy arr configs (`/STORAGE1B/arr-config`) and the Jellyfin/Airsonic DBs (read-only copy) to a dated folder; record image digests before update so a rollback can re-tag them; keep last 3 | verify — snapshot proven by two real runs (arr configs, Jellyfin DBs/settings, Airsonic data volume, subsonic, image ids; last 3 kept). Rollback/restore from it is still manual (see the epic doc) |
+| W1465 | **Drain**: pause NZBGet, wait for in-flight post-processing (timeout), tell clients "Server maintenance in N min" via the status socket so every TV shows a notice; optional 5‑min countdown with Cancel from any TV | partly — 2026-12-08: real NZBGet pause through its own API (login read from its config; remembers if the owner had already paused so it never resumes that; waits up to 2 min for post-processing), resumed after start; status read tested on the server, pause/resume not yet exercised by a real run; no TV countdown or Cancel yet |
+| W1466 | **Ordered stop** with per-container timeout then kill: NZBGet → Sonarr/Radarr → Prowlarr → Airsonic → Jellyfin; then `podman pod stop arr`; journal each container's exit code | verify — proven by two real `restart` runs (ordered stop, exit codes in the journal) |
+| W1467 | **Update step**: `dnf -y upgrade` (with security-only option), `podman auto-update` / explicit pulls; capture package list and new digests in the journal; on failure stop here, restart what was stopped, mark `failed` (no reboot on a failed update) | verify — built — dnf upgrade (--security-only option) + podman auto-update, restarts the stack on failure; dry-run only |
+| W1468 | **Reboot + boot**: reboot only if planned or `needs-restarting -r` says so; boot oneshot reads the journal, marks `boot`, records boot time and kernel | verify — built — reboots only for plan/`needs-restarting`, resume unit continues from the journal; not exercised across a real reboot |
+| W1469 | **Ordered start + health gates**: start pod / containers in dependency order (Prowlarr → Sonarr/Radarr → NZBGet; Jellyfin/Airsonic first); each must answer its HTTP health/API (`/System/Ping`, `/rest/ping`, arr `/api/v3/system/status`, NZBGet `version`) within a timeout, with one automatic retry; resume NZBGet downloads; re-check `failed_units` | verify — start order and health gates proven by two real `restart` runs; pod members are started by `pod-arr.service`, Jellyfin/Airsonic by `systemd-run --scope podman start` |
+| W1470 | **Verify + rollback**: compare post-run state to the snapshot (all containers up, API keys still valid, indexers reachable, library item counts unchanged). On a failed container offer *Roll back image* (re-tag previous digest) and *Restore config*; never auto-restore Jellyfin/Airsonic data | partly — 2026-12-08: verify step proven by two real runs; `mde-backend-maint rollback [--dry-run]` built and installed: re-tags the pod services' recorded image ids and restarts them, reports Jellyfin/Airsonic as not rolled back (plain podman containers must be recreated by hand), never restores configs automatically. Unit-tested, dry-run against the real journal on the server; never run for real (no image update has been rolled back yet). Not offered on the TV |
+| W1471 | **Extend the status JSON** (`mde-backend-status`) with a `maint` block (from the journal) and a `kernel`/`boot_id` field so the client can tell a real reboot from a blip | verify — built — `maint`, `boot_id`, `kernel` added to `mde-backend-status`; syntax-checked only |
+| W1472 | **Client: start action** in `mediamgmt.rs` — POST to a new authenticated endpoint on the status socket (or ssh with a forced-command key) that starts `mde-backend-maint@<plan>.service`; API never exposes arbitrary commands | verify — 2026-12-08: token-protected control port `mde-backend-maint-api` (8098: start/cancel/preflight, fixed verbs only) installed on the server; TV rows `media.maint.*` (PIN) call it; token added to arr.json on this build host and .21. Preflight and 401/404 paths checked; TV start/cancel NOT yet exercised |
+| W1473 | **Client: live progress overlay** (Leanback panel): phase stepper (Preflight · Drain · Stop · Update · Reboot · Start · Verify) with the current phase in amber, per-container row (icon, name, state, seconds), elapsed / estimated time, last log line. Back hides it into a Home notice; reopening resumes | partly — progress is shown as rows on Back End Stack (Maintenance line, phase stepper, one row per container, last step), not a separate overlay panel; Maintenance row seen on .21, live progress not yet seen |
+| W1474 | **Client: offline-aware watching**: poll the status socket every 2 s while running, back off to 5 s during reboot; show "Server rebooting — waiting for it to come back (0:42)" with a ping/port probe instead of an error; detect return by new `boot_id`; give up after a configurable limit with clear advice (check power / network) | verify — built: 2 s polling while a run is active, 'Server is restarting, waiting for it to come back m:ss' instead of an error, 20 min limit with advice; not yet seen across a real reboot |
+| W1475 | **Client: reconnection**: when verify passes, re-read `arr.json`, re-establish Jellyfin/Airsonic sessions, refresh library caches and the Series/Music screens, resume a paused playback position if playback was interrupted (no Airsonic queue writes, per memory rule) | partly — 'Reconnected' line on new boot id or return; services re-checked; no cache refresh or playback resume |
+| W1476 | **Notices on every page**: Home notices for `maint-running`, `maint-reboot`, `maint-done` (with downtime), `maint-failed` (opens the overlay on OK); the Back End Stack page header shows the same state | verify — Home notices `maint-running`, `maint-reboot`, `maint-done` (shown for an hour, with downtime), `maint-failed` (ages out after 6 h); client change built and tested, NOT yet deployed to .21 |
+| W1477 | **Multi-TV coordination**: any TV sees a run another TV started (from the journal); only the starter (or PIN) can cancel; second Start is refused with "already running on <box>" | partly — every TV sees a run from the journal and a second start is refused (409); no starter-only cancel |
+| W1478 | **Cancel semantics**: allowed until *update* begins; after that Cancel becomes "Stop after this phase"; the reboot cannot be cancelled once issued | partly — server cancel before update restarts the stack; TV shows Stop row while running; 'stop after this phase' after update not built |
+| W1479 | **History**: Back End Stack page gets "Last maintenance: <date>, <result>, <downtime>" and a *History…* page listing the last 10 runs with packages updated, images changed, failures; log viewer for a run | partly — 2026-12-08: the status report carries the server's last 10 runs; the page shows 'Last maintenance' and two 'Before that' rows (date, plan, done in m:ss or the failure); seen on .21. No separate History page or log viewer |
+| W1480 | **Scheduling (optional)**: "Run automatically" — weekly window (e.g. Tue 04:00) only when preflight is green and nothing is playing; skipped runs reported as a notice | partly — 2026-12-08: server side built and installed but inert: `mde-backend-maint-schedule` + hourly timer act only if `/etc/mde-backend/schedule` exists (plan, window, weekdays, min gap); runs only with green preflight and no connections to Jellyfin/Airsonic; every decision logged to `/var/lib/mde-backend/schedule.log`. No schedule file written, no TV toggle yet |
+| W1481 | **Page layout rework**: group rows into Health (host, disks, services), Updates (counts + *Plan maintenance…*), Downloads (search, pause), Containers (per-service restart), History; greyed-not-removed actions while a run is active | partly — maintenance actions grouped and greyed while a run is active; full Health/Updates/Downloads/Containers regrouping not done |
+| W1482 | **Tests**: dry-run mode of the orchestrator (`--dry-run` logs every step, changes nothing) used by the client in a test build; unit tests for the journal parser and phase stepper; fake status server for offline/reboot simulation. Never run a real cycle on the shared server in tests | partly — 2026-12-08: orchestrator unit tests built (`maint/test_maint.py`, 10 tests: phase order, stop/start order, reboot plan, cancel, lock, red preflight, unit commands, health, journal keys; pass on the build host and under the server's Python 3.6, nothing real touched); `--dry-run` was already done; no fake status server for the TV yet |
+| W1483 | **Docs**: section in `EPIC-SERIES.md` (or new `EPIC-BACKEND-MAINT.md`) with the phase diagram, journal schema, endpoints, and recovery steps if a run dies mid-way | done — 2026-12-08: `EPIC-BACKEND-MAINT.md` (parts, plans, phases, journal schema, API, recovery steps) |
+
+**Real test run 2026-12-08 (owner approved install + test run).** Installed on 172.20.0.2 (`/usr/local/bin/mde-backend-maint`, `mde-backend-maint@.service`, boot-resume unit enabled; status JSON now carries `maint`, `boot_id`, `kernel`). One real `restart` plan (no updates, no reboot) via `systemctl start mde-backend-maint@restart`: snapshot 1.8 GB (96 s), ordered stop, start, ~4.5 min total. All six services answered afterwards (Jellyfin, Airsonic, Sonarr, Radarr, Prowlarr, NZBGet). The run ended `failed` at verify: stopping `pod-arr.service` removes the pod members, so the start loop (which listed existing containers) skipped them. Fixed in the script and re-copied to the server; the fix is checked only by dry-run, **not** by a second real run. Server runs Python 3.6: no `capture_output`, no dict `|`. Airsonic container is `AIRSONIC`. Not yet exercised for real: `containers`/`full` plans, dnf upgrade, reboot + resume, cancel, rollback. Client side (W1472–W1481) not started.
+
+
+**Update 2026-12-08 (evening).** Client built, tested (602 + 126 + 136 tests green) and deployed to .21 (old binaries kept as `/usr/bin/mde-leanback.pre-maint` and `.pre-maint2`; box rebooted twice per the standing rule). Found on the server, pre-existing (in the snapshot taken before my run): Sonarr and Prowlarr have `<AllowedHosts>172.20.0.0</AllowedHosts>` in config.xml, so they answer HTTP 400 "Invalid Hostname" to the TV at `172.20.0.2`; the TV's Back End Stack page shows both as "Not reachable". Radarr (empty AllowedHosts) is fine. **Owner decision needed**: clear AllowedHosts (or set it to a value that matches), see W1484. A second real `restart` run to prove the start-loop fix was blocked by the permission check and not run.
+
+| ID | Item | Status |
+|----|------|--------|
+| W1484 | Sonarr and Prowlarr reject the TV: `AllowedHosts` is `172.20.0.0`, which does not match the Host header `172.20.0.2:<port>`; the TV health rows read "Not reachable · HTTP 400" and Series features that call Sonarr fail. Fix on the server (clear AllowedHosts or list the real host), then restart the two services | done — 2026-12-08 (owner approved): AllowedHosts cleared on Sonarr and Prowlarr (backups `config.xml.pre-allowedhosts`), both restarted; TV keys now get HTTP 200 from both |
+| W1485 | Real re-run of the `restart` plan to confirm the start-loop fix (pod members absent until started) and to watch live progress on the TV | done — 2026-12-08 (owner approved): second real `restart` run finished `done` in 205 s, all six services up. It exposed a bug, below |
+
+
+**Found and fixed during the second real run (2026-12-08).** (1) A plain `podman start` inside the maintenance unit left Jellyfin's and Airsonic's `conmon` in the unit's cgroup; when the oneshot ended systemd killed it and the containers kept running but orphaned (parent PID 1, not supervised, restart policy dead). This happened after the first run too. Fix: containers now start in their own scope (`systemd-run --scope podman start`), the unit has `KillMode=process` and `SuccessExitStatus=1 2 3`, and the two orphaned containers were stopped and started again cleanly (about 3 minutes of downtime, no one was playing). (2) Stopped containers leave failed transient healthcheck units; the run now `reset-failed`s them. Lesson for any future orchestrator work: after a run, check that each container's parent process is a live `conmon`, not PID 1.
+
+
+| ID | Item | Status |
+|----|------|--------|
+| W1486 | Back during the commercial lead-in before a YouTube title went to Home, skipping the YouTube list (seen once in the e2e run: player screen `playback`, status "Mbo - Family Entertainment", one Back, screen `home` at depth 1). Back from the video itself, or from a failed play, was not tried the same way. Decide whether Back from a lead-in should return to the list the card came from | todo — owner/design call; not changed |
+| W1487 | On the YouTube screen the five-icon navigation box (lower right) overlaps the last visible card row ("Mark Cuban Tells Kevin H…"); give the card grid a bottom margin or move the box, per the "inside the safe area" rule in `EPIC-PLAYBAR.md` | done — 2026-12-08: `guide_view.rs` keeps a 76 px (scaled) strip clear along the bottom and subtracts it from the row budget; the grid now ends above the navigation box on the YouTube guide (Live TV guide uses the same view). Seen on .21. A first attempt (one fewer row) did nothing because the layout expands to fill, and was reverted |
+
+| W1488 | While scripting on .21 the box started a YouTube video I had not asked for, and later returned to the YouTube screen on its own. Most likely a person was using the TV and I stopped their video (Stop key) and rebooted the box several times meanwhile. No boot-time autoplay (a clean reboot came up on Home, nothing playing). Rule for next time: look at `now_playing` / the screen and ask before any reboot or key press on .21 | done — noted 2026-12-08; see memory `check-tv-in-use-first` |

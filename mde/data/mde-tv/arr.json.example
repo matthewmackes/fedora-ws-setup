@@ -1,0 +1,14 @@
+{
+  "sonarr":   {"url": "http://SERVER:8989", "api_key": "REPLACE"},
+  "radarr":   {"url": "http://SERVER:7878", "api_key": "REPLACE"},
+  "prowlarr": {"url": "http://SERVER:9696", "api_key": "REPLACE"},
+  "nzbget":   {"url": "http://SERVER:6789", "user": "REPLACE", "password": "REPLACE"},
+  "status":   {"url": "http://SERVER:8099"},
+  "jellyfin": {"url": "http://SERVER:8096"},
+  "airsonic": {"url": "http://SERVER:4040"},
+  "maint":    {"url": "http://SERVER:8098", "api_key": "REPLACE"},
+  "tv_root": "/path/for/shows",
+  "movie_root": "/path/for/movies",
+  "quality_profile_id": 1,
+  "tmdb_api_key": "REPLACE"
+}

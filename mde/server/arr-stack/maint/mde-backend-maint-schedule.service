@@ -1,0 +1,6 @@
+[Unit]
+Description=Scheduled Back End Stack maintenance check (does nothing unless /etc/mde-backend/schedule exists)
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/mde-backend-maint-schedule

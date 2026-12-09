@@ -36,8 +36,8 @@ pub(crate) fn merged(mut snap: pluto::LiveSnapshot) -> pluto::LiveSnapshot {
     if let Some(tubi) = nv::tubitv::load_cached() {
         nv::fastchannels::merge_into(&mut snap.channels, &mut snap.categories, &mut snap.guide, tubi);
     }
-    // The house channel, when the commercials library is installed.
-    if !crate::commercials::library().is_empty() {
+    // The house channel, when the nature library is installed.
+    if !crate::breaks::nature_library().is_empty() {
         nv::fastchannels::merge_into(&mut snap.channels, &mut snap.categories, &mut snap.guide, nv::mbo::snapshot(chrono::Utc::now().timestamp()));
     }
     // One lineup in channel-number order, so the services are intermixed (unnumbered channels stay last, in their order).

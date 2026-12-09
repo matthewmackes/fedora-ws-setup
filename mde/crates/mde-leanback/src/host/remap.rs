@@ -12,7 +12,6 @@ pub const CHOICES: &[(&str, &str)] = &[
     ("OK (select)", "Ok"),
     ("Back", "Back"),
     ("Home", "Home"),
-    ("Menu / Options", "Menu"),
     ("Info", "Info"),
     ("Guide", "Guide"),
     ("Search", "Search"),

@@ -1,0 +1,12 @@
+[Unit]
+Description=Continue a Back End Stack maintenance run after the reboot
+After=network-online.target podman.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/mde-backend-maint resume
+TimeoutStartSec=2h
+
+[Install]
+WantedBy=multi-user.target

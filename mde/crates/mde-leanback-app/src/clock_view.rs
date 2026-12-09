@@ -228,7 +228,7 @@ mod tests {
     #[test]
     fn the_big_clock_steps_left_of_the_pip_when_it_is_open() {
         assert_eq!(big_clock_end_margin(false), 72);
-        assert_eq!(big_clock_end_margin(true), 72 + 480 + 24);
+        assert_eq!(big_clock_end_margin(true), 72 + crate::nav_view::MINI_W + 24);
     }
 
     #[test]

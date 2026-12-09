@@ -25,3 +25,15 @@ Tools: `mde/tools/make-transitions.py` (generates the retro set with ffmpeg into
 - The 100 generated clips stay in the library with them (106 in all on the test box).
 - Break order in the app: ident, bumper, commercial, interstitial, commercial; then, once the video is ready, bumper, eyecatch, stinger, video. A video
   that is already loaded gets a stinger only. Live TV channel changes play a stinger and an ident before the stream (Skip cuts it short). Not yet: podcast / movie / TV item changes.
+
+## Replaced 2026-12-09: nature clips (owner, 10 questions)
+
+Commercials, bumpers, interstitials, eyecatches and stingers are gone. Between media the app plays the MBO ident and **one** nature clip
+(15-45 s, hi-def, music bed instead of the original sound, no on-screen text), shuffled with no repeat until every clip has played.
+Skip with OK/Back; Settings > Display > "Nature clips between videos" turns it off. Live TV channel changes play the ident only; favourites
+start at once. A clip is shown only where something has to load: a YouTube video that is not yet resolved (the video starts the moment the
+clip ends), or a Jellyfin film/episode (the first 24 MB of the stream are fetched in the background during the clip). Media that is already
+ready starts at once. The MBO channel is now "MBO Nature".
+Library: `tools/fetch-nature.py` (NASA + Wikimedia Commons public domain/CC0 with no key; Pexels/Pixabay with a free key in `/etc/mde-tv/nature.env`),
+5 GB cap, in `/var/lib/mde-media/nature`; idents from `tools/make-transitions.py`. The installer's first-boot service builds both.
+**Limit:** the warm-up primes the server and connection; the player itself still starts buffering when the clip ends.

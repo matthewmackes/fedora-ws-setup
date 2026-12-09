@@ -101,6 +101,23 @@ pub fn short_date(iso: &str) -> String {
     chrono::NaiveDate::parse_from_str(iso, "%Y-%m-%d").map(|d| d.format("%b %-d").to_string()).unwrap_or_else(|_| iso.to_string())
 }
 
+/// "Premieres Dec 12", "Premieres today" or "Premiered Nov 27" for a date, as of `today`; the year is added when it is not this one.
+pub fn premiere_text(iso: &str, today: chrono::NaiveDate) -> String {
+    use chrono::Datelike;
+    let Ok(d) = chrono::NaiveDate::parse_from_str(iso, "%Y-%m-%d") else { return format!("Premieres {iso}") };
+    let when = if d.year() == today.year() { d.format("%b %-d").to_string() } else { d.format("%b %-d, %Y").to_string() };
+    match d.cmp(&today) {
+        std::cmp::Ordering::Equal => "Premieres today".to_string(),
+        std::cmp::Ordering::Greater => format!("Premieres {when}"),
+        std::cmp::Ordering::Less => format!("Premiered {when}"),
+    }
+}
+
+/// The premiere line with the network after it.
+pub fn premiere_line(iso: &str, network: &str, today: chrono::NaiveDate) -> String {
+    format!("{}{}", premiere_text(iso, today), if network.is_empty() { String::new() } else { format!(" \u{b7} {network}") })
+}
+
 /// The Hero as a shelf (None when there is nothing to show).
 pub fn shelf() -> Option<Shelf> {
     let shows = shows();
@@ -109,13 +126,24 @@ pub fn shelf() -> Option<Shelf> {
     }
     let cards = shows
         .into_iter()
-        .map(|s| ShelfCard { title: s.title, subtitle: format!("Premieres {}{}", short_date(&s.premiered), if s.network.is_empty() { String::new() } else { format!(" \u{b7} {}", s.network) }), art_url: s.image, play: Some(format!("{PLAY_PREFIX}{}", s.tvdb)), ..Default::default() })
+        .map(|s| ShelfCard { title: s.title, subtitle: premiere_line(&s.premiered, &s.network, chrono::Local::now().date_naive()), art_url: s.image, play: Some(format!("{PLAY_PREFIX}{}", s.tvdb)), ..Default::default() })
         .collect();
     Some(Shelf { title: TITLE.to_string(), cards, focus: None })
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn premiere_wording_follows_today() {
+        let d = |y, m, dd| chrono::NaiveDate::from_ymd_opt(y, m, dd).unwrap();
+        let today = d(2026, 12, 8);
+        assert_eq!(super::premiere_text("2026-12-12", today), "Premieres Dec 12");
+        assert_eq!(super::premiere_text("2026-12-08", today), "Premieres today");
+        assert_eq!(super::premiere_text("2026-11-27", today), "Premiered Nov 27");
+        assert_eq!(super::premiere_text("2027-01-05", today), "Premieres Jan 5, 2027");
+        assert_eq!(super::premiere_line("2026-11-26", "Citytv", today), "Premiered Nov 26 \u{b7} Citytv");
+    }
+
     use super::*;
 
     fn show(tvdb: &str, date: &str) -> NewShow {

@@ -15,7 +15,6 @@ pub fn title(label: &str) -> &str {
 /// One short line saying what the entry is (no key instructions: the hint line carries those).
 pub fn blurb(label: &str) -> &'static str {
     match label {
-        "Search" => "Find films, shows and YouTube videos.",
         "Movies" => "Your movie library.",
         "TV" => "Your TV shows and episodes.",
         "Live TV" => "Live channels from Pluto TV, with a guide and a live preview.",
@@ -24,20 +23,25 @@ pub fn blurb(label: &str) -> &'static str {
         "Radio" => "Live radio stations.",
         "Podcasts" => "Your podcasts and new episodes.",
         "WNY Now" => "Western New York weather, cameras and the tour.",
-        "Settings" => "Network, display, sound, system and more.",
-        "Power" => "Sleep, restart or power off.",
         "Set up this TV" => "Welcome. Connect to your network and give this TV a name.",
         _ => "",
     }
 }
 
 /// The key hint under the line: what OK does here.
-pub fn hint(label: &str) -> &'static str {
+pub fn hint(label: &str) -> String {
     match label {
-        "Set up this TV" => "OK starts",
-        "" => "",
-        _ => "OK opens",
+        "Set up this TV" => "OK starts".into(),
+        "" => String::new(),
+        _ => format!("OK opens {}   \u{b7}   Menu for Settings", title(label)),
     }
+}
+
+/// The hint while the focus is on the large update.
+pub fn updates_hint_label() -> gtk::Label {
+    let l = crate::hints::label("Left / Right steps through   \u{b7}   OK opens   \u{b7}   Back returns");
+    l.add_css_class("lb-home-hint");
+    l
 }
 
 /// The amber "more" cue above or below the rail.
@@ -55,16 +59,16 @@ pub fn css(scale: f64) -> String {
     format!(
         // 1 blurb: calmer amber, roomier line height, readable measure. 2 hint: key-cap "OK", more air above it.
         ".lb-home-blurb {{ color: #ffb347; font-size: {f}px; margin-top: {mt}px; line-height: 1.35; text-shadow: 0 1px 6px rgba(0,0,0,0.6); }} \
-         .lb-home-hint {{ margin-top: {ht}px; opacity: 0.9; }} \
+         .lb-home-hint {{ margin-top: {ht}px; opacity: 1.0; }} \
          .lb-home-title-rule {{ min-height: {rule_h}px; min-width: {rule_w}px; background: #ff9a1f; border-radius: 999px; margin-top: {mt}px; }} \
          /* 3 rail rows: more padding, unfocused rows quieter so the focus reads at a glance, smooth focus change. */ \
-         .lb-home-rail .lb-menu-item {{ padding: {rp}px {rx}px; opacity: 0.82; transition: background 140ms ease, box-shadow 140ms ease, opacity 140ms ease; }} \
+         .lb-home-rail .lb-menu-item {{ min-height: {rh}px; padding: {rp}px {rx}px; opacity: 0.82; transition: background 140ms ease, box-shadow 140ms ease, opacity 140ms ease; }} \
          .lb-home-rail .lb-menu-item.lb-focused {{ opacity: 1; font-weight: 700; background: alpha(#ff9a1f, 0.14); box-shadow: inset 0 0 0 {ring}px #ff9a1f, 0 {sh}px {sh2}px alpha(black, 0.45); }} \
          /* 4 group divider between rail groups. */ \
          .lb-home-rail-rule {{ min-height: 1px; background: alpha(white, 0.10); margin: {rm}px {rx}px; }} \
          .lb-home-more {{ color: alpha(#ff9a1f, 0.85); font-size: {s}px; font-weight: 700; letter-spacing: 0.06em; margin-left: {ml}px; }} \
          /* 5 the Back pill is a quiet affordance on Home until the page is deeper. */ \
-         .lb-back-pill {{ opacity: 0.8; }} \
+         .lb-back-pill {{ opacity: 1.0; }} \
          /* TV page: calmer shelves. Idle posters step back, art is rounded, the counter is a pill, focus eases in. */ \
          .lb-shelf-title {{ letter-spacing: 0.02em; }} \
          .lb-shelf-pos {{ background: alpha(white, 0.10); border-radius: 999px; padding: 1px 12px; }} \
@@ -82,6 +86,7 @@ pub fn css(scale: f64) -> String {
         ml = px(24.0),
         rule_h = px(4.0).max(3),
         rule_w = px(64.0),
+        rh = px(52.0),
         rp = px(2.0),
         rx = px(14.0),
         sh = px(4.0),
@@ -109,7 +114,7 @@ pub fn blurb_label(label: &str) -> gtk::Label {
 
 /// The key hint line ("OK opens", with OK in amber bold).
 pub fn hint_label(label: &str) -> gtk::Label {
-    let l = crate::hints::label(hint(label));
+    let l = crate::hints::label(&hint(label));
     l.add_css_class("lb-home-hint");
     l
 }
@@ -122,11 +127,11 @@ pub fn more_cue(up: bool) -> gtk::Label {
 }
 
 /// What the back pill says: the Back key's label, and whether a separate Home item is shown beside it.
-/// On Home itself Back opens the Sleep / Restart / Power off prompt; one level in, Back is the way Home; deeper, Back goes one
-/// page up and Home is offered next to it.
+/// On Home itself Back opens the Sleep / Restart / Power off prompt, so the pill says "Power"; one level in, Back is the way Home;
+/// deeper, Back goes one page up and Home is offered next to it.
 pub fn back_words(depth: usize) -> (&'static str, bool) {
     match depth {
-        0 | 1 => ("Back", false),
+        0 | 1 => ("Power", false),
         2 => ("Back to Home", false),
         _ => ("Back", true),
     }
@@ -136,6 +141,8 @@ pub fn back_words(depth: usize) -> (&'static str, bool) {
 pub struct BackPill {
     root: gtk::Box,
     back_label: gtk::Label,
+    back_icon: gtk::Image,
+    power_icon: gtk::Image,
     home_item: gtk::Box,
 }
 
@@ -149,7 +156,11 @@ impl BackPill {
         root.set_can_target(false);
         let back = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         back.add_css_class("lb-nav-item");
-        back.append(&crate::icons::picture(crate::icons::Icon::Back, px, crate::icons::ACCENT));
+        let back_icon = crate::icons::picture(crate::icons::Icon::Back, px, crate::icons::ACCENT);
+        let power_icon = crate::icons::picture(crate::icons::Icon::Power, px, crate::icons::ACCENT);
+        back_icon.set_visible(false);
+        back.append(&back_icon);
+        back.append(&power_icon);
         let back_label = gtk::Label::new(Some("Back"));
         back_label.add_css_class("lb-nav-label");
         back.append(&back_label);
@@ -162,7 +173,7 @@ impl BackPill {
         root.append(&back);
         root.append(&home_item);
         root.set_visible(false);
-        Self { root, back_label, home_item }
+        Self { root, back_label, back_icon, power_icon, home_item }
     }
 
     pub fn widget(&self) -> &gtk::Box {
@@ -175,6 +186,9 @@ impl BackPill {
         if self.back_label.text() != label {
             self.back_label.set_text(label);
         }
+        let power = label == "Power";
+        self.back_icon.set_visible(!power);
+        self.power_icon.set_visible(power);
         self.home_item.set_visible(home);
         self.root.set_visible(visible);
     }
@@ -184,7 +198,7 @@ impl BackPill {
 mod tests {
     use super::*;
 
-    const RAIL: &[&str] = &["Search", "Movies", "TV", "Live TV", "YouTube", "Music", "Radio", "Podcasts", "WNY Now", "Settings", "Power", "Set up this TV"];
+    const RAIL: &[&str] = &["Movies", "TV", "Live TV", "YouTube", "Music", "Radio", "Podcasts", "WNY Now", "Set up this TV"];
 
     #[test]
     fn the_title_is_the_name_the_rail_shows() {
@@ -207,13 +221,15 @@ mod tests {
 
     #[test]
     fn the_hint_names_ok_so_it_is_drawn_amber() {
-        assert!(crate::hints::markup(hint("Movies")).contains("weight=\"bold\">OK<"));
+        assert!(crate::hints::markup(&hint("Movies")).contains("weight=\"bold\">OK<"));
         assert_eq!(hint("Set up this TV"), "OK starts");
+        assert_eq!(hint("Live TV"), "OK opens Streaming   \u{b7}   Menu for Settings");
+        assert!(hint("Movies").starts_with("OK opens Movies"));
     }
 
     #[test]
     fn the_back_pill_says_where_back_goes() {
-        assert_eq!(back_words(1), ("Back", false), "on Home Back opens the power prompt");
+        assert_eq!(back_words(1), ("Power", false), "on Home Back opens the power prompt, so the pill says so");
         assert_eq!(back_words(2), ("Back to Home", false), "one level in, Back is the way Home");
         assert_eq!(back_words(4), ("Back", true), "deeper, Home is offered beside Back");
     }

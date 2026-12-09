@@ -524,6 +524,12 @@ impl TimelineGuide {
         self.view.get(self.row).map(|&i| &self.channels[i])
     }
 
+    /// The programme after the one on air on the focused channel, when the guide has it.
+    pub fn next_programme(&self, now: i64) -> Option<&GuideProgramme> {
+        let ch = self.focused_channel()?;
+        self.cache.get(&ch.id)?.progs.iter().filter(|p| p.start > now).min_by_key(|p| p.start)
+    }
+
     pub fn focused_programme(&self) -> Option<&GuideProgramme> {
         let ch = self.focused_channel()?;
         let id = self.focus_prog.as_deref()?;

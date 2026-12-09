@@ -1,0 +1,40 @@
+#!/usr/bin/env python3
+"""Optional scheduled maintenance (W1480). Runs hourly from mde-backend-maint-schedule.timer and does nothing unless
+/etc/mde-backend/schedule exists. That file holds `key=value` lines:
+    plan=containers          containers | full | restart   (default containers)
+    window=3-5               local hours [start, end) the run may begin in (default 3-5)
+    days=2                   weekday numbers 1=Mon..7=Sun, comma list (default 2 = Tuesday)
+    min_gap_days=6           at least this long since the last run began (default 6)
+It starts a run only when the preflight is green, nothing is connected to Jellyfin or Airsonic, and the last run is old enough.
+Every decision is appended to /var/lib/mde-backend/schedule.log so a skipped night can be explained. Python 3.6."""
+import json, os, subprocess, sys, time
+
+CONF, LOG, JOURNAL = "/etc/mde-backend/schedule", "/var/lib/mde-backend/schedule.log", "/var/lib/mde-backend/maint.json"
+
+def note(msg):
+    os.makedirs(os.path.dirname(LOG), exist_ok=True)
+    with open(LOG, "a") as f: f.write("%s %s\n" % (time.strftime("%Y-%m-%d %H:%M"), msg))
+
+def main():
+    if not os.path.exists(CONF): return 0
+    c = dict(l.strip().split("=", 1) for l in open(CONF) if "=" in l and not l.lstrip().startswith("#"))
+    plan = c.get("plan", "containers")
+    if plan not in ("containers", "full", "restart"): note("bad plan %r in %s" % (plan, CONF)); return 1
+    a, b = (int(x) for x in c.get("window", "3-5").split("-"))
+    days = [int(x) for x in c.get("days", "2").split(",")]
+    t = time.localtime()
+    if t.tm_wday + 1 not in days or not (a <= t.tm_hour < b): return 0
+    try:
+        j = json.load(open(JOURNAL))
+        if j.get("result") == "running": note("skipped: a run is in progress"); return 0
+        if time.time() - j.get("started", 0) < float(c.get("min_gap_days", "6")) * 86400: note("skipped: last run too recent"); return 0
+    except Exception: pass
+    pf = json.loads(subprocess.run(["/usr/local/bin/mde-backend-maint", "preflight"], stdout=subprocess.PIPE, universal_newlines=True).stdout or "{}")
+    if pf.get("blocked"): note("skipped: preflight red: " + "; ".join(i["label"] for i in pf["items"] if i["level"] == "red")); return 0
+    conns = subprocess.run("ss -tn state established '( sport = :8096 or sport = :4040 )' | tail -n +2 | wc -l", shell=True, stdout=subprocess.PIPE, universal_newlines=True).stdout.strip()
+    if conns != "0": note("skipped: %s connection(s) to Jellyfin/Airsonic" % conns); return 0
+    note("starting %s" % plan)
+    subprocess.run(["systemctl", "start", "--no-block", "mde-backend-maint@%s.service" % plan])
+    return 0
+
+sys.exit(main())

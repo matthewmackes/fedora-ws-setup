@@ -28,6 +28,8 @@ SETTOP_MEDIA_PKGS=(
   # YouTube search and playback (Neighbourhood Video) run through yt-dlp: without it the YouTube shelf and shared links
   # cannot play (found on the real box).
   yt-dlp
+  # ffmpeg/ffprobe: the player (stills, probes) and Music (transcode, tag probe) call them. RPM Fusion's ffmpeg matches the ffmpeg-libs behind libavcodec-freeworld (Fedora's ffmpeg-free conflicts).
+  ffmpeg
   # yt-dlp needs a JavaScript runtime to solve YouTube's challenges; without one only some formats resolve and playback never
   # starts (found on the real box 2026-12-02). Node.js is the Fedora-packaged one (installed without weak deps: ~80 MB, no docs).
   nodejs
@@ -394,7 +396,11 @@ settop_install_grub() {
 }
 
 # --- Binaries (W1124b) ----------------------------------------------------------
-SETTOP_BIN_SRC="${SETTOP_BIN_SRC:-$MDE_ROOT/crates/target-user/release}"
+# Default: a prebuilt tree (target-user) if present, else the plain cargo release dir. Override with SETTOP_BIN_SRC.
+if [[ -z "${SETTOP_BIN_SRC:-}" ]]; then
+  if [[ -x "$MDE_ROOT/crates/target-user/release/mde-leanback" ]]; then SETTOP_BIN_SRC="$MDE_ROOT/crates/target-user/release"
+  else SETTOP_BIN_SRC="$MDE_ROOT/crates/target/release"; fi
+fi
 # Needed for the session to start at all; a missing one stops the install.
 SETTOP_BINS_REQUIRED=(mde-comp mde-session mde-privileged mde-leanback)
 # Desktop mouse-UI binaries. The set-top hosts Video and Music in mde-leanback; a missing app binary is only a warning.
@@ -411,7 +417,7 @@ settop_install_binaries() {
     if [[ -x "$SETTOP_BIN_SRC/$b" ]]; then install -m 0755 "$SETTOP_BIN_SRC/$b" "$dest/$b"; else missing+=("$b"); fi
   done
   if ((${#missing[@]})); then
-    die "MDE_Leanback: missing required binaries in $SETTOP_BIN_SRC: ${missing[*]} (build with: cargo build --release -p mde-comp -p mde-session -p mde-privileged -p mde-leanback-app)"
+    die "MDE_Leanback: missing required binaries in $SETTOP_BIN_SRC: ${missing[*]} (build first: install/build-leanback.sh, or set SETTOP_BIN_SRC)"
   fi
   for b in "${SETTOP_BINS_APPS[@]}"; do
     if [[ -x "$SETTOP_BIN_SRC/$b" ]]; then install -m 0755 "$SETTOP_BIN_SRC/$b" "$dest/$b"; else warn "Settop_Box: $b not built, skipped"; fi
@@ -458,6 +464,44 @@ settop_install_mediacache() {
 }
 
 # --- remote receivers: read access to their raw HID reports (colour buttons arrive only that way on some receivers) ----
+# --- Between-media clips: MBO ident + nature footage ---------------------------------------------------------------
+# The idents are generated with ffmpeg and the nature library is fetched from free sources (tools/fetch-nature.py), both
+# into /var/lib/mde-media. A one-shot service does it on the first boot with a network, so the install stays offline-safe
+# and fast. Optional keys (PEXELS_API_KEY, PIXABAY_API_KEY) go in /etc/mde-tv/nature.env.
+settop_install_nature() {
+  if is_dry_run; then
+    info "DRY-RUN: install mde-fetch-nature and mde-make-idents to $MDE_BIN, unit mde-nature-fetch.service (first boot with network builds /var/lib/mde-media/nature and the idents)"
+    return 0
+  fi
+  local root="${SETTOP_ROOT:-}"
+  install -m 0755 "$MDE_ROOT/tools/fetch-nature.py" "${root}$MDE_BIN/mde-fetch-nature"
+  install -m 0755 "$MDE_ROOT/tools/make-transitions.py" "${root}$MDE_BIN/mde-make-idents"
+  mkdir -p "${root}/var/lib/mde-media/nature" "${root}/var/lib/mde-media/transitions" "${root}/etc/mde-tv"
+  [[ -f "${root}/etc/mde-tv/nature.env" ]] || printf '# PEXELS_API_KEY=\n# PIXABAY_API_KEY=\n' >"${root}/etc/mde-tv/nature.env"
+  mkdir -p "${root}/usr/lib/systemd/system" "${root}/etc/systemd/system/multi-user.target.wants"
+  cat >"${root}/usr/lib/systemd/system/mde-nature-fetch.service" <<UNIT
+[Unit]
+Description=MDE TV: build the nature clip library and station idents (first boot)
+After=network-online.target
+Wants=network-online.target
+ConditionPathExists=!/var/lib/mde-media/nature/index.json
+
+[Service]
+Type=oneshot
+EnvironmentFile=-/etc/mde-tv/nature.env
+ExecStartPre=-$MDE_BIN/mde-make-idents --out /var/lib/mde-media/transitions
+ExecStart=$MDE_BIN/mde-fetch-nature --dir /var/lib/mde-media/nature
+Nice=15
+IOSchedulingClass=idle
+TimeoutStartSec=3h
+
+[Install]
+WantedBy=multi-user.target
+UNIT
+  chmod 0644 "${root}/usr/lib/systemd/system/mde-nature-fetch.service"
+  ln -sf /usr/lib/systemd/system/mde-nature-fetch.service "${root}/etc/systemd/system/multi-user.target.wants/mde-nature-fetch.service"
+}
+
 settop_install_udev() {
   if is_dry_run; then
     info "DRY-RUN: install udev rule 70-mde-tv-remote.rules (group input may read remote receivers' hidraw nodes)"

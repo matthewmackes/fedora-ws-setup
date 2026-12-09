@@ -25,6 +25,19 @@ pub fn publish(s: Option<Status>) {
     }
 }
 
+static ART: Mutex<Option<String>> = Mutex::new(None);
+
+/// The artwork of the episode (or its show) that was last started, for the corner player.
+pub fn set_art(url: Option<String>) {
+    if let Ok(mut g) = ART.lock() {
+        *g = url;
+    }
+}
+
+pub fn art() -> Option<String> {
+    ART.lock().ok().and_then(|g| g.clone())
+}
+
 /// The playing podcast episode's state, if one is playing or paused.
 pub fn status() -> Option<Status> {
     STATUS.lock().ok().and_then(|g| g.clone())

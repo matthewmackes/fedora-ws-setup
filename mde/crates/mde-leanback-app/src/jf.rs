@@ -115,6 +115,36 @@ fn shelf(title: &str, be: &JellyfinVideo, items: &[Item], show_status: bool) -> 
     (!cards.is_empty()).then(|| Shelf { title: title.to_string(), cards, focus: None })
 }
 
+/// What was added to the server lately, films and shows together (newest first within each): the Home feed's "new on your server".
+pub fn recent_cards(limit: u32) -> Vec<ShelfCard> {
+    let Ok(be) = backend() else { return Vec::new() };
+    let mut out = Vec::new();
+    for kind in ["movies", "tvshows"] {
+        if let Some(l) = library_of(&be, kind) {
+            out.extend(be.latest(&l, limit as _).unwrap_or_default().iter().map(|i| card(&be, i, false)));
+        }
+    }
+    out
+}
+
+/// The newest items with when each was added (unix seconds), for the "added in the last 24 hours" frame. Read only.
+pub fn recent_cards_dated(limit: u32) -> Vec<(ShelfCard, i64)> {
+    let Ok(be) = backend() else { return Vec::new() };
+    let mut out = Vec::new();
+    for kind in ["movies", "tvshows"] {
+        if let Some(l) = library_of(&be, kind) {
+            out.extend(be.latest(&l, limit as _).unwrap_or_default().iter().map(|i| (card(&be, i, false), i.added)));
+        }
+    }
+    out
+}
+
+/// What was being watched, newest first (films and episodes). Read only.
+pub fn resume_cards(limit: usize) -> Vec<ShelfCard> {
+    let Ok(be) = backend() else { return Vec::new() };
+    be.resume(limit as _).unwrap_or_default().iter().filter(|i| matches!(i.kind, ItemKind::Movie | ItemKind::Episode)).map(|i| card(&be, i, true)).collect()
+}
+
 fn library_of(be: &JellyfinVideo, kind: &str) -> Option<String> {
     be.libraries().ok()?.into_iter().find(|l| l.collection_type == kind).map(|l| l.id)
 }
@@ -584,6 +614,82 @@ pub fn next_ready(series_id: &str, season: u32, number: u32) -> Result<Option<Re
     }
 }
 
+/// What the player column shows besides the synopsis: facts under the title, and credits under the synopsis.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Facts {
+    /// "Comedy  \u{b7}  \u{2605} 6.4  \u{b7}  PG-13  \u{b7}  A24".
+    pub line: String,
+    /// "1080p  \u{b7}  H.264  \u{b7}  AAC 5.1".
+    pub tech: String,
+    pub credits: Vec<String>,
+}
+
+static FACTS: Mutex<Option<std::collections::HashMap<String, Option<Facts>>>> = Mutex::new(None);
+
+pub fn facts_of(item: &Item) -> Facts {
+    let mut line: Vec<String> = Vec::new();
+    if !item.genres.is_empty() {
+        line.push(item.genres.iter().take(3).cloned().collect::<Vec<_>>().join(", "));
+    }
+    if let Some(r) = item.community_rating {
+        line.push(format!("\u{2605} {r:.1}"));
+    }
+    if let Some(r) = &item.rating {
+        line.push(r.clone());
+    }
+    if let Some(s) = item.studios.first() {
+        line.push(s.clone());
+    }
+    let m = &item.media;
+    let mut tech: Vec<String> = Vec::new();
+    if let Some(h) = m.height {
+        tech.push(if h >= 2000 { "4K".into() } else if h >= 1000 { "1080p".into() } else if h >= 700 { "720p".into() } else { format!("{h}p") });
+    }
+    if let Some(h) = &m.hdr {
+        tech.push(h.to_uppercase());
+    }
+    if let Some(c) = &m.video_codec {
+        tech.push(match c.as_str() { "h264" => "H.264".into(), "hevc" => "HEVC".into(), o => o.to_uppercase() });
+    }
+    if let Some(a) = &m.audio_codec {
+        tech.push(match m.channels { Some(6) => format!("{} 5.1", a.to_uppercase()), Some(8) => format!("{} 7.1", a.to_uppercase()), _ => a.to_uppercase() });
+    }
+    let named = |kind: &str| item.people.iter().filter(|p| p.kind == kind).map(|p| p.name.clone()).collect::<Vec<_>>();
+    let mut credits = Vec::new();
+    let d = named("Director");
+    if !d.is_empty() {
+        credits.push(format!("Directed by {}", d.join(", ")));
+    }
+    let w = named("Writer");
+    if !w.is_empty() {
+        credits.push(format!("Written by {}", w.into_iter().take(3).collect::<Vec<_>>().join(", ")));
+    }
+    let c: Vec<String> = item.people.iter().filter(|p| p.kind == "Actor").take(5).map(|p| p.name.clone()).collect();
+    if !c.is_empty() {
+        credits.push(format!("Starring {}", c.join(", ")));
+    }
+    Facts { line: line.join("  \u{b7}  "), tech: tech.join("  \u{b7}  "), credits }
+}
+
+/// The facts of an item for the player column: from the cache, or `None` while they are fetched in the background (asked once).
+pub fn facts_cached(id: &str) -> Option<Facts> {
+    let mut g = FACTS.lock().ok()?;
+    let map = g.get_or_insert_with(Default::default);
+    if let Some(v) = map.get(id) {
+        return v.clone();
+    }
+    map.insert(id.to_string(), None);
+    let id = id.to_string();
+    std::thread::spawn(move || {
+        if let Some(f) = backend().ok().and_then(|be| be.item(&id).ok()).map(|it| facts_of(&it)) {
+            if let Ok(mut g) = FACTS.lock() {
+                g.get_or_insert_with(Default::default).insert(id, Some(f));
+            }
+        }
+    });
+    None
+}
+
 pub fn ready(id: &str) -> Result<Ready, String> {
     let be = backend()?;
     let item = playable(&be, be.item(id).map_err(|e| format!("{e:#}"))?)?;
@@ -677,6 +783,28 @@ pub fn report(r: &Ready, position_secs: u64, what: Report) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn film_facts_name_genre_rating_picture_sound_and_credits() {
+        let mut it = Item::default();
+        it.genres = vec!["Comedy".into(), "Drama".into(), "Music".into(), "Extra".into()];
+        it.community_rating = Some(6.44);
+        it.rating = Some("PG-13".into());
+        it.studios = vec!["A24".into()];
+        it.media.height = Some(1080);
+        it.media.video_codec = Some("h264".into());
+        it.media.audio_codec = Some("eac3".into());
+        it.media.channels = Some(6);
+        it.people = vec![
+            nv::model::Person { id: "1".into(), name: "Eric Abrams".into(), role: String::new(), kind: "Director".into() },
+            nv::model::Person { id: "2".into(), name: "Jordan Jensen".into(), role: String::new(), kind: "Actor".into() },
+        ];
+        let f = facts_of(&it);
+        assert_eq!(f.line, "Comedy, Drama, Music  \u{b7}  \u{2605} 6.4  \u{b7}  PG-13  \u{b7}  A24");
+        assert_eq!(f.tech, "1080p  \u{b7}  H.264  \u{b7}  EAC3 5.1");
+        assert_eq!(f.credits, ["Directed by Eric Abrams", "Starring Jordan Jensen"]);
+        assert_eq!(facts_of(&Item::default()), Facts::default());
+    }
+
 
     /// Read-only look at the real server with this machine's saved sign-in: `cargo test -p mde-leanback-app live_movies -- --ignored --nocapture`.
     #[test]

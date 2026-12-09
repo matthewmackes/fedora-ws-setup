@@ -24,3 +24,6 @@ mde/crates/target-music
 # Release signing keys never go in the repo (mde/crates/mde-tv/RELEASE-KEY.md)
 *.pkcs8
 *.pem
+
+# Local agent/editor state
+.claude/

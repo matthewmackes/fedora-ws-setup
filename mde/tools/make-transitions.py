@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Make the retro "MBO, Mackes Box Office" transition set with ffmpeg: 20 each of ident, bumper, interstitial, eyecatch and stinger.
+"""Make the retro "MBO, Mackes Box Office" transition set with ffmpeg: the station ident (other kinds are still available with --kinds, but the app no longer plays them).
 
 Each clip is 1280x720, 30 fps: a coloured slide with scanlines and noise, text that slides in, and a simple synth tone, with the
 loudness evened out. Writes <out>/<kind>/<id>.mp4 and <out>/index.json ([{id, kind, title, seconds, file}]).
@@ -8,7 +8,20 @@ loudness evened out. Writes <out>/<kind>/<id>.mp4 and <out>/index.json ([{id, ki
 """
 import argparse, json, os, subprocess, sys
 
-FONT = os.environ.get("MBO_FONT", "/home/mm/.local/share/fonts/mde/IBMPlexMonoGF/IBMPlexMono-Bold.ttf")
+def _font():
+    if os.environ.get("MBO_FONT"):
+        return os.environ["MBO_FONT"]
+    try:  # IBM Plex Mono Bold (installed by the MDE_Leanback profile), else whatever fontconfig calls monospace bold
+        for pat in ("IBM Plex Mono:bold", "monospace:bold"):
+            r = subprocess.run(["fc-match", "-f", "%{file}", pat], capture_output=True, text=True)
+            if r.returncode == 0 and r.stdout:
+                return r.stdout
+    except OSError:
+        pass
+    return ""
+
+
+FONT = _font()
 # background, text, accent
 PALETTES = [
     ("0x1b2a6b", "0xfff3c4", "0xff9a1f"), ("0x6b1b1b", "0xffe9d6", "0xf1c21b"), ("0x0e4d3a", "0xeafff4", "0xff6f91"),
@@ -76,12 +89,13 @@ def clip(kind, n, out_dir):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True)
-    ap.add_argument("--per-kind", type=int, default=20)
+    ap.add_argument("--per-kind", type=int, default=10)
+    ap.add_argument("--kinds", default="ident", help="comma list; the app plays only 'ident' between media now")
     a = ap.parse_args()
     if not os.path.exists(FONT):
         sys.exit(f"font not found: {FONT} (set MBO_FONT)")
     index = []
-    for kind in SECONDS:
+    for kind in [k for k in SECONDS if k in a.kinds.split(",")]:
         for n in range(a.per_kind):
             index.append(clip(kind, n, a.out))
         print(kind, "done", flush=True)

@@ -156,6 +156,9 @@ impl TimelineView {
         let root = gtk::Box::new(gtk::Orientation::Vertical, (m.gap / 3).max(2));
         root.set_hexpand(true);
         root.set_vexpand(true);
+        // The navigation icons and the Back pill sit in a strip along the bottom edge; keep the grid's last row clear of it (W1487).
+        let bottom_strip = (76.0 * m.scale).round() as i32;
+        root.set_margin_bottom(bottom_strip);
         root.add_css_class("lb-root");
         let chips = gtk::Box::new(gtk::Orientation::Horizontal, m.gap / 2);
         let chips_scroll = gtk::ScrolledWindow::builder()
@@ -215,7 +218,7 @@ impl TimelineView {
         let col_px = ((inner_w - chan_px) / 6).max(40);
         let gap = (m.gap / 4).max(2);
         let used = preview.1 + row_h + row_h + 3 * (m.gap / 3).max(2);
-        let rows_fit = (((inner_h - used) / (row_h + gap)).max(3)) as usize;
+        let rows_fit = (((inner_h - bottom_strip - used) / (row_h + gap)).max(3)) as usize;
         Self {
             root,
             panel,

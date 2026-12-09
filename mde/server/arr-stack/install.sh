@@ -244,10 +244,21 @@ status_install() {
   for u in mde-backend-status-collect.service mde-backend-status-collect.timer mde-backend-status.socket mde-backend-status@.service; do
     install -m 644 "$HERE/status/$u" "/etc/systemd/system/$u"
   done
+  install -m 755 "$HERE/maint/mde-backend-maint" /usr/local/bin/mde-backend-maint
+  for u in mde-backend-maint@.service mde-backend-maint-resume.service; do install -m 644 "$HERE/maint/$u" "/etc/systemd/system/$u"; done
+  mkdir -p /var/lib/mde-backend /etc/mde-backend
+  install -m 755 "$HERE/maint/mde-backend-maint-schedule" /usr/local/bin/mde-backend-maint-schedule
+  for u in mde-backend-maint-schedule.service mde-backend-maint-schedule.timer; do install -m 644 "$HERE/maint/$u" "/etc/systemd/system/$u"; done
+  install -m 755 "$HERE/maint/mde-backend-maint-api" /usr/local/bin/mde-backend-maint-api
+  for u in mde-backend-maint-api.socket mde-backend-maint-api@.service; do install -m 644 "$HERE/maint/$u" "/etc/systemd/system/$u"; done
+  # Shared token the TVs send (X-Api-Key); created once, copy it into each TV's arr.json as "maint".
+  [ -s /etc/mde-backend/maint.token ] || { umask 077; head -c 24 /dev/urandom | base64 | tr -d '/+=' > /etc/mde-backend/maint.token; }
   systemctl daemon-reload
+  systemctl enable mde-backend-maint-resume.service
+  systemctl enable --now mde-backend-maint-schedule.timer  # harmless until /etc/mde-backend/schedule exists
   systemctl start mde-backend-status-collect.service
-  systemctl enable --now mde-backend-status-collect.timer mde-backend-status.socket
-  if systemctl is-active -q firewalld; then firewall-cmd -q --permanent --add-port=8099/tcp && firewall-cmd -q --reload; fi
+  systemctl enable --now mde-backend-status-collect.timer mde-backend-status.socket mde-backend-maint-api.socket
+  if systemctl is-active -q firewalld; then firewall-cmd -q --permanent --add-port=8099/tcp --add-port=8098/tcp && firewall-cmd -q --reload; fi
   say "Status is served on port 8099"
 }
 

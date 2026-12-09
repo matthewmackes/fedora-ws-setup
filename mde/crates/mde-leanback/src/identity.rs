@@ -10,6 +10,23 @@ pub const NAME: &str = "MDE Leanback";
 pub const ID: &str = "mde-leanback";
 pub const HOSTNAME_DEFAULT: &str = "mde-leanback";
 
+/// The line Home shows in its top-left corner (W1386): the name the owner gave this TV in Setup ("MDE-TV-LIVINGROOM" reads
+/// "Livingroom"), or the product name while the box still has its default or no hostname.
+pub fn brand_line(hostname: &str) -> String {
+    let h = hostname.trim();
+    let rest = match h.get(..7) {
+        Some(p) if p.eq_ignore_ascii_case("mde-tv-") => &h[7..],
+        _ => h,
+    };
+    if rest.is_empty() || h.eq_ignore_ascii_case(HOSTNAME_DEFAULT) || h.eq_ignore_ascii_case("localhost") || h.starts_with("localhost.") {
+        return NAME.to_string();
+    }
+    rest.split(['-', '_']).filter(|w| !w.is_empty()).map(|w| {
+        let mut c = w.chars();
+        c.next().map(|f| f.to_uppercase().collect::<String>() + &c.as_str().to_lowercase()).unwrap_or_default()
+    }).collect::<Vec<_>>().join(" ")
+}
+
 /// Amber accent (W1086). Equal to `material::AMBER` and `theme::ACCENT` (W1134).
 pub const ACCENT: &str = "#ff9a1f";
 pub const BG: &str = "#0b0d10";
@@ -142,5 +159,15 @@ mod tests {
         assert_eq!(wordmark_file("hc", Tier::P720), "wordmark-hc-720.png");
         assert_eq!(version_string("2026.0"), "MDE Leanback 2026.0");
         assert_eq!(user_agent("2026.0"), "mde-leanback/2026.0");
+    }
+
+    #[test]
+    fn the_brand_line_shows_the_name_given_to_this_tv() {
+        assert_eq!(brand_line("MDE-TV-LIVINGROOM"), "Livingroom");
+        assert_eq!(brand_line("den_tv"), "Den Tv");
+        assert_eq!(brand_line("Bedroom"), "Bedroom");
+        for unset in ["", "mde-leanback", "MDE-Leanback", "localhost", "localhost.localdomain", "mde-tv-"] {
+            assert_eq!(brand_line(unset), NAME, "{unset:?}");
+        }
     }
 }

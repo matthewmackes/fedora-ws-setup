@@ -46,6 +46,33 @@ fn poll_nzbget() {
     }
 }
 
+/// What the poller remembers about the server's maintenance run between checks (W1474/W1475).
+#[derive(Default)]
+struct Track {
+    running: bool,
+    boot_id: String,
+    offline_since: Option<Instant>,
+    last: Option<arr::Maint>,
+}
+
+static TRACK: OnceLock<Mutex<Track>> = OnceLock::new();
+
+fn track() -> &'static Mutex<Track> {
+    TRACK.get_or_init(|| Mutex::new(Track::default()))
+}
+
+/// True while a run is going or the server is down in the middle of one: the poller then asks every 2 s instead of every 30 s.
+fn fast() -> bool {
+    track().lock().map(|t| t.running || t.offline_since.is_some()).unwrap_or(false)
+}
+
+/// How long to wait for the server to come back from a maintenance reboot before saying what to check.
+const REBOOT_PATIENCE: Duration = Duration::from_secs(20 * 60);
+
+fn m_ss(d: Duration) -> String {
+    format!("{}:{:02}", d.as_secs() / 60, d.as_secs() % 60)
+}
+
 static SNAP: OnceLock<Mutex<Snapshot>> = OnceLock::new();
 static WAKE: OnceLock<Mutex<Option<Instant>>> = OnceLock::new();
 
@@ -77,9 +104,47 @@ fn check() {
         return;
     }
     let client = Client::new(config);
+    let now = chrono::Local::now().timestamp();
     let (host, notices) = match client.host_status() {
-        Some(Ok(h)) => (h.lines(), h.notices()),
-        Some(Err(e)) => (vec![("Server".to_string(), format!("Not reachable \u{b7} {e:#}"))], Vec::new()),
+        Some(Ok(h)) => {
+            let mut lines = h.maint.as_ref().map(|m| m.lines(now)).unwrap_or_default();
+            if let Ok(mut t) = track().lock() {
+                let came_back = t.offline_since.take().map(|since| since.elapsed());
+                let rebooted = !t.boot_id.is_empty() && !h.boot_id.is_empty() && t.boot_id != h.boot_id;
+                if came_back.is_some() || rebooted {
+                    // W1475: the server is back (new boot id): everything reconnects on its own, and the fresh check below re-reads the services.
+                    lines.insert(0, ("Reconnected".into(), match came_back { Some(d) => format!("Server answered again after {}", m_ss(d)), None => "Server restarted".into() }));
+                }
+                if !h.boot_id.is_empty() {
+                    t.boot_id = h.boot_id.clone();
+                }
+                t.running = h.maint.as_ref().is_some_and(|m| m.running());
+                t.last = h.maint.clone();
+            }
+            lines.extend(h.lines());
+            (lines, h.notices())
+        }
+        Some(Err(e)) => {
+            // Unreachable during a run's reboot is expected, not an error: say what we are waiting for and for how long.
+            let waiting = track().lock().ok().and_then(|mut t| {
+                let was_running = t.running || t.last.as_ref().is_some_and(|m| m.running());
+                if was_running && t.offline_since.is_none() {
+                    t.offline_since = Some(Instant::now());
+                }
+                t.offline_since.map(|s| s.elapsed())
+            });
+            match waiting {
+                Some(d) if d < REBOOT_PATIENCE => (
+                    vec![("Maintenance".to_string(), format!("Server is restarting \u{b7} waiting for it to come back \u{b7} {}", m_ss(d)))],
+                    vec![("maint-reboot", "info", "Server restarting for maintenance".to_string())],
+                ),
+                Some(d) => (
+                    vec![("Maintenance".to_string(), format!("Server has not come back after {} \u{b7} check its power and network cable", m_ss(d)))],
+                    vec![("maint-failed", "info", "Server did not come back after maintenance".to_string())],
+                ),
+                None => (vec![("Server".to_string(), format!("Not reachable \u{b7} {e:#}"))], Vec::new()),
+            }
+        }
         None => (Vec::new(), Vec::new()),
     };
     let services: Vec<(String, String)> = client.all_health().into_iter().map(|h| (h.name.clone(), h.line())).collect();
@@ -106,7 +171,8 @@ pub fn start() {
             let mut last = Instant::now() - Duration::from_secs(3600);
             loop {
                 let asked = wake().lock().ok().and_then(|mut w| w.take()).is_some();
-                if asked || last.elapsed() >= Duration::from_secs(30) {
+                let every = if fast() { Duration::from_secs(2) } else { Duration::from_secs(30) };
+                if asked || last.elapsed() >= every {
                     check();
                     last = Instant::now();
                 }
@@ -134,6 +200,11 @@ pub fn settings_action(what: &str) -> String {
             }
         }
         "refresh" => "Checking\u{2026}".into(),
+        "maint.cancel" => client.maint_cancel().unwrap_or_else(|e| format!("Could not ask the server: {e:#}")),
+        m if m.starts_with("maint.") => {
+            let plan = &m["maint.".len()..];
+            client.maint_start(plan).unwrap_or_else(|e| format!("Could not start maintenance: {e:#}"))
+        }
         other => match other.strip_prefix("restart.") {
             Some(name) => {
                 let kind = match name {

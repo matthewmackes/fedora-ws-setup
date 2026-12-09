@@ -21,6 +21,8 @@ pub enum RowKind {
     Action { destructive: bool },
     Text { value: String, secret: bool },
     Info(String),
+    /// A group title on a long page (W1408): drawn like a label, never focused, does nothing.
+    Heading,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -71,6 +73,40 @@ impl Row {
             RowKind::Action { .. } => String::new(),
             RowKind::Text { value, secret } => if *secret { "\u{2022}".repeat(value.chars().count()) } else { value.clone() },
             RowKind::Info(s) => s.clone(),
+            RowKind::Heading => String::new(),
+        }
+    }
+
+    pub fn is_heading(&self) -> bool {
+        matches!(self.kind, RowKind::Heading)
+    }
+
+    /// Put an adjustable row back to the state whose `value_text()` was `shown` (W1410 Undo). False when nothing needed changing or
+    /// the row cannot go there.
+    pub fn restore(&mut self, shown: &str) -> bool {
+        if self.value_text() == shown {
+            return false;
+        }
+        match &mut self.kind {
+            RowKind::Choice { options, selected } => match options.iter().position(|o| o == shown) {
+                Some(i) => {
+                    *selected = i;
+                    true
+                }
+                None => false,
+            },
+            RowKind::Toggle(on) => {
+                *on = shown == "On";
+                true
+            }
+            RowKind::Slider { value, unit, .. } => match shown.strip_suffix(*unit).unwrap_or(shown).trim().parse::<i32>() {
+                Ok(v) => {
+                    *value = v;
+                    true
+                }
+                Err(_) => false,
+            },
+            _ => false,
         }
     }
 
@@ -157,7 +193,7 @@ impl Row {
                     RowEvent::None
                 }
             }
-            RowKind::Info(_) => RowEvent::None,
+            RowKind::Info(_) | RowKind::Heading => RowEvent::None,
         }
     }
 
@@ -233,6 +269,17 @@ mod tests {
         assert_eq!(secret.value_text(), "\u{2022}".repeat(7), "a secret is never shown");
         let info = Row::new("i", "Version", RowKind::Info("2026.0".into()));
         assert_eq!((info.value_text().as_str(), Row::clone(&info).handle(Action::Ok, true)), ("2026.0", RowEvent::None));
+    }
+
+    #[test]
+    fn a_bare_right_or_left_never_runs_an_action_row() {
+        // W1438: a burst of Right presses reached Settings; only OK may run an action (and a PIN row asks first).
+        for kind in [false, true] {
+            let mut a = Row::new("system.install", "Install", RowKind::Action { destructive: kind });
+            for key in [Action::Right, Action::Left, Action::Up, Action::Down, Action::PageUp, Action::PageDown] {
+                assert_eq!(a.handle(key, true), RowEvent::None, "{key:?}");
+            }
+        }
     }
 
     #[test]

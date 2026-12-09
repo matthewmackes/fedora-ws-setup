@@ -155,6 +155,7 @@ impl HostedPodcasts {
             return vec![Effect::TogglePause];
         }
         library::remember(&track, &show);
+        pod::set_art(ep.artwork.clone().or_else(|| show.artwork.clone()));
         let url = library::playable_url(&ep);
         vec![Effect::Custom(format!("podcast\u{1e}{}\u{1e}{}\u{1e}{}\u{1e}{}", track.id, ep.title.replace('\u{1e}', " "), show.title.replace('\u{1e}', " "), url))]
     }

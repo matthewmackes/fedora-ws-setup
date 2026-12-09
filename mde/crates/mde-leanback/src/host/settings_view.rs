@@ -220,6 +220,8 @@ pub fn mark_unconnected(sections: &mut [crate::settings::Section]) {
 pub enum Do {
     /// A `power:` effect the window already knows how to run.
     Power(&'static str),
+    /// Open Search.
+    Search,
     /// Nothing is connected to this row yet; the string is what to tell the viewer.
     NotConnected(String),
     /// The viewer must enter the PIN first.
@@ -231,6 +233,8 @@ pub fn action_for(effect: &str) -> Option<Do> {
     let (what, id) = rest.split_once(':')?;
     Some(match (what, id) {
         ("ask-pin", _) => Do::AskPin,
+        ("run", "system.search") => Do::Search,
+        ("run", "system.power") => Do::Power("menu"),
         ("run", "system.sleep") => Do::Power("sleep"),
         ("run", "system.restart") => Do::Power("restart"),
         ("run", "system.poweroff") => Do::Power("poweroff"),
@@ -348,6 +352,10 @@ pub fn window(len: usize, focus: usize, start_hint: usize, max: usize) -> (usize
 /// Everything the window needs to draw Settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct View {
+    /// What each row is, parallel to `rows`, so the window can draw a switch, a chooser, a chevron or a plain fact.
+    pub shapes: Vec<Shape>,
+    /// The help pane's text for each row: (what it is, what the keys do), parallel to `rows`.
+    pub helps: Vec<(String, String)>,
     pub categories: Vec<String>,
     pub category: usize,
     /// (label, value) of the focused category's rows.
@@ -360,6 +368,169 @@ pub struct View {
     pub more_below: bool,
 }
 
+/// What kind of control a row is (drawn differently, so a control cannot be mistaken for a fact).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shape {
+    Toggle(bool),
+    Choice,
+    Slider,
+    Action,
+    Danger,
+    Text,
+    Info,
+    /// A group title (W1408).
+    Heading,
+}
+
+pub fn shape_of(kind: &crate::settings::RowKind) -> Shape {
+    use crate::settings::RowKind as K;
+    match kind {
+        K::Toggle(on) => Shape::Toggle(*on),
+        K::Choice { .. } => Shape::Choice,
+        K::Slider { .. } => Shape::Slider,
+        K::Action { destructive: true } => Shape::Danger,
+        K::Action { .. } => Shape::Action,
+        K::Text { .. } => Shape::Text,
+        K::Info(_) => Shape::Info,
+        K::Heading => Shape::Heading,
+    }
+}
+
+/// The help pane's lines for a row: the row's own hint (or a plain description by kind), then what the keys do.
+/// One plain line saying what a Settings row is for (W1406). A row's own hint wins; this is what every other row says.
+pub fn hint_for_id(id: &str) -> &'static str {
+    match id {
+        "accounts.add" => "Sign in to another Jellyfin or Airsonic server.",
+        "accounts.default" | "accounts.pick_default" | "apps.default_server" => "The server this TV opens first.",
+        "accounts.find" => "Look for servers on your network.",
+        "accounts.none" => "No server is set up yet; add one to see your library.",
+        "accounts.remove" => "Take a server off this TV. Your library on the server is not touched.",
+        "apps.clear_cache" => "Throw away pictures and lists this TV saved to start faster.",
+        "apps.mpris" => "Let phones and keyboards with media keys control what plays.",
+        "apps.music" => "Which music app opens from Home.",
+        "apps.video" => "Which video app opens from Home.",
+        "apps.yt_add_channel" => "Follow a YouTube channel in your feed.",
+        "apps.yt_age" => "How old a YouTube video can be and still show in your feed.",
+        "apps.yt_depth" => "How many videos to load for each channel.",
+        "apps.yt_import_takeout" => "Bring in your subscriptions from a Google Takeout file.",
+        "apps.yt_writes" => "Whether this TV may like, subscribe or comment for you.",
+        "caching.clear_finished" => "Delete the saved copies and empty the list.",
+        "caching.disk" => "How full the disk is.",
+        "caching.none" => "Nothing is being saved for offline right now.",
+        "caching.pause_all" => "Stop or restart every download at once.",
+        "caching.retry_failed" => "Try the downloads that failed again.",
+        "caching.status" => "What the downloader is doing now.",
+        "cec.active_source" => "Pause when the TV switches to another input and resume when it comes back.",
+        "cec.adapter" => "The HDMI-CEC adapter this TV uses to talk to your TV.",
+        "cec.system_volume" => "Send the volume keys to your TV or sound bar.",
+        "cec.test_input" => "Ask the TV to switch to this box.",
+        "cec.test_on" => "Try turning the TV on.",
+        "cec.test_standby" => "Try putting the TV to standby.",
+        "cec.tv_power" => "Turn the TV on and off with this box.",
+        "display.afr" => "Match the TV's refresh rate to the film (24, 25, 30 or 60 frames).",
+        "display.hdr" => "Use high dynamic range when the picture has it.",
+        "display.look" => "The colours and size of this menu.",
+        "display.mode" => "The screen size and refresh rate.",
+        "display.overscan" => "Shrink the picture if your TV cuts off the edges.",
+        "display.screensaver" => "How long before the screen saver starts.",
+        "display.wallpaper" => "The picture behind Home.",
+        "display.nature" => "Hi-def nature clips play while the next video loads. OK or Back skips one.",
+        "media.how" => "How the back-end services are watched.",
+        "media.pause" => "Pause or resume downloading on the server.",
+        "media.refresh" => "Ask the server for fresh facts now.",
+        "media.maint.containers" => "Pull newer versions of Jellyfin, Airsonic, Sonarr, Radarr, Prowlarr and NZBGet. Every service stops for a few minutes; the TV watches and reconnects.",
+        "media.maint.full" => "Install the server's OS updates, update the services and restart the server if it needs it. Everything is unavailable for several minutes.",
+        "media.maint.restart" => "Stop and start every service in order, without installing anything.",
+        "media.maint.reboot" => "Restart the whole server. The TV waits for it to come back.",
+        "media.maint.cancel" => "Ask the server to stop. Before the update begins it restarts the services; after that it finishes the current phase.",
+        "media.search_missing" => "Ask Sonarr and Radarr to look for what is missing.",
+        "media.status" => "How the back-end server is doing.",
+        "network.connected" => "The network this TV is using.",
+        "network.ip" => "This TV's address on the network.",
+        "network.join" => "Join a Wi-Fi network.",
+        "network.static" => "Set a fixed address instead of getting one automatically.",
+        "network.vpn" => "Connect through a VPN.",
+        "network.wifi" => "Turn Wi-Fi on or off.",
+        "privacy.change_pin" => "Change the admin PIN that guards Settings.",
+        "privacy.kdeconnect" => "Let your phone connect with KDE Connect. This opens a port.",
+        "privacy.pin_state" => "Whether an admin PIN is set.",
+        "privacy.ports" => "See which ports this TV has open.",
+        "privacy.remove_pin" => "Remove the admin PIN. Settings will open without one.",
+        "privacy.ssh" => "Let someone sign in to this TV from a computer.",
+        "privacy.webremote" => "Control this TV from a web page on your network.",
+        "remotes.bluetooth" => "Pair a Bluetooth remote or keyboard.",
+        "remotes.keytest" => "Press keys to see what this TV receives.",
+        "remotes.phone_pair" => "Pair a phone to use as a remote.",
+        "remotes.phones" => "Phones paired as remotes.",
+        "remotes.remap" => "Change what a remote key does.",
+        "sound.bitperfect" => "Send audio untouched. Volume and EQ switch off.",
+        "sound.bluetooth" => "Play through Bluetooth speakers or headphones.",
+        "sound.cap" => "The loudest the volume can go.",
+        "sound.eq" => "Shape the sound with the equalizer.",
+        "sound.night" => "Even out loud and quiet parts.",
+        "sound.output" => "Where the sound comes out.",
+        "sound.rate" => "The sample rate sent to the speakers.",
+        "storage.clear_auto" => "Clear saved copies the TV made on its own.",
+        "storage.fill" => "How much of the disk saved copies may use.",
+        "storage.format" => "Erase a drive and use it for media.",
+        "storage.shares" => "Network folders this TV can reach.",
+        "storage.smart" => "Let the TV save what you will want to watch next.",
+        "storage.sync" => "What was last sent to Airsonic.",
+        "storage.usage" => "How much space is in use.",
+        "storage.usb" => "Drives plugged into this TV.",
+        "system.channel" => "Which kind of updates to follow: steady or early.",
+        "system.check" => "Look for a new version now.",
+        "system.decode" => "How video is decoded: the graphics chip or the processor.",
+        "system.diagnostics" => "Check that this TV and its services are working.",
+        "system.finish_setup" => "Finish first-time setup and take it off Home.",
+        "system.hostname" => "The name this TV has on the network.",
+        "system.install" => "Install the waiting update and restart.",
+        "system.power" => "Sleep, restart or power off.",
+        "system.poweroff" => "Switch this TV off.",
+        "system.reset" => "Put every setting back to the factory choice. Your media stays.",
+        "system.restart" => "Restart this TV.",
+        "system.search" => "Search every source from here.",
+        "system.sleep" => "Put this TV to sleep.",
+        "system.timezone" => "Where this TV is, so the clock is right.",
+        "system.update" => "Whether a new version is waiting.",
+        "system.version" => "The version of this TV's software.",
+        _ if id.starts_with("accounts.server.") => "A server this TV can use.",
+        _ if id.starts_with("about.") => "A fact about this TV.",
+        _ if id.starts_with("media.host.") => "A fact about the back-end server.",
+        _ if id.starts_with("media.svc.") => "How this back-end service is doing.",
+        _ if id.starts_with("media.restart.") => "Restart this service on the server. It may be unavailable for a minute.",
+        _ if id.starts_with("caching.job.") => "A download being saved for offline.",
+        _ => "",
+    }
+}
+
+pub fn help_for(row: &crate::settings::Row) -> (String, String) {
+    let keys = match shape_of(&row.kind) {
+        Shape::Toggle(_) => "OK or Left / Right switches it on or off.",
+        Shape::Choice => "Left / Right chooses; OK steps to the next.",
+        Shape::Slider => "Left / Right changes it; Page Up / Down in bigger steps.",
+        Shape::Action => "OK runs it.",
+        Shape::Danger => "OK asks first: this cannot be undone.",
+        Shape::Text => "OK types a new value with the on-screen keyboard.",
+        Shape::Info => "Just information; nothing to change here.",
+        Shape::Heading => "",
+    };
+    let mut what = row.hint.clone().unwrap_or_else(|| hint_for_id(&row.id).to_string());
+    if row.pin {
+        if !what.is_empty() {
+            what.push(' ');
+        }
+        what.push_str("Needs the admin PIN.");
+    }
+    if !row.enabled {
+        if !what.is_empty() {
+            what.push(' ');
+        }
+        what.push_str("Not available right now.");
+    }
+    (what, keys.to_string())
+}
+
 pub fn view(shell: &Shell) -> View {
     view_from(shell, 0, VISIBLE_ROWS)
 }
@@ -370,12 +541,14 @@ pub fn view_from(shell: &Shell, start_hint: usize, visible: usize) -> View {
     let len = sections.get(shell.category()).map_or(0, |s| s.rows.len());
     let shown = window(len, shell.row_index(), start_hint, visible);
     View {
+        shapes: sections.get(shell.category()).map(|s| s.rows.iter().map(|r| shape_of(&r.kind)).collect()).unwrap_or_default(),
+        helps: sections.get(shell.category()).map(|s| s.rows.iter().map(help_for).collect()).unwrap_or_default(),
         shown,
         more_above: shown.0 > 0,
         more_below: shown.1 < len,
         categories: sections.iter().map(|s| s.page.category().to_string()).collect(),
         category: shell.category(),
-        rows: sections.get(shell.category()).map(|s| s.rows.iter().map(|r| (r.label.clone(), r.value_text())).collect()).unwrap_or_default(),
+        rows: sections.get(shell.category()).map(|s| s.rows.iter().enumerate().map(|(i, r)| (if shell.row_changed(i) { format!("{} \u{25cf}", r.label) } else { r.label.clone() }, r.value_text())).collect()).unwrap_or_default(),
         row: shell.row_index(),
         in_rows: shell.in_rows(),
     }
@@ -392,6 +565,25 @@ pub fn page_label(p: Page) -> &'static str {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn every_row_the_pages_build_has_a_hint() {
+        let sections = crate::settings::pages::build(&Default::default());
+        let missing: Vec<_> = sections.iter().flat_map(|s| s.rows.iter()).filter(|r| r.hint.is_none() && hint_for_id(&r.id).is_empty()).map(|r| r.id.clone()).collect();
+        assert!(missing.is_empty(), "rows without a hint: {missing:?}");
+    }
+
+    #[test]
+    fn every_kind_of_row_has_its_own_shape_and_the_help_says_what_the_keys_do() {
+        use crate::settings::{Row, RowKind};
+        let t = Row::new("a", "A", RowKind::Toggle(true));
+        assert_eq!(shape_of(&t.kind), Shape::Toggle(true));
+        assert_eq!(shape_of(&RowKind::Info("x".into())), Shape::Info);
+        assert_eq!(shape_of(&RowKind::Action { destructive: true }), Shape::Danger);
+        assert!(help_for(&t).1.contains("switches"));
+        let pin = Row::new("b", "B", RowKind::Action { destructive: false }).needs_pin();
+        assert!(help_for(&pin).0.contains("PIN"));
+    }
+
     #[test]
     fn connected_rows_become_exact_privileged_commands_and_everything_else_stays_unconnected() {
         let v = |w: &[&str]| Some(w.iter().map(|s| s.to_string()).collect::<Vec<_>>());
@@ -566,6 +758,8 @@ mod tests {
         assert_eq!(action_for("settings:run:system.sleep"), Some(Do::Power("sleep")));
         assert_eq!(action_for("settings:run:system.restart"), Some(Do::Power("restart")));
         assert_eq!(action_for("settings:run:system.poweroff"), Some(Do::Power("poweroff")));
+        assert_eq!(action_for("settings:run:system.power"), Some(Do::Power("menu")));
+        assert_eq!(action_for("settings:run:system.search"), Some(Do::Search));
         assert_eq!(action_for("settings:changed:sound.rate"), Some(Do::NotConnected("Sound is not connected yet".into())));
         assert_eq!(action_for("settings:run:network.join"), Some(Do::NotConnected("Network is not connected yet".into())));
         assert_eq!(action_for("settings:edit:system.hostname"), Some(Do::NotConnected("That system action is not connected yet".into())));

@@ -19,6 +19,26 @@ Dry-run:
 
 Build uses `CARGO_TARGET_DIR=crates/target-user` and installs binaries under `/usr/bin`.
 
+## MDE Leanback (TV / set-top appliance)
+
+A dedicated Fedora machine that boots straight into the 10-foot Leanback UI (Home, Movies, Shows, Music, Discover,
+Settings, HDMI-CEC). No desktop shell, taskbar, browser or terminal is installed.
+
+```bash
+cd mde
+install/build-leanback.sh                       # as a normal user; needs Rust + the -devel packages of the GTK4 stack
+sudo ./install.sh --profile=MDE_Leanback        # add --dry-run first to review
+```
+
+It installs: `mde-comp`, `mde-session`, `mde-privileged`, `mde-leanback` (hosts every screen; `mde-tv` is a symlink),
+`neighbourhood-video`, `neighbourhood-music`, `mde-mediacached`; seatd + greetd autologin for a locked `leanback` user;
+GStreamer, codecs (RPM Fusion), ffmpeg, yt-dlp, Node.js; libcec, PipeWire, Bluetooth, NetworkManager, KDE Connect;
+firewalld zone, snapper, Plymouth/GRUB branding. Needs Fedora 43+ and Intel graphics for hardware decode.
+
+**Connect it to your media servers.** Optional: Jellyfin, Airsonic/Subsonic, and Sonarr/Radarr/Prowlarr/NZBGet
+(`mde/server/arr-stack/install.sh` sets those up on a Podman host). Put their addresses and API keys in
+`/home/leanback/.config/mde/arr.json` (mode 0600, owner `leanback`); see `data/mde-tv/arr.json.example` (the keys the TV uses). Never commit it.
+
 ## Sessions
 
 At greetd you get:

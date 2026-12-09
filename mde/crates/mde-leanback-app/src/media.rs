@@ -296,7 +296,7 @@ impl HostMedia {
         self.apply_cmds(&cmds);
         *self.active.borrow_mut() = Some(ArbPlayer::Video);
         self.user_paused.set(false);
-        // A split YouTube video leaves the picture attached to the split pipeline: plain playback (commercials, clips, Live TV)
+        // A split YouTube video leaves the picture attached to the split pipeline: plain playback (nature clips, Live TV)
         // must show its own output again or it plays with sound and a black screen.
         self.show_playbin();
         let v = self.video.borrow();
@@ -537,6 +537,14 @@ impl HostMedia {
     }
 
     /// Numbers for the bar while a song plays: position, length, live (false), buffered (unknown), refilling, behind live (none), paused.
+    /// The music player's spectrum tap (switched on while the column's equaliser is showing), when audio is the active player.
+    pub fn spectrum_tap(&self, on: bool) -> Option<nm::leanback::spectrum::SpectrumTap> {
+        let m = self.music.borrow();
+        let tap = m.as_ref()?.spectrum()?.clone();
+        tap.set_enabled(on);
+        Some(tap)
+    }
+
     pub fn music_numbers(&self) -> (f64, Option<f64>, bool, Option<f64>, bool, Option<f64>, bool) {
         let m = self.music.borrow();
         let Some(p) = m.as_ref() else { return (0.0, None, false, None, false, None, false) };
@@ -784,6 +792,12 @@ impl HostMedia {
 
     /// The video that was playing reached its end (true once per end).
     /// The video reached its end and `take_video_eos` has not been called yet (a peek: it leaves the flag as it is).
+    /// The video player is the active one but has nothing: it reached its end or was stopped. The column and corner pill must not
+    /// stay up over a black frame.
+    pub fn video_dead(&self) -> bool {
+        self.active_is_video() && (self.video_ended() || self.video.borrow().as_ref().map(|p| matches!(p.state(), nv::player::PlayState::Stopped)).unwrap_or(true))
+    }
+
     pub fn video_ended(&self) -> bool {
         self.drain_video_buffer();
         self.video_eos.get()
