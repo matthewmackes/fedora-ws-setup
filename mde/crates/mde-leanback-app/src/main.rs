@@ -3470,6 +3470,11 @@ impl Ui {
         } else if podcast {
             info.source = "Podcast".into();
         }
+        if let Some((_, vid)) = self.yt_now.borrow().clone() {
+            if info.description.is_empty() {
+                info.description = yt_guide::description_cached(&vid).unwrap_or_default();
+            }
+        }
         if let Some(r) = self.jf_now.borrow().as_ref().filter(|_| video) {
             if let Some(f) = jf::facts_cached(&r.item_id) {
                 info.facts = [f.line.clone(), f.tech.clone()].into_iter().filter(|s| !s.is_empty()).collect();

@@ -133,3 +133,60 @@ pub fn describe(video_id: &str) -> Option<(String, String)> {
 pub fn details(video_id: &str) -> Option<(String, String, i64, String)> {
     nv::ytfeed::load_cache(&nv::ytfeed::cache_path())?.entries.into_iter().find(|e| e.video_id == video_id).map(|e| (e.title, e.channel, e.published, nv::ytguide::thumbnail(&e.video_id)))
 }
+
+// ------------------------------------------------------------------------------------- description for the column ---
+
+static DESCRIPTIONS: std::sync::Mutex<Option<std::collections::HashMap<String, Option<String>>>> = std::sync::Mutex::new(None);
+
+/// The first lines of a video's description, tidied for the player column: links and hashtag lines dropped, cut at a sentence or
+/// 420 characters.
+pub fn tidy_description(raw: &str) -> String {
+    let lines: Vec<&str> = raw.lines().map(str::trim).filter(|l| !l.is_empty() && !l.contains("http://") && !l.contains("https://") && !l.starts_with('#')).collect();
+    let text = lines.join(" ");
+    if text.chars().count() <= 420 {
+        return text;
+    }
+    let cut: String = text.chars().take(420).collect();
+    match cut.rfind(['.', '!', '?']) {
+        Some(i) if i > 120 => cut[..=i].to_string(),
+        _ => format!("{}\u{2026}", cut.trim_end()),
+    }
+}
+
+/// A video's description (English), from the cache, or `None` while `yt-dlp` fetches it in the background (asked once per video).
+pub fn description_cached(video: &str) -> Option<String> {
+    let mut g = DESCRIPTIONS.lock().ok()?;
+    let map = g.get_or_insert_with(Default::default);
+    if let Some(v) = map.get(video) {
+        return v.clone();
+    }
+    map.insert(video.to_string(), None);
+    let id = video.to_string();
+    std::thread::spawn(move || {
+        let mut cmd = mde_media_core::ytdlp::command();
+        cmd.args(["--skip-download", "--no-warnings", "--no-playlist", "--print", "description", "--", &format!("https://www.youtube.com/watch?v={id}")]);
+        if let Ok(out) = cmd.output() {
+            if out.status.success() {
+                let text = tidy_description(&String::from_utf8_lossy(&out.stdout));
+                if let Ok(mut g) = DESCRIPTIONS.lock() {
+                    g.get_or_insert_with(Default::default).insert(id, Some(text));
+                }
+            }
+        }
+    });
+    None
+}
+
+#[cfg(test)]
+mod description_tests {
+    use super::tidy_description;
+
+    #[test]
+    fn descriptions_lose_links_and_hashtags_and_are_cut_at_a_sentence() {
+        assert_eq!(tidy_description("Great show.\nhttps://x.example/buy\n#music #live\nMore soon."), "Great show. More soon.");
+        let long = format!("{} End of the first thought. {}", "word ".repeat(40), "tail ".repeat(60));
+        let t = tidy_description(&long);
+        assert!(t.chars().count() <= 421 && t.ends_with('.'), "{t}");
+        assert_eq!(tidy_description(""), "");
+    }
+}

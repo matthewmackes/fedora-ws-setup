@@ -212,6 +212,7 @@ pub fn service_slides(sv: &Services, prowlarr_busy: bool) -> Vec<Slide> {
         let blurb = sv.cache.iter().take(4).map(|(t, p, sp)| format!("{t}  \u{b7}  {p}%{}", if sp.is_empty() { String::new() } else { format!("  \u{b7}  {sp}") })).collect::<Vec<_>>().join("\n");
         let line = if n == 0 { format!("{} failed", sv.cache_failed) } else { format!("{n} caching now") };
         let _ = first;
+        let blurb = [blurb, format!("Status  \u{b7}  {}", if sv.cache_failed > 0 && n == 0 { "Failed" } else { "Caching" }), format!("Jobs  \u{b7}  {n} running, {} failed", sv.cache_failed)].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("\n");
         out.push(service("RING CACHE", "Ring Cache", &line, blurb, "cache", sv.cache_failed > 0 && n == 0));
     }
     if let Some(p) = &sv.prowlarr {
@@ -256,6 +257,15 @@ pub fn service_slides(sv: &Services, prowlarr_busy: bool) -> Vec<Slide> {
     if waiting || nearly_full || unreachable || pods_sick {
         let line = if unreachable { "Not reachable".to_string() } else if nearly_full { "A disk is nearly full".to_string() } else if pods_sick { "A service needs attention".to_string() } else { "Updates waiting".to_string() };
         let blurb = sv.host.iter().filter(|(l, _)| l.starts_with("System") || l.starts_with("Disk") || l.contains("updates") || l.starts_with("Restart") || l == "Containers").map(|(l, v)| format!("{l}  \u{b7}  {v}")).collect::<Vec<_>>().join("\n");
+        let mut blurb = blurb;
+        let status = if unreachable { "Not reachable" } else { "Online" };
+        blurb = format!("Status  \u{b7}  {status}\n{blurb}");
+        if let Some((_, a)) = sv.addresses.iter().find(|(n, _)| n == "Jellyfin") {
+            blurb.push_str(&format!("\nAddress  \u{b7}  {}", a.split(':').next().unwrap_or(a)));
+        }
+        if !sv.checked.is_empty() {
+            blurb.push_str(&format!("\n{}", sv.checked));
+        }
         out.push(service("BACK END SERVER", "Server", &line, blurb, "server", unreachable || nearly_full || pods_sick));
     }
     out
