@@ -257,6 +257,31 @@ impl EqState {
     }
 }
 
+/// The spectrum is read before the audio has gone through the buffer and the sink, so the bars would lead the sound. This holds
+/// each reading back by `delay_us` before it is drawn.
+#[derive(Debug, Default)]
+pub struct DelayLine {
+    queue: std::collections::VecDeque<(i64, [f32; 10])>,
+}
+
+impl DelayLine {
+    /// Add the reading taken at `now_us` and return the one that is due (taken at or before `now_us - delay_us`), or the last one
+    /// shown while none is old enough yet.
+    pub fn push(&mut self, now_us: i64, levels: [f32; 10], delay_us: i64) -> Option<[f32; 10]> {
+        self.queue.push_back((now_us, levels));
+        let mut due = None;
+        while self.queue.front().is_some_and(|(t, _)| *t <= now_us - delay_us) {
+            due = self.queue.pop_front().map(|(_, l)| l);
+        }
+        due
+    }
+}
+
+/// How far the bars are held back, in milliseconds (`MDE_EQ_DELAY_MS` overrides it, for tuning against a given speaker or sink).
+pub fn eq_delay_ms() -> i64 {
+    std::env::var("MDE_EQ_DELAY_MS").ok().and_then(|v| v.parse().ok()).unwrap_or(180).clamp(0, 1500)
+}
+
 /// The blue-fluorescent ten-band display: a near-black faceplate, glowing cyan-blue segments, a floating peak lamp and silver labels.
 struct Eq {
     area: gtk::DrawingArea,
@@ -274,9 +299,17 @@ impl Eq {
         let state = std::rc::Rc::new(std::cell::RefCell::new(EqState::default()));
         let tap: std::rc::Rc<std::cell::RefCell<Option<nm::leanback::spectrum::SpectrumTap>>> = Default::default();
         let (st, tp) = (state.clone(), tap.clone());
-        area.add_tick_callback(move |a, _| {
+        let delay = std::rc::Rc::new(std::cell::RefCell::new((DelayLine::default(), [0.0f32; 10])));
+        let delay_us = eq_delay_ms() * 1000;
+        area.add_tick_callback(move |a, clock| {
             let db = tp.borrow().as_ref().map(|t| t.latest()).unwrap_or_default();
-            st.borrow_mut().step(&eq_levels(&db));
+            let mut d = delay.borrow_mut();
+            if let Some(due) = d.0.push(clock.frame_time(), eq_levels(&db), delay_us) {
+                d.1 = due;
+            }
+            let shown = d.1;
+            drop(d);
+            st.borrow_mut().step(&shown);
             a.queue_draw();
             gtk::glib::ControlFlow::Continue
         });
@@ -689,5 +722,16 @@ mod tests {
             s.step(&[0.0; 10]);
         }
         assert!(s.peaks[3] < 0.2, "then falls");
+    }
+
+    #[test]
+    fn the_delay_line_holds_readings_back_by_the_delay() {
+        let mut d = DelayLine::default();
+        let (a, b) = ([0.2f32; 10], [0.9f32; 10]);
+        assert_eq!(d.push(0, a, 100_000), None, "nothing is old enough yet");
+        assert_eq!(d.push(50_000, b, 100_000), None);
+        assert_eq!(d.push(100_000, [0.0; 10], 100_000), Some(a));
+        assert_eq!(d.push(160_000, [0.0; 10], 100_000), Some(b));
+        assert_eq!(d.push(170_000, [0.0; 10], 0), Some([0.0; 10]), "no delay shows the newest");
     }
 }
