@@ -305,6 +305,10 @@ struct Ui {
     mini: nav_view::MiniPlayer,
     /// The pages' container: it gives up the right third while the player column shows.
     page_root: gtk::Box,
+    /// Holds the pages so they can be scaled into the left two thirds while the player column shows.
+    page_host: gtk::Fixed,
+    page_size: (i32, i32),
+    page_fit: std::cell::Cell<i32>,
     /// The page the playing queue was started from (to return to it from the mini player).
     music_page: RefCell<Option<String>>,
     /// MBO Classic is tuned: what is left of the stretch, and the clip on now (for the bar).
@@ -1613,8 +1617,7 @@ impl Ui {
             // One width for every page: it used to follow the longest value (875 px on System, 790 on Back End Stack).
             card.set_hexpand(false);
             // While the player column holds the right third, the rows get the room left and the help pane steps aside.
-            let col = self.mini.widget().is_visible();
-            card.set_width_request(((if col { 740.0 } else { 840.0 }) * self.metrics.scale as f64) as i32);
+            card.set_width_request((840.0 * self.metrics.scale as f64) as i32);
             card.set_valign(gtk::Align::Start);
             let cat_name = v.categories.get(v.category).map(String::as_str).unwrap_or("");
             let h = gtk::Label::builder().label(cat_name).xalign(0.0).build();
@@ -1645,9 +1648,7 @@ impl Ui {
                 (true, Some((label, _)), Some((what, keys))) => (label.clone(), what.clone(), keys.clone()),
                 _ => (cat_name.to_string(), String::new(), "Right or OK opens it. Channel up / down changes category.".to_string()),
             };
-            if !col {
-                both.append(&settings_look::help_pane(sc, &title, &what, &keys));
-            }
+            both.append(&settings_look::help_pane(sc, &title, &what, &keys));
             self.panel.append(&both);
             self.update_clock();
             return;
@@ -3477,7 +3478,7 @@ impl Ui {
             }
         }
         // Pages reflow into the left two thirds while the column is up.
-        self.page_root.set_margin_end((nav_view::MINI_W as f64 * self.metrics.scale).round() as i32);
+        self.fit_pages(true);
         if video {
             self.mini.set_video_paintable(self.media.video_paintable().as_ref());
             self.mini.set_spectrum(None);
@@ -3487,10 +3488,29 @@ impl Ui {
         self.mini.update(&info);
     }
 
+    /// Scale the pages into the left two thirds while the player column shows (Home already makes room for it). The page is laid
+    /// out on a canvas as wide as the screen and as tall as the scale needs, so its bottom strip stays at the bottom.
+    fn fit_pages(&self, column: bool) {
+        let (w, h) = self.page_size;
+        let on_home = self.tv.borrow().top().route() == Route::Home;
+        let shrink = column && !on_home;
+        let s = if shrink { (w as f64 - nav_view::MINI_W as f64 * self.metrics.scale) / w as f64 } else { 1.0 };
+        let key = (s * 1000.0) as i32;
+        if self.page_fit.get() == key {
+            return;
+        }
+        self.page_fit.set(key);
+        self.page_root.set_size_request(w, (h as f64 / s).round() as i32);
+        let t = if shrink { Some(gtk::gsk::Transform::new().scale(s as f32, s as f32)) } else { None };
+        self.page_host.set_child_transform(&self.page_root, t.as_ref());
+        // The small clock stays centred over the pages, not over the whole screen.
+        self.clock.set_margin_end(if shrink { (nav_view::MINI_W as f64 * self.metrics.scale).round() as i32 } else { 0 });
+    }
+
     fn mini_hide(&self) {
         self.mini.hide();
         self.media.spectrum_tap(false);
-        self.page_root.set_margin_end(0);
+        self.fit_pages(false);
     }
 
     /// Show or hide the question.
@@ -4198,7 +4218,17 @@ fn main() -> gtk::glib::ExitCode {
         let overlay = gtk::Overlay::new();
         overlay.set_child(Some(&wallpaper));
         overlay.add_overlay(&scrim);
-        overlay.add_overlay(&root);
+        // The pages sit in a Fixed so they can be laid out at full size and scaled into the left two thirds while the player column
+        // shows: every page fits, with no per-page layout work.
+        let (screen_w, screen_h) = leanback::view::monitor_size(&display).unwrap_or((1920, 1080));
+        root.set_size_request(screen_w, screen_h);
+        let page_host = gtk::Fixed::new();
+        page_host.set_hexpand(true);
+        page_host.set_vexpand(true);
+        page_host.set_halign(gtk::Align::Fill);
+        page_host.set_valign(gtk::Align::Fill);
+        page_host.put(&root, 0.0, 0.0);
+        overlay.add_overlay(&page_host);
         // The small clock sits at the top centre, where the application title used to be.
         clock.set_halign(gtk::Align::Center);
         clock.set_valign(gtk::Align::Start);
@@ -4359,6 +4389,9 @@ fn main() -> gtk::glib::ExitCode {
             disk_seen: RefCell::new((0, None)),
             mini,
             page_root: root.clone(),
+            page_host,
+            page_size: (screen_w, screen_h),
+            page_fit: std::cell::Cell::new(1000),
             music_page: RefCell::new(None),
             classic: Cell::new(false),
             classic_queue: RefCell::new(Default::default()),

@@ -447,7 +447,7 @@ impl MiniPlayer {
         frame.set_propagate_natural_width(false);
         frame.set_propagate_natural_height(false);
         frame.set_child(Some(&stack));
-        let eq = Eq::new(inner_w, (inner_w as f64 * 0.48) as i32, scale);
+        let eq = Eq::new(inner_w, (inner_w as f64 * 0.40) as i32, scale);
         eq.area.set_visible(false);
         let media = gtk::Overlay::new();
         media.set_child(Some(&frame));
@@ -625,10 +625,10 @@ impl MiniPlayer {
             while let Some(c) = self.placeholder.first_child() {
                 self.placeholder.remove(&c);
             }
-            let big = icons::picture(i.placeholder, (self.inner_w as f64 * 0.3).round() as i32, icons::ACCENT);
+            let big = icons::picture(i.placeholder, (self.inner_w as f64 * 0.22).round() as i32, icons::ACCENT);
             big.set_halign(gtk::Align::Center);
             big.set_valign(gtk::Align::Start);
-            big.set_margin_top((self.inner_w as f64 * 0.12) as i32);
+            big.set_margin_top((self.inner_w as f64 * 0.06) as i32);
             big.set_hexpand(true);
             self.placeholder.append(&big);
         }
