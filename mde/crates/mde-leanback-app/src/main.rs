@@ -2108,7 +2108,7 @@ impl Ui {
             self.clock.set_text(&small);
         }
         if !saver {
-            self.clock.set_visible(!home);
+            self.clock.set_visible(!home && self.page_fit.get() == 1000);
         }
     }
 
