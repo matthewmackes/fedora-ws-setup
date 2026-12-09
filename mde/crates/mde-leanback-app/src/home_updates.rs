@@ -147,6 +147,50 @@ pub struct Services {
     pub health: Vec<(String, String)>,
     /// The server report's rows (label, value).
     pub host: Vec<(String, String)>,
+    /// (service, host:port).
+    pub addresses: Vec<(String, String)>,
+    /// "Checked 12:31", from the poller.
+    pub checked: String,
+}
+
+/// Split a health line ("OK · v4.0.1 · detail", "2 issues · v4", "Not reachable · why") into (status, version, issues, detail).
+pub fn parse_health(line: &str) -> (String, String, String, String) {
+    let parts: Vec<&str> = line.split(" \u{b7} ").collect();
+    let first = parts.first().copied().unwrap_or("");
+    let down = first.starts_with("Not reachable");
+    let version = parts.iter().find(|p| p.starts_with('v') && p[1..].chars().next().is_some_and(|c| c.is_ascii_digit())).map(|v| v.to_string()).unwrap_or_default();
+    let detail = parts.iter().skip(1).filter(|p| **p != version).cloned().collect::<Vec<_>>().join("  \u{b7}  ");
+    let issues = if down { String::new() } else if first == "OK" { "None".into() } else { first.to_string() };
+    (if down { "Not reachable".into() } else { "Online".into() }, version, issues, detail)
+}
+
+/// The standard block every service card carries: status, version, address, issues and when it was last checked.
+pub fn standard_block(name: &str, sv: &Services) -> Vec<String> {
+    let line = sv.health.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)).map(|(_, l)| l.as_str());
+    let mut out = Vec::new();
+    match line {
+        Some(l) => {
+            let (status, version, issues, detail) = parse_health(l);
+            out.push(format!("Status  \u{b7}  {status}"));
+            if !version.is_empty() {
+                out.push(format!("Version  \u{b7}  {version}"));
+            }
+            if !issues.is_empty() {
+                out.push(format!("Issues  \u{b7}  {issues}"));
+            }
+            if !detail.is_empty() {
+                out.push(format!("Detail  \u{b7}  {detail}"));
+            }
+        }
+        None => out.push("Status  \u{b7}  No report yet".to_string()),
+    }
+    if let Some((_, a)) = sv.addresses.iter().find(|(n, _)| n.eq_ignore_ascii_case(name)) {
+        out.push(format!("Address  \u{b7}  {a}"));
+    }
+    if !sv.checked.is_empty() {
+        out.push(sv.checked.clone());
+    }
+    out
 }
 
 /// One orange service card.
@@ -182,6 +226,7 @@ pub fn service_slides(sv: &Services, prowlarr_busy: bool) -> Vec<Slide> {
             if let Some(l) = &p.last {
                 lines.push(l.clone());
             }
+            lines.extend(standard_block("Prowlarr", sv));
             out.push(service("PROWLARR", "Prowlarr", &line, lines.join("\n"), "prowlarr", failing > 0));
         }
     }
@@ -192,6 +237,7 @@ pub fn service_slides(sv: &Services, prowlarr_busy: bool) -> Vec<Slide> {
             if let Some(s) = &n.server {
                 lines.push(format!("{}  \u{b7}  {}", s.address(), s.detail()));
             }
+            lines.extend(standard_block("NZBGet", sv));
             out.push(service("NZBGET", "NZBGet downloads", &line, lines.join("\n"), "nzbget", false));
         }
     }
@@ -199,7 +245,7 @@ pub fn service_slides(sv: &Services, prowlarr_busy: bool) -> Vec<Slide> {
         let down = line.starts_with("Not reachable");
         let issues = line.contains("issue");
         if (down || issues) && matches!(name.as_str(), "Sonarr" | "Radarr") {
-            out.push(service(&name.to_uppercase(), name, line.split(" \u{b7} ").next().unwrap_or(line), line.clone(), &name.to_lowercase(), down));
+            out.push(service(&name.to_uppercase(), name, line.split(" \u{b7} ").next().unwrap_or(line), standard_block(name, sv).join("\n"), &name.to_lowercase(), down));
         }
     }
     let host_wants = |label: &str| sv.host.iter().find(|(l, _)| l.starts_with(label)).map(|(_, v)| v.clone());
@@ -1116,6 +1162,26 @@ mod tests {
         let mut c = Carousel::default();
         c.tick_for(1000, 3, false, SERVICE_MS);
         assert!(!c.tick_for(8900, 3, false, SERVICE_MS) && c.tick_for(9000, 3, false, SERVICE_MS));
+    }
+
+    #[test]
+    fn every_service_card_carries_the_standard_block() {
+        let sv = Services {
+            health: vec![("Sonarr".into(), "2 issues \u{b7} v4.0.9 \u{b7} indexer down".into()), ("Radarr".into(), "Not reachable \u{b7} timed out".into()), ("Prowlarr".into(), "OK \u{b7} v1.2".into())],
+            addresses: vec![("Sonarr".into(), "172.20.0.2:8989".into())],
+            checked: "Checked 12:31".into(),
+            ..Default::default()
+        };
+        let s = standard_block("Sonarr", &sv);
+        assert_eq!(s, ["Status  \u{b7}  Online", "Version  \u{b7}  v4.0.9", "Issues  \u{b7}  2 issues", "Detail  \u{b7}  indexer down", "Address  \u{b7}  172.20.0.2:8989", "Checked 12:31"]);
+        let r = standard_block("Radarr", &sv);
+        assert_eq!(r[0], "Status  \u{b7}  Not reachable");
+        assert!(r.iter().all(|l| !l.starts_with("Issues")));
+        assert_eq!(standard_block("Prowlarr", &sv)[2], "Issues  \u{b7}  None");
+        assert_eq!(standard_block("Nope", &sv)[0], "Status  \u{b7}  No report yet");
+        let cards = service_slides(&sv, false);
+        let sonarr = cards.iter().find(|c| c.tag == "SONARR").expect("a Sonarr card");
+        assert!(sonarr.blurb.contains("Address  \u{b7}  172.20.0.2:8989") && sonarr.blurb.contains("Version"));
     }
 
     #[test]

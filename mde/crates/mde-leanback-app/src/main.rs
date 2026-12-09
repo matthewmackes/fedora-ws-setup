@@ -2087,7 +2087,11 @@ impl Ui {
                 nzb: mediamgmt::nzbget(),
                 health: mg.services.clone(),
                 host: mg.host.clone(),
+                addresses: mg.addresses.clone(),
+                checked: mg.checked.clone(),
             };
+            // The first minute after boot the pods are still starting: no service or server alerts yet.
+            let sv = if mediamgmt::boot_quiet() { home_updates::Services { health: Vec::new(), host: Vec::new(), cache_failed: 0, prowlarr: None, ..sv } } else { sv };
             let cards = self.updates.services(self.now_ms(), &sv);
             let at = slides.iter().take_while(|s| s.open == home_updates::Open::Settings && s.frame != home_updates::Frame::Marquee && s.tag != "NEW ON YOUR SERVER").count();
             for (i, c) in cards.into_iter().enumerate() {
@@ -4655,7 +4659,12 @@ fn main() -> gtk::glib::ExitCode {
                 let m = mediamgmt::snapshot();
                 let now = ui3.now_ms();
                 let mut notes = ui3.notes.borrow_mut();
+                // Held back for the first minute after boot (the pods are still starting); judged as usual afterwards.
+                let quiet = mediamgmt::boot_quiet();
                 for key in ["backend-disk", "backend-updates", "backend-images", "backend-failed", "maint-running", "maint-reboot", "maint-failed", "maint-done"] {
+                    if quiet {
+                        continue;
+                    }
                     match m.notices.iter().find(|n| n.0 == key) {
                         Some((k, kind, text)) => {
                             let kind = match *kind {

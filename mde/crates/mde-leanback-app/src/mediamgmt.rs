@@ -13,6 +13,8 @@ pub struct Snapshot {
     /// Home notices from the server report: (key, kind, text); a key missing from a later check is resolved.
     pub notices: Vec<(&'static str, &'static str, String)>,
     pub services: Vec<(String, String)>,
+    /// (service, host:port) from the TV's own config, for the standard block on every service card.
+    pub addresses: Vec<(String, String)>,
     pub paused: bool,
     pub checked: String,
 }
@@ -88,11 +90,38 @@ pub fn snapshot() -> Snapshot {
     snap().lock().map(|g| g.clone()).unwrap_or_default()
 }
 
+/// Seconds since the system booted (None when it cannot be read).
+fn uptime_secs() -> Option<f64> {
+    std::fs::read_to_string("/proc/uptime").ok()?.split_whitespace().next()?.parse().ok()
+}
+
+/// How long after boot the services get to start before a "not reachable" is an alert (Sonarr and the other pods take a while).
+pub const BOOT_QUIET_SECS: f64 = 60.0;
+
+/// The first minute after the platform boots: service and server alerts are held back, then judged as usual.
+pub fn boot_quiet() -> bool {
+    boot_quiet_at(uptime_secs())
+}
+
+pub fn boot_quiet_at(uptime: Option<f64>) -> bool {
+    uptime.is_some_and(|u| u < BOOT_QUIET_SECS)
+}
+
 /// Ask for a check now (the worker also checks every 30 s while Settings has been opened to this page recently).
 pub fn check_soon() {
     if let Ok(mut w) = wake().lock() {
         *w = Some(Instant::now());
     }
+}
+
+/// "host:port" of each service the config names.
+pub fn addresses_of(c: &Config) -> Vec<(String, String)> {
+    let hp = |u: &str| u.trim_start_matches("http://").trim_start_matches("https://").trim_end_matches('/').to_string();
+    [("Sonarr", c.sonarr.as_ref().map(|s| s.url.clone())), ("Radarr", c.radarr.as_ref().map(|s| s.url.clone())), ("Prowlarr", c.prowlarr.as_ref().map(|s| s.url.clone())),
+     ("NZBGet", c.nzbget.as_ref().map(|s| s.url.clone())), ("Jellyfin", c.jellyfin.as_ref().map(|s| s.url.clone())), ("Airsonic", c.airsonic.as_ref().map(|s| s.url.clone()))]
+        .into_iter()
+        .filter_map(|(n, u)| u.filter(|u| !u.is_empty()).map(|u| (n.to_string(), hp(&u))))
+        .collect()
 }
 
 fn check() {
@@ -149,9 +178,10 @@ fn check() {
     };
     let services: Vec<(String, String)> = client.all_health().into_iter().map(|h| (h.name.clone(), h.line())).collect();
     let paused = client.nzb_status().is_some_and(|s| s.paused);
+    let addresses = addresses_of(&Config::load(&arr::config_path()));
     let checked = format!("Checked {}", chrono::Local::now().format("%H:%M"));
     if let Ok(mut s) = snap().lock() {
-        *s = Snapshot { configured: true, host, notices, services, paused, checked };
+        *s = Snapshot { configured: true, host, notices, services, addresses, paused, checked };
     }
 }
 
@@ -226,4 +256,16 @@ pub fn settings_action(what: &str) -> String {
     };
     check_soon();
     msg
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn alerts_are_held_back_for_the_first_minute_after_boot() {
+        assert!(boot_quiet_at(Some(5.0)) && boot_quiet_at(Some(59.9)));
+        assert!(!boot_quiet_at(Some(60.0)) && !boot_quiet_at(Some(4000.0)));
+        assert!(!boot_quiet_at(None), "an unreadable uptime never silences alerts");
+    }
 }
