@@ -172,6 +172,7 @@ nu="$T/root/usr/lib/systemd/system/mde-nature-fetch.service"
 grep -q '^ConditionPathExists=!/var/lib/mde-media/nature/index.json$' "$nu" && ok "the nature service runs only until a library exists" || bad "nature service not conditional"
 [[ -L "$T/root/etc/systemd/system/multi-user.target.wants/mde-nature-fetch.service" ]] && ok "nature service enabled" || bad "nature service not enabled"
 [[ -f "$T/root/etc/mde-tv/nature.env" ]] && ok "optional key file seeded" || bad "nature.env missing"
+[[ -f "$T/root/usr/share/mde-tv/music/Pacific_Drift.mp3" ]] && ok "music bed track installed" || bad "music bed track missing"
 
 # --- remote receivers' hidraw access (the colour buttons of some receivers arrive only as raw HID reports)
 run settop_install_udev >/dev/null

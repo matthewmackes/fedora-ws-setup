@@ -476,7 +476,8 @@ settop_install_nature() {
   local root="${SETTOP_ROOT:-}"
   install -m 0755 "$MDE_ROOT/tools/fetch-nature.py" "${root}$MDE_BIN/mde-fetch-nature"
   install -m 0755 "$MDE_ROOT/tools/make-transitions.py" "${root}$MDE_BIN/mde-make-idents"
-  mkdir -p "${root}/var/lib/mde-media/nature" "${root}/var/lib/mde-media/transitions" "${root}/etc/mde-tv"
+  mkdir -p "${root}/var/lib/mde-media/nature" "${root}/var/lib/mde-media/transitions" "${root}/etc/mde-tv" "${root}/usr/share/mde-tv/music"
+  install -m 0644 "$MDE_ROOT"/data/mde-tv/music/*.mp3 "${root}/usr/share/mde-tv/music/"
   [[ -f "${root}/etc/mde-tv/nature.env" ]] || printf '# PEXELS_API_KEY=\n# PIXABAY_API_KEY=\n' >"${root}/etc/mde-tv/nature.env"
   mkdir -p "${root}/usr/lib/systemd/system" "${root}/etc/systemd/system/multi-user.target.wants"
   cat >"${root}/usr/lib/systemd/system/mde-nature-fetch.service" <<UNIT

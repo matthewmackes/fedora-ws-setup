@@ -5,8 +5,8 @@ with a quiet music bed instead of the original sound.
 Footage: NASA (public domain) and Wikimedia Commons (files licensed Public domain or CC0) need no key. With a free
 PIXABAY_API_KEY and/or PEXELS_API_KEY in the environment it also fetches the most popular hi-def nature videos from
 those sites (their licences need no credit). The archive's old public-domain films are not used: they are SD. Footage is
-fetched onto the TV itself, never shipped in the repo. Music: a soft pad synthesised with ffmpeg (so there is no third-party music to license), or
-tracks you drop into DIR/music. Each clip is trimmed to 15-45 s, scaled to at most 1080p, given
+fetched onto the TV itself, never shipped in the repo. Music: the bundled track (data/mde-tv/music, installed to /usr/share/mde-tv/music) or tracks you drop into
+DIR/music; with none, a soft pad synthesised with ffmpeg. --rescore swaps the sound of clips already built. Each clip is trimmed to 15-45 s, scaled to at most 1080p, given
 fades, loudness-levelled (-26 LUFS, below programme level) and written as H.264/AAC.
 
 Writes DIR/<id>.mp4, DIR/music/ and DIR/index.json ([{id, title, seconds, file, source, licence, url}]). Safe to run again:
@@ -142,10 +142,15 @@ def commons_footage(want):
 
 # ------------------------------------------------------------------ music bed
 def music_beds(dir_):
-    """Tracks the owner put in DIR/music (any licence is theirs to judge); otherwise none, and a synthesised pad is used."""
-    mdir = os.path.join(dir_, "music")
-    os.makedirs(mdir, exist_ok=True)
-    return [os.path.join(mdir, f) for f in os.listdir(mdir) if f.endswith((".mp3", ".ogg", ".flac", ".wav", ".m4a"))]
+    """The track(s) for the music bed: DIR/music, then the installed /usr/share/mde-tv/music, then the copy in the source tree.
+    With none of those, a synthesised pad is used instead."""
+    here = os.path.dirname(os.path.abspath(__file__))
+    for d in (os.path.join(dir_, "music"), "/usr/share/mde-tv/music", os.path.join(here, "..", "data", "mde-tv", "music")):
+        if os.path.isdir(d):
+            found = [os.path.join(d, f) for f in sorted(os.listdir(d)) if f.lower().endswith((".mp3", ".ogg", ".flac", ".wav", ".m4a"))]
+            if found:
+                return found
+    return []
 
 
 # A soft, slowly breathing A-major-ish pad made with ffmpeg itself (no third-party music, so nothing to license).
@@ -178,6 +183,7 @@ def main():
     ap.add_argument("--count", type=int, default=60)
     ap.add_argument("--max-gb", type=float, default=5.0)
     ap.add_argument("--dry-run", action="store_true", help="list what would be fetched")
+    ap.add_argument("--rescore", action="store_true", help="replace the sound of the clips already in the library with the music bed, then stop")
     a = ap.parse_args()
     for tool in ("ffmpeg", "ffprobe"):
         if subprocess.run(["which", tool], capture_output=True).returncode:
@@ -189,6 +195,22 @@ def main():
     have = {c["id"] for c in index}
     rng = random.Random()
     beds = [] if a.dry_run else music_beds(a.dir)
+    if a.rescore:
+        if not beds:
+            sys.exit("no music track found (put one in DIR/music or /usr/share/mde-tv/music)")
+        for c in index:
+            path = os.path.join(a.dir, c["file"])
+            dur, _ = probe(path)
+            bed = rng.choice(beds)
+            btotal, _ = probe(bed)
+            tmp = path + ".new.mp4"
+            subprocess.run(["ffmpeg", "-y", "-loglevel", "error", "-i", path, "-ss", f"{rng.uniform(0, max(0.0, btotal - dur - 1)):.2f}", "-t", f"{dur:.2f}", "-i", bed,
+                            "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-af", f"loudnorm=I=-26:TP=-3:LRA=7,afade=t=in:d=1.2,afade=t=out:st={max(0.0, dur - 1.5):.2f}:d=1.5",
+                            "-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", "-t", f"{dur:.2f}", tmp], check=True)
+            os.replace(tmp, path)
+            print("rescored", c["title"], flush=True)
+        print(f"{len(index)} clips rescored")
+        return
 
     def used_gb():
         return sum(os.path.getsize(os.path.join(a.dir, c["file"])) for c in index) / 1e9
